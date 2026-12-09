@@ -72,7 +72,19 @@
    - FAIR and citation tracking;
    - ontology annotation and term harmonisation, which must drive search, dedup, validation and export, not only labels;
    - reuse of AOPWikiRDF.
-6. **Duplicates removed.** Each merged item is listed once below, with what it absorbs:
+8. **Two environments, dev and deployed (owner, 2026-12-09).**
+   - Development stays on uv in WSL (`start.sh`).
+   - The deployed instance runs a versioned Docker image built from a release tag.
+   - Upgrading from dev to deployed is a scripted path: release, image, backup, migrate, health check, with rollback.
+   - Tasks: NA-27 (image, Phase 0) and NA-28 (publish and upgrade, Phase 5).
+9. **The LLM layer (owner, 2026-12-09):**
+   - three providers (Anthropic, Google, OpenAI);
+   - prompts identical whatever the provider;
+   - deterministic code wherever possible;
+   - an evaluation of light open-weight models and of agent "skills".
+   Three specialists reviewed the code. The result is the NL- section, placed after Phase 7, with its tasks distributed across the phases.
+10. **Minimal README now, full documentation at the end** (owner, 2026-12-09): ND-01, ND-02.
+11. **Duplicates removed.** Each merged item is listed once below, with what it absorbs:
    - The four Python-floor tasks and the six fixture tasks become one task each.
    - LS-31 and CS-04 become one task.
    - Overlapping proposals from the specialists are merged (crosswalk in §8).
@@ -207,6 +219,34 @@ From Windows, one command: `wsl -d Ubuntu --cd ~/ponder -- bash -lc 'set -a; . .
 - [ ] **NA-18** · P1 · S · **Windows hygiene**
   *Action:* UTF-8 on every `read_text`/`write_text` (`settings_mgr.py:268-280`). Replace the `/tmp/grounding_logs` default (`grounding_diagnostics.py:20`). Add `"test"` to `frontend/package.json` (shared with UX-04).
   *Done when:* the unit suite passes on Windows with a non-ASCII settings value, and no `/tmp` path remains in `backend/`.
+- [ ] **NA-27** · P1 · M · **Docker image and Compose file** (the deployed environment; the dev route stays uv in WSL)
+  *Why:* one command runs Ponder on any machine, and the image is the unit that gets deployed and upgraded (NA-28).
+  *Action:*
+  - **Multi-stage `Dockerfile`:**
+    - stage 1, `node:22`: `npm ci && npm run build` of the frontend;
+    - stage 2, `python:3.12-slim`: install the backend with **CPU-only torch** (`--index-url https://download.pytorch.org/whl/cpu`) and serve the built frontend as static files from FastAPI. Production does not run the Vite dev server.
+  - **Image rules:**
+    - base images pinned by digest;
+    - runs as a non-root user;
+    - `HEALTHCHECK` on `/health`;
+    - OCI labels: `org.opencontainers.image.version`, `.revision` (commit), `.source` and `.licenses`;
+    - the `all-MiniLM-L6-v2` model fetched at build time, so the container needs no Hugging Face access when it starts.
+  - **`.dockerignore`:** mirrors `.gitignore` and also excludes `.git`, `docs/`, `design/` and `tests/`.
+  - **Nothing secret or stateful in the image:**
+    - API keys and the NS-06 key-encryption key arrive as environment variables or Docker secrets at run time;
+    - `PONDER_DATA_DIR` and `DB_PATH` point to a named volume `/data`, which holds the DuckDB file and `secret.key`;
+    - the AOP-Wiki snapshot is mounted read-only from the host. It is not baked in, so CC BY-SA content is not redistributed inside the image.
+  - **`compose.yaml`:**
+    - one `ponder` service; the image tag comes from `${PONDER_VERSION}`, never `latest`;
+    - `env_file: .env`, the `/data` volume, the snapshot mount and `restart: unless-stopped`;
+    - **one backend replica with one worker,** because DuckDB allows one writer per file.
+  - **CI:** build the image on every pull request without pushing it, and fail the job if the image contains a `.env`, `secret.key` or `*.duckdb`.
+  *Done when:*
+  - on a clean machine with Docker and a `.env`, `docker compose up` serves `:8010/health` and the UI, with the 2026-10-01 snapshot loaded;
+  - `docker compose down && docker compose up` keeps users, assessments and the bank;
+  - the CI scan finds no secret or data file in the image, and the image is under 2.5 GB;
+  - `docker inspect` shows the version and commit labels, and they match `/about` (NRL-08).
+  *Depends on:* NA-01 (`.env` handling), LS-35 (Python floor) and NRL-01 (one version source).
 
 **First-run notes for the owner:**
 - `data/` was deliberately left out of the transfer, so the app starts empty: no 62 stored assessments and no statement bank.
@@ -303,6 +343,7 @@ From Windows, one command: `wsl -d Ubuntu --cd ~/ponder -- bash -lc 'set -a; . .
   - Bump the version; date the changelog section; update `CITATION.cff` and `codemeta.json` (NF-01).
   - Create an annotated, signed tag `vX.Y.Z` (OD-28).
   - Publish a GitHub release with the notes, a CycloneDX SBOM, `pip-audit` and `npm audit` reports, and sha256 checksums of the artefacts.
+  - Pushing the tag triggers the image build and publication (NA-28). The release notes record the image digest.
   *Done when:* a dry run on a fixture repo produces the tag, the notes, the SBOM and the checksums, and it refuses on a dirty tree or a failing gate.
 - [ ] **NRL-08** · P2 · S · **Version visible to users** (Phase 5)
   *Action:* `/health` and `/about` return every component version; the UI footer and About panel show the app version and short commit; every export's footer carries them.
@@ -518,6 +559,56 @@ From Windows, one command: `wsl -d Ubuntu --cd ~/ponder -- bash -lc 'set -a; . .
 - [ ] **NA-26** · P1 · S · **Wording audit**
   *Action:* retire "AOP-Wiki page", "AOP-Wiki-ready", the docs page's "Live" claim (`app.py:1788`) and "canonical".
   *Done when:* a grep over `backend/` and `frontend/src` finds none of the retired phrases outside quoted source text and tests.
+- [ ] **NA-29** · P1 · S · **Say truthfully which LLM providers work, and clear out Gemini leftovers** (absorbs R-44 from `ROADMAP_2026-12-01.md`; owner, 2026-12-09)
+  *Finding:*
+  - The Gemini provider was removed from the code in step 0.2 (`llm_provider.py:4`; `PROVIDERS` has one entry, Anthropic).
+  - **The owner has decided that Ponder supports Anthropic, Google Gemini and OpenAI, with the same prompts for every provider.** The NL- tasks bring the three adapters (re)in.
+  - Until they land, the code runs Claude only, but 261 lines in 49 tracked files describe Gemini as if it were the running provider.
+
+  This task makes every text say what actually runs at each point, and removes the Gemini-era leftovers that the NL- adapter would not reuse.
+  *A. Correct now: today these texts describe Gemini as the running provider.*
+  - **Setup:**
+    - `.env.example:1-3` sets `LLM_PROVIDER=gemini`, and the backend then silently falls back to Anthropic. Default it to `anthropic`.
+    - List `GOOGLE_*` and `OPENAI_*` keys as "available from version X" only once their adapters exist.
+  - **README:** `README.md:34,99` offers "Google Gemini or Anthropic Claude". State the providers that are supported now, and point to the NL- plan for the others.
+  - **User-visible text, written provider-neutral ("the LLM", with the configured provider and model shown):**
+    - the methodology/help page (`app.py:1417-1999`);
+    - the method description at `topic_engine.py:1042`, which can reach exports.
+
+    The provider and model that actually ran belong in the record (NRL-03), not in fixed text.
+  - **Comments and docstrings describing the current pipeline,** made provider-neutral:
+    - `assessor.py:2,282,1464`
+    - `study_extractor.py:5,13`
+    - `topic_engine.py:48,133`
+    - `topics.py:10`
+    - `settings_mgr.py:63`
+    - `verdict_engine.py:1591`
+    - `fulltext.py:6`
+    - `scripts/timing_harness.py:8-9`
+  - **Current-facing docs:**
+    - `docs/ARCHITECTURE.md` diagrams: a generic "LLM provider (Anthropic / Google / OpenAI)" node;
+    - `docs/LLM_PIPELINE_ROADMAP.md`;
+    - `docs/reassessment_redesign.md`.
+  *B. Leftovers, settled together with the NL- adapter design (no separate removal):*
+  - `_MODEL_DEFAULT = "gemini-2.5-flash"` (`assessor.py:35`, `study_extractor.py:31`, `topic_engine.py:47`, `verdict_engine.py:89`) is defined but never read. Delete it; per-provider defaults live in one place.
+  - The `GEMINI_TPM_*` tiers (`llm_concurrency.py:69,541-542`) become per-provider budget tables.
+  - `log_gemini_*` and the log types `gemini_*` (`grounding_diagnostics.py:42-55`) become `llm_*`, still reading the old names.
+  - `tests/conftest.py:7-25` forces `LLM_PROVIDER=gemini` for every test (R-44). Replace it with explicit per-provider test parametrisation.
+  *C. Dated records, never rewritten:*
+  - `CHANGELOG.md` past entries;
+  - `docs/audit/2026-12-02/`, `docs/roadmap/` and its `archive/`;
+  - `PHASE_0_AUDIT.md`, `GROUNDING_FIX_PLAN.md` and `IMPLEMENTATION_PLAN.md`.
+
+  Each gets a one-line header: "Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set." `docs/methodology/ponder_methodology_bundle.md` is a verbatim snapshot of an old, 422-line `prompts.py` (the source of the "Gemini prompt library" heading). The current file has 1,635 lines and reads "Prompt library". Mark the bundle superseded, or regenerate it from the current code (NF-02).
+  *Done when:*
+  - no current-facing file (README, `.env.example`, `docs/ARCHITECTURE.md`, the help page, `backend/` docstrings) names a provider as "the" provider;
+  - the providers it lists equal the adapters registered in `PROVIDERS`, which a test checks;
+  - every group-C document carries the header.
+  *Changelog:* "Changed", with no version bump of its own (NRL-05).
+- [x] **ND-01** · P1 · XS · **Minimal README now** (owner, 2026-12-09; done 2026-12-09)
+  *What was done:* the README was cut to a one-sentence description, the status and independence notice, the quick start, the layout and the licence. The description now covers AOPs, not only KER causality, and drops "agentic", which only the gather loop is.
+  *Removed:* the v0.2.0 "What's new" notes, the topic-module table, the hard constraints, the XSD schema mapping and the references. They remain in git history (`bae3ffb`) and are the input to ND-02.
+  *Rule until ND-02:* the README states only what is true of the current code. Every later task that changes the quick start (NA-01, NA-27, NL-16) updates it in the same pull request.
 - [ ] **NU-01** · P2 · XS · **Biomech link** — `PARTNER_LINKS.biomech = 'http://www.biomech.ulg.ac.be/'` in `frontend/src/links.ts`.
   *Action:* fix `LandingPage.tsx:44-45`, `landing-archive/LandingPage.full.tsx:67`, `build_mock.py:20` and `build_mock_aop.py:71`, then regenerate the two HTML mocks.
   *Done when:* `grep -rn "biomech.ulg.ac.be/news"` (excluding `node_modules` and `.git`) is empty.
@@ -534,7 +625,7 @@ Their text is "© Université du Luxembourg, All rights reserved", so Ponder tak
 | §2 Services; operator acts as processor | Name the operating entity and its role (OD-24). Services: grounded literature extraction, KER/KE/AOP assessment drafts, the Evidence bank, exports framed as proposals. Include the independence statement (NH-22) and the TX-01 intended-use, out-of-scope and regulatory-boundary text. Ponder output is not regulatory advice and not AOP-Wiki or OECD content. |
 | §3 Administrative data (email, name, date of subscription) | Email, name, affiliation, ORCID iD, account state (pending/approved), and the timestamp and version of acceptance of the terms. Also the activity attribution kept in the audit log and on validations (NS-04, NS-11). Legal basis per GDPR Art. 6(1)(b). Link the privacy notice (NS-12). |
 | §4 Free of charge | State who pays for LLM calls: BYOK users pay their own provider; use of the server key is subject to quotas (LLM-04). |
-| §5.2 No sub-processors without approval | Ponder **inherently** sends text to third parties. Publish a sub-processor and data-flow register: the LLM providers (Anthropic, Google), Europe PMC, NCBI, ORCID, the hosting provider, HuggingFace (model download only). With BYOK, the user's own terms with their provider also apply. |
+| §5.2 No sub-processors without approval | Ponder **inherently** sends text to third parties. Publish a sub-processor and data-flow register: the LLM providers (Anthropic, Google, OpenAI; NL-), any local-model host (NL-), Europe PMC, NCBI, ORCID, the hosting provider, HuggingFace (model download only). With BYOK, the user's own terms with their provider also apply. |
 | §5.4 No transfers outside the EU | LLM providers may process outside the EU. Name the transfer mechanism (SCCs / adequacy) per provider, or offer EU-region endpoints. Counsel decides. |
 | §5.1 Upload only anonymised data | Acceptable use: Ponder is for published literature and mechanistic knowledge. **No personal or health data, and no confidential third-party data**, in prompts, notes or authored entities. |
 | (not in MINERVA) Shared contributions | **Evidence bank clause:** statements extracted and validated in any project, including private ones, become shared evidence visible to all users (NP-03, NP-04). The user grants a licence for this (OD-25), and bank entries survive account or project deletion, pseudonymised per OD-06. |
@@ -600,6 +691,66 @@ Their text is "© Université du Luxembourg, All rights reserved", so Ponder tak
 - [ ] **NO-03** · P1 · M · **KE components with ontology IRIs** (absorbs NM-01's components part)
   *Action:* parse `biological-events` (action, object and process ids, `aop-wiki.xsd:308-320`) and resolve them to terms. AOPWikiRDF's resolution can serve as the cross-check (NR-01).
   *Done when:* a fixture KE yields components with IRIs, and **a search for a GO parent term returns KEs annotated with its children**.
+
+- [ ] **NA-28** · P1 · M · **Publish images and upgrade the deployed instance from dev** (with NRL-06; needs NA-27)
+  *Flow:*
+  ```
+  feature branch ─PR, CI green─► main ─NRL-06 release─► tag vX.Y.Z-rc.N / vX.Y.Z
+     ─CI─► ghcr.io image :X.Y.Z (+ digest, SBOM, provenance)
+     ─scripts/deploy.sh upgrade X.Y.Z─► staging (rc) ─► production (final)
+  ```
+  *Action:*
+  - **Publishing (GitHub Actions):**
+    - On a `v*` tag, build the image and push `ghcr.io/<owner>/ponder:X.Y.Z` and `:X.Y`. An rc tag pushes only `:X.Y.Z-rc.N`.
+    - Attach a build-provenance attestation and an SBOM.
+    - Never push from a branch, and never move a version tag.
+    - Registry visibility follows OD-31.
+  - **`scripts/deploy.sh`,** run on the host:
+    - `upgrade <version>`:
+      1. Check that the image exists and that its digest matches the release notes.
+      2. **Back up** `/data` (DuckDB file, `secret.key`) to `backups/<timestamp>-<old version>/`, with checksums.
+      3. Set `PONDER_VERSION` in the host's `.env`.
+      4. Run `docker compose pull && docker compose up -d`.
+      5. Wait for `/health`, then check that `/about` reports the new version.
+      6. If any step fails, roll back automatically.
+    - `rollback`: restore the previous `PONDER_VERSION` and the matching backup. Restoring the backup is required: the numbered migrations (`db.py:133`) are forward-only, and a newer schema must never reach an older image.
+    - `status`: print the running version, the image digest, the schema version and the latest backup.
+  - **Migrations at start-up:**
+    - The backend refuses to start on a database whose schema version is newer than its own.
+    - It takes its own pre-migration copy of the DuckDB file before applying pending migrations, as a second safety net after the script's backup.
+  - **Staging:**
+    - a second Compose project on the same host, with a copy of production data;
+    - every rc runs there first;
+    - a final tag goes to production only after the staging run passes the G5 walk (LS-43).
+  - **`docs/DEPLOYING.md`:** host requirements, first install, upgrade, rollback, and backup restore drills. HTTPS comes from a reverse proxy (Caddy or nginx) in front of `:8010`, and only the proxy port is exposed.
+  *Done when:*
+  - **upgrade drill:** on a test host with fixture data, `deploy.sh upgrade` from rc.1 to rc.2 (rc.2 carries a new migration) keeps every row, and `/about` shows rc.2;
+  - **rollback drill:** a failing `/health` triggers an automatic rollback to rc.1 with the data restored and the checksums matching;
+  - the old image refuses to start on the migrated database;
+  - pushing a tag publishes an image whose digest appears in the GitHub release.
+  *Gate:* until G6 passes, the deployed instance is reachable only by the owner (§2), for example behind the proxy's IP allow-list or on localhost through an SSH tunnel.
+
+- [ ] **ND-02** · P1 · L · **Full documentation, written once the features are final** (owner, 2026-12-09; before the first non-owner release)
+  *Action:*
+  - Write `docs/` as a user guide, an administrator and deployment guide (NA-28 `DEPLOYING.md`), a methods document and a developer guide.
+  - The methods document is the citable description of the method:
+    - pipeline;
+    - topic modules and the Handbook sections they follow;
+    - hard constraints (open-access only, no quote without a span, qualitative ratings only, explicit uncertainties);
+    - deterministic versus LLM stages (NL-40 register);
+    - providers and prompt parity;
+    - the XSD export mapping;
+    - limitations;
+    - references.
+  - Rebuild the README as an entry point to these documents. Base the content on the removed README sections (ND-01) and on `docs/ARCHITECTURE.md`; verify each against the code, without copying.
+  - Every factual statement cites a file, a test or a source register entry (NF-02).
+  - Wording follows §3: "in Ponder", never "validated" or "approved".
+  *Done when:*
+  - a docs CI job checks every relative link and every `file:line` reference;
+  - a test asserts that the providers, ports and environment variables named in the docs equal those in the code;
+  - the aop-wiki-specialist and a second reader (§5) sign off the methods document;
+  - `docs/ARCHITECTURE.md`'s outdated diagrams are replaced, and superseded documents carry the NA-29 header.
+  *Depends on:* NL-40, NA-28, NA-29, NF-01, NF-02; written after the Phase 7 features it describes are merged, and updated per release (NRL-05).
 
 **G5:** the audit's G5, with the extended LS-43 walk.
 
@@ -862,6 +1013,477 @@ Order: NM-03 → NM-04 → NM-05 → NM-06 → NM-10 → NM-07 → NM-08 → NM-
 
 **Unchanged from the audit:** CA-01, CA-02, CA-03 and TX-04 stay in Phase 7.
 
+### The LLM layer (NL-): providers, identical prompts, deterministic first, local models, skills
+
+*Owner, 2026-12-09:*
+1. Ponder supports **Anthropic, Google (Gemini) and OpenAI**.
+2. **Prompts are exactly the same whatever the provider.**
+3. Evaluate **light community (open-weight) LLMs** for some tasks.
+4. Use **deterministic, non-LLM code wherever possible.**
+5. Evaluate **skills** to improve how the app's agents perform.
+
+Three specialists reviewed the code on 2026-12-09:
+- llm-agent-engineer: providers, prompt parity and skills (NL-01 to NL-19);
+- computational-scientist: an inventory of every LLM call and what code can do instead (NL-20 to NL-39);
+- mle-reviewer: open-weight models (NL-40 to NL-59).
+
+Their overlapping proposals are merged below; the crosswalk is in §8. All three worked by reading the code; only small offline probes were run, because no venv exists yet (G0). Where a finding was checked by running code, it says so.
+
+**What they found (summary):**
+- **Only Anthropic runs today** (`llm_provider.py:48-49`). The prompt text itself is not tied to a provider: `prompts.py` builds plain text. But:
+  - **the adapter writes prompt text of its own.** It appends a JSON directive and a forced-tool directive to the system prompt (`llm_provider.py:110-113`, `:468-486`, `:593-600`). A Gemini or OpenAI adapter would naturally leave these out, so the prompts would differ by provider. *Run:* a mocked call shows that text in the request's `system`.
+  - **`prompt_bundle_sha` misses model-visible text:**
+    - five system constants (`verdict_engine.py:1652`, `topic_engine.py:1080`, `prompts.py:974,1151,1215`);
+    - the loop directives (`assessor.py:2183,2191`);
+    - the tool declarations (`assessor.py:2109,2138`);
+    - the concordance re-read, missed-pass and review prompts.
+
+    As a result `ReviewResult.prompt_hashes` is always `{}` (`reviewers.py:245-249`).
+  - **The fingerprint records an effort setting that is never sent** (`llm_provider.py:621` vs `llm_profiles.py:259`, `run_provenance.py:157`). *Run.*
+  - `build_search_query` bypasses the token gate, the retry ladder and the failure ledger (`assessor.py:168`).
+- **About 22 LLM call sites cover 16 purposes; about 10 run on every KER.** Model output is stored without deterministic checks in several places:
+  - `bool("false")` is `True` at `verdict_engine.py:766`, which can lower an overall rating by one level. *Run.*
+  - `section_xpath` is copied from the model, although the server already holds it (`assessor.py:1889`).
+  - Value checks use plain substring matching, so `"5"` matches "25 mg/kg" (`study_extractor.py:281`). *Run.*
+  - Taxon ids and reference PMCIDs are published without verification (`taxonomy.py:71`, `topic_engine.py:491`).
+  - `study_type` is guessed per statement, so one paper can carry different labels.
+  - The XML export writes `tier="3"` for everything (`xml_builder.py:310`).
+  - The essentiality collector uses whatever model the last topic run set (`topic_engine.py:50,112`, `essentiality.py:339`).
+  - Retrieval ties are ordered by an unstable sort (`passage_store.py:77`). *Run.*
+  - Three LLM paths are dead: `screen_articles_for_relevance` has no caller (checked), and so do the legacy extractor and `build_level_inference_prompt`.
+- **Most of the token cost is double work.** The retrieve-driven gather loop (up to 60 turns, re-sending the whole history each turn) runs on top of the per-paper dossier pass. The code itself says the dossier pass yields 94% of statements and the loop a median of 6% (`assessor.py:1077-1080`; not re-verified).
+- **Open-weight models fit only narrow tasks** on a CPU-only VM: reranking, NLI checks, tagging fallbacks, and perhaps query generation and the scope reviewer. The tool loop, full-paper extraction, rubric verdicts and synthesis stay on frontier models.
+
+  The local embedder `all-MiniLM-L6-v2` is loaded unpinned from the Hub at run time (`passage_store.py:58`, `statement_bank.py:140`), so it breaks in an offline container. Its licence comment says MIT; the model card says Apache-2.0, to be verified.
+- **Skills:** **Anthropic Agent Skills are rejected.** They are provider-specific (code-execution container, server-side loading) and would break the identical-prompt rule. At most, one provider-neutral "procedure pack" for the extractor gets a gated trial (NL-19).
+
+**Rules that bind every NL- task:**
+1. **One rendering of each prompt.** The prompt layer produces the final text: system text, turn texts, directives, tool names and descriptions, schema descriptions, and serialised tool results. Adapters only encode transport. The line between prompt and transport is OD-32.
+2. **Code before LLM.** A value that can be computed (identifiers, sections read, study type from metadata, domains, ratings already fixed by the matrix) is computed. Where both paths exist, each field records its `source` (`rule|ontology|llm`).
+3. **Every LLM reply passes a deterministic gate** before it is stored: schema, closed vocabularies, strict booleans, span and value checks, and identifiers checked to exist.
+4. **No replacement without measurement.** A switch from LLM to code, or from a frontier to a local model, needs a pre-registered non-inferiority test (NL-38).
+5. **Identity on every call:** provider, model requested and returned, revision or quantisation for local models, the parameters actually sent, and the prompt hash (NL-13, NL-52).
+
+**Where the NL- tasks sit in the phases:**
+
+| Phase | Tasks |
+|---|---|
+| 1 Checkable/CI | NL-20, NL-21, NL-27, NL-36, NL-37, NL-40; NL-07 (Anthropic only at first) |
+| 2 Security/identity | NL-14, NL-55, NL-56 |
+| 3 Traceability | NL-05, NL-06, NL-10, NL-13, NL-24, NL-26, NL-44, NL-52 |
+| 4 Withdraw what is not true | NL-16 (setup part, with NA-29), NL-22, NL-23, NL-28, NL-29, NL-34, NL-59 |
+| 5 Deployable/foundations | NL-01, NL-02, NL-08, NL-09, NL-11, NL-12, NL-03, NL-04, NL-15, NL-16 (rest), NL-42, NL-43, NL-45, NL-54 |
+| 6 Measure | NL-38, NL-41, NL-17, NL-18, NL-46, NL-49, NL-53, NL-58; measurement half of NL-33 |
+| 7 Extend | NL-19, NL-30, NL-31, NL-32, NL-33 (switch-over), NL-35, NL-39, NL-48, NL-50, NL-51 |
+
+**Order:**
+1. Close the trust gaps, which are small and touch no provider: NL-20, NL-21, NL-23, NL-27.
+2. Make the prompt complete and singular: NL-05, NL-06, NL-07.
+3. Build the neutral types and the Anthropic adapter: NL-01, NL-02.
+4. Add Gemini and OpenAI: NL-03, NL-04, marked "experimental" until NL-17 passes.
+5. Measure: NL-37, NL-41, NL-38.
+6. Only then make any switch to code or to a local model.
+
+#### NL-A. Providers and identical prompts (llm-agent-engineer)
+
+- [ ] **NL-01** · P0 · M · **Provider-neutral request/response types**
+  *Action:*
+  - Replace the Gemini-named `llm_types.py` dataclasses with `LLMRequest`:
+    - `system`;
+    - `turns[{role, parts}]`;
+    - `tools[ToolSpec{name, description, schema}]`;
+    - `tool_mode: AUTO|REQUIRED|NONE`;
+    - `output: TEXT|JSON(schema?)`;
+    - `max_output_tokens`, `effort: low|medium|high|None`, `cache_hints`;
+    - `meta{stage, profile, prompt_id}`.
+  - Add `LLMResponse`:
+    - `text` and `tool_calls[{id, name, args}]`;
+    - `stop`, an enum: `END|TOOL|MAX_TOKENS|CONTEXT|SAFETY|OTHER`;
+    - `usage{input, output, reasoning, cache_read, cache_write}`;
+    - `provider`, `model_returned`, `request_id`;
+    - an opaque `provider_state`, which carries thinking blocks, thought signatures and reasoning items.
+  - Replace every `endswith("MAX_TOKENS")` test (e.g. `assessor.py:178`) with the enum.
+  - Derive tool-call ids deterministically; today they use `hash()`, which changes per process (`llm_provider.py:503`).
+  *Done when:*
+  - grep finds no `finish_reason`, `candidates[0]`, `function_call` or `anthropic_block` outside `backend/llm/adapters/`;
+  - every `stop` value has a test;
+  - the same request built in two processes gives identical tool ids.
+- [ ] **NL-02** · P0 · M · **Adapter protocol, the Anthropic adapter, and a single retry owner**
+  *Action:*
+  - Add a `ProviderAdapter` protocol: `encode`, `send`, `decode`, `classify_error → Transient(retry_after) | Fatal` and `rate_headers`.
+  - Keep a `PROVIDERS` registry and move today's code into `AnthropicAdapter`.
+  - Remove the inner retry in `post_messages` (`llm_provider.py:680-717`), so that `gated_generate` is the only retrier. Today one logical call can make about 8 HTTP calls.
+  *Done when:*
+  - a capture-transport test shows one HTTP attempt per `gated_generate` attempt;
+  - the existing Anthropic pipeline tests pass unchanged.
+  *Depends on:* NL-01, NL-21.
+- [ ] **NL-03** · P0 · M · **Gemini adapter** (httpx against the Gemini REST API, no SDK)
+  *Action:*
+  - Map: system text → `systemInstruction`; tools → `functionDeclarations` (through NL-08); `tool_mode` → `functionCallingConfig` (under NL-09); JSON → `responseMimeType` (plus a schema where NL-08 allows it); effort → `thinkingConfig`.
+  - Map the finish reasons, including SAFETY, RECITATION and a malformed function call.
+  - Normalise usage: thought tokens to `reasoning`, cached tokens to `cache_read`.
+  - Round-trip thought signatures through `provider_state`.
+  - Treat 429/RESOURCE_EXHAUSTED and 5xx as transient.
+  - Check field names against the current docs when implementing, and record the access date (NF-02).
+  *Done when:* recorded-fixture tests, with no network, pass for text, JSON, a multi-turn tool loop with signatures, and truncation; NL-07 passes for Gemini.
+  *Depends on:* NL-01, NL-02, NL-05, NL-08, NL-09, OD-36.
+- [ ] **NL-04** · P0 · M · **OpenAI adapter** (the API surface chosen in OD-35, with `store=false`)
+  *Action:*
+  - Send the system text as `instructions`.
+  - Map tools to function tools, `tool_mode` → `tool_choice` (under NL-09), JSON → `json_schema` (under NL-08), effort → `reasoning.effort`.
+  - Map an incomplete/length response to MAX_TOKENS, and a refusal or content filter to SAFETY.
+  - Normalise usage: reasoning tokens to `reasoning`, cached tokens to `cache_read`.
+  - Read the `x-ratelimit-*` headers.
+  *Done when:* the same fixture set as NL-03 passes, and so does NL-07 for OpenAI.
+  *Depends on:* NL-01, NL-02, NL-05, NL-08, NL-09, OD-35.
+- [ ] **NL-05** · P0 · S · **Render prompts once, outside the adapters**
+  *Action:*
+  - Move `_JSON_DIRECTIVE` and `forced_tool_directive` into `prompts.py` and register them. Every provider then receives them.
+  - Render tool results to one canonical string in the neutral layer: `json.dumps(sort_keys=True, ensure_ascii=False)`. Adapters wrap that string and never re-serialise it.
+  - Either send `EXTRACTOR_INSTRUCTION` and `APPRAISER_INSTRUCTION`, or remove them from the profiles. Today they are recorded but never sent.
+  *Done when:*
+  - an AST test finds no string literal reaching a text field inside `backend/llm/adapters/`;
+  - the captured gather-loop request contains the directive exactly as `prompts.py` renders it.
+  *Depends on:* NL-01, LLM-08.
+- [ ] **NL-06** · P0 · S · **`prompt_bundle_sha` covers everything the model reads** (absorbs the computational-scientist's NL-25)
+  *Action:* register and hash:
+  - every system constant: `_VERDICT_SYSTEM_INSTRUCTION`, `_TOPIC_SYSTEM_INSTRUCTION`, `PAPER_DOSSIER_SYSTEM`, `CONCORDANCE_REREAD_SYSTEM`, `MISSED_PASS_SYSTEM`, the reviewer profile text, and the inline system text at `study_extractor.py:203`;
+  - the concordance re-read, missed-pass, scope-review and rubric-review prompts;
+  - `_TOOL_CALL_NUDGE` and `_COUNTER_SEARCH_DIRECTIVE`;
+  - `citation_guard.retry_instruction`;
+  - the NL-05 directives;
+  - each `ToolSpec`, the reply schemas, and the version of the tool-result serialiser.
+
+  Unregister dead prompts.
+  *Done when:*
+  - changing one character in any of these changes the bundle hash and exactly one `prompt_hashes` entry;
+  - a recording stub fails CI when a text reaches `gated_generate` that is not in the registry;
+  - `ReviewResult.prompt_hashes` is never empty.
+  *Depends on:* LLM-08, NL-05.
+- [ ] **NL-07** · P0 · M · **Prompt-parity test across adapters**
+  *Action:*
+  - Build one `LLMRequest` for every registered prompt, plus a scripted 3-turn gather loop.
+  - Encode each through every adapter with a capture transport.
+  - Extract the model-visible text, and assert that it is byte-identical across adapters and equal to the rendered source.
+  - Assert that `prompt_bundle_sha` does not depend on the provider.
+  - The permitted differences are listed in one table (OD-32).
+  *Done when:* the test runs in CI with no network, and a deliberately injected adapter string makes it fail. It runs on Anthropic alone first, and covers each new adapter as it arrives.
+  *Depends on:* NL-02, NL-05; NL-03 and NL-04 as they land.
+- [ ] **NL-08** · P1 · S · **One schema dialect for tools and replies**
+  *Action:*
+  - Allow only the subset all three providers accept: `type`, `properties`, `required`, `items`, `enum`, `description` and nullable. No `format`, `oneOf` or `$ref`.
+  - Each adapter has a transformer to its own dialect.
+  - Whether native structured output is enforced is OD-34. The directive stays in the prompt either way.
+  *Done when:* a validator rejects any schema outside the subset; the transformer output is snapshot-tested per provider.
+- [ ] **NL-09** · P0 · S · **One forced-tool and loop-ending policy for every provider** (OD-33)
+  *Action:*
+  - The gather loop ends on a turn with no tool call (`assessor.py:694-708`). Native "required" modes, Gemini ANY and OpenAI required, remove that exit, so the loop would run to `max_iter`.
+  - Use `tool_mode=AUTO` plus the identical directive everywhere, or else add a `finish_gathering` tool, which is a method change.
+  *Done when:* a scripted test shows each adapter ending the loop before `max_iter`; the tool mode sent is recorded per call.
+- [ ] **NL-10** · P0 · S · **A neutral effort setting, and an effort record that is true**
+  *Action:*
+  - Pass the profile to the adapter, so that `<PROFILE>_EFFORT` reaches the wire.
+  - Map low/medium/high to Anthropic `output_config.effort`, the Gemini thinking level and OpenAI `reasoning.effort`.
+  - `ANTHROPIC_EFFORT` becomes `LLM_EFFORT`; the old name is still read.
+  - `_decoding_parameters` (`run_provenance.py:174`) records the value actually sent.
+  *Done when:* with `EXTRACTOR_EFFORT=low`, the captured request carries low, and the fingerprint matches the wire value for every adapter.
+- [ ] **NL-11** · P1 · M · **Model catalogue and role routing per provider**
+  *Action:*
+  - Add one table, `PROVIDER_CATALOGUE[provider] = {models, role_defaults, heavy_model}`, served to the UI.
+  - Generalise `_get_anthropic_model` (`settings_mgr.py:410`).
+  - Delete `ANTHROPIC_ROLE_DEFAULTS` (`llm_provider.py:86`), `is_anthropic_model` and the four dead `_MODEL_DEFAULT = "gemini-2.5-flash"` constants.
+  *Done when:*
+  - choosing another provider's model is rejected with a 400;
+  - `get_model(role)` gives each provider's default;
+  - no provider-specific model id exists outside the catalogue and the tests.
+  *Depends on:* NL-02, OD-37.
+- [ ] **NL-12** · P1 · M · **Limiter, usage and retries per provider**
+  *Action:*
+  - The budget key becomes `(provider, sha256(api_key)[:8], model_family)`. Today BYOK users share the server key's budget (`llm_concurrency.py:168-182`).
+  - Keep per-provider ITPM/OTPM/RPM tables. Gemini and OpenAI publish a combined TPM, so they get a single bucket.
+  - Reconcile budgets from normalised usage, with reasoning tokens counted as output.
+  - Classify errors through each adapter's `classify_error`.
+  - The `GEMINI_TPM_*` settings become rows in these tables.
+  *Done when:*
+  - two BYOK keys and the server key fill separate windows;
+  - each provider's simulated 429 is retried, honouring retry-after;
+  - an authentication error is never retried.
+- [ ] **NL-13** · P1 · M · **Provider identity on every call and every record**
+  *Action:*
+  - Keep a per-call ledger row: provider, adapter and API version, model requested and returned, effort, tool mode and structured-output mode sent, `prompt_id`, prompt hash, usage, `stop`, latency.
+  - In `RunFingerprint`, take the provider from the client actually used, not from `settings_status` (`run_provenance.py:110`). Add `prompt_bundle_sha` and an `adapter_bundle_sha`.
+  - Link each statement and rating to the call that produced it.
+  - Exports print the provider and model beside every rating.
+  *Done when:* two runs on different providers show the same `prompt_bundle_sha` and different `provider`, and the export prints both.
+  *Depends on:* NRL-03, NRL-04, NL-02.
+- [ ] **NL-14** · P1 · M · **Keys and BYOK per provider** (with NS-06/NS-07)
+  *Action:*
+  - Replace the single `users.api_key_encrypted` and `sessions.api_key_ephemeral` (`store/accounts.py:187,204`) with `user_provider_keys(user_id, provider, ciphertext_aead, last4, created_at)`.
+  - Tag the session key with its provider.
+  - Add `GOOGLE_API_KEY` and `OPENAI_API_KEY` to the settings lists (`settings_mgr.py:284,463,494`).
+  - Use `make_client(provider, key)` everywhere (`aop_routes.py:519`, `app.py:2870`).
+  *Done when:*
+  - a user can hold three keys, each round-trips through AEAD, and a tampered ciphertext fails;
+  - a key never reaches another provider's adapter;
+  - existing rows migrate as `anthropic`.
+- [ ] **NL-15** · P1 · S · **Setup wizard and settings for three providers**
+  *Action:*
+  - The UI reads the catalogue from the API instead of its own lists (`SetupWizard.tsx:13-33`).
+  - Provider picker, with one key field per provider.
+  - When a key is entered, show a notice: "your text is sent to <provider>", linking SUBPROCESSORS.
+  - Label providers that have not passed NL-17 "experimental".
+  *Done when:* a frontend test renders all three from a mocked catalogue; no model id is hard-coded in `frontend/src`.
+  *Depends on:* NL-11, NL-14, NL-17.
+- [ ] **NL-16** · P1 · S · **Setup files, sub-processors and the provider list** (with NA-29 and NT-03)
+  *Action:*
+  - `.env.example` defaults to `LLM_PROVIDER=anthropic`. Add `GOOGLE_API_KEY=` and `OPENAI_API_KEY=` when NL-03 and NL-04 land.
+  - In `docs/legal/SUBPROCESSORS.md`, add Google (Gemini API) and OpenAI, with the data sent, the region, the retention/training terms and the BYOK note.
+  - Replace `conftest.py`'s forced `gemini` with per-provider test parametrisation.
+  *Done when:*
+  - the providers named in `.env.example`, the README and SUBPROCESSORS equal `PROVIDERS` (test);
+  - the outbound-host test includes both new hosts.
+- [ ] **NL-17** · P1 · L · **Cross-provider evaluation harness** (method signed off by the biostatistician)
+  *Action:*
+  - Inputs: the frozen offline corpus (NL-37), `tests/fixtures/golden_spans` (23 triples), `reference_run`, and at least 10 KERs with held-out papers.
+  - Run each (provider, model) k ≥ 3 times. No temperature is set, so first measure the noise within one provider.
+  - Metrics: grounded-statement acceptance rate, span validity and rejection reasons, agreement with golden, rating agreement per axis within and across providers, abstention, truncation and tool-protocol error rates, tokens, cost and wall time.
+  *Done when:* `scripts/eval_providers.py` writes a versioned report keyed by `prompt_bundle_sha`, and each provider's "supported" status comes from the OD-39 threshold.
+  *Depends on:* NL-03, NL-04, NL-13, NL-37, NL-38.
+- [ ] **NL-18** · P2 · M · **Prompt caching, as transport only**
+  *Action:*
+  - Anthropic: `cache_control` on the system text, the tools and a stable history prefix.
+  - Gemini: implicit or explicit caching. OpenAI: prefix caching, with a stable prefix order.
+  - Markers stay out of the text.
+  *Done when:* NL-07 still passes, and the NL-17 report shows the cache-read share and cost before and after, with metrics unchanged within noise.
+- [ ] **NL-19** · P2 · M · **"Skills" as provider-neutral procedure packs: a gated trial, not a feature** (OD-41)
+  *Action:*
+  - Do **not** adopt Anthropic Agent Skills.
+  - Build one pack, `skills/extractor-grounding@v1/`, containing:
+    - `procedure.md`;
+    - 3 to 5 worked `add_grounded_statement` examples, taken from papers outside the evaluation set;
+    - a counter-evidence search procedure.
+  - Render the pack into the extractor prompt, register it and hash it (NL-06).
+  - A/B it against no pack on NL-17.
+  - No packs or examples for the appraiser or the verdicts: examples anchor ratings and dilute the verbatim rubric.
+  *Done when:* the A/B shows an acceptance rate above the noise band, no loss of span validity or rating agreement, and token cost no more than +15% after caching. Otherwise the pack is deleted and the decision recorded.
+  *Depends on:* NL-06, NL-17, NL-18.
+
+#### NL-B. Deterministic first (computational-scientist)
+
+- [ ] **NL-20** · P0 · S · **Stop trusting fields the model types into the grounding gate**
+  *Action:*
+  - Take `section_xpath` from the server's candidate (`assessor.py:1889`), and keep the model's copy only as `model_section_xpath`.
+  - Add a `strict_bool()` helper and use it at `assessor.py:1918`, `verdict_engine.py:766`, `essentiality.py:450,460` and the dossier `supports`.
+  - Check `consideration_key` against `_VALID_AXES` (`assessor.py:1757`).
+  - Isolate each dossier item in its own try (`assessor.py:1112,1424`), so one bad item no longer fails the whole paper.
+  *Done when:*
+  - a wrong `section_xpath` stores the paragraph's own xpath;
+  - `supports="false"` is never stored as `True`;
+  - a dossier with one malformed item still admits its other valid items, and the paper is not counted as failed.
+- [ ] **NL-21** · P0 · S · **Route query generation through the gate**
+  *Action:* replace `client.models.generate_content` at `assessor.py:168` with `gated_generate(stage="search query")`, and record `query_source` (`llm|fallback`).
+  *Done when:*
+  - `models.generate_content` appears only in `llm_concurrency.py` and the adapters (CI test);
+  - a forced failure records `query_source="fallback"` in the ledger.
+- [ ] **NL-22** · P1 · S · **Verify identifiers published in applicability rows**
+  *Action:*
+  - Resolve the taxon name even when the model gives an `ncbi_id` (`taxonomy.py:71`). If they disagree, replace the id and record the mismatch.
+  - Drop `references` whose PMCID is not in the run's corpus, and rebuild `label` from `citations.short_citation`.
+  - Check `evidence`, `structure`, `function` and `regulation` against closed vocabularies.
+  *Done when:*
+  - a wrong taxon id is corrected;
+  - a reference outside the corpus is removed and counted;
+  - no published row cites outside `pmcids_retrieved` (test).
+  *Depends on:* NM-02.
+- [ ] **NL-23** · P1 · S · **Number-aware value verification**
+  *Action:*
+  - At `study_extractor.py:281`, match on token boundaries, after normalising whitespace and unicode (µ/u, −/-, ×).
+  - Add a shape check for incidence values.
+  *Done when:*
+  - `"5"` is rejected for "25 mg/kg" and accepted for "5 mg/kg";
+  - an incidence of "12 ng/mL" is rejected;
+  - every previously admitted value now rejected on the reference fixtures is listed and hand-checked.
+- [ ] **NL-24** · P1 · M · **Schema-validate every LLM reply**
+  *Action:*
+  - Write one Pydantic reply model per prompt id, with enum fields and case-normalising validators.
+  - Validate after `json_salvage`. Record violations in the failure ledger, and drop only the offending field or row.
+  - This also fixes the case-sensitive `_parse_rating` (`verdict_engine.py:1618`).
+  *Done when:*
+  - every `gated_generate` call site parses through a named model (a test lists them);
+  - `"high"` parses to `High`;
+  - violation counts per stage appear in `prisma_counts`.
+  *Depends on:* LLM-08.
+- [ ] **NL-26** · P1 · S · **Version the deterministic methods**
+  *Action:*
+  - Give each module that changes outputs a `__method_version__`: `quantitative_object`, `domain_scope`, `citation_guard`, `statement_selection`, `span_canonical`, the verdict matrix, `rating_vote`, `taxonomy`, `bio_levels`, and the new extractors.
+  - Record them in `RunFingerprint`.
+  *Done when:* CI fails when a module's golden-output hash changes without a version bump.
+  *Depends on:* NRL-04.
+- [ ] **NL-27** · P1 · S · **Remove hidden model state**
+  *Action:*
+  - Delete the global `_ACTIVE_MODEL` (`topic_engine.py:50,112`) and pass `model` explicitly.
+  - The essentiality collector uses `self.model` (`essentiality.py:339,401`).
+  *Done when:* two concurrent jobs with different verdict models each record their own model on every call.
+- [ ] **NL-28** · P1 · S · **Study type per paper, computed in code**
+  *Action:*
+  - Compute `paper_study_type` once per PMCID, from Europe PMC pubTypes, MeSH publication types and Methods-section lexicons, with `study_type_source`.
+  - Use the LLM label only when no rule fires.
+  - Drop `study_design_tier` from exports (OD-56).
+  *Done when:*
+  - every statement from one paper has the same type;
+  - rule-vs-LLM agreement is reported (κ, confusion matrix);
+  - no constant `tier="3"` remains.
+- [ ] **NL-29** · P1 · S · **Section coverage computed in code**
+  *Action:* derive `sections_read` from the paragraphs actually sent and the truncation point (`assessor.py:944`); the model's `sections_unusable` stays an advisory field.
+  *Done when:* a truncated fixture paper lists exactly the sections that were rendered, and names the cut-off.
+- [ ] **NL-30** · P1 · M · **Systems register from code, with the LLM as fallback**
+  *Action:*
+  - Species and strain: NCBITaxon dictionary matching over Methods, with strain normalisation.
+  - Sex: regex to `canonical_sex`. Life stage: lexicon to an ontology term.
+  - An LLM row is admitted only if its term appears in the sentence it cites.
+  *Done when:* code-first F1 ≥ LLM F1 − δ (OD-53) on the gold subset; each row carries a CURIE and a `source`.
+  *Depends on:* NM-02, NO-03, NL-38, OD-52.
+- [ ] **NL-31** · P1 · M · **Applicability rows and domain of applicability from code first**
+  *Action:*
+  - Pre-fill the three tables from NL-30 and the verified study records.
+  - Compute `out_of_declared_scope` with `domain_scope`, and `most_restrictive` with NCBITaxon lineage.
+  - The LLM judges conservation and evidence level, and writes the prose.
+  *Done when:*
+  - the LLM cannot add a term absent from the verified systems;
+  - the row set is identical across replicate runs on a frozen corpus.
+  *Depends on:* NL-22, NL-30.
+- [ ] **NL-32** · P1 · M · **Deterministic search query, with LLM terms as an optional addition** (OD-51)
+  *Action:*
+  - Build the query from KE titles, NO-03 component synonyms and MeSH entry terms, through a tested Europe PMC query builder with a grammar check.
+  - LLM terms are recorded separately and shown in the preview.
+  *Done when:*
+  - the same KER and snapshot always give a byte-identical query;
+  - recall of the gold PMCIDs ≥ the LLM query's recall − δ.
+  *Depends on:* NO-03, NM-02, NL-38.
+- [ ] **NL-33** · P1 · M · **Deterministic counter-search, and a decision on the gather loop** (OD-50)
+  *Action:*
+  - Run fixed counter-query templates per axis (KE terms × a negation/null-result lexicon) over the passage store, and pass the hits to the dossier or missed-pass reader.
+  - Measure the LLM gather loop's unique admitted statements, and whether they change ratings.
+  *Done when:*
+  - the counter-search budget is met with the gather loop off;
+  - the loop's unique contribution is reported with a 95% CI;
+  - the owner sets the default.
+  *Depends on:* NL-37, NL-38.
+- [ ] **NL-34** · P2 · S · **Templated overall narrative, and a narrative–rating consistency check** (OD-54)
+  *Action:*
+  - Build the overall narrative from the matrix cell, the guardrails, `empty_reason` and vote agreement. Today it is an LLM call with no citation guard (`verdict_engine.py:1413`).
+  - Flag any sentence that states a level different from the stored rating.
+  *Done when:* the narrative is byte-identical across replicates with the same axis results; "High" under a stored "Moderate" is flagged.
+- [ ] **NL-35** · P2 · S · **Rubric review: Q1 and Q3 checked in code**
+  *Action:* Q3 (is a descriptor paraphrased?) uses fuzzy matching; Q1 reuses `resolve_claim_refs`. Only Q2 goes to the LLM.
+  *Done when:* one LLM call per axis; Q1 and Q3 are reproducible offline; agreement with the old LLM Q3 is reported as κ.
+- [ ] **NL-36** · P2 · S · **Delete dead LLM paths** (absorbs the mle-reviewer's screening task; OD-55)
+  *Action:* remove `screen_articles_for_relevance` (`epmc.py:605`; it has no caller, checked 2026-12-09), the legacy `extract_study_records` path (`study_extractor.py:51-92,188`) and `build_level_inference_prompt` (`aop_prompts.py:274,418`).
+  *Done when:* every remaining `gated_generate` caller is reachable from a route or the CLI (call-graph test), and dead prompts are out of the bundle.
+- [ ] **NL-37** · P1 · M · **Record/replay harness and an offline determinism test**
+  *Action:*
+  - Add a cassette client keyed by (prompt sha, provider, model).
+  - Freeze a corpus (JATS cache plus a sha256 manifest).
+  - Make ranking ties stable: `np.lexsort((para_idx, pmcid, -score))` at `passage_store.py:77`.
+  *Done when:* two offline CI runs of a full KER give an identical `EvaluationRecord` hash (ids and timestamps excluded), and a cassette miss fails the test.
+  *Depends on:* NL-06, NL-26, NL-45.
+- [ ] **NL-38** · P1 · L · **Measurement protocol and acceptance thresholds for every replacement** (absorbs the mle-reviewer's NL-57; biostatistician signs off)
+  *Action:*
+  - Fixture: 20 KERs (including KER302, KER972 and KER3356) with frozen corpora and baseline cassettes, k = 3.
+  - Pre-register the metrics, the non-inferiority margins (OD-53), the CI method (cluster bootstrap by paper within KER, 2,000 resamples), per-slice minimums, and cost and latency ceilings. The threshold file is committed **before** any result exists.
+  - Component level: precision/recall/F1 per field against gold, and κ between code and LLM. Missed-pass triage sensitivity ≥ 0.95, with a lower bound ≥ 0.90.
+  - Downstream: per-axis quadratic-weighted κ no lower than the baseline's own replicate κ (TOST), plus a sign test for ordinal shift.
+  - Power caveat: about 60 rating units give a κ CI of roughly ±0.15. Rating-level equivalence therefore guards against systematic shift; it is not proof of equality.
+  *Done when:* a script returns pass/fail per task, failing closed on thin slices, and each replacement PR attaches its report.
+  *Depends on:* NL-37, NL-41, OD-48, OD-53, LLM-07.
+- [ ] **NL-39** · P2 · S · **Bring essentiality onto the KER grounding path**
+  *Action:*
+  - Use `span_for_quote` and record the `segmenter` (`essentiality.py:434-447`).
+  - Classify manipulation type with a lexicon, keeping the LLM as fallback.
+  - Filter unknown `statement_ids` out of AOP `claims` (`aop_synthesis.py:156-163`).
+  *Done when:* spans carry `segmenter`; a near-miss quote is re-anchored as on the KER path; claims contain only known ids.
+  *Depends on:* NL-27.
+
+#### NL-C. Open-weight local models (mle-reviewer)
+
+**Tiers:** A, encoders, rerankers and NLI models, run in-process; B, small generative models in a sidecar; C, frontier only. Tier C covers the gather loop, full-paper extraction, the concordance and missed passes, appraisal, verdicts, narratives and synthesis.
+
+**Order:** pin the embedder (NL-45), then tier A (NL-46), then the gold data and thresholds (NL-41, NL-38). A tier-B sidecar comes only after that, and only for stages that use no tools (OD-43). CPU figures are estimates until NL-58 measures them: a 7–8B model at Q4 needs about 5 GB of RAM and generates about 3–8 tokens/s on 8 vCPUs.
+
+- [ ] **NL-40** · P1 · S · **Register of LLM stages, each with a tier**
+  *Action:* give every call site a stable `stage` name and exactly one tier (A, B or C), recorded in code.
+  *Done when:* a test fails for a call with no stage name, or a stage with no tier.
+- [ ] **NL-41** · P0 · M · **Frozen gold fixtures, shared by NL-17, NL-38 and every local-model trial** (OD-48)
+  *Action:* gold sets for retrieval/rerank, query recall, scope verdicts, entailment, tagging and the NL-30 fields. Each set has a manifest: n, sampling frame, labelling procedure, licence, source ids and sha256. Tuning and test splits are kept separate.
+  *Done when:* every fixture has its manifest, and field gold reaches inter-annotator κ ≥ 0.8.
+- [ ] **NL-42** · P1 · M · **A "local" provider: an OpenAI-compatible endpoint behind the same adapter**
+  *Action:* add a fourth `PROVIDERS` entry with a configurable base URL. It refuses stages that use tools, and produces JSON through `response_format` or a grammar.
+  *Done when:*
+  - NL-07 shows the same prompt bytes as the hosted providers (OD-46);
+  - a tool-using stage routed to it fails closed at start-up.
+  *Depends on:* NL-02, NL-40.
+- [ ] **NL-43** · P1 · M · **Routing per stage**
+  *Action:*
+  - Map `stage → (provider, model)`, within OD-37's rule: one hosted provider per run, with tier-A/B stages allowed on the local provider.
+  - Split query generation and screening out of the "extraction" role (`settings_mgr.py:383`).
+  *Done when:* a test runs query generation locally and the verdicts on a hosted provider, and the fingerprint lists the provider per stage.
+  *Depends on:* NL-40, NL-42, NRL-03.
+- [ ] **NL-44** · P1 · M · **Model manifest: pinned revisions and checksums**
+  *Action:* one manifest lists, for each local model: Hub repo, commit revision, file sha256, SPDX licence, quantisation, tokenizer revision, source URL and access date. Checksums are verified at start-up.
+  *Done when:* a mismatched file stops start-up; every entry carries an id, version, licence and access date.
+  *Depends on:* NA-27.
+- [ ] **NL-45** · P1 · S · **Pin the embedder and load it offline** (absorbs the pinning parts of NL-26 and NL-37)
+  *Action:*
+  - Load `all-MiniLM-L6-v2` from the models volume, at a pinned revision, with `local_files_only`, through one loader shared by `passage_store.py:58` and `statement_bank.py:140`.
+  - Correct the licence comment (`passage_store.py:27`).
+  *Done when:* the backend runs with the network off, and the run record carries the embedder's revision and sha256.
+  *Depends on:* NL-44, NA-27, NRL-03.
+- [ ] **NL-46** · P1 · M · **Optional cross-encoder rerank in `PassageStore.retrieve`**
+  *Action:* rerank the top `2*top_k` hybrid results. The flag is off by default. Candidate models are `ms-marco-MiniLM-L-6-v2` (Apache-2.0) and `bge-reranker-base` (MIT).
+  *Done when:* recall@k and MRR are reported with and without the rerank on NL-41 data; switching it on bumps METHOD_VERSION.
+  *Depends on:* NL-38, NL-41, NL-44.
+- [ ] **NL-48** · P2 · M · **Trial of local-model query generation**
+  *Action:* run candidate local models with the identical prompt, compared against the NL-32 deterministic query and the frontier query.
+  *Done when:* a table gives the recall delta with a CI for each model, and is recorded even when the result is negative.
+  *Depends on:* NL-32, NL-41, NL-42, NL-43.
+- [ ] **NL-49** · P2 · M · **Measure the scope reviewer before any switch**
+  *Action:* label gold for the five `SCOPE_VERDICTS` (`reviewers.py:34-45`). Measure the frontier model first; its precision has never been measured. Then measure local candidates.
+  *Done when:* per-class precision/recall and κ are reported; `exclude_off_scope` stays False until the NL-38 threshold is met.
+- [ ] **NL-50** · P2 · M · **Flag quotes that don't support their claim (NLI)**
+  *Action:* after grounding, score whether the verified quote entails the statement, and store the score and label. The flag never excludes a statement.
+  *Done when:* accuracy and F1 are reported on NL-41 data, and a test proves no statement's status changes because of the flag.
+- [ ] **NL-51** · P2 · S · **Encoder/NER fallback for tagging**
+  *Action:* after the NL-30 rules, an encoder or scispaCy fallback handles only unresolved terms, with the span still verified verbatim (OD-52).
+  *Done when:* macro-F1 is reported against the rules-only baseline, and unresolved terms are counted in the funnel.
+- [ ] **NL-52** · P1 · M · **Identity and sampling parameters recorded for local models**
+  *Action:*
+  - Per stage, record: provider, model id, revision, quantisation, runtime and version, and the sampling parameters actually applied (temperature, top_p, seed, max tokens).
+  - Correct `temperature_applied` (`run_provenance.py:177-182`).
+  *Done when:* changing the quantisation or the runtime changes the fingerprint.
+  *Depends on:* NL-13, NL-44.
+- [ ] **NL-53** · P1 · M · **Determinism harness for local generation**
+  *Action:* greedy decoding with a fixed seed and thread count; 5 repeats per prompt, across batch sizes.
+  *Done when:* the rate of identical outputs is reported per model and quantisation, and any non-determinism is noted in the manifest.
+- [ ] **NL-54** · P1 · M · **Sidecar deployment and image-size guard** (with NA-27)
+  *Action:* a Compose profile with a llama.cpp server, a models volume, a healthcheck, memory and CPU limits, and no external network. The backend starts normally without it.
+  *Done when:* the backend image stays under the NA-27 target (CPU-only torch or ONNX), and no layer contains model weights.
+- [ ] **NL-55** · P1 · S · **Egress declared per stage, and project privacy** (OD-44)
+  *Action:*
+  - Record per stage whether text left the host, and show "local" or "third-party" in the UI and in exports.
+  - The project privacy setting (NP-01) can request local stages where they exist.
+  *Done when:* a test with a mock transport shows that a project set to local-where-possible sends no tier-A/B stage to a hosted provider, and that the report lists egress per stage.
+- [ ] **NL-56** · P2 · S · **Licence allow-list** (OD-45)
+  *Action:* the manifest loader checks SPDX licences against an allow-list. Custom licences (Llama, Gemma, research-only) need an operator's acknowledgement.
+  *Done when:* a model with a licence outside the list refuses to load until it is acknowledged, and the licence prints on the run record.
+- [ ] **NL-58** · P2 · M · **Shadow mode and CPU cost measurement**
+  *Action:* local candidates run beside the frontier model on real runs. Their output is stored and never used downstream. Record tokens/s, peak RAM and P95 latency per stage.
+  *Done when:*
+  - a report gives agreement, latency and memory on the target VM (OD-49);
+  - a test proves shadow output never alters a stored assessment.
+- [ ] **NL-59** · P2 · S · **A frontier-only register, with re-test triggers**
+  *Action:* document why the tier-C stages stay on hosted models, and what result would reopen each decision.
+  *Done when:* the register is linked from the settings help, and no UI text or document implies local models run those stages.
+
 ---
 
 ## 5. Which specialist owns which part
@@ -869,6 +1491,11 @@ Order: NM-03 → NM-04 → NM-05 → NM-06 → NM-10 → NM-07 → NM-08 → NM-
 | Part | Lead agent | Second reader |
 |---|---|---|
 | Phase 0, NA-* | code-architect | build-error-resolver |
+| NA-27, NA-28 (containers, deployment) | code-architect | security-reviewer |
+| NL-01..19 (providers, prompt parity, skills) | llm-agent-engineer | typescript-reviewer (NL-15), security-reviewer (NL-14) |
+| NL-20..39 (deterministic first) | computational-scientist | biostatistician (NL-38) |
+| NL-40..59 (local models) | mle-reviewer | computational-scientist |
+| ND-01, ND-02 (README, documentation) | doc-updater | scicomm-storyteller |
 | Phase 1 | tdd-guide | react-build-resolver |
 | Phase 2, NS-* | security-reviewer | fastapi-reviewer |
 | Phase 3 and 4, Handbook wording | aop-wiki-specialist | data-steward |
@@ -917,6 +1544,33 @@ Every merge needs its *Done when* test passing and a second reader from this tab
 | OD-27 | Version numbering in the development phase. `VERSIONS.md` says 1.0.0 was tagged; it was not, and the code says 0.2.0. | NRL-01 | **Proposed 2026-12-09: 0.3.0.** The import commit is `0.3.0.dev0` (PEP 440, in `pyproject.toml`) / `0.3.0-dev.0` (SemVer, in `package.json`), untagged. Record the 2026-11-25 "1.0.0" in `VERSIONS.md` as prepared, never tagged, renumbered 0.3.0. Releases follow the gates: `0.3.0` at G0+G1; `0.4.0` at G2; `0.5.0` at G3+G4+G6; `0.6.0` at G5; one minor per Phase 7 workstream; **`1.0.0` only when every gate has passed and the first public deployment declares the export formats, API and vocabulary IDs stable.** Patch versions for fixes. Tags: `vX.Y.Z-rc.N`, then `vX.Y.Z`. |
 | OD-28 | Sign release tags (GPG or SSH)? | NRL-06 | Yes. |
 | OD-29 | Run locally through WSL2, with the checkout in `~/ponder`, and keep a native Windows launcher only as an optional extra? | NA-01, NA-02 | Yes. WSL is installed and works; the native launcher is P2. |
+| OD-30 | Where does the deployed instance run (university VM, cloud VM, other), and who administers the host? | NA-28, OD-24 | **Decided 2026-12-09:** dev on uv in WSL, deployed as Docker images. Host still open: one Linux VM with Docker and Caddy is enough. A university VM keeps data under the institution, which also helps OD-24. |
+| OD-31 | Container registry visibility: public or private images on ghcr.io? | NA-28, OD-07 | Private until the code licence (OD-07) is decided; public from then on, since the image holds no data or secrets. |
+| OD-32 | What is "prompt" (must be byte-identical across providers) and what is "transport"? | NL-05, NL-07 | **Prompt:** system and user text, directives, tool names and descriptions, schema descriptions, serialised tool results. **Transport:** role names, where the system text sits, schema dialect keywords, cache markers, and the effort and tool-mode parameters. |
+| OD-33 | Forced-tool policy | NL-09 | AUTO plus the identical directive on every provider. A `finish_gathering` tool only after NL-17, with a METHOD_VERSION bump. |
+| OD-34 | Enforce native structured output? | NL-08 | The directive is always in the prompt. Native schema enforcement is allowed as transport and recorded per call. OpenAI strict mode is off. |
+| OD-35 | OpenAI API surface | NL-04 | Responses API with `store=false`. |
+| OD-36 | Google endpoint | NL-03, NL-16 | Gemini Developer API for BYOK first, with a warning that free-tier keys may be used for training. Vertex AI (EU region) later. |
+| OD-37 | More than one provider in one run? | NL-11, NL-43 | One hosted provider per run. Tier-A/B stages may run on the local provider in the same run. |
+| OD-38 | Which providers does the server key fund? | NL-14, NL-16 | The server key is Anthropic only; Google and OpenAI are BYOK only. |
+| OD-39 | When does a provider stop being "experimental"? | NL-15, NL-17 | When cross-provider rating agreement and acceptance rate fall inside the within-Claude noise band (k = 3). |
+| OD-40 | Does a provider change bump METHOD_VERSION? | NL-13, NRL-04 | No. It is a recorded run parameter, printed beside every rating. |
+| OD-41 | Skills | NL-19 | No Anthropic Agent Skills. One provider-neutral extractor pack, as a trial gated on NL-17, or none. |
+| OD-42 | What are local models for: cost, privacy, reproducibility? | NL-40, NL-38 | Privacy and reproducibility first. The cost saving is small, because the heavy stages stay hosted. |
+| OD-43 | Tier A only, or also a generative sidecar? | NL-42, NL-54 | Tier A first (encoders, rerankers, NLI in process). The sidecar waits until NL-41 and NL-38 exist. |
+| OD-44 | May a private project require local-only stages? | NL-55, NP-01 | Not as a hard block: the heavy stages need a hosted provider. Show egress per stage; the project administrator can choose local-where-possible. |
+| OD-45 | Model licence policy | NL-44, NL-56 | Apache-2.0 or MIT by default. Llama and Gemma licences only with per-operator acknowledgement. |
+| OD-46 | Does the identical-prompt rule apply to local models too? | NL-42, NL-48 | Yes, for comparability. A separately named, versioned local prompt is allowed only after a documented loss. |
+| OD-47 | Embedding model | NL-45, NL-46 | Pin MiniLM now. Test alternatives under NL-46, with a METHOD_VERSION bump. |
+| OD-48 | Gold labels: source, annotators, size | NL-41, NL-38, NL-49 | AOP-Wiki-cited references plus an expert-adjudicated sample: two annotators, about 200 papers stratified across 20 KERs. Never frontier output as the only gold. |
+| OD-49 | Minimum VM; GPU later? | NL-54, NL-58, OD-30 | CPU, 8 vCPU / 16 GB. A GPU is a later option, not an assumption. |
+| OD-50 | Retire the LLM gather loop once the deterministic counter-search exists? | NL-33 | Yes, if the upper 95% bound of its unique contribution is ≤ 5% of admitted statements and it changes no rating on the 20-KER fixture. Keep it behind a flag. |
+| OD-51 | Search query: deterministic by default, or LLM first? | NL-32 | Deterministic by default; the LLM terms are an optional addition, shown in the preview and recorded. |
+| OD-52 | NLP dependencies (scispaCy, about 100 MB) or dictionary-only? | NL-30, NL-51 | Dictionary matching on the pinned ontology subsets (NM-02) first. scispaCy only if the measured recall gap exceeds δ. |
+| OD-53 | Non-inferiority margins | NL-28, NL-30..35, NL-38 | Closed-vocabulary fields: δ = 0.02 F1. Corpus recall: δ = 0.05. Ratings: no lower than the baseline's own replicate agreement. |
+| OD-54 | Template the overall WoE narrative instead of generating it? | NL-34 | Yes; the rating is already deterministic. |
+| OD-55 | Delete the dead LLM paths? | NL-36 | Yes; git history keeps them. |
+| OD-56 | `study_design_tier`: drop it or compute it? | NL-28 | Drop it until a defined scale exists; today it is a constant. |
 
 ---
 
@@ -978,3 +1632,10 @@ Accessed 2026-12-09 unless stated. "Verified" means a reviewer read the source i
 | NS-11 | UX-01, DX-07 (implementation) |
 | NV-01 | merged into VZ-04 |
 | NRL-01 | TX-02 |
+| NA-29 | R-44 (`ROADMAP_2026-12-01.md`) |
+| NL-06 | computational-scientist's NL-25 (prompt bundle completeness), part of LLM-08 |
+| NL-21 | llm-agent-engineer's gate bullet in NL-02 |
+| NL-36 | mle-reviewer's NL-47 (screening: the function has no caller) |
+| NL-38 | mle-reviewer's NL-57 (switch protocol and thresholds) |
+| NL-45 | the embedder-pinning parts of NL-26 and NL-37 |
+| ND-01 | the README rewording proposed on 2026-12-09 |
