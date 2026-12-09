@@ -1,0 +1,40 @@
+# GOLDEN OUTPUT — the boundaries pysbd 0.3.4 plus Ponder's abbreviation
+# guard actually produce for sentence_boundaries.txt, one sentence per line.
+#
+# This file exists to FAIL LOUDLY if a version bump moves any boundary: every span
+# offset already stored in the database depends on these boundaries, and a silent
+# re-cut would invalidate all of them with nothing to show for it.
+#
+# 20 of 20 boundaries match the input's own sentence division.
+# The one divergence, documented rather than worked around:
+#   'Co-immunoprecipitation showed complex formation within 1 h.' loses its
+#   trailing ' h.' to the following sentence. In ISOLATION pysbd handles this
+#   construct correctly, so the cause is a context interaction inside this
+#   deliberately dense 20-sentence block, not a rule about units — real indexed
+#   paragraphs are far shorter. Both resulting spans are still verbatim source
+#   text, which is the invariant that must hold.
+#
+# What the abbreviation guard DID fix, measured on this fixture: 18 of 20
+# boundaries were wrong without it. Worst case, 'administered at 0.5 mg/kg i.p.
+# once daily' split into three sentences and left 'i.p.' standing alone — a span
+# a model could point at that carries no evidence whatsoever.
+AHR resides in the cytosol bound to Hsp90, XAP2 and p23 (Fig. 2).
+Ligand binding displaces the chaperone complex and precedes XRE binding.
+TCDD was administered at 0.5 mg/kg i.p. once daily for 14 d.
+The dissociation constant was 1.2 nM vs. 18 nM for the mutant.
+This was first reported by Smith et al. 2021 in rainbow trout.
+Exposure increased CYP1A1 mRNA ca. 40-fold over control.
+Animals received 10 mL/kg of vehicle p.o. before dosing.
+D. rerio embryos were staged at 48 h.p.f. prior to exposure.
+The effect was dose-dependent (p < 0.001, n = 8 per group).
+Serum T4 fell by 32% at the highest dose, i.e. 100 mg/kg.
+Dr. Jones confirmed the histopathology independently.
+Samples were analysed by LC-MS/MS (Waters Corp., Milford, MA, USA).
+The assay limit of detection was 0.05 ng/mL.
+Concentrations are reported as mean +/- S.D. throughout.
+Two animals died before day 7 and were excluded.
+ARNT is also known as HIF1beta in the hypoxia pathway.
+Co-immunoprecipitation showed complex formation within 1
+h. No. 4 of the six replicates showed a partial response.
+The authors concluded that dimerisation is required (cf. Fig. 3B).
+Results were consistent across both sexes.

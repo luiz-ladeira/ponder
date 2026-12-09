@@ -1,0 +1,155 @@
+{
+  "evaluation_id": "869537cb-d309-47dc-b55c-6b0304a945f5",
+  "what_this_is": "Citation-level evidence binding measured on the reference run (KER 302 v11). Claim-level binding ships in the same release but only takes effect on runs made after it; these figures are the citation-level fallback that every stored evaluation uses.",
+  "overall": {
+    "citations_total": 252,
+    "citations_bound": 214,
+    "resolution_rate_pct": 84.9,
+    "author_year_citations": {
+      "total": 52,
+      "bound": 49
+    },
+    "accession_citations": {
+      "total": 200,
+      "bound": 165,
+      "note": "Bare 'PMC...' tokens written as if they were citations. Phase 1 did not recognise these as citations at all, which is why its reported rate was 94% on a denominator of 52 rather than 85% on 252."
+    },
+    "redundant_accessions_deleted": 1,
+    "evidence_cards": 488,
+    "markers_per_1000_chars": 3.6
+  },
+  "unresolved_citations": {
+    "total": 38,
+    "unrecognisable": 0,
+    "retrieved_but_outside_the_ratings_slice": 36,
+    "retrieved_but_filed_under_another_topic": 2,
+    "reading": "Every citation in this assessment names a paper that was actually retrieved. What fails is the second step: the prose cites more broadly than the rating read. That is a gap in the write-up, not in the binding."
+  },
+  "narratives_that_cite_nothing": {
+    "topics": [
+      "modulating_factors",
+      "domain_of_applicability",
+      "evidence_strategy",
+      "aops_referencing",
+      "response_response_relationship",
+      "overall_ker_woe"
+    ],
+    "chars": 12733,
+    "share_of_narrative_text_pct": 18.0,
+    "reading": "These narratives make no parseable citation at all, so no sentence in them can be bound to a source. Not a resolver failure: there is nothing there to resolve."
+  },
+  "per_topic": {
+    "taxonomic_applicability": {
+      "narrative_chars": 5587,
+      "citations_resolved": 37,
+      "citations_unresolved": 0,
+      "markers": 37,
+      "markers_per_1000_chars": 6.6
+    },
+    "sex_applicability": {
+      "narrative_chars": 3745,
+      "citations_resolved": 21,
+      "citations_unresolved": 0,
+      "markers": 21,
+      "markers_per_1000_chars": 5.6
+    },
+    "life_stage_applicability": {
+      "narrative_chars": 4118,
+      "citations_resolved": 25,
+      "citations_unresolved": 0,
+      "markers": 25,
+      "markers_per_1000_chars": 6.1
+    },
+    "modulating_factors": {
+      "narrative_chars": 569,
+      "citations_resolved": 0,
+      "citations_unresolved": 0,
+      "markers": 0,
+      "markers_per_1000_chars": 0.0
+    },
+    "domain_of_applicability": {
+      "narrative_chars": 1952,
+      "citations_resolved": 0,
+      "citations_unresolved": 0,
+      "markers": 0,
+      "markers_per_1000_chars": 0.0
+    },
+    "evidence_strategy": {
+      "narrative_chars": 1871,
+      "citations_resolved": 0,
+      "citations_unresolved": 0,
+      "markers": 0,
+      "markers_per_1000_chars": 0.0
+    },
+    "aops_referencing": {
+      "narrative_chars": 28,
+      "citations_resolved": 0,
+      "citations_unresolved": 0,
+      "markers": 0,
+      "markers_per_1000_chars": 0.0
+    },
+    "response_response_relationship": {
+      "narrative_chars": 3888,
+      "citations_resolved": 0,
+      "citations_unresolved": 0,
+      "markers": 0,
+      "markers_per_1000_chars": 0.0
+    },
+    "time_scale": {
+      "narrative_chars": 3660,
+      "citations_resolved": 8,
+      "citations_unresolved": 0,
+      "markers": 8,
+      "markers_per_1000_chars": 2.2
+    },
+    "feedback_loops": {
+      "narrative_chars": 3611,
+      "citations_resolved": 13,
+      "citations_unresolved": 0,
+      "markers": 13,
+      "markers_per_1000_chars": 3.6
+    },
+    "biological_plausibility": {
+      "narrative_chars": 2310,
+      "citations_resolved": 4,
+      "citations_unresolved": 0,
+      "markers": 4,
+      "markers_per_1000_chars": 1.7
+    },
+    "quantitative_understanding": {
+      "narrative_chars": 1788,
+      "citations_resolved": 6,
+      "citations_unresolved": 1,
+      "markers": 7,
+      "markers_per_1000_chars": 3.9
+    },
+    "empirical_support": {
+      "narrative_chars": 4115,
+      "citations_resolved": 11,
+      "citations_unresolved": 13,
+      "markers": 24,
+      "markers_per_1000_chars": 5.8
+    },
+    "overall_ker_woe": {
+      "narrative_chars": 4425,
+      "citations_resolved": 0,
+      "citations_unresolved": 0,
+      "markers": 0,
+      "markers_per_1000_chars": 0.0
+    },
+    "uncertainties_inconsistencies": {
+      "narrative_chars": 23896,
+      "citations_resolved": 73,
+      "citations_unresolved": 22,
+      "markers": 95,
+      "markers_per_1000_chars": 4.0
+    },
+    "ker_description": {
+      "narrative_chars": 5299,
+      "citations_resolved": 16,
+      "citations_unresolved": 2,
+      "markers": 18,
+      "markers_per_1000_chars": 3.4
+    }
+  }
+}

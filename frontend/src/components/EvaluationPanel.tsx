@@ -1,0 +1,1812 @@
+import React, { useEffect, useState, useCallback } from 'react'
+import UnderConstruction from './UnderConstruction'
+import RunConfiguration, { type RunFingerprint } from './RunConfiguration'
+import StudyRecordTable, { type StudyEvidenceRecord } from './StudyRecordTable'
+import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
+import { type NavIconName } from './NavIcon'
+import axios from 'axios'
+import { openStream } from '../session'
+import StatementCard from './StatementCard'
+import BoundNarrative from './BoundNarrative'
+import { useAnchorContext } from './EvidencePanel'
+import { onStatementsChanged } from './evidenceBus'
+import {
+  WoeExplainerButton, WoeExplainerCard, WoeModeSwitch, useRollupMode,
+} from './WoeExplainer'
+
+// Fallback date window if record doesn't carry the value (pre-v0.3 evaluations).
+const DATE_WINDOW_YEARS_DEFAULT = 15
+
+interface Consideration {
+  rating: string
+  /** Count-derived band, withdrawn from display (decision D-06); legacy rows only. */
+  evidence_confidence?: string
+  narrative: string
+  uncertainties: string
+  supporting_statement_ids: string[]
+  counter_statement_ids: string[]
+  // Additive fields from the roadmap; absent until their backend item lands.
+  n_distinct_sources?: number | null          // the count the band is derived from
+  evidence_appraisal?: {
+    evidence_character?: string
+    reasoning?: string
+    what_would_strengthen_it?: string
+    counts_caveat?: string
+    model?: string | null
+  } | null
+  queries_issued?: number | null              // retrieval attributed to this axis
+  counter_queries_issued?: number | null      // V-01
+  counter_search_attempted?: boolean | null   // V-01
+  n_accepted?: number | null                  // V-08
+  n_admissible?: number | null                // V-08
+  empty_reason?: 'not_searched' | 'searched_not_found' | 'counter_only' | null  // V-06
+  contradiction?: { narrative: string; statement_ids: string[] } | null         // V-07
+}
+
+interface TailoredBH {
+  biological_plausibility: Consideration
+  empirical_support: Consideration
+  quantitative_understanding?: Consideration | null
+  essentiality?: Consideration | null  // legacy rows only
+  overall_ker_woe: string
+  rollup_rationale: string
+  rollup_parts?: RollupParts | null
+}
+
+/** Structured form of the roll-up block (absent on records written earlier). */
+interface RollupParts {
+  method_note: string
+  axes: { label: string; rating: string; qualifier?: string }[]
+  indicator: { label: string; rating: string } | null
+  integration_note: string
+  cross_check: string[]
+  override_notes: string[]
+}
+
+interface RatingOverride {
+  consideration_key: string
+  rating: string
+  rationale: string
+  overridden_by: string
+  timestamp: string
+  released: boolean
+  /** One entry per supporting identifier the expert gave. */
+  references?: { kind: string; value: string; apa7?: string | null }[] | null
+  doi?: string | null     // legacy single-reference fields
+  pmid?: string | null
+  apa7?: string | null
+}
+
+interface Statement {
+  id: string
+  consideration_key: string
+  claim: string
+  status: string
+  supports: boolean
+  study_design_tier: number
+  study_type?: string
+  span: {
+    pmcid: string
+    verbatim_quote: string
+    section_xpath: string
+  }
+}
+
+interface TopicResult {
+  topic_key: string
+  kind: string
+  rating?: string | null
+  narrative: string
+  table_rows: Record<string, any>[]
+  methods: string
+  uncertainties: string
+  no_evidence: boolean
+  extra: Record<string, any>
+}
+
+interface EvalData {
+  id: string
+  ker_id: string
+  version: number
+  upstream_ke: { id: string; title: string; aop_wiki_id?: string }
+  downstream_ke: { id: string; title: string; aop_wiki_id?: string }
+  tailored_bh: TailoredBH | null
+  ker_structure?: { aop_wiki_id?: string | null } | null
+  topic_results?: Record<string, TopicResult>
+  ratings_stale: boolean
+  rating_overrides: RatingOverride[]
+  pmcids_retrieved: string[]
+  articles_metadata: { pmcid: string; pmid?: string; title: string; authors: string[]; year: string; doi?: string }[]
+  search_terms_used: string[]
+  prisma_counts?: Record<string, number>
+  prisma_excluded?: Record<string, number>
+  prisma_exclusion_reasons?: Record<string, string>
+  grounding_acceptance_rate?: number
+  filter_experimental_only?: boolean
+  date_window_years?: number | null
+  article_types?: string[] | null
+  degradations?: string[] | null              // R-14
+  // Reviews live in their own object and their own panel. Merging findings into
+  // the assessment prose would give the record a second verdict with no
+  // provenance, and a reader could not tell which sentences were assessed and
+  // which were reviewed.
+  reviews?: {
+    id: string
+    scope: string
+    model: string
+    no_findings: boolean
+    created_at: string
+    findings: { question: string; subject: string; finding: string; quote: string;
+                severity: string }[]
+  }[] | null
+  // Run completeness and the papers this run did not read (plan step 1.2).
+  completeness?: {
+    queued: number; indexed: number; contributed: number; unread: number
+    full_text_cap?: number | null
+    beyond_cap?: number
+    retrieval_failed?: number
+    threshold_fraction: number; partial: boolean
+    accepted_as_complete_by?: string | null
+    accepted_as_complete_at?: string | null
+    accepted_as_complete_note?: string
+  } | null
+  unread_papers?: {
+    pmcid: string; title: string; journal: string; year: string
+    kind: string; detail: string; attempts: number; url: string
+  }[] | null
+  run_fingerprint?: RunFingerprint | null     // R-08
+  corpus_diff?: Record<string, unknown> | null // R-10
+  pubmed_coverage?: {
+    query?: string
+    identified?: number | null
+    oa_full_text_available?: number | null
+    assessed?: number | null
+    error?: string | null
+  } | null
+  study_records?: StudyEvidenceRecord[] | null // H-03
+}
+
+const WOE_BG: Record<string, string> = {
+  High: '#d9e8cf', Moderate: '#f8eabe', Low: '#f3d0c3', 'Not Specified': '#d9dbde',
+}
+/** Annex 1 footnote 3: designed-for-the-element evidence against inference from
+ *  studies designed for other ends. */
+const CHARACTER_HELP: Record<string, string> = {
+  direct: 'Rests mainly on experiments specifically designed to consider this element.',
+  indirect: 'Rests mainly on inference from studies designed for some other purpose, in which this element can be read off incidentally.',
+  mixed: 'Both designed experiments and inference from studies designed for other ends carry weight here.',
+  none: 'There is no admissible evidence on this axis to characterise.',
+}
+
+const WOE_COLOR: Record<string, string> = {
+  High: '#35611f', Moderate: '#7d5200', Low: '#8d3621', 'Not Specified': '#3f464c',
+}
+const RATINGS = ['High', 'Moderate', 'Low', 'Not Specified']
+
+// consideration_key (override key) for each rated-axis panel entry
+/**
+ * Long-form prose on this page flows to the width of its container.
+ *
+ * The page previously had two measures by accident: the roll-up rationale was
+ * capped at 720px while the axis narratives below it had no cap at all, so a wide
+ * window showed a narrow 25-line column of rationale beside two-thirds of empty
+ * space, then much longer lines of axis prose underneath. The inconsistency was
+ * the defect; the resolution is fluid width everywhere rather than a fixed
+ * measure (Luiz's call, 2026-10-23 — the text should adapt to the page).
+ *
+ * Kept as a named constant rather than deleted so the choice stays visible at every
+ * block it governs: should over-long lines become a problem on a very wide monitor,
+ * this is the single place to introduce a fluid bound such as `min(100%, 120ch)` —
+ * which scales with the reader's font size rather than pinning a pixel width.
+ *
+ * Rating strips and tables keep their own widths: a table is scanned by column, not
+ * read as a line.
+ */
+const PROSE_MAX = '100%'
+
+const OVERRIDE_KEY: Record<string, string> = {
+  'Biological Plausibility': 'biological_plausibility',
+  'Empirical Support': 'empirical_support',
+  'Quantitative Understanding': 'quantitative_understanding',
+}
+
+export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKerLoaded, rights, may }: {
+  evalId: string
+  section: Section
+  /**
+   * What the signed-in user may do in this project, or null when
+   * authentication is switched off (then everything is permitted).
+   *
+   * Hiding a control is a courtesy, never the enforcement: the backend
+   * refuses the same call regardless, and these two must agree or a curator
+   * meets a 403 from a button they were invited to press.
+   */
+  rights?: 'full' | 'curator' | 'read_only' | null
+  /** Asks the session whether the caller holds a capability. */
+  may?: (capability: 'read' | 'export' | 'validate' | 'assess' | 'administer') => boolean
+  onTopicsLoaded?: (keys: string[]) => void
+  /** Reports the open KER so the left panel can name it. */
+  onKerLoaded?: (info: { title: string; subtitle?: string; wikiUrl?: string | null }) => void
+}) {
+  const [eval_, setEval] = useState<EvalData | null>(null)
+  const [statements, setStatements] = useState<Statement[]>([])
+  const tab = section
+  const [exportOpen, setExportOpen] = useState(false)
+  const [reassessing, setReassessing] = useState(false)
+  // The re-assessment's own ladder, driven by the same `[STEP] <key> <state>`
+  // events a full run emits. A re-assessment is minutes of model calls with no
+  // retrieval, so it gets its own shorter list rather than the full run's —
+  // showing stages that never run would be worse than showing none.
+  const [reassessStep, setReassessStep] = useState<Record<string, string>>({})
+  const [reviewing, setReviewing] = useState(false)
+  const [reviewError, setReviewError] = useState<string | null>(null)
+  // Hooks must sit above the `if (!eval_) return …` guard below: a hook placed
+  // after an early return is skipped on the loading render and called on the
+  // next one, which React rejects with "Rendered more hooks than during the
+  // previous render".
+  const [rollupMode, setRollupMode] = useRollupMode()
+  const [explainerOpen, setExplainerOpen] = useState(false)
+
+  const load = useCallback(() => {
+    axios.get(`/api/evaluation/${evalId}`).then((r) => {
+      setEval(r.data)
+      onTopicsLoaded?.(Object.keys(r.data.topic_results || {}))
+      // A custom relationship has no AOP-Wiki page; only an id the wiki issued
+      // gets a link.
+      const wikiId = r.data.ker_structure?.aop_wiki_id
+        || (/^\d+$/.test(String(r.data.ker_id || '')) ? String(r.data.ker_id) : null)
+      onKerLoaded?.({
+        title: `KER ${r.data.ker_id} · v${r.data.version}`,
+        subtitle: `${r.data.upstream_ke?.title || ''} → ${r.data.downstream_ke?.title || ''}`,
+        wikiUrl: aopWikiKerUrl(wikiId) || null,
+      })
+    })
+    axios.get(`/api/evaluation/${evalId}/statements`).then((r) => setStatements(r.data))
+  }, [evalId, onTopicsLoaded, onKerLoaded])
+
+  useEffect(() => { load() }, [load])
+
+  // A statement validated from the evidence panel changes the admitted set and
+  // marks the evaluation stale. The banner that says so is rendered here, so
+  // this is where the reload has to happen.
+  useEffect(() => onStatementsChanged(() => { load() }), [load])
+
+  async function handleValidation(
+    statementId: string, action: 'accepted' | 'rejected' | 'pending',
+  ) {
+    // Optimistic UI update of the statement status.
+    setStatements((prev) => prev.map((s) => s.id === statementId ? { ...s, status: action } : s))
+    await axios.post(`/api/evaluation/${evalId}/validate`, {
+      statement_id: statementId,
+      action,
+      user_session: 'ui-user',
+    })
+    // The verdict is now stale — re-fetch so the stale banner appears.
+    // Ratings are NOT recomputed until the user presses Re-assess.
+    const [evalRes, stmtRes] = await Promise.all([
+      axios.get(`/api/evaluation/${evalId}`),
+      axios.get(`/api/evaluation/${evalId}/statements`),
+    ])
+    setEval(evalRes.data)
+    setStatements(stmtRes.data)
+  }
+
+  // Review is NOT re-assessment. It writes findings into their own stored object
+  // and changes no rating, narrative or statement — the server refuses to store a
+  // review that did. So this reloads to show the findings, and the assessment the
+  // user is looking at is unchanged by construction.
+  async function handleReview() {
+    setReviewing(true)
+    setReviewError(null)
+    try {
+      await axios.post(`/api/evaluations/${evalId}/review?scope=all`)
+      await load()
+    } catch (err: any) {
+      setReviewError(
+        err?.response?.data?.detail ||
+        'The review could not run. The assessment is unchanged.',
+      )
+    } finally {
+      setReviewing(false)
+    }
+  }
+
+  async function handleReassess() {
+    setReassessing(true)
+    try {
+      setReassessStep({})
+      const { data } = await axios.post(`/api/evaluation/${evalId}/reassess`)
+      const jobId = data.job_id
+      // Poll the SSE stream to completion, then reload.
+      await new Promise<void>((resolve) => {
+        // Awaited: the stream needs a ticket first, because EventSource
+        // cannot send the Authorization header every other request carries.
+        void openStream(`/api/jobs/${jobId}/stream`).then((es) => {
+          es.onmessage = (e) => {
+            const m = /^\[STEP\] (\w+) (running|done)$/.exec(e.data.trim())
+            if (m) { setReassessStep((s) => ({ ...s, [m[1]]: m[2] })); return }
+            if (e.data.startsWith('[DONE]') || e.data.startsWith('[ERROR]')) {
+              es.close(); resolve()
+            }
+          }
+          es.onerror = () => { es.close(); resolve() }
+        }).catch(() => resolve())
+      })
+      load()
+      } finally {
+      setReassessing(false)
+      setReassessStep({})
+    }
+  }
+
+  async function setOverride(consideration_key: string, rating: string, rationale: string, ref?: string) {
+    // One identifier per line, or comma-separated. The backend classifies each
+    // by shape (DOI / PMID / PMCID), so the user is never asked which it is.
+    const references = (ref || '')
+      .split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)
+    await axios.post(`/api/evaluation/${evalId}/override`, {
+      consideration_key, rating, rationale, user_session: 'ui-user', references,
+    })
+    load()
+  }
+
+  async function releaseOverride(consideration_key: string) {
+    await axios.delete(`/api/evaluation/${evalId}/override/${consideration_key}`)
+    load()
+  }
+
+  if (!eval_) return <div style={{ padding: 24 }}>Loading…</div>
+
+  const overall = eval_.tailored_bh?.overall_ker_woe || 'Not Specified'
+  const bpRating = eval_.tailored_bh?.biological_plausibility?.rating || 'Not Specified'
+  const empRating = eval_.tailored_bh?.empirical_support?.rating || 'Not Specified'
+  const quRating = eval_.tailored_bh?.quantitative_understanding?.rating || 'Not Specified'
+  // Decided by the SERVER's matrix, passed down from the session. An
+  // administrator can change what a curator may do, and this screen has to
+  // follow that change rather than restate the shipped rule.
+  const mayAssess = may ? may('assess') : (!rights || rights === 'full')
+  const mayExport = may ? may('export') : true
+  const activeOverrides = (eval_.rating_overrides || []).filter(o => !o.released)
+  const overrideFor = (key: string) => activeOverrides.find(o => o.consideration_key === key)
+
+  return (
+    <div style={{ height: '100%', overflowY: 'auto', padding: '1.5rem', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={{ marginBottom: '1rem', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+        <div>
+          <h2 style={{ fontSize: '1rem', fontWeight: 700 }}>KER {eval_.ker_id} · v{eval_.version}</h2>
+          <p style={{ fontSize: 13, color: '#6b7178' }}>
+            <a href={eventUrl(eval_.upstream_ke.aop_wiki_id, eval_.upstream_ke.id)} target="_blank" rel="noreferrer" style={{ color: '#3f464c', textDecoration: 'none' }}>
+              {eval_.upstream_ke.title}
+            </a>
+            {' → '}
+            <a href={eventUrl(eval_.downstream_ke.aop_wiki_id, eval_.downstream_ke.id)} target="_blank" rel="noreferrer" style={{ color: '#3f464c', textDecoration: 'none' }}>
+              {eval_.downstream_ke.title}
+            </a>
+          </p>
+        </div>
+        <div style={{ position: 'relative' }}>
+          <button
+            onClick={() => setExportOpen(o => !o)}
+            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: '#1f2328', color: 'white', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap',
+                     display: mayExport ? undefined : 'none' }}
+          >
+            ⬇ Export ▾
+          </button>
+          {exportOpen && (
+            <div style={{
+              position: 'absolute', right: 0, top: '100%', marginTop: 4, zIndex: 100,
+              background: 'white', border: '1px solid #e4e5e0', borderRadius: 8,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.12)', minWidth: 180, overflow: 'hidden',
+            }} onMouseLeave={() => setExportOpen(false)}>
+              <a
+                href={`/api/evaluation/${evalId}/report`}
+                download={`KER-report-${evalId.slice(0,8)}.txt`}
+                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none' }}
+                onClick={() => setExportOpen(false)}
+              >
+                📄 Plain text (.txt)
+              </a>
+              <a
+                href={`/api/evaluation/${evalId}/report.html`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none', borderTop: '1px solid #f6f7f4' }}
+                onClick={() => setExportOpen(false)}
+              >
+                🖨 Formatted report / PDF
+              </a>
+              <a
+                href={`/api/evaluation/${evalId}/aopwiki.zip`}
+                download="sample.zip"
+                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none', borderTop: '1px solid #f6f7f4' }}
+                onClick={() => setExportOpen(false)}
+              >
+                🌐 Formatted webpage / HTML (.zip)
+              </a>
+              <a
+                href={`/api/evaluation/${evalId}/session-log`}
+                download={`KER-log-${evalId.slice(0, 8)}.txt`}
+                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none', borderTop: '1px solid #f6f7f4' }}
+                onClick={() => setExportOpen(false)}
+              >
+                📋 Session log (.txt)
+              </a>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
+        {/* Handbook mode is the default: the three calls stand on their own and no
+            combined per-KER value is asserted, because the Handbook defines none.
+            Matrix mode shows Ponder's convenience indicator instead. */}
+        {rollupMode === 'handbook' ? (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {([['Biological plausibility', bpRating],
+               ['Empirical support', empRating],
+               ['Quantitative understanding', quRating]] as [string, string][]).map(([label, rating]) => (
+              <span key={label} style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                background: WOE_BG[rating] || '#f6f7f4', color: WOE_COLOR[rating] || '#4b5157',
+                padding: '5px 12px', borderRadius: 20, fontWeight: 600, fontSize: 12.5,
+              }}>
+                {label}: {rating || '—'}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div style={{
+            display: 'inline-flex', alignItems: 'center', gap: 8,
+            background: WOE_BG[overall], color: WOE_COLOR[overall],
+            padding: '6px 14px', borderRadius: 20, fontWeight: 700, fontSize: 14,
+          }}>
+            KER confidence summary indicator: {overall}{' '}
+            {/* FE-06 / H-06: hard-coded until the backend ships `non_handbook` on the topic
+                payload, at which point this badge keys off that flag instead. */}
+            <span
+              title="A Ponder convenience and an AOP-Wiki schema field (key-event-relationship/weight-of-evidence/value)."
+              style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em',
+                       color: '#3f464c', background: '#f6f7f4', border: '1px solid #d7d9d3',
+                       borderRadius: 4, padding: '1px 5px', marginLeft: 4, verticalAlign: 'middle' }}
+            >not a Handbook element</span>
+          </div>
+        )}
+      </div>
+
+      {/* Second row, left-aligned under the ratings: how the call is read, how
+          it is formed, and the way to re-derive it. These are about the
+          ratings rather than part of them, so they sit below instead of
+          competing for the same line. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+        <WoeModeSwitch mode={rollupMode} onChange={setRollupMode} />
+        <WoeExplainerButton onClick={() => setExplainerOpen(true)} />
+        {/* Tooltip on the wrapper — a disabled button gets no pointer events. */}
+        {eval_.ratings_stale && mayAssess && (
+          <span
+            title={reassessing
+              ? 'Re-evaluation in progress'
+              : 'Re-evaluate all rated axes and prose topics from the current admissible evidence'}
+            style={{ display: 'inline-flex' }}
+          >
+          <button
+            onClick={handleReassess}
+            disabled={reassessing}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+              background: reassessing ? '#9aa0a6' : '#3f464c', color: 'white',
+              border: 'none', borderRadius: 8, padding: '6px 14px', fontSize: 13,
+              cursor: reassessing ? 'wait' : 'pointer', fontWeight: 600,
+            }}
+          >
+            {reassessing ? 'Re-evaluating…' : '↻ Re-evaluate topics'}
+          </button>
+          {reassessing && <ReassessLadder state={reassessStep} />}
+          </span>
+        )}
+      </div>
+
+      {explainerOpen && (
+        <WoeExplainerCard
+          mode={rollupMode}
+          bp={bpRating}
+          empirical={empRating}
+          qu={quRating}
+          overall={overall}
+          onModeChange={setRollupMode}
+          onClose={() => setExplainerOpen(false)}
+        />
+      )}
+
+      {eval_.ratings_stale && (
+        <div style={{
+          background: '#f8eabe', border: '1px solid #e0b73f', color: '#2b3136',
+          padding: '8px 14px', borderRadius: 8, fontSize: 13, marginBottom: 16,
+        }}>
+          ⚠ The evidence set changed. Ratings and topic narratives may not reflect recent accept/reject actions — press <strong>Re-evaluate topics</strong> to re-derive them.
+        </div>
+      )}
+
+      {tab === 'tailored' && eval_.tailored_bh && (
+        <TailoredPanel
+          mayAssess={mayAssess}
+          tbh={eval_.tailored_bh}
+          stale={eval_.ratings_stale}
+          studyRecords={eval_.study_records}
+          metaByPmcid={Object.fromEntries((eval_.articles_metadata || []).map(m => [m.pmcid, { pmid: m.pmid, doi: m.doi, authors: m.authors, year: m.year, _suffix: (m as { _suffix?: string })._suffix }]))}
+          overrideFor={overrideFor}
+          onSetOverride={setOverride}
+          onReleaseOverride={releaseOverride}
+        />
+      )}
+      {tab === 'topics' && (
+        <TopicsPanel topics={eval_.topic_results || {}} />
+      )}
+      {tab === 'statements' && (
+        <StatementsPanel
+          statements={statements}
+          onValidate={handleValidation}
+          metaByPmcid={Object.fromEntries((eval_.articles_metadata || []).map(m => [m.pmcid, { pmid: m.pmid, doi: m.doi, authors: m.authors, year: m.year, _suffix: (m as { _suffix?: string })._suffix }]))}
+        />
+      )}
+      {tab === 'review' && (
+        <ReviewPanel eval_={eval_} statements={statements} />
+      )}
+      {tab === 'findings' && (
+        <ReviewFindingsPage
+          reviews={eval_.reviews ?? []}
+          reviewing={reviewing}
+          error={reviewError}
+          onRun={handleReview}
+        />
+      )}
+      {tab === 'export' && <ExportPanel evalId={evalId} />}
+    </div>
+  )
+}
+
+/**
+ * The roll-up block, laid out rather than dumped as preformatted text.
+ *
+ * The backend now ships `rollup_parts` (axis ratings, the indicator, the
+ * integration note and the advisory cross-check as separate fields). Records
+ * written before that field existed carry only the text blob, so the same
+ * structure is recovered from it: lines of the form "Label: Rating" become the
+ * rating strip, the remaining prose becomes the note.
+ */
+function RollupRationale({ text, parts }: { text: string; parts?: RollupParts | null }) {
+  const p = parts || parseRollup(text)
+  const [mode, setMode] = useRollupMode()
+  const [open, setOpen] = useState(false)
+  const axisRating = (needle: RegExp) =>
+    p.axes.find((a) => needle.test(a.label))?.rating
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 }}>
+        <strong style={{ fontSize: 13 }}>Roll-up rationale</strong>
+        {/* Was a title-only hover, which showed nothing on many setups and could
+            not hold a figure. It is a button now, and it opens the rule itself. */}
+        <WoeExplainerButton onClick={() => setOpen(true)} label="how this call is formed" />
+      </div>
+
+      {open && (
+        <WoeExplainerCard
+          mode={mode}
+          bp={axisRating(/biological plausibility/i)}
+          empirical={axisRating(/empirical/i)}
+          qu={axisRating(/quantitative/i)}
+          overall={p.indicator?.rating}
+          onModeChange={setMode}
+          onClose={() => setOpen(false)}
+        />
+      )}
+
+      {/* rating strip — the axes, then the indicator they roll up into */}
+      {(p.axes.length > 0 || p.indicator) && (
+        <div style={{
+          margin: '10px 0', border: '1px solid #e4e5e0', borderRadius: 8,
+          background: 'white', overflow: 'hidden', maxWidth: 520,
+        }}>
+          {p.axes.map((a) => (
+            <div key={a.label} style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+              padding: '7px 12px', borderBottom: '1px solid #f6f7f4',
+            }}>
+              <span style={{ fontSize: 12.5, color: '#3f464c' }}>
+                {a.label}
+                {a.qualifier && (
+                  <span style={{ fontSize: 11, color: '#9aa0a6' }}> · {a.qualifier}</span>
+                )}
+              </span>
+              <span style={{
+                background: WOE_BG[a.rating] || '#f6f7f4', color: WOE_COLOR[a.rating] || '#4b5157',
+                padding: '1px 9px', borderRadius: 10, fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap',
+              }}>{a.rating}</span>
+            </div>
+          ))}
+          {p.indicator && (
+            <div style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+              padding: '8px 12px', background: '#fcfcfb',
+            }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f2328' }}>{p.indicator.label}</span>
+              <span style={{
+                background: WOE_BG[p.indicator.rating] || '#f6f7f4',
+                color: WOE_COLOR[p.indicator.rating] || '#4b5157',
+                padding: '2px 10px', borderRadius: 10, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
+              }}>{p.indicator.rating}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {p.integration_note && (
+        <p style={{ fontSize: 12.5, color: '#4b5157', lineHeight: 1.65, margin: '0 0 8px', maxWidth: PROSE_MAX }}>
+          {p.integration_note}
+        </p>
+      )}
+
+      {p.cross_check.length > 0 && (
+        <div style={{
+          fontSize: 11.5, color: '#7d5200', background: '#f8eabe', border: '1px solid #f6e1a2',
+          borderRadius: 6, padding: '6px 10px', maxWidth: PROSE_MAX, lineHeight: 1.55,
+        }}>
+          <strong>Advisory cross-check</strong> — the deterministic ordinal anchor disagreed with the
+          model's call on {p.cross_check.length === 1 ? 'one axis' : `${p.cross_check.length} axes`};
+          the model's call was retained.
+          <ul style={{ margin: '4px 0 0 1rem', padding: 0 }}>
+            {p.cross_check.map((c, i) => <li key={i}>{c}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {p.override_notes.length > 0 && (
+        <div style={{ fontSize: 11.5, color: '#7d5200', marginTop: 6, lineHeight: 1.55 }}>
+          {p.override_notes.map((o, i) => <div key={i}>{o}</div>)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const RATING_WORDS = ['High', 'Moderate', 'Low', 'Not Specified']
+
+/** Recover the rating strip from a legacy rationale blob. */
+function parseRollup(text: string): RollupParts {
+  const axes: RollupParts['axes'] = []
+  let indicator: RollupParts['indicator'] = null
+  const prose: string[] = []
+  const crossCheck: string[] = []
+  let methodNote = ''
+  for (const raw of (text || '').split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    if (/^Advisory ordinal cross-check/i.test(line)) {
+      const body = line.split(':').slice(1).join(':').trim()
+      for (const piece of body.split(';')) if (piece.trim()) crossCheck.push(piece.trim())
+      continue
+    }
+    const m = line.match(/^(.+?):\s+(High|Moderate|Low|Not Specified)\b(.*)$/)
+    if (m && RATING_WORDS.includes(m[2])) {
+      const label = m[1].trim()
+      const qualifier = m[3].replace(/[()]/g, '').trim()
+      if (/overall|indicator/i.test(label)) indicator = { label, rating: m[2] }
+      else axes.push({ label, rating: m[2], qualifier: qualifier || undefined })
+      continue
+    }
+    if (!methodNote && /NOT a Handbook|convenience|BP-anchored|most influential/i.test(line)) {
+      methodNote = line
+      continue
+    }
+    prose.push(line)
+  }
+  return {
+    method_note: methodNote,
+    axes,
+    indicator,
+    integration_note: prose.join(' '),
+    cross_check: crossCheck,
+    override_notes: [],
+  }
+}
+
+/** The export formats, as a page rather than only a header dropdown. */
+function ExportPanel({ evalId }: { evalId: string }) {
+  const items: { href: string; download?: string; blank?: boolean; title: string; note: string }[] = [
+    {
+      href: `/api/evaluation/${evalId}/report`,
+      download: `KER-report-${evalId.slice(0, 8)}.txt`,
+      title: 'Plain text report (.txt)',
+      note: 'Every topic narrative, rating and methods note in reading order, with the reference list.',
+    },
+    {
+      href: `/api/evaluation/${evalId}/report.html`,
+      blank: true,
+      title: 'Formatted report (HTML / print to PDF)',
+      note: 'The same content laid out for reading and printing; open and use the browser print dialogue for PDF.',
+    },
+    {
+      href: `/api/evaluation/${evalId}/aopwiki.zip`,
+      download: 'sample.zip',
+      title: 'AOP-Wiki page replica (.zip)',
+      note: 'A standalone webpage following the AOP-Wiki KER layout, for side-by-side comparison with the authored page.',
+    },
+    {
+      href: `/api/evaluation/${evalId}/session-log`,
+      download: `KER-log-${evalId.slice(0, 8)}.txt`,
+      title: 'Session log (.txt)',
+      note: 'The retrieval and grounding trace of the run: queries issued, papers fetched, statements accepted and rejected.',
+    },
+  ]
+  return (
+    <div style={{ maxWidth: 720 }}>
+      <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Export</h3>
+      <p style={{ fontSize: 12.5, color: '#6b7178', marginBottom: 14, lineHeight: 1.6 }}>
+        Each export is generated from the stored evaluation at download time, so it always reflects
+        the current accept/reject state and any human overrides in force.
+      </p>
+      {items.map((it) => (
+        <a
+          key={it.href}
+          href={it.href}
+          {...(it.download ? { download: it.download } : {})}
+          {...(it.blank ? { target: '_blank', rel: 'noreferrer' } : {})}
+          style={{
+            display: 'block', textDecoration: 'none', border: '1px solid #e4e5e0',
+            borderRadius: 8, padding: '10px 14px', marginBottom: 8, background: 'white',
+          }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#3f464c' }}>{it.title}</div>
+          <div style={{ fontSize: 12, color: '#6b7178', marginTop: 2, lineHeight: 1.55 }}>{it.note}</div>
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function TailoredPanel({
+  tbh, stale, studyRecords, metaByPmcid, overrideFor, onSetOverride, onReleaseOverride,
+  mayAssess = true,
+}: {
+  tbh: TailoredBH
+  stale: boolean
+  mayAssess?: boolean
+  studyRecords?: StudyEvidenceRecord[] | null
+  metaByPmcid?: Record<string, { pmid?: string; doi?: string }>
+  overrideFor: (key: string) => RatingOverride | undefined
+  onSetOverride: (key: string, rating: string, rationale: string, ref?: string) => void
+  onReleaseOverride: (key: string) => void
+}) {
+  const anchorData = useAnchorContext()
+  const anchors = anchorData?.anchors
+  const quAxis = tbh.quantitative_understanding || tbh.essentiality
+  const entries: [string, Consideration][] = [
+    ['Biological Plausibility', tbh.biological_plausibility],
+    ['Empirical Support', tbh.empirical_support],
+    ...(quAxis ? ([['Quantitative Understanding', quAxis]] as [string, Consideration][]) : []),
+  ]
+  return (
+    <div>
+      {stale && (
+        <p style={{ fontSize: 12, color: '#3f464c', marginBottom: 10, maxWidth: PROSE_MAX }}>
+          Ratings below are stale — re-assess to refresh.
+        </p>
+      )}
+      <div style={{
+        background: '#fcfcfb', borderRadius: 8, padding: 12, marginBottom: 16, fontSize: 13,
+        maxWidth: PROSE_MAX,
+      }}>
+        <RollupRationale text={tbh.rollup_rationale} parts={tbh.rollup_parts} />
+      </div>
+      {entries.map(([label, cr]) => {
+        const okey = OVERRIDE_KEY[label]
+        const ov = overrideFor(okey)
+        return (
+          <div key={label} style={{ borderLeft: `4px solid ${WOE_COLOR[cr.rating] || '#9aa0a6'}`, paddingLeft: 12, marginBottom: 20, opacity: stale ? 0.85 : 1 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
+              <strong>{label}</strong>
+              <span style={{ background: WOE_BG[cr.rating], color: WOE_COLOR[cr.rating], padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600 }}>
+                {cr.rating}
+              </span>
+              {cr.n_distinct_sources != null ? (
+                <span style={{ fontSize: 12, color: '#9aa0a6' }}
+                  title="Distinct Open Access articles behind the supporting statements. A count only: it tests neither independence between the articles, nor consistency, nor risk of bias, so three reviews of the same primary studies count as three.">
+                  distinct supporting sources: {cr.n_distinct_sources}
+                </span>
+              ) : (
+                <span style={{ fontSize: 12, color: '#9aa0a6' }}
+                  title="The count of distinct supporting sources was not recorded on this evaluation; only the band derived from it is available.">
+                  source count not recorded
+                </span>
+              )}
+              {ov && (
+                <span style={{ background: '#f8eabe', color: '#7d5200', padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 600 }}>
+                  human override
+                </span>
+              )}
+            </div>
+            <BoundNarrative
+              text={cr.narrative}
+              topicKey={label.toLowerCase().replace(/ /g, '_')}
+              anchors={anchors}
+              cards={anchorData?.cards}
+              style={{ fontSize: 13, marginBottom: 6, lineHeight: 1.65, maxWidth: PROSE_MAX }}
+            />
+
+            {/* The evidence base, characterised in its own call. No grade: the
+                Handbook's unit is a call plus its rationale, and a second scale
+                here would read as a competing verdict. */}
+            {cr.evidence_appraisal && (cr.evidence_appraisal.reasoning || cr.evidence_appraisal.evidence_character) && (
+              <div style={{
+                border: '1px solid #e4e5e0', borderRadius: 8, padding: '8px 12px',
+                marginBottom: 8, background: '#fcfcfb',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 12 }}>Evidence base</strong>
+                  {cr.evidence_appraisal.evidence_character && (
+                    <span
+                      title={CHARACTER_HELP[cr.evidence_appraisal.evidence_character] || undefined}
+                      style={{
+                        fontSize: 11, fontWeight: 600, padding: '1px 8px', borderRadius: 10,
+                        background: cr.evidence_appraisal.evidence_character === 'direct' ? '#d9e8cf'
+                          : cr.evidence_appraisal.evidence_character === 'mixed' ? '#f0f1ee'
+                          : cr.evidence_appraisal.evidence_character === 'indirect' ? '#f8eabe' : '#f6f7f4',
+                        color: cr.evidence_appraisal.evidence_character === 'direct' ? '#35611f'
+                          : cr.evidence_appraisal.evidence_character === 'mixed' ? '#1f2328'
+                          : cr.evidence_appraisal.evidence_character === 'indirect' ? '#7d5200' : '#4b5157',
+                      }}
+                    >{cr.evidence_appraisal.evidence_character} evidence</span>
+                  )}
+                  <span style={{ fontSize: 10.5, color: '#9aa0a6' }}
+                    title="Written by a call separate from the rating, so it reads the evidence rather than defending the rating. It describes the evidence base; it does not grade it, and it sets no rating.">
+                    characterisation, from a separate call
+                  </span>
+                </div>
+                {cr.evidence_appraisal.reasoning && (
+                  <p style={{ fontSize: 12, color: '#4b5157', margin: '4px 0 0', lineHeight: 1.6, maxWidth: PROSE_MAX }}>
+                    {cr.evidence_appraisal.reasoning}
+                  </p>
+                )}
+                {cr.evidence_appraisal.counts_caveat && (
+                  <p style={{ fontSize: 11.5, color: '#7d5200', margin: '4px 0 0', lineHeight: 1.55, maxWidth: PROSE_MAX }}>
+                    On the counts: {cr.evidence_appraisal.counts_caveat}
+                  </p>
+                )}
+                {cr.evidence_appraisal.what_would_strengthen_it && (
+                  <p style={{ fontSize: 11.5, color: '#6b7178', margin: '4px 0 0', lineHeight: 1.55, maxWidth: PROSE_MAX }}>
+                    Would strengthen it: {cr.evidence_appraisal.what_would_strengthen_it}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* FE-13 / V-01 + V-08 + H-16: effort AND yield. "No counter-evidence" is
+                only informative next to how hard the pipeline looked for it. */}
+            <p style={{ fontSize: 12, color: '#4b5157', marginBottom: 8, maxWidth: PROSE_MAX }}>
+              <em>
+                {cr.supporting_statement_ids.length} supporting · {cr.counter_statement_ids.length} counter
+                {cr.counter_queries_issued != null
+                  ? <> · {cr.counter_queries_issued} counter {cr.counter_queries_issued === 1 ? 'query' : 'queries'} issued</>
+                  : <> · <span title="Whether disconfirming evidence was actively searched is not yet recorded (V-01).">counter-search effort not recorded</span></>}
+                {cr.n_admissible != null
+                  ? <> · rated over {cr.n_admissible} admissible, {cr.n_accepted ?? 0} human-validated</>
+                  : null}
+              </em>
+            </p>
+            {/* FE-14 / V-06: absence of evidence is not evidence of absence. */}
+            {cr.empty_reason && (
+              <p style={{ fontSize: 12, marginBottom: 8, maxWidth: PROSE_MAX }}>
+                <span style={{
+                  background: '#f6f7f4', color: '#4b5157', border: '1px solid #c9ccc6',
+                  borderRadius: 10, padding: '2px 8px', fontSize: 11.5,
+                }}>
+                  {cr.empty_reason === 'not_searched' ? 'this axis was not searched'
+                    : cr.empty_reason === 'searched_not_found' ? 'searched — no admissible evidence found'
+                    : 'counter-evidence only'}
+                </span>
+              </p>
+            )}
+            {/* FE-15 / V-07: the literature may argue against the link. Never a rating value. */}
+            {cr.contradiction && (
+              <p style={{
+                fontSize: 12, color: '#8d3621', background: '#f3d0c3', border: '1px solid #f3cdbd',
+                padding: '6px 10px', borderRadius: 6, marginBottom: 8, lineHeight: 1.6,
+                maxWidth: PROSE_MAX,
+              }}>
+                <strong>Evidence inconsistent with the asserted upstream → downstream direction.</strong>{' '}
+                {cr.contradiction.narrative}
+                {cr.contradiction.statement_ids.length > 0 && (
+                  <span style={{ color: '#7d3122' }}> ({cr.contradiction.statement_ids.length} statements)</span>
+                )}
+              </p>
+            )}
+            {/* FE-17 / H-03: the Handbook Table-3 records behind an empirical-support call. */}
+            {label === 'Empirical Support' && <StudyRecordTable records={studyRecords} metaByPmcid={metaByPmcid} />}
+            {cr.uncertainties && (
+              <p style={{
+                fontSize: 12, color: '#7d5200', background: '#f8eabe', padding: '6px 10px',
+                borderRadius: 6, maxWidth: PROSE_MAX, lineHeight: 1.6,
+              }}>
+                ⚠ <strong>Uncertainties:</strong> {cr.uncertainties}
+              </p>
+            )}
+            {mayAssess && <OverrideControl
+              currentRating={cr.rating}
+              override={ov}
+              onSet={(rating, rationale, ref) => onSetOverride(okey, rating, rationale, ref)}
+              onRelease={() => onReleaseOverride(okey)}
+            />}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function OverrideControl({
+  currentRating, override, onSet, onRelease,
+}: {
+  currentRating: string
+  override?: RatingOverride
+  onSet: (rating: string, rationale: string, ref?: string) => void
+  onRelease: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [rating, setRating] = useState(currentRating)
+  const [rationale, setRationale] = useState('')
+  const [reference, setReference] = useState('')
+
+  if (override) {
+    const refs = (override.references && override.references.length)
+      ? override.references
+      : (override.apa7 || override.doi || override.pmid
+          ? [{ kind: override.doi ? 'doi' : 'pmid',
+               value: override.doi || override.pmid || '',
+               apa7: override.apa7 || null }]
+          : [])
+    return (
+      <div style={{
+        fontSize: 12, color: '#7d5200', marginTop: 6, background: '#f8eabe',
+        border: '1px solid #f6e1a2', borderLeft: '4px solid #7d5200',
+        borderRadius: 8, padding: '8px 11px', lineHeight: 1.6,
+      }}>
+        <div style={{ fontWeight: 700, textTransform: 'uppercase', fontSize: 10.5,
+                      letterSpacing: '0.04em', marginBottom: 3 }}>
+          Human override
+        </div>
+        Overridden to <strong>{override.rating}</strong> by {override.overridden_by} — {override.rationale}
+        {refs.length > 0 && (
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {refs.map((r, i) => (
+              <li key={i} style={{ color: '#7d5200' }}>
+                {r.apa7 || `${(r.kind || 'ref').toUpperCase()}: ${r.value}`}
+                {!r.apa7 && (
+                  <span title="Europe PMC could not resolve this identifier to a citation; it is kept as the expert entered it."
+                        style={{ color: '#7d5200' }}> (unresolved)</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}{' '}
+        <button onClick={onRelease} style={{ marginLeft: 6, fontSize: 11, background: 'none', border: '1px solid #f6e1a2', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', color: '#7d5200' }}>
+          release
+        </button>
+      </div>
+    )
+  }
+
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} style={{ marginTop: 6, fontSize: 11, background: 'none', border: '1px solid #e4e5e0', borderRadius: 6, padding: '3px 10px', cursor: 'pointer', color: '#4b5157' }}>
+        ✎ Override rating
+      </button>
+    )
+  }
+
+  return (
+    <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 7,
+                  maxWidth: 680 }}>
+      <select value={rating} onChange={(e) => setRating(e.target.value)} style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, border: '1px solid #c9ccc6', alignSelf: 'flex-start' }}>
+        {RATINGS.map(r => <option key={r} value={r}>{r}</option>)}
+      </select>
+      {/* A textarea, not a one-line input. An override is an expert overruling
+          the assessment, and the rationale is the whole justification — it has
+          to be readable while being written, and it goes into the report. */}
+      <textarea
+        value={rationale}
+        onChange={(e) => setRationale(e.target.value)}
+        rows={6}
+        placeholder="Rationale (required) — why the evidence supports a different call than the assessment reached."
+        style={{ fontSize: 12.5, padding: '8px 10px', borderRadius: 6,
+                 border: '1px solid #c9ccc6', lineHeight: 1.55, width: '100%',
+                 fontFamily: 'inherit', resize: 'vertical' }}
+      />
+      <textarea
+        value={reference}
+        onChange={(e) => setReference(e.target.value)}
+        rows={3}
+        placeholder={'Supporting references (optional) — one per line.\nDOI, PMID or PMCID, in any mix.'}
+        style={{ fontSize: 12, padding: '8px 10px', borderRadius: 6,
+                 border: '1px solid #c9ccc6', lineHeight: 1.5, width: '100%',
+                 fontFamily: 'ui-monospace, monospace', resize: 'vertical' }}
+      />
+      <div style={{ display: 'flex', gap: 6 }}>
+      <button
+        disabled={!rationale.trim()}
+        onClick={() => { onSet(rating, rationale.trim(), reference.trim() || undefined); setOpen(false); setRationale(''); setReference('') }}
+        style={{ fontSize: 12, padding: '4px 12px', borderRadius: 6, border: 'none', background: rationale.trim() ? '#1f2328' : '#c9ccc6', color: 'white', cursor: rationale.trim() ? 'pointer' : 'not-allowed' }}
+      >
+        Save
+      </button>
+      <button onClick={() => setOpen(false)} style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid #e4e5e0', background: 'white', cursor: 'pointer', color: '#4b5157' }}>
+        Cancel
+      </button>
+      </div>
+    </div>
+  )
+}
+
+// Canonical KER-page order (aligned to AOP-Wiki layout, design §7)
+// Left-panel navigation. Section order is the review path: how the evidence was
+// collected, what was collected, how it was rated, then the AOP-Wiki page itself.
+export type Section =
+  | 'review' | 'statements' | 'tailored' | 'topics' | 'findings' | 'export'
+
+export const SECTIONS: { key: Section; label: string; icon: NavIconName }[] = [
+  { key: 'review',     label: 'Review strategy', icon: 'assessment' },
+  { key: 'tailored',   label: 'WoE evaluation',  icon: 'woe' },
+  { key: 'topics',     label: 'KER page',        icon: 'page' },
+  // Evidence sits under the KER page: it is the supporting material a reader
+  // consults after the page makes a claim, not a step before it.
+  { key: 'statements', label: 'Evidence',        icon: 'bank' },
+  // Its own page, not a band on every section: a review is a separate object with
+  // its own provenance, and showing it beside the assessment invites it to be read
+  // as part of the assessment.
+  { key: 'findings',   label: 'Review findings', icon: 'assessment' },
+  { key: 'export',     label: 'Export',          icon: 'export' },
+]
+
+// The KER-page sub-navigation mirrors the AOP-Wiki KER page table of contents,
+// including its two grouping headers that are not themselves topics.
+export const KER_PAGE_TOC: ({ group: string } | { key: string; indent?: boolean })[] = [
+  { group: 'KE Relationship Overview' },
+  { key: 'aops_referencing', indent: true },
+  { key: 'taxonomic_applicability', indent: true },
+  { key: 'sex_applicability', indent: true },
+  { key: 'life_stage_applicability', indent: true },
+  { key: 'ker_description' },
+  { key: 'evidence_strategy' },
+  { group: 'Evidence Supporting this KER' },
+  { key: 'biological_plausibility', indent: true },
+  { key: 'empirical_support', indent: true },
+  { key: 'uncertainties_inconsistencies', indent: true },
+  { key: 'modulating_factors' },
+  { key: 'quantitative_understanding' },
+  { key: 'response_response_relationship', indent: true },
+  { key: 'time_scale', indent: true },
+  { key: 'feedback_loops', indent: true },
+  { key: 'domain_of_applicability' },
+]
+
+const TOPIC_ORDER: [string, string][] = [
+  ['aops_referencing', 'AOPs Referencing Relationship'],
+  ['taxonomic_applicability', 'Taxonomic Applicability'],
+  ['sex_applicability', 'Sex Applicability'],
+  ['life_stage_applicability', 'Life Stage Applicability'],
+  ['ker_description', 'KER Description'],
+  ['evidence_strategy', 'Evidence Collection Strategy'],
+  ['biological_plausibility', 'Biological Plausibility'],
+  ['empirical_support', 'Empirical Evidence'],
+  ['uncertainties_inconsistencies', 'Uncertainties and Inconsistencies'],
+  ['modulating_factors', 'Known Modulating Factors'],
+  ['quantitative_understanding', 'Quantitative Understanding'],
+  ['response_response_relationship', 'Response-response Relationship'],
+  ['time_scale', 'Time-scale'],
+  ['feedback_loops', 'Known Feedforward/Feedback Loops'],
+  ['domain_of_applicability', 'Domain of Applicability'],
+]
+
+/** Topic key → display label, derived from the canonical page order. */
+export const TOPIC_LABELS: Record<string, string> =
+  Object.fromEntries(TOPIC_ORDER) as Record<string, string>
+
+function eventUrl(aopWikiId: string | null | undefined, fallbackId: string): string {
+  return aopWikiKeUrl(aopWikiId || fallbackId || '')
+}
+
+/**
+ * The re-assessment ladder.
+ *
+ * Four stages, which is what a re-assessment actually has: it re-derives the
+ * ratings and re-writes the prose over evidence that is already retrieved, so
+ * there is no fetch and no search to report. Driven by the backend's
+ * `[STEP] <key> <running|done>` events, the same protocol the full run uses,
+ * rather than by matching log prose.
+ */
+const REASSESS_STEPS = [
+  { key: 'load', label: 'Load evidence' },
+  { key: 'ratings', label: 'Re-derive ratings' },
+  { key: 'topics', label: 'Rewrite topics' },
+  { key: 'save', label: 'Save' },
+]
+
+function ReassessLadder({ state }: { state: Record<string, string> }) {
+  return (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap',
+                  marginTop: 8 }}>
+      {REASSESS_STEPS.map(({ key, label }) => {
+        const s = state[key]
+        const tone = s === 'done'
+          ? { bg: '#f0f1ee', fg: '#3f464c', bd: '#d7d9d3' }
+          : s === 'running'
+            ? { bg: '#f6f7f4', fg: '#3f464c', bd: '#e4e5e0' }
+            : { bg: '#fcfcfb', fg: '#9aa0a6', bd: '#e4e5e0' }
+        return (
+          <span key={key} style={{
+            fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 999,
+            background: tone.bg, color: tone.fg, border: `1px solid ${tone.bd}`,
+          }}>
+            {s === 'done' ? '✓ ' : s === 'running' ? '· ' : ''}{label}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+function RefCell({ refs }: { refs?: any[] }) {
+  if (!refs || refs.length === 0) return <>—</>
+  return (
+    <>
+      {refs.map((r, i) => {
+        const label = r.label || r.pmcid || 'ref'
+        const url = r.url || paperUrl(r.pmcid, r.pmid, r.doi)
+        return (
+          <span key={i}>
+            {i > 0 && '; '}
+            {url ? <a href={url} target="_blank" rel="noreferrer" style={{ color: '#3f464c' }}>{label}</a> : label}
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
+function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
+  const anchorData = useAnchorContext()
+  const anchors = anchorData?.anchors
+  const present = TOPIC_ORDER.filter(([k]) => topics[k])
+  if (present.length === 0) {
+    return <p style={{ fontSize: 13, color: '#6b7178' }}>No topics were produced for this evaluation.</p>
+  }
+  const isApplic = (k: string) => k.endsWith('_applicability') && k !== 'domain_of_applicability'
+  return (
+    <div>
+      {present.map(([key, label]) => {
+        const t = topics[key]
+        return (
+          <div key={key} id={`topic-${key}`} style={{ borderLeft: `4px solid ${t.rating ? (WOE_COLOR[t.rating] || '#9aa0a6') : '#9aa0a6'}`, paddingLeft: 12, marginBottom: 20 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 14 }}>{label}</strong>
+              {t.rating && (
+                <span style={{ background: WOE_BG[t.rating], color: WOE_COLOR[t.rating], padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600 }}>{t.rating}</span>
+              )}
+            </div>
+            {t.narrative && (
+              <BoundNarrative
+                text={t.narrative}
+                topicKey={key}
+                anchors={anchors}
+                cards={anchorData?.cards}
+                style={{ fontSize: 13, lineHeight: 1.65, whiteSpace: 'pre-wrap', margin: '6px 0' }}
+              />
+            )}
+            {Array.isArray(t.extra?.by_species) && t.extra.by_species.length > 0 && (
+              <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
+                <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+                  <th style={{ padding: '4px 8px', textAlign: 'left' }}>Species</th>
+                  <th style={{ padding: '4px 8px', textAlign: 'left' }}>Dose</th>
+                  <th style={{ padding: '4px 8px', textAlign: 'left' }}>Temporal</th>
+                  <th style={{ padding: '4px 8px', textAlign: 'left' }}>Incidence</th>
+                  <th style={{ padding: '4px 8px', textAlign: 'left' }}>Note</th>
+                </tr></thead>
+                <tbody>
+                  {t.extra.by_species.map((s: any, i: number) => (
+                    <tr key={i}>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{s.species}</td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{s.dose}</td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{s.temporal}</td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{s.incidence}</td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{s.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {key === 'aops_referencing' && (
+              t.no_evidence || t.table_rows.length === 0 ? (
+                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#9aa0a6' }}>No referencing AOPs could be resolved from AOP-Wiki.</p>
+              ) : (
+                <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
+                  <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>AOP</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Title</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Adjacency</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Author Status</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>OECD Status</th>
+                  </tr></thead>
+                  <tbody>
+                    {t.table_rows.map((r, i) => (
+                      <tr key={i}>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>
+                          <a href={r.url || aopWikiAopUrl(r.aop_id)} target="_blank" rel="noreferrer" style={{ color: '#3f464c' }}>AOP {r.aop_id}</a>
+                        </td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.title || '—'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.adjacency || '—'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.author_status || '—'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.oecd_status || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )
+            )}
+            {isApplic(key) && (
+              t.no_evidence || t.table_rows.length === 0 ? (
+                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#9aa0a6' }}>No evidence found in the retrieved Open Access literature.</p>
+              ) : key !== 'taxonomic_applicability' ? (
+                <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
+                  <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Term</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Evidence</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>References</th>
+                  </tr></thead>
+                  <tbody>
+                    {t.table_rows.map((r, i) => (
+                      <tr key={i}>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.term}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.evidence}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}><RefCell refs={r.references} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
+                  <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Term</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>NCBI ID</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Evidence</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>References</th>
+                  </tr></thead>
+                  <tbody>
+                    {t.table_rows.map((r, i) => (
+                      <tr key={i}>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.term}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.ncbi_id ? (r.ncbi_url ? <a href={r.ncbi_url} target="_blank" rel="noreferrer">{r.ncbi_id}</a> : r.ncbi_id) : '—'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.evidence}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}><RefCell refs={r.references} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )
+            )}
+            {key === 'modulating_factors' && (
+              t.no_evidence || t.table_rows.length === 0 ? (
+                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#9aa0a6' }}>No evidence found in the retrieved Open Access literature.</p>
+              ) : (
+                <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
+                  <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Factor</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Details</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Effect on KER</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>References</th>
+                  </tr></thead>
+                  <tbody>
+                    {t.table_rows.map((r, i) => (
+                      <tr key={i}>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.factor}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.details}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.effect_on_ker}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}><RefCell refs={r.references} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )
+            )}
+            {t.methods && <p style={{ fontSize: 11, color: '#6b7178', margin: '4px 0' }}><strong>Methods:</strong> {t.methods}</p>}
+            {t.uncertainties && <p style={{ fontSize: 12, color: '#7d5200', background: '#f8eabe', padding: '6px 10px', borderRadius: 6 }}>⚠ <strong>Uncertainties:</strong> {t.uncertainties}</p>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function StatementsPanel({
+  statements,
+  onValidate,
+  metaByPmcid,
+}: {
+  statements: Statement[]
+  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending') => void
+  metaByPmcid: Record<string, { pmid?: string; doi?: string }>
+}) {
+  const byConsideration = statements.reduce<Record<string, Statement[]>>((acc, s) => {
+    ;(acc[s.consideration_key] = acc[s.consideration_key] || []).push(s)
+    return acc
+  }, {})
+
+  return (
+    <div>
+      <p style={{ fontSize: 12, color: '#6b7178', marginBottom: 12 }}>
+        {statements.length} statements · Accept or reject, then press <strong>Re-evaluate topics</strong> to re-derive ratings and narratives.
+      </p>
+      {Object.entries(byConsideration).map(([key, stmts]) => (
+        <div key={key} style={{ marginBottom: 20 }}>
+          <h4 style={{ fontSize: 13, color: '#4b5157', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>{key}</h4>
+          {stmts.map((s) => {
+            const m = metaByPmcid[s.span.pmcid] || {}
+            return (
+              <StatementCard key={s.id} statement={s} onValidate={onValidate} sourceUrl={paperUrl(s.span.pmcid, m.pmid, m.doi)} />
+            )
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Human-readable label for a FAILURE_KINDS value. */
+
+/**
+ * The papers a run did not read, listed rather than counted.
+ *
+ * Always rendered, including on a complete run where the list is empty — a count
+ * of unread papers cannot be judged, and the 20-run study showed that papers lost
+ * to rate limits were being read as absent literature. A paper that WAS read and
+ * proposed nothing is deliberately not here: that is a finding about the paper.
+ */
+function CompletenessPanel({ eval_ }: { eval_: EvalData }) {
+  const comp = eval_.completeness
+  const unread = eval_.unread_papers || []
+  if (!comp && unread.length === 0) return null
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>
+        Run completeness
+      </h4>
+      {comp && (
+        <p style={{ fontSize: 12, color: '#4b5157', lineHeight: 1.65, maxWidth: PROSE_MAX }}>
+          {/* The cap first. A run that read every full text its cap allowed is
+              complete; saying "60 of 151" invites reading the other 91 as
+              abandoned, when the operator is the one who drew that line. */}
+          {comp.full_text_cap && comp.queued > comp.full_text_cap ? (
+            <>
+              Read <strong>{comp.indexed}</strong> of the{' '}
+              <strong>{Math.min(comp.queued, comp.full_text_cap)}</strong> full text(s)
+              the cap allowed (MAX_FULL_TEXT={comp.full_text_cap}), from {comp.queued}{' '}
+              queued candidate(s); {comp.contributed} contributed at least one
+              statement; <strong>{comp.unread}</strong> unread.
+              {' '}{comp.beyond_cap} candidate(s) were never requested because the
+              cap was met{comp.retrieval_failed ? <>, and {comp.retrieval_failed} could
+              not be retrieved</> : null}.
+            </>
+          ) : (
+            <>
+              Read <strong>{comp.indexed}</strong> of <strong>{comp.queued}</strong> queued paper(s);{' '}
+              {comp.contributed} contributed at least one statement; <strong>{comp.unread}</strong> unread.
+            </>
+          )}
+          {comp.accepted_as_complete_by ? (
+            <>
+              {' '}Declared complete by <strong>{comp.accepted_as_complete_by}</strong> with{' '}
+              {comp.unread} paper(s) still unread
+              {comp.accepted_as_complete_note ? <> — {comp.accepted_as_complete_note}</> : null}.
+            </>
+          ) : null}
+        </p>
+      )}
+      {comp?.partial && (
+        <p style={{
+          fontSize: 12, color: '#7d5200', background: '#f8eabe', border: '1px solid #f6e1a2',
+          borderRadius: 6, padding: '6px 10px', lineHeight: 1.6, maxWidth: PROSE_MAX,
+        }}>
+          <strong>This assessment is partial.</strong> More than{' '}
+          {Math.round(comp.threshold_fraction * 100)}% of the papers it was configured to
+          read were not read. It can
+          be read and exported as a report, but not exported as an AOP-Wiki page until the
+          outstanding papers are retried or the run is accepted as complete.
+        </p>
+      )}
+      {unread.length > 0 && (
+        <p style={{ fontSize: 11.5, color: '#6b7178', lineHeight: 1.6,
+                    maxWidth: PROSE_MAX }}>
+          {unread.length} queued paper(s) produced no evidence. They are listed
+          one by one, with the reason for each, in the{' '}
+          <a href={`/api/evaluation/${eval_.id}/session-log`} target="_blank"
+             rel="noreferrer" style={{ color: '#3f464c' }}>session log</a> —
+          the counts belong here, the roll-call belongs there.
+        </p>
+      )}
+      {unread.length === 0 && comp && !comp.partial && (
+        <p style={{ fontSize: 11.5, color: '#6b7178', maxWidth: PROSE_MAX }}>
+          Every paper this run was configured to read was read.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: Statement[] }) {
+  const pc = eval_.prisma_counts || {}
+  const identified = pc.identified ?? (eval_.articles_metadata?.length ?? 0)
+  const afterFilter = pc.after_date_oa_filter ?? (eval_.articles_metadata?.length ?? 0)
+  const totalRetrieved = pc.fulltext_retrieved ?? (eval_.pmcids_retrieved?.length ?? 0)
+  const uniquePmcids = pc.with_statement ?? new Set(statements.map(s => s.span.pmcid)).size
+  // Statement counts derived from live statements array (not stale cached counts).
+  const accepted = statements.filter(s => s.status === 'accepted').length
+  const rejected = statements.filter(s => s.status === 'rejected').length
+  const pending = statements.filter(s => s.status === 'pending').length
+  const currentYear = new Date().getFullYear()
+  const dateWindow = eval_.date_window_years ?? DATE_WINDOW_YEARS_DEFAULT
+  const yearFrom = dateWindow ? currentYear - dateWindow : null
+
+  // The flow reads left to right, one stage per column, with the operation that
+  // produced each drop written under the arrow into it.
+  const stage = (
+    label: string, n: string | number, color: string, note?: string,
+  ): React.ReactNode => (
+    <div style={{ display: 'flex', alignItems: 'stretch', minWidth: 0 }}>
+      {note !== undefined && (
+        <div style={{
+          display: 'flex', flexDirection: 'column', alignItems: 'center',
+          justifyContent: 'center', width: note ? 118 : 40, flexShrink: 0, padding: '0 4px',
+        }}>
+          <div style={{ color: '#9aa0a6', fontSize: 16, lineHeight: 1 }}>→</div>
+          {note && (
+            <div style={{
+              fontSize: 10, color: '#9aa0a6', fontStyle: 'italic', textAlign: 'center',
+              lineHeight: 1.35, marginTop: 4,
+            }}>{note}</div>
+          )}
+        </div>
+      )}
+      <div style={{
+        border: `2px solid ${color}`, borderRadius: 8, padding: '10px 12px',
+        textAlign: 'center', width: 150, flexShrink: 0, display: 'flex',
+        flexDirection: 'column', justifyContent: 'center', background: 'white',
+      }}>
+        <div style={{ fontSize: 22, fontWeight: 700, color }}>{n}</div>
+        <div style={{ fontSize: 11.5, color: '#4b5157', marginTop: 2, lineHeight: 1.4 }}>{label}</div>
+      </div>
+    </div>
+  )
+
+  return (
+    <div style={{ fontSize: 13 }}>
+      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: 4 }}>Systematic Review Protocol</h3>
+      <p style={{ fontSize: 12, color: '#6b7178', marginBottom: 12, lineHeight: 1.65, maxWidth: PROSE_MAX }}>
+        The evidence flow for this review. Two things it is not: the first count is the number of
+        records the query reaches <em>inside the open-access subset</em>, not in the literature as a
+        whole — the coverage figure below places it against PubMed; and there is no abstract
+        screening stage, since the pool is truncated by relevance rank rather than by eligibility
+        criteria applied to each record.
+      </p>
+
+      {/* FE-12 / R-08 — what produced this evaluation. */}
+      <div style={{ marginBottom: 16 }}>
+        <RunConfiguration fp={eval_.run_fingerprint} />
+      </div>
+
+      {/* FE-10 / R-14 — a degraded run must be labelled as degraded, not merely logged. */}
+      <div style={{ marginBottom: 16 }}>
+        <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Run degradations</h4>
+        {eval_.degradations == null
+          ? <UnderConstruction feature="degradations" />
+          : eval_.degradations.length === 0
+            ? <p style={{ fontSize: 12, color: '#3f464c' }}>None recorded — the run completed as configured.</p>
+            : (
+              <ul style={{ fontSize: 12, color: '#2b3136', background: '#f8eabe', border: '1px solid #e0b73f',
+                           borderRadius: 6, padding: '8px 10px 8px 26px', lineHeight: 1.6 }}>
+                {eval_.degradations.map((d, i) => <li key={i}>{d}</li>)}
+              </ul>
+            )}
+      </div>
+
+      <CompletenessPanel eval_={eval_} />
+
+      {/* FE-11 / R-24 + R-12 — coverage beyond the open-access slice, and whether the
+          query was actually MeSH-expanded. Both contracts are still open questions. */}
+      <div style={{ marginBottom: 16 }}>
+        <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Coverage beyond open access</h4>
+        {eval_.pubmed_coverage
+          ? (
+            eval_.pubmed_coverage.identified != null ? (
+              <p style={{ fontSize: 12, color: '#4b5157', lineHeight: 1.65, maxWidth: PROSE_MAX }}>
+                The same question reaches <strong>{eval_.pubmed_coverage.identified}</strong> records
+                in PubMed. Of those,{' '}
+                <strong>{eval_.pubmed_coverage.oa_full_text_available ?? '—'}</strong> were available
+                as open-access full text, and{' '}
+                <strong>{eval_.pubmed_coverage.assessed ?? '—'}</strong> were read for this
+                assessment. PubMed was queried for counts only: no record text was retrieved, and no
+                PubMed record can become evidence, because a record without retrievable full text
+                has no passage from which a quotation could be verified.
+              </p>
+            ) : (
+              <p style={{ fontSize: 12, color: '#3f464c', lineHeight: 1.6 }}>
+                {eval_.pubmed_coverage.error
+                  || 'The coverage audit did not return a count, so the share of the literature this assessment covers is unknown for this run.'}
+              </p>
+            )
+          )
+          : <UnderConstruction feature="prismaCoverage" />}
+      </div>
+
+      {/* Filters applied — full transparency */}
+      <div style={{ border: '1px solid #e4e5e0', borderRadius: 8, padding: '10px 14px', marginBottom: 16, background: '#fcfcfb' }}>
+        <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Filters applied to this search</h4>
+        <ul style={{ fontSize: 12, color: '#4b5157', lineHeight: 1.7, margin: 0, paddingLeft: 18 }}>
+          <li><strong>Source:</strong> Europe PMC Open Access subset — OA full text only (<code>OPEN_ACCESS:Y AND IN_EPMC:Y AND HAS_FT:Y AND NOT SRC:PPR</code>)</li>
+          <li>
+            <strong>Publication date:</strong>{' '}
+            {yearFrom
+              ? <>last {dateWindow} years ({yearFrom}–{currentYear}, EPMC <code>FIRST_PDATE</code>)</>
+              : <>no date limit applied</>}
+            {' '}· Biological Plausibility always searches without a date limit
+          </li>
+          <li>
+            <strong>Publication type:</strong>{' '}
+            {eval_.article_types && eval_.article_types.length > 0
+              ? <>{eval_.article_types.join(', ')} (EPMC <code>PUB_TYPE</code>; reviews excluded unless explicitly selected)</>
+              : <>all types included</>}
+          </li>
+          <li><strong>Search terms:</strong> {eval_.search_terms_used?.join('; ') || '—'}</li>
+        </ul>
+      </div>
+
+      {/* Evidence flow, left to right */}
+      <div style={{ overflowX: 'auto', margin: '1.25rem 0' }}>
+        <div style={{ display: 'flex', alignItems: 'stretch', paddingBottom: 6 }}>
+          {stage('Records identified in the Europe PMC open-access subset', identified, '#3f464c')}
+          {stage('Eligible after open access and date filter', afterFilter, '#3f464c', '')}
+          {stage('Full texts retrieved and indexed', totalRetrieved, '#3f464c', '')}
+          {stage('Articles yielding at least one grounded statement', uniquePmcids, '#35611f', '')}
+          {stage(
+            'Grounded statements', pc.total_statements ?? statements.length, '#35611f', '',
+          )}
+        </div>
+      </div>
+
+      {/* Grounding funnel: proposed → accepted (re-anchored) */}
+      {pc.candidate_statements !== undefined && (
+        <p style={{ fontSize: 12, color: '#6b7178', marginBottom: 12 }}>
+          <strong>Grounding funnel:</strong> {pc.candidate_statements} candidate statement(s) proposed →{' '}
+          {pc.total_statements ?? statements.length} grounded
+          {pc.statements_reanchored ? ` (${pc.statements_reanchored} re-anchored to verbatim source)` : ''}.
+          Full-text retrieval backfills past missing OA XML (404s) to reach the configured count.
+        </p>
+      )}
+
+      {/* Per-phase exclusions */}
+      {eval_.prisma_excluded && Object.keys(eval_.prisma_excluded).length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <h4 style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: 6, color: '#3f464c' }}>Per-phase Exclusions</h4>
+          <ul style={{ fontSize: 12, color: '#4b5157', lineHeight: 1.6 }}>
+            {Object.entries(eval_.prisma_excluded).map(([k, v]) => (
+              <li key={k}><strong>{v}</strong> — {eval_.prisma_exclusion_reasons?.[k] || k}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Statement validation breakdown */}
+      <h4 style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: 8, color: '#3f464c' }}>Statement Validation Status</h4>
+      <div style={{ display: 'flex', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
+        <Chip label={`${pending} pending`} bg="#f6f7f4" color="#4b5157" />
+        <Chip label={`${accepted} accepted`} bg="#d9e8cf" color="#35611f" />
+        <Chip label={`${rejected} rejected`} bg="#f3d0c3" color="#8d3621" />
+      </div>
+
+      {/* Span verification rate. The backend stores a FRACTION (0-1); this card
+          used to print it straight with a '%' sign, so a run that verified 99.8%
+          of its spans displayed as "1.0%" and tripped the red warning. */}
+      {eval_.grounding_acceptance_rate != null && (() => {
+        const pct = eval_.grounding_acceptance_rate * 100
+        const tone = pct >= 95
+          ? { bg: '#d9e8cf', bar: '#8cba6e', fg: '#35611f' }
+          : pct >= 85
+            ? { bg: '#f8eabe', bar: '#f0cf6a', fg: '#7d5200' }
+            : { bg: '#f3d0c3', bar: '#eebcaa', fg: '#8d3621' }
+        return (
+          <div style={{ marginBottom: 20, padding: '8px 12px', borderRadius: 6,
+            backgroundColor: tone.bg, borderLeft: `3px solid ${tone.bar}` }}>
+            <p style={{ fontSize: 12, color: '#4b5157', margin: 0 }}>
+              <strong>Span verification rate:</strong>&nbsp;
+              <span style={{ fontSize: 13, fontWeight: 600, color: tone.fg }}>
+                {pct.toFixed(1)}%
+              </span>
+              {pct >= 95 && ' ✓'}
+              {pct < 85 && ' ⚠'}
+            </p>
+            <p style={{ fontSize: 11, color: '#6b7178', margin: '4px 0 0 0' }}>
+              Of the spans actually checked, the share whose quote was found
+              verbatim in the indexed paragraph. Duplicates and statements dropped
+              for exceeding a prompt budget are excluded — neither is a grounding
+              failure, and folding them in is what made an earlier version of this
+              number read 100% on runs where 42.7% of proposals never reached a prompt.
+            </p>
+          </div>
+        )
+      })()}
+
+      {/* Inclusion/exclusion criteria */}
+      <h4 style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: 6, color: '#3f464c' }}>Inclusion Criteria</h4>
+      <ul style={{ fontSize: 13, color: '#4b5157', lineHeight: 1.7, marginBottom: 16 }}>
+        <li>Open Access full text available in Europe PMC</li>
+        {yearFrom ? <li>Published within the last {dateWindow} years ({yearFrom}–{currentYear})</li> : <li>No publication date restriction applied</li>}
+        {eval_.article_types && eval_.article_types.length > 0 ? <li>Publication type: {eval_.article_types.join(', ')}</li> : <li>All publication types included</li>}
+        <li>Preprints from PPR source excluded (SRC:PPR)</li>
+        <li>Contains verbatim passage relevant to the KER under assessment</li>
+        <li>Quote verified by exact substring match (char-level grounding)</li>
+      </ul>
+
+      <h4 style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: 6, color: '#3f464c' }}>Exclusion Criteria</h4>
+      <ul style={{ fontSize: 13, color: '#4b5157', lineHeight: 1.7, marginBottom: 16 }}>
+        <li>Paywalled or non-OA articles</li>
+        <li>Preprints (bioRxiv, medRxiv, etc.)</li>
+        <li>Articles where quote could not be verified verbatim</li>
+        <li>Evidence addressing AOP-level outcomes beyond the direct KER link</li>
+      </ul>
+
+      <p style={{ fontSize: 11, color: '#9aa0a6', borderTop: '1px solid #e4e5e0', paddingTop: 12 }}>
+        This automated review follows a pre-specified protocol. Human validation of individual statements is required before regulatory or scientific decision-making.
+      </p>
+    </div>
+  )
+}
+
+function Chip({ label, bg, color }: { label: string; bg: string; color: string }) {
+  return (
+    <span style={{ background: bg, color, padding: '3px 10px', borderRadius: 12, fontSize: 12, fontWeight: 500 }}>
+      {label}
+    </span>
+  )
+}
+
+/**
+ * The Review findings page.
+ *
+ * A page of its own, reached from the left panel between the KER page and
+ * Export - deliberately NOT a band rendered above every section. A review is a
+ * separate stored object with its own model, prompt hashes and timestamp, and
+ * showing it beside the assessment on every screen invites it to be read as part
+ * of the assessment. Keeping it on one page keeps the provenance boundary
+ * legible: nothing here was produced by the assessment, and nothing here changed
+ * it.
+ */
+function ReviewFindingsPage({ reviews, reviewing, error, onRun }: {
+  reviews: NonNullable<EvalData['reviews']>
+  reviewing: boolean
+  error: string | null
+  onRun: () => void
+}) {
+  const ordered = [...reviews].reverse()
+  return (
+    <div style={{ maxWidth: '100%' }}>
+      <h2 style={{ fontSize: 18, fontWeight: 700, color: '#1f2328', margin: '0 0 6px' }}>
+        Review findings
+      </h2>
+      <p style={{ fontSize: 13, color: '#4b5157', lineHeight: 1.7, margin: '0 0 14px' }}>
+        A review checks this assessment against its own evidence and the rating
+        descriptors. It asks three things of each rated narrative — whether every
+        specific claim is traceable to a cited statement, whether the rating matches
+        the descriptor the narrative argues for, and whether any descriptor was
+        paraphrased rather than reproduced — and separately checks whether each
+        admitted statement is really about this relationship, which a verbatim quote
+        check cannot establish.
+      </p>
+      <p style={{ fontSize: 13, color: '#4b5157', lineHeight: 1.7, margin: '0 0 16px' }}>
+        A review <strong>changes nothing</strong>. No rating, narrative or statement
+        is altered, and the server refuses to store a review that moved any of them.
+        Each run is kept separately rather than replacing the last.
+      </p>
+
+      <span
+        title={reviewing
+          ? 'Review in progress'
+          : 'Run the reviewer contracts against this stored assessment. Returns '
+            + 'findings only.'}
+        style={{ display: 'inline-flex', marginBottom: 16 }}
+      >
+        <button
+          onClick={onRun}
+          disabled={reviewing}
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            background: reviewing ? '#9aa0a6' : '#4b5157', color: 'white',
+            border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13.5,
+            cursor: reviewing ? 'wait' : 'pointer', fontWeight: 600,
+          }}
+        >
+          {reviewing
+            ? 'Reviewing…'
+            : reviews.length ? '⚖ Run review again' : '⚖ Run review'}
+        </button>
+      </span>
+
+      {error && (
+        <div style={{
+          margin: '0 0 16px', padding: '8px 12px', borderRadius: 8,
+          background: '#f3d0c3', border: '1px solid #f3cdbd', color: '#8d3621',
+          fontSize: 13,
+        }}>
+          {error}
+        </div>
+      )}
+
+      {!reviews.length ? (
+        <div style={{
+          padding: '14px 16px', borderRadius: 10, border: '1px dashed #c9ccc6',
+          background: '#fcfcfb', fontSize: 13, color: '#6b7178', lineHeight: 1.7,
+        }}>
+          No review has been run on this assessment yet. Running one leaves the
+          assessment exactly as it is and records what the reviewer found.
+        </div>
+      ) : ordered.map((review) => (
+        <section key={review.id} style={{
+          marginBottom: 16, padding: '14px 16px', borderRadius: 10,
+          border: '1px solid #e4e5e0', background: '#fcfcfb',
+        }}>
+          <div style={{ fontSize: 12, color: '#4b5157', marginBottom: 8 }}>
+            <strong>{new Date(review.created_at).toLocaleString()}</strong>
+            {' · scope: '}{review.scope}
+            {review.model ? ` · ${review.model}` : ''}
+          </div>
+          {review.no_findings || review.findings.length === 0 ? (
+            <div style={{ fontSize: 13, color: '#35611f', lineHeight: 1.7 }}>
+              No findings. The reviewer examined the rated narratives and the
+              admitted statements and raised nothing. That is a complete answer,
+              not an empty one.
+            </div>
+          ) : (
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {review.findings.map((f, i) => (
+                <li key={i} style={{ fontSize: 13, color: '#3f464c',
+                                     lineHeight: 1.65, marginBottom: 8 }}>
+                  <span style={{
+                    fontSize: 11, fontWeight: 700, textTransform: 'uppercase',
+                    color: f.severity === 'blocking' ? '#8d3621' : '#7d5200',
+                    background: f.severity === 'blocking' ? '#f3d0c3' : '#f8eabe',
+                    border: '1px solid',
+                    borderColor: f.severity === 'blocking' ? '#f3cdbd' : '#f6e1a2',
+                    borderRadius: 4, padding: '1px 5px', marginRight: 6,
+                  }}>
+                    {f.question || 'finding'}
+                  </span>
+                  {f.subject && (
+                    <span style={{ color: '#6b7178' }}>
+                      {f.subject.replace(/_/g, ' ')}:{' '}
+                    </span>
+                  )}
+                  {f.finding}
+                  {f.quote && (
+                    <div style={{
+                      fontSize: 12, color: '#4b5157', fontStyle: 'italic',
+                      marginTop: 4, paddingLeft: 10,
+                      borderLeft: '2px solid #c9ccc6',
+                    }}>
+                      “{f.quote}”
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+    </div>
+  )
+}
+

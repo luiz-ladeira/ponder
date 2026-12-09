@@ -1,0 +1,17 @@
+topic,n_any,pct_any,n_substantive,pct_substantive,median_chars_substantive,max_chars
+KER description,726,30.5,716,30.1,830,12854
+Evidence collection strategy,287,12.1,285,12.0,734,8421
+WoE value (free text),279,11.7,192,8.1,638,21332
+Biological plausibility,721,30.3,717,30.1,851,15632
+Empirical support,705,29.6,692,29.1,1895,38571
+Uncertainties / inconsistencies,594,24.9,547,23.0,639,15301
+Known modulating factors,247,10.4,209,8.8,535,37669
+QU: description,434,18.2,393,16.5,469,21674
+QU: response-response,258,10.8,212,8.9,676,22546
+QU: time-scale,260,10.9,230,9.7,507,28013
+QU: feedforward/feedback loops,247,10.4,138,5.8,426,38596
+Taxonomic applicability evidence,577,24.2,542,22.8,326,4815
+References,739,31.0,738,31.0,3438,30614
+Applicability: taxonomy rows,658,27.6,,,,1626
+Applicability: sex rows,572,24.0,,,,715
+Applicability: life-stage rows,554,23.3,,,,714

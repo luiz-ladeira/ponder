@@ -1,0 +1,845 @@
+"""
+AOP-level export: the AOP-Wiki-format page, the AOP-Wiki XML, and a Markdown report.
+
+Three things here are export POLICY rather than rendering, and each exists
+because the alternative would misinform a reader:
+
+* **An unassessed relationship exports "Not Specified", never nothing.** The XSD
+  makes ``adjacency``, ``quantitative-understanding-value`` and ``evidence``
+  mandatory on every ``relationship``; omitting one is schema-invalid, and
+  omitting the element entirely would drop the relationship from the pathway.
+  "Not Specified" is a member of the confidence enumeration and is the honest
+  value. Every such relationship is then LISTED, in the page and in the report,
+  so an unassessed relationship cannot be mistaken for a weak one.
+
+* **The essentiality evidence table has no confidence column.** Handbook §4B
+  makes one call for the entire AOP (Annex 1 fn 5), so a per-key-event column
+  would be a second verdict the Handbook does not define. The single call is
+  printed once, above the table.
+
+* **Every biological level is printed with its origin.** A level read from
+  AOP-Wiki, one a model inferred and one a user placed are three different
+  claims, and the annotation travels with the value into the page, the report
+  and the XML.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import xmlschema
+from lxml import etree
+
+# The KER page's rendering primitives, reused so an AOP page and a KER page look
+# like pages of the same wiki. aopwiki_page is NOT modified.
+from backend.synthesis.aopwiki_page import (
+    _EXTRA_CSS,
+    _badge,
+    _logo_data_uri,
+    _navbar,
+    _paras,
+    _read_asset,
+    _section,
+    _table,
+    esc,
+)
+
+log = logging.getLogger(__name__)
+
+_NS = "http://www.aopkb.org/aop-xml"
+_SCHEMA_PATH = Path(__file__).parent.parent.parent / "schema" / "aop-wiki.xsd"
+
+#: Namespace for deriving a stable GUID when AOP-Wiki's own is unknown (the
+#: native-JSON path does not expose GUIDs). Derived, never random: the same
+#: entity must export under the same id every time.
+_GUID_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://aopwiki.org/")
+
+NOT_SPECIFIED = "Not Specified"
+
+_TOC = [
+    (1, "aop_title", "AOP Title"),
+    (1, "aop_overview", "Graphical Representation / Overview"),
+    (2, "aop_events", "Events: Key Events and Key Event Relationships"),
+    (2, "aop_stressors", "Stressors"),
+    (1, "aop_abstract", "Abstract"),
+    (1, "aop_background", "Background"),
+    (1, "aop_overall", "Overall Assessment of the AOP"),
+    (2, "aop_doa", "Domain of Applicability"),
+    (2, "aop_essentiality", "Essentiality of the Key Events"),
+    (2, "aop_woe", "Weight of Evidence Summary"),
+    (2, "aop_modulating", "Known Modulating Factors"),
+    (2, "aop_quantitative", "Quantitative Considerations"),
+    (1, "aop_applications", "Considerations for Potential Applications"),
+    (1, "aop_methods", "How this page was produced"),
+]
+
+
+# ── small helpers ─────────────────────────────────────────────────────────────
+
+def _guid(kind: str, identifier: str, known: str = "") -> str:
+    if known and _is_guid(known):
+        return known
+    return str(uuid.uuid5(_GUID_NS, f"{kind}/{identifier}"))
+
+
+def _is_guid(value: str) -> bool:
+    parts = str(value or "").split("-")
+    return (len(parts) == 5
+            and [len(p) for p in parts] == [8, 4, 4, 4, 12]
+            and all(all(c in "0123456789abcdefABCDEF" for c in p) for p in parts))
+
+
+def _el(parent, tag: str, text: str | None = None, **attrs):
+    child = etree.SubElement(parent, f"{{{_NS}}}{tag}", **attrs)
+    if text is not None:
+        child.text = text
+    return child
+
+
+def _topic(record, key: str):
+    return (record.aop_topic_results or {}).get(key)
+
+
+def _topic_text(record, key: str) -> str:
+    tr = _topic(record, key)
+    return (tr.narrative or "").strip() if tr else ""
+
+
+def unassessed_links(record) -> list:
+    """Relationships with no stored assessment — exported as "Not Specified"."""
+    return [link for link in record.ker_links if not link.is_assessed()]
+
+
+def cancelled_links(record) -> list:
+    """Relationships whose assessment the user stopped.
+
+    Reported separately from the merely pending ones: "you stopped this" and
+    "this has not been started" are different facts, and the second is what the
+    panel used to show for both.
+    """
+    from backend.models.aop import LinkStatus
+
+    return [link for link in record.ker_links if link.status is LinkStatus.CANCELLED]
+
+
+def _is_user_authored(record) -> bool:
+    from backend.models.aop import AuthoredOrigin
+
+    return getattr(record, "origin", None) is AuthoredOrigin.USER
+
+
+def provenance_note(record) -> str:
+    """One sentence naming where this AOP came from. Printed on every surface."""
+    if _is_user_authored(record):
+        return (f"This AOP was authored in Ponder by "
+                f"{record.authored_by or 'an unidentified user'} and has no AOP-Wiki "
+                f"record. Its identifier ({record.aop_id}) is local, not an AOP-Wiki "
+                f"AOP number.")
+    return (f"AOP {record.aop_id} was read from the AOP-Wiki record "
+            f"(snapshot {record.snapshot_version or 'unknown'}). AOP-Wiki's own "
+            f"confidence ratings were not read at any point.")
+
+
+def _rating_for_export(link, key: str) -> str:
+    """One relationship's value for a mandatory XSD confidence element."""
+    if not link.is_assessed():
+        return NOT_SPECIFIED
+    return link.ratings.get(key) or NOT_SPECIFIED
+
+
+# ── AOP-Wiki XML ──────────────────────────────────────────────────────────────
+
+def build_aop_xml(record) -> etree._Element:
+    """A ``<data>`` element carrying this AOP, valid against ``schema/aop-wiki.xsd``.
+
+    AOP-Wiki's own ratings are never re-exported: the three mandatory values on
+    each ``relationship`` are Ponder's assessment of it, or "Not Specified" where
+    Ponder has not assessed it.
+    """
+    root = etree.Element(f"{{{_NS}}}data", nsmap={None: _NS})
+    aop_el = etree.SubElement(
+        root, f"{{{_NS}}}aop",
+        id=_guid("aops", record.aop_id, record.aop_guid))
+
+    _el(aop_el, "title", record.title or f"AOP {record.aop_id}")
+    _el(aop_el, "short-name", record.short_name or f"AOP {record.aop_id}")
+    # The XSD requires both; AOP-Wiki's export carries them and Ponder does not
+    # author them, so they are declared as not transferred rather than invented.
+    # A from-scratch AOP is the exception: nobody at AOP-Wiki authored it, and
+    # saying "not transferred" would imply there is an AOP-Wiki record to
+    # transfer from. It is named as user-authored instead.
+    _el(aop_el, "point-of-contact", "Not transferred by this export")
+    if _is_user_authored(record):
+        _el(aop_el, "authors",
+            f"Authored in Ponder by {record.authored_by or 'an unidentified user'} "
+            f"as AOP {record.aop_id}. This AOP is NOT an AOP-Wiki record: it has no "
+            f"AOP-Wiki identifier, and the identifiers in this document are derived "
+            f"locally rather than read from AOP-Wiki.")
+    else:
+        _el(aop_el, "authors", "Not transferred by this export")
+    status_el = _el(aop_el, "status")
+    _el(status_el, "wiki-license", "All rights reserved")
+    oecd = (record.status or {}).get("oecd_status", "")
+    if oecd in ("WPHA/WNT Endorsed", "ESCA Approved", "Under Review", "Under Development"):
+        _el(status_el, "oecd-status", oecd)
+    _el(aop_el, "oecd-project", record.oecd_project or "Not stated")
+    _el(aop_el, "handbook-version", "OECD AOP Developers' Handbook")
+    _el(aop_el, "abstract", record.abstract or "Not stated")
+    if record.background:
+        _el(aop_el, "background", record.background)
+
+    for ke in record.key_events:
+        if ke.role.value == "MIE":
+            etree.SubElement(
+                aop_el, f"{{{_NS}}}molecular-initiating-event",
+                attrib={"key-event-id": _guid("events", ke.id, ke.structure.id)})
+    kes_el = _el(aop_el, "key-events")
+    for ke in record.key_events:
+        etree.SubElement(
+            kes_el, f"{{{_NS}}}key-event",
+            attrib={"key-event-id": _guid("events", ke.id, ke.structure.id)})
+    for ke in record.key_events:
+        if ke.role.value == "AO":
+            etree.SubElement(
+                aop_el, f"{{{_NS}}}adverse-outcome",
+                attrib={"key-event-id": _guid("events", ke.id, ke.structure.id)})
+
+    if record.ker_links:
+        rels_el = _el(aop_el, "key-event-relationships")
+        for link in record.ker_links:
+            rel_el = etree.SubElement(
+                rels_el, f"{{{_NS}}}relationship",
+                attrib={"id": _guid("relationships", link.ker_id, link.ker_guid)})
+            # All three are mandatory. Adjacency comes from the AOP itself and is
+            # never defaulted; the other two are Ponder's assessment, or
+            # "Not Specified" when the relationship has not been assessed.
+            _el(rel_el, "adjacency", link.adjacency.value)
+            _el(rel_el, "quantitative-understanding-value",
+                _rating_for_export(link, "quantitative_understanding"))
+            _el(rel_el, "evidence", _rating_for_export(link, "ker_confidence_summary"))
+
+    _build_overall_assessment(aop_el, record)
+
+    applications = _topic_text(record, "potential_applications")
+    if applications:
+        _el(aop_el, "potential-applications", applications)
+
+    if record.stressors:
+        st_el = _el(aop_el, "aop-stressors")
+        for s in record.stressors:
+            s_el = etree.SubElement(
+                st_el, f"{{{_NS}}}aop-stressor",
+                attrib={"stressor-id": _guid("stressors", s.id or s.name, s.id)})
+            _el(s_el, "evidence", NOT_SPECIFIED)
+
+    _el(aop_el, "creation-timestamp", record.created_at.isoformat())
+    _el(aop_el, "last-modification-timestamp", record.last_recomputed_at.isoformat())
+
+    vendor_el = etree.SubElement(
+        root, f"{{{_NS}}}vendor-specific",
+        attrib={"id": _guid("ponder-aop", record.id), "name": "ponder-aop-assessment",
+                "version": "1"})
+    _build_vendor_specific(vendor_el, record)
+    return root
+
+
+def _build_overall_assessment(aop_el, record) -> None:
+    """The §4 block. Child order is the XSD's, not the registry's."""
+    from backend.assessment.aop_topics import topics_for_xsd_child
+
+    children = ("description", "applicability", "key-event-essentiality-summary",
+                "weight-of-evidence-summary", "known-modulating-factors",
+                "quantitative-considerations")
+    values: dict[str, str] = {}
+    for child in children:
+        for key in topics_for_xsd_child(child):
+            text = _topic_text(record, key)
+            if child == "key-event-essentiality-summary":
+                text = _essentiality_summary_text(record)
+            if text:
+                values[child] = text
+                break
+    if not values:
+        return
+    oa_el = _el(aop_el, "overall-assessment")
+    for child in children:
+        if values.get(child):
+            _el(oa_el, child, values[child])
+
+
+def _essentiality_summary_text(record) -> str:
+    """The single §4B summary string: one level, one rationale, one uncertainties.
+
+    The XSD child is ``key-event-essentiality-summary`` — one string for the
+    whole AOP, which is the schema agreeing with the Handbook.
+    """
+    ess = record.essentiality
+    if not (ess.rationale or ess.uncertainties):
+        return ""
+    from backend.assessment.essentiality import ESSENTIALITY_RUBRIC_ATTRIBUTION
+    parts = [(f"Confidence in the supporting data on essentiality, for the entire AOP "
+             f"(OECD AOP Developers' Handbook {ESSENTIALITY_RUBRIC_ATTRIBUTION}): "
+             f"{ess.confidence.value}."),
+             ess.rationale]
+    if ess.uncertainties:
+        parts.append(f"Uncertainties: {ess.uncertainties}")
+    return "\n\n".join(p for p in parts if p)
+
+
+def _build_vendor_specific(parent, record) -> None:
+    meta = etree.SubElement(parent, "aop-evaluation-metadata")
+    meta.set("aop-evaluation-id", record.id)
+    meta.set("aop-id", record.aop_id)
+    meta.set("version", str(record.version))
+    meta.set("snapshot", record.snapshot_version)
+    meta.set("relationships", str(len(record.ker_links)))
+    meta.set("relationships-assessed", str(record.n_done()))
+    meta.set("origin", getattr(record, "origin", None).value
+             if getattr(record, "origin", None) is not None else "aopwiki")
+    if _is_user_authored(record):
+        meta.set("authored-by", record.authored_by)
+    etree.SubElement(meta, "provenance").text = provenance_note(record)
+
+    # What this document provably cannot carry back (roadmap P-03 part 4, H-12).
+    # Declared here rather than left for a failed import to reveal.
+    from backend.benchmark.eligibility import (
+        benchmark_eligibility_report,
+        lossy_field_manifest,
+    )
+    manifest = lossy_field_manifest(record)
+    if manifest:
+        lossy_el = etree.SubElement(parent, "lossy-fields")
+        for row in manifest:
+            row_el = etree.SubElement(lossy_el, "field")
+            row_el.set("name", row["field"])
+            row_el.set("kind", row["kind"])
+            row_el.text = row["detail"]
+
+    eligibility = benchmark_eligibility_report(record)
+    bench_el = etree.SubElement(parent, "benchmark-eligibility")
+    bench_el.set("eligible", str(eligibility["n_eligible"]))
+    bench_el.set("ineligible", str(eligibility["n_ineligible"]))
+    for row in eligibility["relationships"]:
+        r_el = etree.SubElement(bench_el, "relationship")
+        r_el.set("ker-id", row["ker_id"])
+        r_el.set("eligible", str(row["eligible"]).lower())
+        if row["reasons"]:
+            r_el.text = "; ".join(row["reasons"])
+
+    levels_el = etree.SubElement(parent, "biological-levels")
+    for ke in record.key_events:
+        ke_el = etree.SubElement(levels_el, "key-event")
+        ke_el.set("ke-id", ke.id)
+        ke_el.set("role", ke.role.value)
+        ke_el.set("level", ke.level or "")
+        # The whole point of the field: an inferred or placed level is never
+        # exported as if AOP-Wiki had stated it.
+        ke_el.set("level-origin", ke.level_origin.value)
+        if ke.level_placed_by:
+            ke_el.set("placed-by", ke.level_placed_by)
+        if ke.level_placed_at:
+            ke_el.set("placed-at", ke.level_placed_at.isoformat())
+        ke_el.set("origin", ke.origin.value)
+        if ke.aopwiki_ke_id:
+            ke_el.set("aopwiki-ke-id", ke.aopwiki_ke_id)
+        if ke.custom_justification:
+            ke_el.set("custom-justification", ke.custom_justification)
+        for offer in ke.match_offered:
+            off_el = etree.SubElement(ke_el, "match-offered")
+            off_el.set("declined-by", offer.declined_by)
+            off_el.set("declined-at", offer.declined_at.isoformat())
+            off_el.set("candidates", " ".join(c.ke_id for c in offer.candidates))
+            off_el.text = offer.summary()
+        ke_el.text = ke.level_annotation()
+
+    links_el = etree.SubElement(parent, "relationship-links")
+    for link in record.ker_links:
+        l_el = etree.SubElement(links_el, "relationship-link")
+        l_el.set("ker-id", link.ker_id)
+        l_el.set("adjacency", link.adjacency.value)
+        l_el.set("status", link.status.value)
+        l_el.set("origin", link.origin.value)
+        l_el.set("status-note", link.status_note())
+        if link.custom_justification:
+            l_el.set("custom-justification", link.custom_justification)
+        l_el.set("crosses-levels", str(link.crosses_levels).lower())
+        l_el.set("level-span", str(link.level_span))
+        if link.evaluation_id:
+            l_el.set("evaluation-id", link.evaluation_id)
+        if not link.is_assessed():
+            l_el.set("exported-as", NOT_SPECIFIED)
+        if link.caveat:
+            etree.SubElement(l_el, "caveat").text = link.caveat
+
+    ess_el = etree.SubElement(parent, "key-event-essentiality")
+    # ONE level and ONE rationale for the whole AOP — mirroring the model, which
+    # mirrors §4B. There is deliberately no per-key-event rating attribute here.
+    ess_el.set("confidence", record.essentiality.confidence.value)
+    etree.SubElement(ess_el, "rationale").text = record.essentiality.rationale
+    etree.SubElement(ess_el, "uncertainties").text = record.essentiality.uncertainties
+    for row in record.essentiality.evidence:
+        r_el = etree.SubElement(ess_el, "key-event-evidence")
+        r_el.set("ke-id", row.ke_id)
+        r_el.set("study-type", row.study_type)
+        r_el.set("has-no-data", str(row.has_no_data).lower())
+        r_el.set("discordant", str(row.discordant).lower())
+        r_el.set("statement-ids", " ".join(row.statement_ids))
+        etree.SubElement(r_el, "what-was-manipulated").text = row.what_was_manipulated
+        etree.SubElement(r_el, "observed-impact").text = row.observed_impact
+
+    topics_el = etree.SubElement(parent, "aop-topic-results")
+    for key, tr in (record.aop_topic_results or {}).items():
+        t_el = etree.SubElement(topics_el, "topic")
+        t_el.set("key", key)
+        t_el.set("kind", str(tr.kind))
+        if tr.rating is not None:
+            t_el.set("rating", tr.rating.value)
+        etree.SubElement(t_el, "narrative").text = tr.narrative
+        if tr.uncertainties:
+            etree.SubElement(t_el, "uncertainties").text = tr.uncertainties
+        for claim in tr.narrative_claims or []:
+            c_el = etree.SubElement(t_el, "claim")
+            c_el.set("source-ker-ids", " ".join(claim.get("source_ker_ids") or []))
+            c_el.set("statement-ids", " ".join(claim.get("statement_ids") or []))
+            if claim.get("not_characterised"):
+                c_el.set("not-characterised", "true")
+            c_el.text = claim.get("text", "")
+
+
+def validate_aop_xml(root, schema_path: Path | None = None) -> list[str]:
+    path = schema_path or _SCHEMA_PATH
+    try:
+        schema = xmlschema.XMLSchema11(str(path))
+        return [str(e) for e in schema.iter_errors(etree.tostring(root, encoding="unicode"))]
+    except Exception as exc:   # noqa: BLE001
+        return [f"Schema validation error: {exc}"]
+
+
+def export_aop_to_file(record, output_path: Path) -> list[str]:
+    root = build_aop_xml(record)
+    errors = validate_aop_xml(root)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    etree.ElementTree(root).write(str(output_path), encoding="UTF-8",
+                                  xml_declaration=True, pretty_print=True)
+    if errors:
+        log.warning("AOP XML validation warnings for %s: %s", record.id, errors)
+    return errors
+
+
+# ── the page ──────────────────────────────────────────────────────────────────
+
+def _events_table(record) -> str:
+    rows = "".join(
+        f"<tr><td>{esc(ke.role.value)}</td>"
+        f"<td>{esc(ke.title)}</td>"
+        f"<td>{esc(_ke_source_label(ke))}</td>"
+        f"<td>{esc(ke.level or '—')}</td>"
+        f"<td>{esc(_origin_label(ke))}</td></tr>"
+        for ke in record.key_events)
+    kes = _table(["Type", "Event", "Source", "Biological level",
+                  "Where the level came from"], rows)
+    rel_rows = "".join(
+        f"<tr><td>{esc(link.ker_id)}</td><td>{esc(link.title or '—')}</td>"
+        f"<td>{esc(_link_source_label(link))}</td>"
+        f"<td>{esc(link.adjacency.value)}</td>"
+        f"<td>{esc('yes, ' + str(link.level_span) + ' level(s)' if link.crosses_levels else 'no')}</td>"
+        f"<td>{_badge(link.ratings.get('ker_confidence_summary') or NOT_SPECIFIED).strip()}</td>"
+        f"<td>{esc(link.status_note())}</td></tr>"
+        for link in record.ker_links)
+    rels = _table(["KER", "Relationship", "Source", "Adjacency", "Crosses levels",
+                   "KER confidence summary", "Assessment status"], rel_rows)
+    note = ""
+    pending = unassessed_links(record)
+    if pending:
+        note = (
+            '<p class="ponder-note"><strong>Not assessed, exported as '
+            f'&ldquo;Not Specified&rdquo;:</strong> {esc(", ".join("KER " + link.ker_id for link in pending))}. '
+            "The AOP-Wiki schema requires a value on every relationship, so these "
+            "carry &ldquo;Not Specified&rdquo; rather than being omitted. "
+            "&ldquo;Not Specified&rdquo; here means <em>not assessed</em>, not "
+            "<em>assessed and found weak</em>.</p>")
+    caveats = "".join(
+        f'<p class="ponder-note"><strong>KER {esc(link.ker_id)} — non-adjacent.</strong> '
+        f'{esc(link.caveat)}</p>'
+        for link in record.non_adjacent_links() if link.caveat)
+    stopped = cancelled_links(record)
+    if stopped:
+        caveats += (
+            '<p class="ponder-note"><strong>Stopped at the user\u2019s request:</strong> '
+            + esc(", ".join("KER " + link.ker_id for link in stopped))
+            + ". These were started and then cancelled, so nothing was stored for "
+              "them. They are not pending and they did not fail.</p>")
+    authored = record.authored_links() + [
+        link for link in record.ker_links
+        if link not in record.authored_links()
+        and any(ke is not None and ke.origin.value == "user"
+                for ke in record.link_endpoints(link))]
+    if authored:
+        caveats += (
+            '<p class="ponder-note"><strong>User-authored material.</strong> '
+            + esc(", ".join("KER " + link.ker_id for link in authored))
+            + " rest(s) on at least one element that AOP-Wiki does not hold. Those "
+              "relationships were assessed through the custom-relationship pipeline, "
+              "their identifiers in this export are derived locally, and they are "
+              "outside the AOP-Wiki benchmark because no reference rating can exist "
+              "for them.</p>")
+    return kes + rels + note + caveats
+
+
+def _ke_source_label(ke) -> str:
+    if ke.origin.value == "user":
+        return ("user-defined (no AOP-Wiki id): "
+                + (ke.custom_justification or "no reason recorded"))
+    return f"AOP-Wiki KE {ke.aopwiki_ke_id or '—'}"
+
+
+def _link_source_label(link) -> str:
+    if link.origin.value == "user":
+        return ("user-authored: "
+                + (link.custom_justification or "no reason recorded"))
+    return "AOP-Wiki relationship"
+
+
+def lossy_fields_html(record) -> str:
+    """The declared lossy-field manifest, rendered for the page."""
+    from backend.benchmark.eligibility import lossy_field_manifest
+
+    manifest = lossy_field_manifest(record)
+    if not manifest:
+        return ("<p>Every field of this AOP maps onto an AOP-Wiki element; nothing "
+                "is dropped or derived by this export.</p>")
+    rows = "".join(
+        f"<tr><td><code>{esc(row['field'])}</code></td>"
+        f"<td>{esc(row['kind'])}</td><td>{esc(row['detail'])}</td></tr>"
+        for row in manifest)
+    return _table(["Field", "What happens to it", "Why"], rows)
+
+
+def _origin_label(ke) -> str:
+    return {
+        "aopwiki": "read from AOP-Wiki",
+        "inferred": "inferred by Ponder (not an AOP-Wiki value)",
+        "user": (f"placed by {ke.level_placed_by or 'a user'}"
+                 + (f" on {ke.level_placed_at.strftime('%Y-%m-%d')}"
+                    if ke.level_placed_at else "")
+                 + " (not an AOP-Wiki value)"),
+    }[ke.level_origin.value]
+
+
+def essentiality_table_html(record) -> str:
+    """The per-key-event evidence table. Deliberately has NO confidence column.
+
+    §4B makes one call for the entire AOP, so the single level is printed once,
+    above the table, and never per row.
+    """
+    ess = record.essentiality
+    rows = "".join(
+        "<tr>"
+        f"<td>{esc(row.ke_title or row.ke_id)}</td>"
+        f"<td>{esc(row.study_type or '—')}</td>"
+        f"<td>{esc(row.what_was_manipulated or '—')}</td>"
+        f"<td>{esc(row.observed_impact if not row.has_no_data else 'No essentiality evidence was retrieved for this key event.')}</td>"
+        f"<td>{esc(', '.join(row.statement_ids) or '—')}</td>"
+        "</tr>"
+        for row in ess.evidence)
+    table = _table(["Key event", "Study type", "What was manipulated",
+                    "Observed impact on downstream KEs / the AO",
+                    "Grounded statements"], rows)
+    from backend.assessment.essentiality import ESSENTIALITY_RUBRIC_ATTRIBUTION
+    head = (
+        f'<p><strong>Confidence in the supporting data on essentiality, for the '
+        f'entire AOP:</strong>{_badge(ess.confidence.value)}</p>'
+        f'<p class="text-muted"><small>One confidence level and one rationale for '
+        f'the whole pathway, per the OECD AOP Developers&rsquo; Handbook '
+        f'{esc(ESSENTIALITY_RUBRIC_ATTRIBUTION)}. The table below carries evidence '
+        f'only: it has no confidence column because the Handbook defines no '
+        f'per-key-event rating.</small></p>')
+    body = head + _paras(ess.rationale) + table
+    if ess.uncertainties:
+        body += f"<p><strong>Uncertainties:</strong> {esc(ess.uncertainties)}</p>"
+    return body
+
+
+def _topic_section(record, key: str, title: str, hid: str, level: int = 4) -> str:
+    tr = _topic(record, key)
+    if tr is None:
+        return _section(title, '<p class="text-muted">Not derived yet.</p>',
+                        level=level, hid=hid)
+    inner = _paras(tr.narrative)
+    if tr.uncertainties:
+        inner += f"<p><strong>Uncertainties:</strong> {esc(tr.uncertainties)}</p>"
+    if tr.ungrounded_citations:
+        inner += ('<p class="ponder-note"><strong>Untraceable citations:</strong> '
+                  + esc(", ".join(tr.ungrounded_citations))
+                  + ". These name relationships or statements that are not part of "
+                    "this AOP's assessed material. They are recorded rather than "
+                    "removed, because a claim that cannot be traced is a finding.</p>")
+    prov = (tr.extra or {}).get("provenance", "")
+    if prov:
+        inner += f'<p class="text-muted"><small><strong>Provenance:</strong> {esc(prov)}</small></p>'
+    badge = tr.rating.value if tr.rating else None
+    return _section(title, inner, level=level, hid=hid, badge=badge)
+
+
+def _methods_inner(record) -> str:
+    from backend.assessment.essentiality import ESSENTIALITY_RUBRIC_PROVENANCE
+    bits = [
+        ("<p>This page was assembled by Ponder from assessments of the pathway's "
+        "individual key event relationships. Each relationship was assessed on its "
+        "own, against the OECD AOP Developers&rsquo; Handbook &sect;3 rubrics, over "
+        "literature retrieved for that relationship; the sections above integrate "
+        "those stored assessments and did not retrieve anything or re-rate "
+        "anything.</p>"),
+        ("<p>No aggregate High/Moderate/Low is produced for the AOP. &sect;4 of the "
+        "Handbook states that its purpose is not to reproduce or reiterate the "
+        "component assessments, so the confidence calls stay separate and are "
+        "integrated only through the narrative sections.</p>"),
+        f"<p><strong>Essentiality rubric provenance.</strong> {esc(ESSENTIALITY_RUBRIC_PROVENANCE)}</p>",
+        ("<p>AOP-Wiki is read as a structure source only. Its own confidence "
+        "ratings &mdash; the weight-of-evidence, quantitative-understanding and "
+        "evidence values it stores against relationships &mdash; are never read "
+        "into the assessment path.</p>"),
+        f"<p><strong>Provenance of this AOP.</strong> {esc(provenance_note(record))}</p>",
+        ("<p><strong>What this export cannot carry back.</strong> Declared rather "
+         "than discovered: schema-validity proves the document is well-formed, not "
+         "that every field survives a round trip.</p>"
+         + lossy_fields_html(record)),
+    ]
+    if record.degradations:
+        bits.append("<p><strong>What this derivation had to do differently:</strong></p><ul>"
+                    + "".join(f"<li>{esc(d)}</li>" for d in record.degradations) + "</ul>")
+    return "".join(bits)
+
+
+def _toc_html() -> str:
+    lis = "".join(
+        f'<li class="lvl{lvl}{" active" if hid == "aop_title" else ""}">'
+        f'<a href="#{hid}">{esc(label)}</a></li>'
+        for lvl, hid, label in _TOC)
+    return ('<nav class="page-nav"><div class="page-nav-title">Table of Contents</div>'
+            f'<ul class="toc-headings">{lis}</ul></nav>')
+
+
+def _article_html(record) -> str:
+    gen = record.last_recomputed_at.strftime("%Y-%m-%d %H:%M UTC")
+    note = (
+        '<div class="ponder-note"><strong>Ponder draft — for expert adjudication.</strong> '
+        'A provisional Adverse Outcome Pathway assessment assembled from the '
+        'independently assessed Key Event Relationships below; the human author is '
+        'the accountable assessor. '
+        f'AOP-Wiki snapshot: {esc(record.snapshot_version or "unknown")}. '
+        f'AOP evaluation {esc(record.id)} (v{esc(record.version)}), '
+        f'last recomputed {esc(gen)}.</div>')
+
+    overall_inner = (
+        _topic_section(record, "aop_overall_description",
+                       "Overall Assessment of the AOP", "aop_overall_inner", level=5)
+        + _topic_section(record, "aop_domain_of_applicability",
+                         "Domain of Applicability", "aop_doa", level=5)
+        + _section("Essentiality of the Key Events", essentiality_table_html(record),
+                   level=5, hid="aop_essentiality",
+                   badge=record.essentiality.confidence.value)
+        + _topic_section(record, "aop_weight_of_evidence",
+                         "Weight of Evidence Summary", "aop_woe", level=5)
+        + _topic_section(record, "aop_known_modulating_factors",
+                         "Known Modulating Factors", "aop_modulating", level=5)
+        + _topic_section(record, "aop_quantitative_considerations",
+                         "Quantitative Considerations", "aop_quantitative", level=5)
+    )
+
+    body = (
+        note
+        + f"<h6>AOP: {esc(record.aop_id)}</h6>"
+        + _section("Title", f'<h1 class="title">{esc(record.title)}</h1>', hid="aop_title")
+        + _section("Overview", _events_table(record), hid="aop_overview")
+        + _section("Stressors",
+                   _paras(_topic_text(record, "aop_stressors")), hid="aop_stressors")
+        + _section("Abstract", _paras(record.abstract), hid="aop_abstract")
+        + _section("Background", _paras(record.background), hid="aop_background")
+        + _section("Overall Assessment of the AOP", overall_inner, hid="aop_overall")
+        + _topic_section(record, "potential_applications",
+                         "Considerations for Potential Applications",
+                         "aop_applications", level=2)
+        + _section("How this page was produced", _methods_inner(record), hid="aop_methods")
+    )
+    return f'<div class="doc-container"><article>{body}</article></div>'
+
+
+def _doc(record, head: str, logo_src: str) -> str:
+    page = (f'{_navbar(logo_src)}'
+            '<main><div class="wrapper"><div class="doc-wrapper">'
+            f'{_toc_html()}{_article_html(record)}'
+            '</div></div></main>')
+    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>AOP {esc(record.aop_id)}: {esc(record.title)}</title>'
+            f'{head}</head><body class="body-nav">{page}</body></html>')
+
+
+def build_aop_page_html(record) -> str:
+    css = (_read_asset("bootstrap.min.css") + "\n" + _read_asset("application.css")
+           + "\n" + _EXTRA_CSS)
+    return _doc(record, f"<style>{css}</style>", _logo_data_uri())
+
+
+def build_aop_page_bundle(record) -> dict[str, Any]:
+    head = ('<link rel="stylesheet" href="./AOP-Wiki_files/bootstrap.min.css">'
+            '<link rel="stylesheet" href="./AOP-Wiki_files/application.css">'
+            f'<style>{_EXTRA_CSS}</style>')
+    from backend.synthesis.aopwiki_page import _ASSETS
+    xml = etree.tostring(build_aop_xml(record), encoding="unicode", pretty_print=True)
+    return {
+        "AOP-Wiki.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
+        "AOP-Wiki_files/bootstrap.min.css": _read_asset("bootstrap.min.css"),
+        "AOP-Wiki_files/application.css": _read_asset("application.css"),
+        "AOP-Wiki_files/logo.png": (_ASSETS / "logo.png").read_bytes(),
+        f"aop_{record.aop_id}_v{record.version}.xml": xml,
+        f"aop_{record.aop_id}_v{record.version}_report.md": render_aop_report(record),
+    }
+
+
+def build_aop_page_zip(record) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for path, content in build_aop_page_bundle(record).items():
+            z.writestr(path, content)
+    return buf.getvalue()
+
+
+# ── Markdown report ───────────────────────────────────────────────────────────
+
+def render_aop_report(record) -> str:
+    """The AOP report. Same content as the page, in Markdown."""
+    from backend.assessment.aop_topics import AOP_TOPIC_REGISTRY
+    from backend.assessment.essentiality import (
+        ESSENTIALITY_RUBRIC_ATTRIBUTION,
+        ESSENTIALITY_RUBRIC_PROVENANCE,
+    )
+
+    out: list[str] = [
+        f"# AOP {record.aop_id}: {record.title}",
+        "",
+        (f"*Ponder draft — for expert adjudication. AOP evaluation `{record.id}` "
+        f"v{record.version}, last recomputed "
+        f"{record.last_recomputed_at.strftime('%Y-%m-%d %H:%M UTC')}. "
+        f"AOP-Wiki snapshot `{record.snapshot_version or 'unknown'}`.*"),
+        "",
+        provenance_note(record),
+        "",
+        "## Key events",
+        "",
+        "| Type | Event | Source | Biological level | Where the level came from |",
+        "|---|---|---|---|---|",
+    ]
+    for ke in record.key_events:
+        out.append(f"| {ke.role.value} | {ke.title} | {_ke_source_label(ke)} | "
+                   f"{ke.level or '—'} | {_origin_label(ke)} |")
+    for ke in record.key_events:
+        for offer in ke.match_offered:
+            out += ["", f"**{ke.title} — AOP-Wiki reconciliation declined.** "
+                    f"{offer.summary()}"]
+    out += ["", "## Key event relationships", "",
+            ("| KER | Relationship | Source | Adjacency | Crosses levels | "
+            "KER confidence summary | Status |"), "|---|---|---|---|---|---|---|"]
+    for link in record.ker_links:
+        crossing = (f"yes, {link.level_span} level(s)" if link.crosses_levels else "no")
+        out.append(f"| {link.ker_id} | {link.title or '—'} | "
+                   f"{_link_source_label(link)} | {link.adjacency.value} | "
+                   f"{crossing} | "
+                   f"{link.ratings.get('ker_confidence_summary') or NOT_SPECIFIED} | "
+                   f"{link.status_note()} |")
+    stopped = cancelled_links(record)
+    if stopped:
+        out += ["", "**Stopped at the user's request:** "
+                + ", ".join(f"KER {link.ker_id}" for link in stopped)
+                + ". These were started and then cancelled, so nothing was stored "
+                  "for them. They are not pending and they did not fail."]
+    pending = unassessed_links(record)
+    if pending:
+        out += ["", "**Not assessed, exported as “Not Specified”:** "
+                + ", ".join(f"KER {link.ker_id}" for link in pending)
+                + ". The AOP-Wiki schema requires a value on every relationship, so "
+                  "these carry “Not Specified” rather than being omitted. "
+                  "“Not Specified” here means *not assessed*, not *assessed and "
+                  "found weak*."]
+    for link in record.non_adjacent_links():
+        if link.caveat:
+            out += ["", f"**KER {link.ker_id} — non-adjacent.** {link.caveat}"]
+
+    out += ["", "## Overall Assessment of the AOP", ""]
+    for key in ("aop_overall_description", "aop_domain_of_applicability"):
+        spec = AOP_TOPIC_REGISTRY[key]
+        tr = _topic(record, key)
+        out += [f"### {spec.label} (Handbook §{spec.handbook_section})", "",
+                (tr.narrative if tr and tr.narrative else "_Not derived yet._"), ""]
+        if tr and tr.uncertainties:
+            out += [f"**Uncertainties.** {tr.uncertainties}", ""]
+
+    ess = record.essentiality
+    out += [(f"### Essentiality of the Key Events (Handbook "
+            f"{ESSENTIALITY_RUBRIC_ATTRIBUTION})"), "",
+            (f"**Confidence in the supporting data on essentiality, for the entire "
+            f"AOP: {ess.confidence.value}.** One confidence level and one rationale "
+            f"for the whole pathway; the table below carries evidence only and has "
+            f"no confidence column, because the Handbook defines no per-key-event "
+            f"rating."), "",
+            ess.rationale or "_Not derived yet._", "",
+            ("| Key event | Study type | What was manipulated | Observed impact | "
+            "Grounded statements |"), "|---|---|---|---|---|"]
+    for row in ess.evidence:
+        impact = (row.observed_impact if not row.has_no_data
+                  else "No essentiality evidence was retrieved for this key event.")
+        out.append(f"| {row.ke_title or row.ke_id} | {row.study_type or '—'} | "
+                   f"{row.what_was_manipulated or '—'} | {impact} | "
+                   f"{', '.join(row.statement_ids) or '—'} |")
+    if ess.uncertainties:
+        out += ["", f"**Uncertainties.** {ess.uncertainties}"]
+
+    for key in ("aop_weight_of_evidence", "aop_known_modulating_factors",
+                "aop_quantitative_considerations", "potential_applications"):
+        spec = AOP_TOPIC_REGISTRY[key]
+        tr = _topic(record, key)
+        out += ["", f"### {spec.label} (Handbook §{spec.handbook_section})", "",
+                (tr.narrative if tr and tr.narrative else "_Not derived yet._")]
+        if tr and tr.uncertainties:
+            out += ["", f"**Uncertainties.** {tr.uncertainties}"]
+        if tr and tr.ungrounded_citations:
+            out += ["", "**Untraceable citations.** "
+                    + ", ".join(tr.ungrounded_citations)
+                    + ". Recorded rather than removed: a claim that cannot be traced "
+                      "to this AOP's assessed material is a finding."]
+
+    from backend.benchmark.eligibility import (
+        benchmark_eligibility_report,
+        lossy_field_manifest,
+    )
+    manifest = lossy_field_manifest(record)
+    if manifest:
+        out += ["", "## What this export cannot carry back", "",
+                ("Declared rather than discovered: schema-validity proves the "
+                 "document is well-formed, not that every field survives a round "
+                 "trip."), "",
+                "| Field | What happens to it | Why |", "|---|---|---|"]
+        for row in manifest:
+            out.append(f"| `{row['field']}` | {row['kind']} | {row['detail']} |")
+        eligibility = benchmark_eligibility_report(record)
+        out += ["", (f"Benchmark eligibility: {eligibility['n_eligible']} of "
+                     f"{len(record.ker_links)} relationship(s) could be compared "
+                     f"against an AOP-Wiki reference rating.")]
+
+    out += ["", "## How this report was produced", "",
+            ("Each relationship was assessed on its own against the Handbook §3 "
+            "rubrics; the sections above integrate those stored assessments and "
+            "retrieved nothing and re-rated nothing. No aggregate High/Moderate/Low "
+            "is produced for the AOP: §4 integrates the component assessments "
+            "rather than reproducing them."), "",
+            f"Essentiality rubric provenance: {ESSENTIALITY_RUBRIC_PROVENANCE}", ""]
+    if record.degradations:
+        out += ["What this derivation had to do differently:", ""]
+        out += [f"- {d}" for d in record.degradations]
+    return "\n".join(out) + "\n"

@@ -1,0 +1,401 @@
+import { useEffect, useState, Component, ReactNode } from 'react'
+import axios from 'axios'
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state = { error: null }
+  static getDerivedStateFromError(e: Error) { return { error: e.message } }
+  render() {
+    if (this.state.error) return (
+      <div style={{ padding: 24, color: '#8d3621', background: '#f3d0c3', borderRadius: 8, margin: 16 }}>
+        <strong>Render error:</strong> {this.state.error}
+        <br /><button style={{ marginTop: 8 }} onClick={() => this.setState({ error: null })}>Retry</button>
+      </div>
+    )
+    return this.props.children
+  }
+}
+import KerEntry from './components/KerEntry'
+import EvaluationPanel, { SECTIONS, KER_PAGE_TOC, TOPIC_LABELS, type Section } from './components/EvaluationPanel'
+import EvidencePanel, { AnchorsProvider, clampEvidenceWidth, useAnchors } from './components/EvidencePanel'
+import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry } from './components/SideNav'
+import PromptManagerPanel from './components/PromptManagerPanel'
+import SetupWizard from './components/SetupWizard'
+import AboutPanel from './components/AboutPanel'
+import LandingPage from './components/LandingPage'
+import ExplorerPage from './components/ExplorerPage'
+import PlatformPanel from './components/PlatformPanel'
+import { useHashRoute } from './useHashRoute'
+import DatabasePanel from './components/DatabasePanel'
+import StatementsDatabasePanel from './components/StatementsDatabasePanel'
+import Footer from './components/Footer'
+import Console from './components/Console'
+import JobProgress from './components/JobProgress'
+import AopWorkspace from './components/aop/AopWorkspace'
+import AccountMenu from './components/AccountMenu'
+import { useSession } from './session'
+import { APP_NAME, APP_TAGLINE } from './appInfo'
+import styles from './app.module.css'
+
+// 'console' is the screen you land on after signing in: projects, account
+// and — for an administrator — users, assessments and the statement bank. The
+// assessment app proper only opens once a project has been chosen, which is
+// why 'landing' is gone: the console IS the landing place for a signed-in
+// user, and the public page is a separate screen entirely.
+type View = 'loading' | 'setup' | 'console' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
+
+interface SettingsStatus {
+  llm_provider?: 'anthropic'
+  anthropic_api_key_set?: boolean
+  anthropic_model?: string
+  ncbi_api_key_set: boolean
+  aopwiki_snapshot_exists: boolean
+  aopwiki_snapshot_size_mb: number | null
+  aopwiki_snapshot_mtime: string | null
+  aopwiki_snapshot_release: string | null
+  is_configured: boolean
+  cap_max_articles?: number
+  cap_max_full_text?: number
+  cap_max_stmts_per_key?: number
+  cap_max_iter?: number
+  recommended_caps?: {
+    MAX_ARTICLES: number
+    MAX_FULL_TEXT: number
+    MAX_STMTS_PER_KEY: number
+    MAX_ITER: number
+  }
+}
+
+export default function App() {
+  const session = useSession()
+  const [view, setView] = useState<View>('loading')
+  const [route, navigate] = useHashRoute()
+  const [settingsStatus, setSettingsStatus] = useState<SettingsStatus | null>(null)
+  // Left-panel width: user-adjustable, remembered across sessions.
+  // The evidence panel's own width, persisted separately from the left nav so
+  // resizing one does not move the other.
+  const [evidenceWidth, setEvidenceWidth] = useState<number>(() => {
+    const stored = Number(localStorage.getItem('ponder.evidenceWidth'))
+    return Number.isFinite(stored) && stored > 0 ? clampEvidenceWidth(stored) : 340
+  })
+  const setEvidenceWidthPersisted = (w: number) => {
+    setEvidenceWidth(w)
+    localStorage.setItem('ponder.evidenceWidth', String(w))
+  }
+  const [navWidth, setNavWidth] = useState<number>(() => {
+    const stored = Number(localStorage.getItem('ponder.navWidth'))
+    return stored ? clampNavWidth(stored) : DEFAULT_NAV_WIDTH
+  })
+  const setNavWidthPersisted = (px: number) => {
+    const w = clampNavWidth(px)
+    setNavWidth(w)
+    localStorage.setItem('ponder.navWidth', String(w))
+  }
+  const [evalId, setEvalId] = useState<string | null>(null)
+  const [jobId, setJobId] = useState<string | null>(null)
+  // The request body the running job was started from, kept so a failed run can
+  // be retried with the identical settings instead of being re-typed, and the
+  // attempt number, so the second failure can point at the developer.
+  const [jobRequest, setJobRequest] = useState<Record<string, unknown> | null>(null)
+  const [jobAttempt, setJobAttempt] = useState(1)
+  const [settingsIsReopen, setSettingsIsReopen] = useState(false)
+  const [showAbout, setShowAbout] = useState(false)
+  const [showPlatform, setShowPlatform] = useState(false)
+  // The build-status card is addressed to whoever decides what gets built
+  // next, not to an assessor: a list of fourteen unfinished surfaces tells a
+  // curator nothing they can act on. Local mode counts as administrator,
+  // since there is nobody else there.
+  const isAdmin = !session.authEnabled || session.user?.role === 'admin'
+  const [section, setSection] = useState<Section>('review')
+  const showEvidence = view === 'evaluation' && !!evalId
+    && (section === 'topics' || section === 'tailored')
+  // Fetched once per evaluation and shared by the panel and the markers, so
+  // switching between the KER page and the WoE page does not refetch.
+  const [anchors, reloadAnchors] = useAnchors(showEvidence ? evalId : null)
+  const [topicKeys, setTopicKeys] = useState<string[]>([])
+  // Label of the open evaluation, shown at the top of the left panel.
+  const [evalTitle, setEvalTitle] = useState<{ title: string; subtitle?: string; wikiUrl?: string | null } | null>(null)
+
+  useEffect(() => {
+    // Wait for the session: /settings/status needs one, and firing it while
+    // signed out produced the 401 that looked like a broken backend.
+    if (session.loading || !session.signedIn) return
+    axios.get('/api/settings/status').then((r) => {
+      setSettingsStatus(r.data)
+      // Only decide the opening screen if nothing else has navigated yet.
+      //
+      // This request probes the AOP-Wiki snapshot on disk and can take a
+      // second or two. Setting the view unconditionally in its `then` meant a
+      // late reply overwrote wherever the reader had gone in the meantime:
+      // press Assess inside that window and the job view appeared and was
+      // immediately replaced by the console — a blink straight back to the
+      // screen you just left, with the run going on invisibly behind it.
+      setView((current) => (current === 'loading'
+        ? (r.data.is_configured ? 'console' : 'setup')
+        : current))
+    }).catch(() => {
+      // API not ready yet — retry after short delay
+      setTimeout(() => window.location.reload(), 2000)
+    })
+  }, [session.loading, session.signedIn])
+
+  // The AOP-Wiki explorer is a public page. It reads one static release file
+  // and needs no session, so it renders ahead of both the connecting gate and
+  // the sign-in gate - reaching it from the landing page must not require an
+  // account, and waiting on /settings/status would stall a page that never
+  // uses it.
+  if (route === 'explorer') {
+    return <ExplorerPage />
+  }
+
+  if (session.loading) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#1f2328', color: '#9aa0a6', fontSize: 14 }}>
+        <div className={styles.spinner} />
+        <span className={styles.pulse}>Connecting…</span>
+      </div>
+    )
+  }
+
+  // Everything below this line is for someone who is signed in (or for a
+  // local installation with enforcement switched off).
+  if (!session.signedIn) {
+    return <LandingPage onSignedIn={() => { void session.refresh(); setView('console') }} />
+  }
+
+  if (view === 'loading') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#1f2328', color: '#9aa0a6', fontSize: 14 }}>
+        <div className={styles.spinner} />
+        <span className={styles.pulse}>Connecting…</span>
+      </div>
+    )
+  }
+
+  if (view === 'setup' && settingsStatus) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flex: 1 }}>
+          <SetupWizard
+            status={settingsStatus}
+            onComplete={() => { setSettingsIsReopen(false); setView('console') }}
+            isReopen={settingsIsReopen}
+          />
+        </div>
+        <Footer />
+      </div>
+    )
+  }
+
+  // Reset to the session-configuration screen for a fresh KER, clearing state.
+  // KER-page contents for the left panel: AOP-Wiki order, only topics produced.
+  const toc: TocEntry[] = KER_PAGE_TOC.flatMap((e): TocEntry[] => {
+    if ('group' in e) return [{ group: e.group }]
+    if (!topicKeys.includes(e.key)) return []
+    return [{ key: e.key, label: TOPIC_LABELS[e.key] || e.key, indent: e.indent }]
+  })
+
+  const startNewKer = () => {
+    setEvalId(null)
+    setJobId(null)
+    setView('entry')
+    navigate('ker')
+  }
+
+  // The console is its own shell — its own left bar, no KER navigation — so
+  // it is returned here rather than inside the app layout below.
+  if (view === 'console') {
+    return (
+      <>
+        {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
+        <Console
+          session={session}
+          onOpenProject={(pid) => {
+            session.setProject(pid)
+            setEvalId(null)
+            setView('entry')
+            navigate('ker')
+          }}
+          onOpenEvaluation={(eid) => {
+            setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker')
+          }}
+        />
+      </>
+    )
+  }
+
+  return (
+    <div className={styles.layout}>
+      {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
+      {showPlatform && isAdmin && <PlatformPanel onClose={() => setShowPlatform(false)} />}
+      <header className={styles.header}>
+        <h1 onClick={() => setView('console')}
+            style={{ cursor: 'pointer' }} title="Back to the console">{APP_NAME}</h1>
+        <span className={styles.subtitle}>{APP_TAGLINE}</span>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button onClick={() => setView('console')}
+            title="Projects, account and administration"
+            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
+            ← Console
+          </button>
+          {session.activeProject && (
+            <span title="The project this work belongs to. Change it in your account menu."
+              style={{ fontSize: 12, color: '#9aa0a6', padding: '4px 10px',
+                       borderRadius: 6, border: '1px solid #3f464c' }}>
+              Project: {session.activeProject.name}
+            </span>
+          )}
+          <AccountMenu session={session} onAdmin={() => setView('console')} />
+          {isAdmin && (
+            <button onClick={() => setShowPlatform(true)}
+              title="What is built and what is still a placeholder"
+              style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
+              ⚙ Platform
+            </button>
+          )}
+          <button onClick={() => setShowAbout(true)}
+            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
+            ℹ About
+          </button>
+          <a href="/api/docs-page" target="_blank" rel="noreferrer"
+            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
+            📖 Docs
+          </a>
+        </div>
+      </header>
+      <main className={styles.main}>
+        <AnchorsProvider value={anchors}>
+        <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
+          {/* The AOP workspace is a second shell over the same machinery: its
+              own rail and its own three screens, but a relationship opened
+              inside it is the ordinary evaluation panel, unchanged. It is
+              layered here rather than given its own top-level return so the
+              header, the account menu and the footer stay where they are. */}
+          {route === 'aop' ? (
+            <AopWorkspace
+              rights={session.rights}
+              may={session.may}
+              navWidth={navWidth}
+              onLeave={() => { navigate('ker'); setView(evalId ? 'evaluation' : 'entry') }}
+            />
+          ) : (
+          <>
+          {/* showSettings: the Settings screen writes the INSTALLATION's
+              shared keys, caps and AOP-Wiki snapshot, so POST /settings is
+              admin-only. Offering it to everyone produced "This action is
+              restricted to administrators" on save. A user's own model and
+              preset live in the console's Account tab instead. */}
+          <SideNav
+            header={evalId && evalTitle ? evalTitle : null}
+            sections={SECTIONS}
+            sectionsEnabled={!!evalId}
+            activeSection={section}
+            onSection={(k) => { setSection(k as Section); setView('evaluation') }}
+            toc={toc}
+            onToc={(k) => {
+              setSection('topics')
+              requestAnimationFrame(() => {
+                document.getElementById(`topic-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              })
+            }}
+            destination={view === 'database' || view === 'statements' || view === 'prompts' || view === 'settings' ? view : null}
+            showSettings={isAdmin}
+            onNewKer={startNewKer}
+            onOpenAop={() => navigate('aop')}
+            width={navWidth}
+            onWidthChange={setNavWidthPersisted}
+            onDestination={(d) => {
+              if (d === 'settings') {
+                axios.get('/api/settings/status').then(r => {
+                  setSettingsStatus(r.data); setSettingsIsReopen(true); setView('settings')
+                })
+              } else {
+                setView(d)
+              }
+            }}
+          />
+          <div style={{ flex: 1, minWidth: 0, height: '100%', overflow: 'hidden', background: 'white' }}>
+            {view === 'entry' && (
+              <div style={{ height: '100%', overflowY: 'auto' }}>
+                <KerEntry
+                  onJobStarted={(jid, payload) => {
+                    setJobId(jid); setJobRequest(payload || null); setJobAttempt(1); setView('job')
+                  }}
+                  onExisting={(eid) => { setEvalId(eid); setView('evaluation') }}
+                />
+              </div>
+            )}
+            {view === 'job' && jobId && (
+              <div style={{ height: '100%', overflowY: 'auto' }}>
+                <JobProgress
+                  jobId={jobId}
+                  attempt={jobAttempt}
+                  onDone={(eid) => { setEvalId(eid); setView('evaluation') }}
+                  onRetry={async () => {
+                    if (!jobRequest) return
+                    // force_new: the previous attempt saved nothing, and the user
+                    // asked for this run — never hand back an older evaluation here.
+                    const res = await axios.post('/api/evaluate', { ...jobRequest, force_new: true })
+                    if (res.data?.job_id) {
+                      setJobAttempt((n) => n + 1)
+                      setJobId(res.data.job_id)
+                    }
+                  }}
+                />
+              </div>
+            )}
+            {view === 'evaluation' && evalId && (
+              <ErrorBoundary>
+                <EvaluationPanel evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
+              </ErrorBoundary>
+            )}
+            {view === 'prompts' && (
+              <div style={{ height: '100%', overflowY: 'auto', padding: '1.5rem' }}>
+                <PromptManagerPanel />
+              </div>
+            )}
+            {view === 'settings' && settingsStatus && (
+              <SetupWizard
+                embedded
+                status={settingsStatus}
+                isReopen
+                onComplete={() => { setSettingsIsReopen(false); setView(evalId ? 'evaluation' : 'entry') }}
+              />
+            )}
+            {view === 'database' && (
+              <DatabasePanel
+                embedded
+                onClose={() => setView(evalId ? 'evaluation' : 'entry')}
+                onOpen={(eid) => { setEvalId(eid); setSection('review'); setView('evaluation') }}
+              />
+            )}
+            {view === 'statements' && (
+              <StatementsDatabasePanel
+                embedded
+                onClose={() => setView(evalId ? 'evaluation' : 'entry')}
+                onOpenEvaluation={(eid) => { setEvalId(eid); setSection('review'); setView('evaluation') }}
+              />
+            )}
+          </div>
+          {/* Only on the two pages that carry narrative prose. Elsewhere there is
+              no text for evidence to be bound to, and a permanently docked panel
+              would take width from pages that need it. */}
+          {showEvidence && (
+            <ErrorBoundary>
+              <EvidencePanel
+                data={anchors}
+                evalId={evalId}
+                width={evidenceWidth}
+                onWidthChange={setEvidenceWidthPersisted}
+                onValidated={reloadAnchors}
+              />
+            </ErrorBoundary>
+          )}
+          </>
+          )}
+        </div>
+        </AnchorsProvider>
+      </main>
+      <Footer />
+    </div>
+  )
+}

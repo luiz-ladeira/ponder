@@ -1,0 +1,217 @@
+/**
+ * The AOP API, exactly as the contract defines it.
+ *
+ * Every call goes through axios, never a bare fetch: only the request
+ * interceptor in session.ts attaches the bearer token, and these are all
+ * signed-in routes (P-11 is the same mistake made once already).
+ *
+ * The record is normalised on arrival — a missing `key_events`, a missing
+ * `ker_links` or an absent `essentiality` becomes an empty list or null rather
+ * than an exception several components deep. Nothing is invented: a field the
+ * backend did not send stays absent, and the view says so.
+ */
+import axios from 'axios'
+import {
+  isKnownKerLinkStatus,
+  type AopAuthorRequest, type AopEvaluationRecord, type AopEvaluationSummary,
+  type AopKerLink, type AopKeyEvent, type AopPreview, type AopStructurePayload,
+  type BiologicalLevel, type EntityOrigin, type KeSearchCandidate,
+} from './types'
+import { type LevelPlacement } from './lanes'
+
+/**
+ * Where an entity came from, when the payload says.
+ *
+ * Absent means AOP-Wiki: every record served before the authoring routes
+ * existed is an AOP-Wiki read, and the backend marks an authored entity
+ * explicitly. The guard against getting that wrong is not here but in
+ * `links.ts`, which issues no AOP-Wiki URL for an identifier that is not a
+ * bare wiki number, whatever the origin field claims.
+ */
+function originOf(value: unknown): EntityOrigin {
+  return value === 'user' ? 'user' : 'aopwiki'
+}
+
+function normaliseKeyEvents(raw: unknown): AopKeyEvent[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((ke: Partial<AopKeyEvent>, i: number) => ({
+    id: String(ke.id ?? ''),
+    title: ke.title ?? '',
+    short_name: ke.short_name ?? null,
+    role: ke.role ?? 'KE',
+    level: (ke.level ?? null) as BiologicalLevel | null,
+    level_origin: ke.level_origin ?? 'inferred',
+    organ_term: ke.organ_term ?? null,
+    cell_term: ke.cell_term ?? null,
+    order_index: typeof ke.order_index === 'number' ? ke.order_index : i,
+    origin: originOf(ke.origin),
+    aopwiki_ke_id: ke.aopwiki_ke_id ?? null,
+    custom_justification: ke.custom_justification ?? null,
+    match_offered: ke.match_offered === true,
+  }))
+}
+
+function normaliseLinks(raw: unknown): AopKerLink[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((l: Partial<AopKerLink>, i: number) => ({
+    ker_id: String(l.ker_id ?? ''),
+    evaluation_id: l.evaluation_id ?? null,
+    order_index: typeof l.order_index === 'number' ? l.order_index : i,
+    adjacency: l.adjacency ?? 'adjacent',
+    // A word this frontend does not know is reported as unrecognised, never
+    // folded into 'pending': a cancelled or finished relationship shown as
+    // 'not assessed' is a false statement about the run.
+    status: isKnownKerLinkStatus(l.status) ? l.status : 'unknown',
+    status_raw: typeof l.status === 'string' ? l.status : null,
+    upstream_ke_id: String(l.upstream_ke_id ?? ''),
+    downstream_ke_id: String(l.downstream_ke_id ?? ''),
+    crosses_levels: !!l.crosses_levels,
+    level_span: typeof l.level_span === 'number' ? l.level_span : 0,
+    title: l.title ?? null,
+    ratings: l.ratings ?? null,
+    non_adjacent_caveat: l.non_adjacent_caveat ?? null,
+    origin: originOf(l.origin),
+    custom_justification: l.custom_justification ?? null,
+    error: l.error ?? null,
+  }))
+}
+
+export function normaliseRecord(data: Partial<AopEvaluationRecord>): AopEvaluationRecord {
+  return {
+    ...(data as AopEvaluationRecord),
+    key_events: normaliseKeyEvents(data.key_events),
+    ker_links: normaliseLinks(data.ker_links),
+    aop_topic_results: data.aop_topic_results ?? {},
+    essentiality: data.essentiality ?? null,
+    progress_log: Array.isArray(data.progress_log) ? data.progress_log : [],
+  }
+}
+
+/** `GET /aop/{aop_id}/preview` — structure only, nothing assessed. */
+export async function fetchAopPreview(aopId: string): Promise<AopPreview> {
+  const r = await axios.get(`/api/aop/${encodeURIComponent(aopId)}/preview`)
+  return {
+    ...r.data,
+    aop_id: String(r.data?.aop_id ?? aopId),
+    title: r.data?.title ?? '',
+    key_events: normaliseKeyEvents(r.data?.key_events),
+    ker_links: normaliseLinks(r.data?.ker_links),
+  }
+}
+
+/** `POST /aop/evaluate` — creates the record with every KER link pending. */
+export async function createAopEvaluation(aopId: string): Promise<AopEvaluationRecord> {
+  const r = await axios.post('/api/aop/evaluate', { aop_id: aopId })
+  return normaliseRecord(r.data)
+}
+
+/** `GET /aop/{aop_eval_id}` — the full record. */
+export async function fetchAopRecord(aopEvalId: string): Promise<AopEvaluationRecord> {
+  const r = await axios.get(`/api/aop/${encodeURIComponent(aopEvalId)}`)
+  return normaliseRecord(r.data)
+}
+
+/** `GET /aops` — the stored AOP evaluations. */
+export async function listAopEvaluations(): Promise<AopEvaluationSummary[]> {
+  const r = await axios.get('/api/aops')
+  const rows = r.data?.aops ?? r.data?.evaluations ?? r.data
+  return Array.isArray(rows) ? rows : []
+}
+
+/** `POST /aop/{id}/ker/{ker_id}/evaluate` — the unmodified KER engine. */
+export async function evaluateKer(aopEvalId: string, kerId: string): Promise<string> {
+  const r = await axios.post(
+    `/api/aop/${encodeURIComponent(aopEvalId)}/ker/${encodeURIComponent(kerId)}/evaluate`, {},
+  )
+  return String(r.data?.job_id ?? '')
+}
+
+/** `POST /aop/{id}/assess` — (re)derive the AOP-level assessment. */
+export async function assessAop(aopEvalId: string): Promise<string> {
+  const r = await axios.post(`/api/aop/${encodeURIComponent(aopEvalId)}/assess`, {})
+  return String(r.data?.job_id ?? '')
+}
+
+/**
+ * `PUT /aop/{id}/levels` — persist the reader's placements.
+ *
+ * Returns the updated record, which is what the view then renders: the
+ * placement comes back with `level_origin: 'user'` from the server rather than
+ * being assumed locally, so a placement the backend refused does not linger on
+ * screen looking saved.
+ */
+export async function putLevels(
+  aopEvalId: string, placements: LevelPlacement[],
+): Promise<AopEvaluationRecord> {
+  const r = await axios.put(
+    `/api/aop/${encodeURIComponent(aopEvalId)}/levels`, { placements },
+  )
+  return normaliseRecord(r.data)
+}
+
+/** Export links. Followed by the authenticated click handler in session.ts. */
+export const aopReportHref = (aopEvalId: string, format: 'md' | 'html') =>
+  `/api/aop/${encodeURIComponent(aopEvalId)}/report?format=${format}`
+
+export const aopWikiZipHref = (aopEvalId: string) =>
+  `/api/aop/${encodeURIComponent(aopEvalId)}/aopwiki.zip`
+
+/* ───────────────────────── authoring an AOP ───────────────────────────────
+ *
+ * The second way into the workspace. `POST /aop/author` creates the record —
+ * `aop_id` comes back as `user:<short-uuid>` and `origin` as 'user' — and the
+ * structure is then written whole by `PUT /aop/{id}/structure`. Writing it
+ * whole rather than per key event is deliberate: a relationship names two key
+ * events, so a part-applied structure is one that can reference an endpoint
+ * that is not there.
+ */
+
+/** `POST /aop/author` — a new, empty AOP with no AOP-Wiki counterpart. */
+export async function authorAop(req: AopAuthorRequest): Promise<AopEvaluationRecord> {
+  const r = await axios.post('/api/aop/author', req)
+  return normaliseRecord(r.data)
+}
+
+/** `PUT /aop/{aop_eval_id}/structure` — the key events and the relationships. */
+export async function putAopStructure(
+  aopEvalId: string, payload: AopStructurePayload,
+): Promise<AopEvaluationRecord> {
+  const r = await axios.put(
+    `/api/aop/${encodeURIComponent(aopEvalId)}/structure`, payload,
+  )
+  return normaliseRecord(r.data)
+}
+
+/** `DELETE /aop/{aop_eval_id}/ker/{ker_id}` — drop one relationship. */
+export async function deleteAopKer(
+  aopEvalId: string, kerId: string,
+): Promise<AopEvaluationRecord> {
+  const r = await axios.delete(
+    `/api/aop/${encodeURIComponent(aopEvalId)}/ker/${encodeURIComponent(kerId)}`,
+  )
+  return normaliseRecord(r.data)
+}
+
+/** `DELETE /aop/{aop_eval_id}/ke/{ke_id}` — drop one key event. */
+export async function deleteAopKe(
+  aopEvalId: string, keId: string,
+): Promise<AopEvaluationRecord> {
+  const r = await axios.delete(
+    `/api/aop/${encodeURIComponent(aopEvalId)}/ke/${encodeURIComponent(keId)}`,
+  )
+  return normaliseRecord(r.data)
+}
+
+/**
+ * `GET /ke/search` — AOP-Wiki key events that may be the one being typed.
+ *
+ * The same route CustomKerBuilder reconciles a manually entered relationship
+ * endpoint against, used here for the same reason: re-typing an event that
+ * already exists creates a second entity that can never be exported against
+ * the authored page or matched to the same event assessed earlier.
+ */
+export async function searchKeyEvents(q: string): Promise<KeSearchCandidate[]> {
+  const r = await axios.get('/api/ke/search', { params: { q } })
+  const rows = r.data?.results
+  return Array.isArray(rows) ? (rows as KeSearchCandidate[]) : []
+}

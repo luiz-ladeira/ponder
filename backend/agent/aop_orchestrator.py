@@ -1,0 +1,1027 @@
+"""
+AOP orchestration: assemble a pathway, assess its relationships, derive §4.
+
+Mirrors ``run_ker_assessment`` one layer up, and the mirroring is deliberate:
+
+1. :func:`create_aop_evaluation` reads the AOP's structure and writes the record
+   with every relationship pending;
+2. :func:`run_ker_in_aop` assesses ONE relationship by calling the **existing,
+   unmodified** KER engine, and stores the ordinary ``evaluations`` row it
+   returns;
+3. :func:`derive_aop_assessment` fills the §4 topics and the essentiality block
+   from the child records. It is re-runnable at any time (the "Recompute AOP"
+   control) and is cheap, because it is mostly roll-up: it retrieves nothing
+   except the one essentiality evidence pass.
+
+The KER engine is called, never edited. A relationship assessed inside an AOP is
+an ordinary standalone assessment and stays openable on its own KER page.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import uuid
+from collections.abc import Callable
+
+from backend.agent.aop_synthesis import AopSynthesisAgent, render_topology
+from backend.agent.cancellation import JobCancelled, raise_if_cancelled
+from backend.assessment.aop_topics import AOP_TOPIC_REGISTRY
+from backend.assessment.bio_levels import LEVEL_LADDER, evidence_advice, level_span
+from backend.assessment.essentiality import (
+    ESSENTIALITY_RUBRIC_ATTRIBUTION,
+    ESSENTIALITY_RUBRIC_PROVENANCE,
+    assess_essentiality,
+)
+from backend.ingestion import AdjacencyMissing, fetch_aop, fetch_ke, is_stub
+from backend.models.aop import (
+    Adjacency,
+    AopEvaluationRecord,
+    AopKerLink,
+    AopKeyEvent,
+    AopStructure,
+    AuthoredOrigin,
+    KeMatchCandidate,
+    KeMatchOffer,
+    KeyEventRole,
+    LevelOrigin,
+    LinkStatus,
+)
+from backend.models.evaluation import EvaluationRecord, TopicResult
+from backend.models.xsd_types import KeyEventStructure
+from backend.store.aop_db import AopStore
+from backend.store.evaluation_ids import custom_ke_token, custom_ker_id
+
+log = logging.getLogger(__name__)
+
+
+# ── roadmap A-11: how a non-adjacent relationship is handled ──────────────────
+
+#: An OPEN OWNER DECISION, recorded in ``docs/DECISIONS.md`` and awaiting the
+#: owner. A non-adjacent relationship's empirical support is indirect by
+#: construction — one or more key events sit between its endpoints — and no
+#: rating policy for indirect linkage has been adopted. The safe default is to
+#: assess the relationship exactly as any other and to MARK it, carrying the
+#: caveat into every surface that renders it, rather than to silently rate it
+#: under a rubric written for adjacent steps or to refuse to assess it at all.
+NON_ADJACENT_POLICIES: tuple[str, ...] = ("assess_with_caveat", "skip")
+DEFAULT_NON_ADJACENT_POLICY = "assess_with_caveat"
+
+NON_ADJACENT_CAVEAT = (
+    "This relationship is non-adjacent in this AOP: one or more key events lie "
+    "between its two endpoints, so its empirical support is indirect by "
+    "construction. Ponder has adopted no rating policy for indirect linkage "
+    "(roadmap A-11 is an open decision awaiting the project owner), so the "
+    "ratings below were produced by the same rubric used for an adjacent "
+    "relationship and should be read with that in mind."
+)
+
+
+def non_adjacent_policy() -> str:
+    """The configured policy, with the safe default."""
+    value = (os.getenv("PONDER_NON_ADJACENT_POLICY") or "").strip()
+    if value in NON_ADJACENT_POLICIES:
+        return value
+    if value:
+        log.warning("PONDER_NON_ADJACENT_POLICY=%r is not one of %s — using %r.",
+                    value, NON_ADJACENT_POLICIES, DEFAULT_NON_ADJACENT_POLICY)
+    return DEFAULT_NON_ADJACENT_POLICY
+
+
+# ── 1. assemble ───────────────────────────────────────────────────────────────
+
+#: ``(ke_title, ke_description) -> (level, basis)``. Injected, so a level is
+#: inferred by a model in the application and by a stub in the tests, and so the
+#: assembly never depends on a model call succeeding.
+LevelInferrer = Callable[[str, str], tuple[str | None, str]]
+
+
+def create_aop_evaluation(
+    aop_id: str,
+    *,
+    store,
+    snapshot=None,
+    progress_cb: Callable[[str], None] | None = None,
+    infer_level: LevelInferrer | None = None,
+) -> AopEvaluationRecord:
+    """Read the AOP's structure and persist it with every relationship pending."""
+    def _log(msg: str) -> None:
+        log.info(msg)
+        if progress_cb:
+            progress_cb(msg)
+
+    _log(f"Reading AOP {aop_id} structure from AOP-Wiki…")
+    structure = fetch_aop(str(aop_id), snapshot)
+    record = build_record_from_structure(
+        structure, snapshot=snapshot, progress_cb=progress_cb, infer_level=infer_level)
+    aop_store = AopStore(store)
+    record.version = aop_store.next_version(record.aop_id)
+    aop_store.save(record)
+    _log(f"AOP {record.aop_id} assembled: {len(record.key_events)} key events, "
+         f"{len(record.ker_links)} relationships, all pending.")
+    return record
+
+
+def build_record_from_structure(
+    structure: AopStructure,
+    *,
+    snapshot=None,
+    progress_cb: Callable[[str], None] | None = None,
+    infer_level: LevelInferrer | None = None,
+) -> AopEvaluationRecord:
+    """The in-memory record for one AOP structure. No store, no network beyond
+    the key-event lookups the structure names."""
+    def _log(msg: str) -> None:
+        log.info(msg)
+        if progress_cb:
+            progress_cb(msg)
+
+    key_events: list[AopKeyEvent] = []
+    for i, (ke_id, role) in enumerate(structure.key_event_ids):
+        ke_struct = fetch_ke(str(ke_id), snapshot)
+        ke = AopKeyEvent(structure=ke_struct, role=role, order_index=i)
+        if ke_struct.biological_organization_level is None and infer_level is not None:
+            try:
+                level, basis = infer_level(ke_struct.title, ke_struct.description)
+            except Exception as exc:   # noqa: BLE001 — an un-levelled KE is not fatal
+                log.warning("level inference failed for KE %s: %s", ke_id, exc)
+                level, basis = None, ""
+            if level:
+                ke.set_level(level, origin=LevelOrigin.INFERRED, basis=basis)
+                _log(f"  key event {ke_id}: AOP-Wiki states no biological level; "
+                     f"inferred {level} — recorded as inferred, not as a lookup.")
+        key_events.append(ke)
+
+    by_id = {ke.id: ke for ke in key_events}
+    links: list[AopKerLink] = []
+    for i, (ker_id, adjacency) in enumerate(structure.relationships):
+        link = AopKerLink(ker_id=str(ker_id), order_index=i, adjacency=adjacency)
+        if adjacency is Adjacency.NON_ADJACENT:
+            link.caveat = NON_ADJACENT_CAVEAT
+        links.append(link)
+
+    record = AopEvaluationRecord(
+        id=str(uuid.uuid4()),
+        aop_id=structure.aop_id,
+        aop_guid=structure.guid,
+        snapshot_version=structure.snapshot_version,
+        title=structure.title,
+        short_name=structure.short_name,
+        abstract=structure.abstract,
+        background=structure.background,
+        status=dict(structure.status),
+        oecd_project=structure.oecd_project,
+        key_events=key_events,
+        ker_links=links,
+        stressors=list(structure.stressors),
+    )
+    _resolve_link_endpoints(record, snapshot=snapshot, by_id=by_id)
+    record.aop_topic_results.update(structural_topics(record, structure))
+    return record
+
+
+def _resolve_link_endpoints(record: AopEvaluationRecord, *, snapshot=None,
+                            by_id: dict | None = None) -> None:
+    """Fill each link's endpoints, title and level span from the KER structures."""
+    from backend.ingestion import fetch_ker, is_stub
+
+    by_id = by_id or {ke.id: ke for ke in record.key_events}
+    for link in record.ker_links:
+        try:
+            ker = fetch_ker(link.ker_id, snapshot)
+        except Exception as exc:   # noqa: BLE001
+            log.warning("KER %s structure unavailable: %s", link.ker_id, exc)
+            continue
+        if is_stub(ker):
+            continue
+        link.ker_guid = ker.id if _looks_like_guid(ker.id) else ""
+        up_num = _ke_number(ker.upstream_ke_id, snapshot)
+        dn_num = _ke_number(ker.downstream_ke_id, snapshot)
+        link.upstream_ke_id, link.downstream_ke_id = up_num, dn_num
+        up, dn = by_id.get(up_num), by_id.get(dn_num)
+        if up and dn:
+            link.title = f"{up.title} leads to {dn.title}"
+            link.level_span = level_span(up.level, dn.level)
+            link.crosses_levels = link.level_span > 0
+
+
+def _looks_like_guid(value: str) -> bool:
+    parts = str(value or "").split("-")
+    return len(parts) == 5 and all(
+        all(c in "0123456789abcdefABCDEF" for c in p) for p in parts)
+
+
+def _ke_number(ke_id: str, snapshot) -> str:
+    if snapshot is not None:
+        return snapshot._ke_num_map.get(ke_id, ke_id)
+    return ke_id
+
+
+def structural_topics(record: AopEvaluationRecord,
+                      structure: AopStructure | None = None) -> dict[str, TopicResult]:
+    """The two STRUCTURAL topics. Deterministic: no model call, nothing inferred."""
+    overview = AOP_TOPIC_REGISTRY["aop_overview"]
+    stress = AOP_TOPIC_REGISTRY["aop_stressors"]
+    status_bits = ", ".join(f"{k.replace('_', ' ')}: {v}"
+                            for k, v in record.status.items() if v) or "not stated"
+    return {
+        "aop_overview": TopicResult(
+            topic_key="aop_overview", kind=overview.kind.value,
+            narrative=(f"AOP {record.aop_id}: {record.title}. "
+                       f"AOP-Wiki development status — {status_bits}. "
+                       f"{len(record.key_events)} key events and "
+                       f"{len(record.ker_links)} relationships, of which "
+                       f"{len(record.non_adjacent_links())} non-adjacent.\n\n"
+                       + render_topology(record)),
+            methods=("Read from the AOP-Wiki record. AOP-Wiki's own confidence "
+                     "ratings are not read: only the structure, the adjacency of "
+                     "each relationship and the declared biological levels."),
+            extra={"provenance": "read from the AOP-Wiki record; no model call",
+                   "non_adjacent_ker_ids": [link.ker_id
+                                            for link in record.non_adjacent_links()]},
+        ),
+        "aop_stressors": TopicResult(
+            topic_key="aop_stressors", kind=stress.kind.value,
+            narrative=("; ".join(f"{s.name}" for s in record.stressors if s.name)
+                       or "No prototypical stressor is declared for this AOP."),
+            table_rows=[{"name": s.name, "description": s.description}
+                        for s in record.stressors],
+            no_evidence=not record.stressors,
+            extra={"provenance": "read from the AOP-Wiki record; no model call"},
+        ),
+    }
+
+
+# ── 2. assess one relationship, with the unmodified KER engine ────────────────
+
+#: The KER engine's entry point, injected so tests can script it. The default is
+#: ``backend.agent.orchestrator.run_ker_assessment`` — called, never edited.
+KerRunner = Callable[..., EvaluationRecord]
+
+
+def run_ker_in_aop(
+    aop_eval_id: str,
+    ker_id: str,
+    *,
+    store,
+    runner: KerRunner | None = None,
+    progress_cb: Callable[[str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    **runner_kwargs,
+) -> AopEvaluationRecord:
+    """Assess ONE relationship of an AOP and record the result on its link.
+
+    ``cancel_check`` is handed straight to the KER engine, which polls it at
+    every stage boundary and raises
+    :class:`~backend.agent.cancellation.JobCancelled`. The link is then left in
+    the ``cancelled`` state — not ``pending``, which would read as never
+    started, and not ``failed``, which would blame the tool — and no evaluation
+    is recorded for it.
+    """
+    def _log(msg: str) -> None:
+        log.info(msg)
+        if progress_cb:
+            progress_cb(msg)
+
+    aop_store = AopStore(store)
+    record = aop_store.get(aop_eval_id)
+    if record is None:
+        raise LookupError(f"No AOP evaluation {aop_eval_id}")
+    link = record.link(ker_id)
+    if link is None:
+        raise LookupError(f"AOP {record.aop_id} does not contain relationship {ker_id}")
+
+    if (link.adjacency is Adjacency.NON_ADJACENT
+            and non_adjacent_policy() == "skip"):
+        link.status = LinkStatus.PENDING
+        link.caveat = NON_ADJACENT_CAVEAT + (
+            " The configured policy is 'skip', so it was not assessed.")
+        record.progress_log.append(
+            f"KER {ker_id} skipped: non-adjacent, and the configured policy is 'skip'.")
+        aop_store.save(record)
+        return record
+
+    if link.origin is AuthoredOrigin.USER:
+        raise ValueError(
+            f"Relationship {ker_id} was authored by a user and is not in the "
+            f"AOP-Wiki snapshot, so run_ker_assessment cannot resolve it. It is "
+            f"assessed through the custom-KER pipeline instead "
+            f"(see custom_ker_spec and attach_ker_evaluation).")
+
+    if runner is None:
+        from backend.agent.orchestrator import run_ker_assessment as runner
+
+    def _record_cancellation() -> None:
+        """Leave the link truthful, and distinguishable from a failure.
+
+        Nothing partial is stored: the engine raises before it persists, so the
+        link carries no evaluation id and does not count as assessed.
+        """
+        link.status = LinkStatus.CANCELLED
+        link.evaluation_id = None
+        link.error = ""
+        record.progress_log.append(
+            f"KER {ker_id} stopped at the user's request; no assessment was stored.")
+        aop_store.save(record)
+        _log(f"⛔ KER {ker_id} stopped at the user's request.")
+
+    # Before anything is marked running or spent: a stop requested while the job
+    # was still queued must not start the engine at all.
+    if cancel_check is not None and cancel_check():
+        _record_cancellation()
+        raise JobCancelled()
+
+    link.status = LinkStatus.RUNNING
+    aop_store.save(record)
+    if link.adjacency is Adjacency.NON_ADJACENT:
+        _log(f"KER {ker_id} is NON-ADJACENT in this AOP. {NON_ADJACENT_CAVEAT}")
+    advice = _link_advice(record, link)
+    if advice.get("crosses_levels"):
+        _log(f"KER {ker_id}: {advice['note']}")
+
+    try:
+        child = runner(str(ker_id), progress_cb=progress_cb,
+                       cancel_check=cancel_check, **runner_kwargs)
+    except JobCancelled:
+        _record_cancellation()
+        raise
+    except Exception as exc:
+        log.exception("KER %s failed inside AOP %s", ker_id, record.aop_id)
+        link.status = LinkStatus.FAILED
+        link.error = f"{exc.__class__.__name__}: {exc}"
+        record.progress_log.append(f"KER {ker_id} failed: {link.error}")
+        aop_store.save(record)
+        return record
+
+    link.evaluation_id = child.id
+    link.status = LinkStatus.DONE
+    link.title = link.title or f"{child.upstream_ke.title} leads to {child.downstream_ke.title}"
+    link.ratings = _ratings_of(child)
+    record.progress_log.append(
+        f"KER {ker_id} assessed as evaluation {child.id} (version {child.version}).")
+    aop_store.save(record)
+    _log(f"KER {ker_id} done ({record.n_done()}/{len(record.ker_links)} relationships).")
+    return record
+
+
+def _ratings_of(child: EvaluationRecord) -> dict[str, str]:
+    tbh = child.tailored_bh
+    if tbh is None:
+        return {}
+    out = {
+        "biological_plausibility": tbh.biological_plausibility.rating.value,
+        "empirical_support": tbh.empirical_support.rating.value,
+        "ker_confidence_summary": tbh.overall_ker_woe.value,
+    }
+    if tbh.quantitative_understanding is not None:
+        out["quantitative_understanding"] = tbh.quantitative_understanding.rating.value
+    else:
+        out["quantitative_understanding"] = "Not Specified"
+    return out
+
+
+def _link_advice(record: AopEvaluationRecord, link: AopKerLink) -> dict:
+    up = record.ke(link.upstream_ke_id)
+    dn = record.ke(link.downstream_ke_id)
+    return evidence_advice(up.level if up else None, dn.level if dn else None)
+
+
+def retrieval_hint_for_link(record: AopEvaluationRecord, link: AopKerLink) -> str:
+    """The ADVISORY Europe PMC clause for a cross-level relationship, or "".
+
+    Offered to the retrieval step as a hint. It widens what the search reaches
+    and never constrains what the assessment may conclude.
+    """
+    from backend.assessment.bio_levels import retrieval_hint
+
+    up = record.ke(link.upstream_ke_id)
+    dn = record.ke(link.downstream_ke_id)
+    return retrieval_hint(up.level if up else None, dn.level if dn else None)
+
+
+# ── 3. derive the AOP-level assessment ────────────────────────────────────────
+
+def derive_aop_assessment(
+    record: AopEvaluationRecord,
+    *,
+    store,
+    llm_json,
+    essentiality_collector,
+    essentiality_rater,
+    progress_cb: Callable[[str], None] | None = None,
+    persist: bool = True,
+    cancel_check: Callable[[], bool] | None = None,
+) -> AopEvaluationRecord:
+    """Fill the §4 topics and the essentiality block from the child KER records.
+
+    Re-runnable at any time. User-placed biological levels are never touched by
+    it: a recompute rewrites the narratives, not the placements.
+
+    ``cancel_check`` is polled at each stage boundary — before the essentiality
+    retrieval pass, before the synthesis calls and before anything is written —
+    and is handed to the essentiality collector, which is the only stage here
+    that retrieves. A cancelled derivation writes nothing, so the record keeps
+    the §4 block it had.
+    """
+    def _log(msg: str) -> None:
+        log.info(msg)
+        if progress_cb:
+            progress_cb(msg)
+
+    aop_store = AopStore(store)
+    children: dict[str, EvaluationRecord] = {}
+    for link in record.ker_links:
+        if not link.evaluation_id:
+            continue
+        child = store.get_evaluation(link.evaluation_id)
+        if child is None:
+            record.degradations.append(
+                f"The evaluation {link.evaluation_id} recorded for KER {link.ker_id} "
+                f"is not in the database; the relationship was treated as unassessed.")
+            link.status = LinkStatus.PENDING
+            link.evaluation_id = None
+            continue
+        children[child.id] = child
+        link.ratings = _ratings_of(child) or link.ratings
+
+    assessed = len(children)
+    if assessed < len(record.ker_links):
+        record.degradations.append(
+            f"{len(record.ker_links) - assessed} of {len(record.ker_links)} "
+            f"relationships are not assessed. The AOP-level sections were derived "
+            f"from the {assessed} that are, and say so.")
+    _log(f"Deriving the AOP assessment from {assessed} stored KER assessment(s)…")
+
+    # §4B first: §4C reads it. This is the only stage here that retrieves, so it
+    # is both the longest and the one whose cancellation matters most.
+    raise_if_cancelled(cancel_check)
+    record.essentiality = assess_essentiality(
+        record, collector=essentiality_collector, rater=essentiality_rater,
+        progress_cb=progress_cb, cancel_check=cancel_check)
+    record.aop_topic_results["key_event_essentiality"] = _essentiality_topic(record)
+
+    raise_if_cancelled(cancel_check)
+    agent = AopSynthesisAgent(llm_json, progress_cb=progress_cb)
+    sections = agent.compose(record, children,
+                             essentiality_digest=essentiality_digest(record))
+    record.aop_topic_results.update(sections)
+    record.aop_topic_results.update(structural_topics(record))
+
+    # Nothing partial is persisted: a derivation stopped halfway leaves the
+    # record with whatever §4 block it had before, not with half a new one.
+    raise_if_cancelled(cancel_check)
+    if persist:
+        aop_store.save(record)
+    _log("AOP assessment derived.")
+    return record
+
+
+def _essentiality_topic(record: AopEvaluationRecord) -> TopicResult:
+    spec = AOP_TOPIC_REGISTRY["key_event_essentiality"]
+    ess = record.essentiality
+    ids = sorted({sid for row in ess.evidence for sid in row.statement_ids})
+    return TopicResult(
+        topic_key="key_event_essentiality",
+        kind=spec.kind.value,
+        rating=ess.confidence,
+        narrative=ess.rationale,
+        uncertainties=ess.uncertainties,
+        supporting_statement_ids=ids,
+        table_rows=[row.model_dump() for row in ess.evidence],
+        no_evidence=not any(not row.has_no_data for row in ess.evidence),
+        methods=(f"One confidence call for the entire AOP, under the OECD AOP "
+                 f"Developers' Handbook {ESSENTIALITY_RUBRIC_ATTRIBUTION} "
+                 f"descriptors. {ESSENTIALITY_RUBRIC_PROVENANCE}"),
+        extra={
+            "provenance": (f"one call over the manipulation evidence collected for "
+                           f"{len(ess.evidence)} key event(s); the per-key-event rows "
+                           f"carry evidence only and no rating"),
+            "kes_without_data": ess.kes_without_data(),
+            "rubric_attribution": ESSENTIALITY_RUBRIC_ATTRIBUTION,
+        },
+    )
+
+
+def essentiality_digest(record: AopEvaluationRecord) -> str:
+    ess = record.essentiality
+    lines = [f"Confidence (one call for the whole AOP): {ess.confidence.value}",
+             f"Rationale: {ess.rationale}",
+             f"Uncertainties: {ess.uncertainties}", "", "Per key event (evidence only — no rating):"]
+    for row in ess.evidence:
+        if row.has_no_data:
+            lines.append(f"- {row.ke_title or row.ke_id}: no essentiality evidence retrieved.")
+        else:
+            lines.append(f"- {row.ke_title or row.ke_id}: {row.study_type}; "
+                         f"manipulated: {row.what_was_manipulated}; "
+                         f"observed: {row.observed_impact}"
+                         + (" [DISCORDANT]" if row.discordant else "")
+                         + (f" (statements: {', '.join(row.statement_ids)})"
+                            if row.statement_ids else ""))
+    return "\n".join(lines)
+
+
+# ── 4. biological-level placement ─────────────────────────────────────────────
+
+def apply_level_placements(
+    record: AopEvaluationRecord,
+    placements: list[dict],
+    *,
+    store=None,
+    placed_by: str = "",
+    persist: bool = True,
+) -> AopEvaluationRecord:
+    """Persist a user's drag-and-drop placements.
+
+    A placement is recorded as ``level_origin='user'`` with who placed it and
+    when, and it survives every later recompute: nothing in
+    :func:`derive_aop_assessment` touches a level. An unknown level value is
+    refused rather than stored, because a level outside the XSD enumeration
+    cannot be exported.
+    """
+    known = set(LEVEL_LADDER)
+    for item in placements:
+        ke_id = str(item.get("ke_id") or "")
+        level = item.get("level")
+        ke = record.ke(ke_id)
+        if ke is None:
+            raise LookupError(f"AOP {record.aop_id} has no key event {ke_id}")
+        if level is not None and str(level) not in known:
+            raise ValueError(
+                f"{level!r} is not a value of the AOP-Wiki "
+                f"biological-organization-level enumeration.")
+        ke.set_level(str(level) if level is not None else None,
+                     origin=LevelOrigin.USER, by=placed_by or "an unidentified user")
+        record.progress_log.append(
+            f"Key event {ke_id} placed at {level} by {placed_by or 'an unidentified user'}.")
+
+    # The spans depend on the levels, so they are recomputed here rather than
+    # left stale until the next full derivation.
+    for link in record.ker_links:
+        up, dn = record.ke(link.upstream_ke_id), record.ke(link.downstream_ke_id)
+        link.level_span = level_span(up.level if up else None, dn.level if dn else None)
+        link.crosses_levels = link.level_span > 0
+    record.aop_topic_results.update(structural_topics(record))
+    if persist and store is not None:
+        AopStore(store).save(record)
+    return record
+
+
+def level_ladder_payload() -> list[str]:
+    """The ladder, for the workspace UI's lanes."""
+    return list(LEVEL_LADDER)
+
+
+# ── 5. author an AOP from scratch (roadmap P-09, over P-03) ───────────────────
+#
+# Two ways in, one record out. ``create_aop_evaluation`` reads an AOP-Wiki AOP;
+# the functions below build one from nothing. The record says which it is
+# (``origin``), and so does every element inside it, because the two differ in
+# what they can do: an AOP-Wiki relationship is assessed by
+# ``run_ker_assessment(ker_id)``, which resolves it from the snapshot, while a
+# user-authored one has no snapshot entry and is assessed through the custom-KER
+# pipeline. One AOP may hold both.
+
+#: ``user:<short-uuid>``. Deliberately not a number: an AOP id that looks like an
+#: AOP-Wiki id would be read as one everywhere it is printed.
+USER_AOP_PREFIX = "user:"
+
+
+def author_aop(
+    title: str,
+    *,
+    store,
+    short_name: str = "",
+    abstract: str = "",
+    background: str = "",
+    authored_by: str = "",
+    progress_cb: Callable[[str], None] | None = None,
+) -> AopEvaluationRecord:
+    """Create an empty, user-authored AOP and persist it.
+
+    It has no key events and no relationships yet; the structure arrives through
+    :func:`apply_structure`, which is where the P-03 reconciliation rules are
+    enforced.
+    """
+    clean = (title or "").strip()
+    if not clean:
+        raise ValueError("A new AOP needs a title.")
+    record = AopEvaluationRecord(
+        id=str(uuid.uuid4()),
+        aop_id=f"{USER_AOP_PREFIX}{uuid.uuid4().hex[:8]}",
+        origin=AuthoredOrigin.USER,
+        authored_by=authored_by or "an unidentified user",
+        title=clean,
+        short_name=(short_name or "").strip() or clean[:60],
+        abstract=(abstract or "").strip(),
+        background=(background or "").strip(),
+        status={"wiki_development_status":
+                "Authored in Ponder; not an AOP-Wiki record"},
+    )
+    record.aop_topic_results.update(structural_topics(record))
+    aop_store = AopStore(store)
+    record.version = aop_store.next_version(record.aop_id)
+    aop_store.save(record)
+    if progress_cb:
+        progress_cb(f"AOP {record.aop_id} created: {record.title!r}, no key events yet.")
+    return record
+
+
+def ke_match_candidates(title: str, snapshot, *, limit: int = 5
+                        ) -> list[KeMatchCandidate]:
+    """Ranked AOP-Wiki key events that may be the event the user just typed.
+
+    The offer side of P-03: the candidates are returned so the user can accept
+    one (which swaps in the AOP-Wiki structure) or decline them all (which keeps
+    their event and records that the offer was refused). Nothing here replaces
+    anything.
+    """
+    if snapshot is None:
+        return []
+    try:
+        rows = snapshot.search_kes(title or "", limit=max(1, limit))
+    except Exception as exc:   # noqa: BLE001 — an unsearchable snapshot is not fatal
+        log.warning("key-event reconciliation search failed for %r: %s", title, exc)
+        return []
+    # ``search_kes`` returns the snapshot's own row shape: the numeric id is
+    # ``aop_wiki_id`` and the explanation is ``match_reason``.
+    return [
+        KeMatchCandidate(
+            ke_id=str(row.get("aop_wiki_id") or row.get("ke_id")
+                      or row.get("guid") or ""),
+            title=str(row.get("title") or ""),
+            score=float(row.get("score") or 0.0),
+            reason=str(row.get("match_reason") or row.get("reason") or ""),
+        )
+        for row in rows
+    ]
+
+
+def _authored_key_event(item: dict, *, snapshot, existing: AopKeyEvent | None,
+                        order_index: int, edited_by: str) -> AopKeyEvent:
+    """One submitted key event, reconciled.
+
+    An event marked ``aopwiki`` must carry its AOP-Wiki id and is replaced by the
+    wiki's own structure — that is what accepting a suggestion means. An event
+    marked ``user`` keeps what the author typed, must say why no AOP-Wiki event
+    was used, and carries the candidates that were offered and declined.
+    """
+    role = KeyEventRole(str(item.get("role") or "KE"))
+    origin = AuthoredOrigin(str(item.get("origin") or "user"))
+    wiki_id = str(item.get("aopwiki_ke_id") or "").strip()
+    title = str(item.get("title") or "").strip()
+
+    if origin is AuthoredOrigin.AOPWIKI:
+        if not wiki_id:
+            raise ValueError(
+                f"Key event {title or item.get('id')!r} is marked as coming from "
+                f"AOP-Wiki but carries no AOP-Wiki identifier. Accept a candidate "
+                f"from the reconciliation step, or mark it as user-defined.")
+        structure = fetch_ke(wiki_id, snapshot)
+        if is_stub(structure):
+            raise ValueError(
+                f"Key event {wiki_id} could not be resolved from AOP-Wiki. Load a "
+                f"snapshot in Settings, or enter it as a user-defined key event.")
+        ke = AopKeyEvent(structure=structure, role=role, order_index=order_index,
+                         origin=AuthoredOrigin.AOPWIKI)
+    else:
+        if not title:
+            raise ValueError("A user-defined key event needs a title.")
+        justification = str(item.get("custom_justification") or "").strip()
+        if not justification:
+            raise ValueError(
+                f"The user-defined key event {title!r} needs a short statement of "
+                f"why an existing AOP-Wiki key event was not used. Entering one "
+                f"that already exists creates a second entity whose relationship "
+                f"can never be compared with the authored page.")
+        short = str(item.get("short_name") or "").strip() or title[:60]
+        local_id = str(item.get("id") or "").strip() or (
+            f"custom-ke:{short.lower().replace(' ', '-')[:50]}")
+        structure = KeyEventStructure(
+            id=local_id,
+            aop_wiki_id=None,
+            title=title,
+            short_name=short,
+            description=str(item.get("description") or "").strip(),
+            origin="custom",
+            custom_justification=justification,
+        )
+        ke = AopKeyEvent(structure=structure, role=role, order_index=order_index,
+                         origin=AuthoredOrigin.USER,
+                         custom_justification=justification)
+        # P-03 part 2: declining is recorded, with the candidates, who declined
+        # and when. Carried forward from the stored event so a later structure
+        # edit does not erase the history of the refusal.
+        if existing is not None:
+            ke.match_offered = list(existing.match_offered)
+        offered = item.get("match_offered") or []
+        if offered:
+            candidates = [
+                KeMatchCandidate(
+                    ke_id=str(c.get("ke_id") or ""),
+                    title=str(c.get("title") or ""),
+                    score=float(c.get("score") or 0.0),
+                    reason=str(c.get("reason") or ""),
+                )
+                for c in offered
+            ]
+            already = {tuple(sorted(c.ke_id for c in off.candidates))
+                       for off in ke.match_offered}
+            if tuple(sorted(c.ke_id for c in candidates)) not in already:
+                ke.match_offered.append(KeMatchOffer(
+                    candidates=candidates,
+                    declined_by=edited_by or "an unidentified user",
+                    note=("Offered during manual entry and declined; the "
+                          "user-defined key event was kept."),
+                ))
+
+    # A level the author placed is their judgement and is attributed as one. A
+    # level the wiki already states is left alone unless the author moved it.
+    level = item.get("level")
+    if level is not None and str(level).strip():
+        if str(level) not in set(LEVEL_LADDER):
+            raise ValueError(
+                f"{level!r} is not a value of the AOP-Wiki "
+                f"biological-organization-level enumeration.")
+        if ke.level != str(level):
+            ke.set_level(str(level), origin=LevelOrigin.USER,
+                         by=edited_by or "an unidentified user")
+    elif (existing is not None and existing.level_origin is LevelOrigin.USER
+            and ke.level is None):
+        ke.structure.biological_organization_level = (
+            existing.structure.biological_organization_level)
+        ke.level_origin = LevelOrigin.USER
+        ke.level_placed_by = existing.level_placed_by
+        ke.level_placed_at = existing.level_placed_at
+    return ke
+
+
+def _authored_link(item: dict, *, record: AopEvaluationRecord,
+                   by_id: dict[str, AopKeyEvent], order_index: int,
+                   existing: dict[str, AopKerLink]) -> AopKerLink:
+    """One submitted relationship, with its adjacency stated rather than assumed."""
+    origin = AuthoredOrigin(str(item.get("origin") or "user"))
+    up_id = str(item.get("upstream_ke_id") or "").strip()
+    dn_id = str(item.get("downstream_ke_id") or "").strip()
+    up, dn = by_id.get(up_id), by_id.get(dn_id)
+    if up is None or dn is None:
+        missing = up_id if up is None else dn_id
+        raise ValueError(
+            f"Relationship endpoint {missing!r} is not one of this AOP's key events. "
+            f"Add the key event first, then the relationship.")
+    if up_id == dn_id:
+        raise ValueError(f"A relationship cannot have {up_id!r} at both ends.")
+
+    raw_adjacency = item.get("adjacency")
+    # A-09 holds for authored relationships too: the author states adjacency or
+    # the relationship is refused. Defaulting to 'adjacent' would assert a
+    # topology nobody authored.
+    if raw_adjacency is None or not str(raw_adjacency).strip():
+        raise AdjacencyMissing(
+            record.aop_id, str(item.get("ker_id") or f"{up_id}->{dn_id}"))
+    adjacency = Adjacency(str(raw_adjacency).strip())
+
+    if origin is AuthoredOrigin.AOPWIKI:
+        ker_id = str(item.get("ker_id") or "").strip()
+        if not ker_id:
+            raise ValueError(
+                "A relationship marked as coming from AOP-Wiki must carry its "
+                "AOP-Wiki relationship identifier.")
+        justification = ""
+    else:
+        justification = str(item.get("custom_justification") or "").strip()
+        if not justification:
+            raise ValueError(
+                f"The user-authored relationship {up.title!r} → {dn.title!r} needs a "
+                f"short statement of why an existing AOP-Wiki relationship was not "
+                f"used.")
+        ker_id = str(item.get("ker_id") or "").strip() or custom_ker_id(
+            custom_ke_token(up.aopwiki_ke_id, up.short_name, up.title),
+            custom_ke_token(dn.aopwiki_ke_id, dn.short_name, dn.title),
+        )
+
+    link = AopKerLink(
+        ker_id=ker_id, order_index=order_index, adjacency=adjacency,
+        origin=origin, custom_justification=justification,
+        upstream_ke_id=up_id, downstream_ke_id=dn_id,
+        title=(str(item.get("title") or "").strip()
+               or f"{up.title} leads to {dn.title}"),
+    )
+    # A relationship already assessed keeps its assessment across a structure
+    # edit: re-authoring the pathway must not silently discard work.
+    prior = existing.get(ker_id)
+    if prior is not None:
+        link.evaluation_id = prior.evaluation_id
+        link.status = prior.status
+        link.ratings = dict(prior.ratings)
+        link.error = prior.error
+        link.ker_guid = prior.ker_guid
+    if adjacency is Adjacency.NON_ADJACENT:
+        link.caveat = NON_ADJACENT_CAVEAT
+    link.level_span = level_span(up.level, dn.level)
+    link.crosses_levels = link.level_span > 0
+    return link
+
+
+def apply_structure(
+    record: AopEvaluationRecord,
+    key_events: list[dict],
+    ker_links: list[dict],
+    *,
+    store=None,
+    snapshot=None,
+    edited_by: str = "",
+    persist: bool = True,
+) -> AopEvaluationRecord:
+    """Replace this AOP's key events and relationships with the submitted ones.
+
+    Enforces the P-03 rules on the way in — an AOP-Wiki event must carry its id,
+    a user-defined event must say why, a declined suggestion is recorded, and a
+    relationship without a stated adjacency is refused — and raises before
+    anything is written when one of them is broken, so a rejected edit leaves the
+    stored AOP exactly as it was.
+    """
+    prior_kes = {ke.id: ke for ke in record.key_events}
+    prior_links = {link.ker_id: link for link in record.ker_links}
+
+    new_kes: list[AopKeyEvent] = []
+    for i, item in enumerate(key_events or []):
+        new_kes.append(_authored_key_event(
+            item, snapshot=snapshot,
+            existing=prior_kes.get(str(item.get("id") or "").strip()),
+            order_index=i, edited_by=edited_by))
+    seen: set[str] = set()
+    for ke in new_kes:
+        if ke.id in seen:
+            raise ValueError(f"Key event {ke.id!r} is listed twice in this AOP.")
+        seen.add(ke.id)
+
+    by_id = {ke.id: ke for ke in new_kes}
+    new_links: list[AopKerLink] = []
+    for i, item in enumerate(ker_links or []):
+        new_links.append(_authored_link(
+            item, record=record, by_id=by_id, order_index=i, existing=prior_links))
+    link_ids: set[str] = set()
+    for link in new_links:
+        if link.ker_id in link_ids:
+            raise ValueError(
+                f"Relationship {link.ker_id!r} is listed twice in this AOP.")
+        link_ids.add(link.ker_id)
+
+    record.key_events = new_kes
+    record.ker_links = new_links
+    record.aop_topic_results.update(structural_topics(record))
+    record.progress_log.append(
+        f"Structure set by {edited_by or 'an unidentified user'}: "
+        f"{len(new_kes)} key event(s) "
+        f"({len(record.authored_key_events())} user-defined), "
+        f"{len(new_links)} relationship(s) "
+        f"({len(record.authored_links())} user-authored).")
+    if persist and store is not None:
+        AopStore(store).save(record)
+    return record
+
+
+def remove_ker(record: AopEvaluationRecord, ker_id: str, *, store=None,
+               persist: bool = True) -> AopEvaluationRecord:
+    """Drop one relationship from this AOP."""
+    link = record.link(str(ker_id))
+    if link is None:
+        raise LookupError(
+            f"AOP {record.aop_id} does not contain relationship {ker_id}")
+    record.ker_links = [other for other in record.ker_links
+                        if other.ker_id != link.ker_id]
+    for i, other in enumerate(record.ker_links):
+        other.order_index = i
+    record.progress_log.append(f"Relationship {link.ker_id} removed from the AOP.")
+    record.aop_topic_results.update(structural_topics(record))
+    if persist and store is not None:
+        AopStore(store).save(record)
+    return record
+
+
+def remove_ke(record: AopEvaluationRecord, ke_id: str, *, store=None,
+              persist: bool = True) -> AopEvaluationRecord:
+    """Drop one key event, provided no relationship still uses it.
+
+    Refused rather than cascaded: removing the relationships along with the event
+    would delete assessments the user did not ask to delete, and leaving them
+    would point them at an event that is gone.
+    """
+    ke = record.ke(str(ke_id))
+    if ke is None:
+        raise LookupError(f"AOP {record.aop_id} has no key event {ke_id}")
+    used = record.links_using_ke(ke.id)
+    if used:
+        raise ValueError(
+            f"Key event {ke.id} is still used by relationship(s) "
+            f"{', '.join(link.ker_id for link in used)}. Remove those first.")
+    record.key_events = [other for other in record.key_events if other.id != ke.id]
+    for i, other in enumerate(record.key_events):
+        other.order_index = i
+    record.progress_log.append(f"Key event {ke.id} removed from the AOP.")
+    record.aop_topic_results.update(structural_topics(record))
+    if persist and store is not None:
+        AopStore(store).save(record)
+    return record
+
+
+def custom_ker_spec(record: AopEvaluationRecord, link: AopKerLink) -> dict:
+    """The ``CustomKerSpec`` payload for a user-authored relationship.
+
+    Built from the AOP's own key events so the relationship is assessed through
+    the existing custom-KER pipeline — the same path a standalone custom
+    relationship takes, with the same reconciliation already applied — rather
+    than through ``run_ker_assessment``, which can only resolve a relationship
+    the AOP-Wiki snapshot holds.
+    """
+    if link.origin is not AuthoredOrigin.USER:
+        raise ValueError(
+            f"Relationship {link.ker_id} is an AOP-Wiki relationship; it is "
+            f"assessed with run_ker_assessment, not through the custom-KER path.")
+    up, dn = record.link_endpoints(link)
+    if up is None or dn is None:
+        raise LookupError(
+            f"Relationship {link.ker_id} has an endpoint that is not in this AOP.")
+
+    def endpoint(ke: AopKeyEvent) -> dict:
+        if ke.origin is AuthoredOrigin.AOPWIKI and ke.aopwiki_ke_id:
+            return {"aop_wiki_id": ke.aopwiki_ke_id, "title": ke.title,
+                    "short_name": ke.short_name,
+                    "description": ke.structure.description,
+                    "origin": "aop-wiki", "custom_justification": None}
+        return {"aop_wiki_id": None, "title": ke.title,
+                "short_name": ke.short_name,
+                "description": ke.structure.description,
+                "origin": "custom",
+                "custom_justification": (ke.custom_justification
+                                         or ke.structure.custom_justification
+                                         or "Entered as part of a user-authored AOP.")}
+
+    return {
+        "upstream": endpoint(up),
+        "downstream": endpoint(dn),
+        "relationship_title": link.title or f"{up.title} leads to {dn.title}",
+        "description": link.custom_justification,
+    }
+
+
+def attach_ker_evaluation(
+    aop_eval_id: str,
+    ker_id: str,
+    evaluation_id: str | None,
+    *,
+    store,
+    cancelled: bool = False,
+    error: str = "",
+) -> AopEvaluationRecord:
+    """Record the outcome of an externally-run assessment on this AOP's link.
+
+    Used by the custom-KER path, where the assessment is run by the API's own
+    pipeline and this layer learns only its result. ``evaluation_id`` of ``None``
+    with ``cancelled=True`` leaves the link in the cancelled state; with
+    ``cancelled=False`` and an error, in the failed state.
+    """
+    aop_store = AopStore(store)
+    record = aop_store.get(aop_eval_id)
+    if record is None:
+        raise LookupError(f"No AOP evaluation {aop_eval_id}")
+    link = record.link(str(ker_id))
+    if link is None:
+        raise LookupError(
+            f"AOP {record.aop_id} does not contain relationship {ker_id}")
+
+    if cancelled:
+        link.status = LinkStatus.CANCELLED
+        link.evaluation_id = None
+        link.error = ""
+        record.progress_log.append(
+            f"KER {ker_id} stopped at the user's request; no assessment was stored.")
+        aop_store.save(record)
+        return record
+    if not evaluation_id:
+        link.status = LinkStatus.FAILED
+        link.error = error or "the relationship could not be assessed"
+        record.progress_log.append(f"KER {ker_id} failed: {link.error}")
+        aop_store.save(record)
+        return record
+
+    child = store.get_evaluation(evaluation_id)
+    if child is None:
+        link.status = LinkStatus.FAILED
+        link.error = (f"the assessment reported evaluation {evaluation_id}, which is "
+                      f"not in the database")
+        record.progress_log.append(f"KER {ker_id} failed: {link.error}")
+        aop_store.save(record)
+        return record
+
+    link.evaluation_id = child.id
+    link.status = LinkStatus.DONE
+    link.error = ""
+    link.title = link.title or (f"{child.upstream_ke.title} leads to "
+                                f"{child.downstream_ke.title}")
+    link.ratings = _ratings_of(child)
+    record.progress_log.append(
+        f"KER {ker_id} assessed as evaluation {child.id} (version {child.version}) "
+        f"through the custom-relationship pipeline.")
+    aop_store.save(record)
+    return record

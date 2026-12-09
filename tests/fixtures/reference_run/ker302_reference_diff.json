@@ -1,0 +1,211 @@
+{
+ "identical": false,
+ "differences": [
+  {
+   "field": "statements",
+   "sha_a": "89e1ce0bb7f821f9",
+   "sha_b": "b519e6f7d4086c9a",
+   "len_a": 151,
+   "len_b": 158
+  },
+  {
+   "field": "per_topic_evidence",
+   "sha_a": "dffd7b2595b3f8ab",
+   "sha_b": "635ace33aa1e488a",
+   "len_a": 3,
+   "len_b": 3
+  },
+  {
+   "field": "verdict_prompt:biological_plausibility",
+   "first_differing_char": 2556,
+   "len_a": 22999,
+   "len_b": 21699,
+   "context_a": ":\nSupporting evidence (citation; source study design):\n  + (Andersen et al., 2026; Narrative review) [PMC13286851] E2 in",
+   "context_b": ":\nSupporting evidence (citation; source study design):\n  + (Qin et al., 2026; Experimental — in vivo) [PMC13541706] DOP "
+  },
+  {
+   "field": "verdict_prompt:empirical_support",
+   "first_differing_char": 2673,
+   "len_a": 56749,
+   "len_b": 56259,
+   "context_a": "ES STUDY RECORDS (each field is verbatim-grounded):\n- [PMC13681431] Mouse (ICR), sex=female, life-stage=peripubertal (PN",
+   "context_b": "ES STUDY RECORDS (each field is verbatim-grounded):\n- [PMC13541706] mouse (C57BL/6J), sex=female, life-stage=prepubertal"
+  },
+  {
+   "field": "verdict_prompt:quantitative_understanding",
+   "first_differing_char": 3124,
+   "len_a": 20315,
+   "len_b": 23553,
+   "context_a": ":\nSupporting evidence (citation; source study design):\n  + (Sririwichitchai et al., 2026; Observational) [PMC13452035] S",
+   "context_b": ":\nSupporting evidence (citation; source study design):\n  + (Elfrink et al., 2026; Experimental — randomized controlled t"
+  }
+ ],
+ "ker_id": "302",
+ "sampled_outputs": [
+  {
+   "aops_referencing": {
+    "rating": null,
+    "narrative_sha": "156da5adc06c13ad",
+    "narrative_chars": 28
+   },
+   "biological_plausibility": {
+    "rating": "High",
+    "narrative_sha": "3dd341272531a6ff",
+    "narrative_chars": 1684
+   },
+   "domain_of_applicability": {
+    "rating": null,
+    "narrative_sha": "d0558548b7becfb4",
+    "narrative_chars": 2965
+   },
+   "empirical_support": {
+    "rating": "Low",
+    "narrative_sha": "deab03d665be4c53",
+    "narrative_chars": 2863
+   },
+   "evidence_strategy": {
+    "rating": null,
+    "narrative_sha": "6df641cff56c9ef8",
+    "narrative_chars": 1850
+   },
+   "feedback_loops": {
+    "rating": null,
+    "narrative_sha": "2689a9bc214edb3e",
+    "narrative_chars": 1538
+   },
+   "ker_description": {
+    "rating": null,
+    "narrative_sha": "722c8a8a1b6c3736",
+    "narrative_chars": 230
+   },
+   "life_stage_applicability": {
+    "rating": "Moderate",
+    "narrative_sha": "c49cd13c208dd5e6",
+    "narrative_chars": 1303
+   },
+   "modulating_factors": {
+    "rating": null,
+    "narrative_sha": "4b37b8b2572b8052",
+    "narrative_chars": 48
+   },
+   "overall_ker_woe": {
+    "rating": "Moderate",
+    "narrative_sha": "c4e4e7a488e56242",
+    "narrative_chars": 2507
+   },
+   "quantitative_understanding": {
+    "rating": "Low",
+    "narrative_sha": "18274ff7ada753d2",
+    "narrative_chars": 1531
+   },
+   "response_response_relationship": {
+    "rating": null,
+    "narrative_sha": "4717744d0d75da41",
+    "narrative_chars": 2499
+   },
+   "sex_applicability": {
+    "rating": "Moderate",
+    "narrative_sha": "a89785cacaa13836",
+    "narrative_chars": 1452
+   },
+   "taxonomic_applicability": {
+    "rating": "Moderate",
+    "narrative_sha": "70f8f93cc2b95a71",
+    "narrative_chars": 1561
+   },
+   "time_scale": {
+    "rating": null,
+    "narrative_sha": "b1066cb646c3fe4c",
+    "narrative_chars": 1959
+   },
+   "uncertainties_inconsistencies": {
+    "rating": null,
+    "narrative_sha": "6e1aeeb8ffb2f239",
+    "narrative_chars": 4223
+   }
+  },
+  {
+   "aops_referencing": {
+    "rating": null,
+    "narrative_sha": "156da5adc06c13ad",
+    "narrative_chars": 28
+   },
+   "biological_plausibility": {
+    "rating": "Moderate",
+    "narrative_sha": "98e802194aacf96f",
+    "narrative_chars": 1738
+   },
+   "domain_of_applicability": {
+    "rating": null,
+    "narrative_sha": "09bbfa45e6b577fd",
+    "narrative_chars": 3090
+   },
+   "empirical_support": {
+    "rating": "Low",
+    "narrative_sha": "71151b1c3d5436ed",
+    "narrative_chars": 2099
+   },
+   "evidence_strategy": {
+    "rating": null,
+    "narrative_sha": "cfc9a1da266631bb",
+    "narrative_chars": 1850
+   },
+   "feedback_loops": {
+    "rating": null,
+    "narrative_sha": "169961de823ff795",
+    "narrative_chars": 1566
+   },
+   "ker_description": {
+    "rating": null,
+    "narrative_sha": "3938ee414fb8f2d9",
+    "narrative_chars": 3552
+   },
+   "life_stage_applicability": {
+    "rating": "Moderate",
+    "narrative_sha": "828c489b503e7671",
+    "narrative_chars": 1870
+   },
+   "modulating_factors": {
+    "rating": null,
+    "narrative_sha": "877e3084a03b9db3",
+    "narrative_chars": 48
+   },
+   "overall_ker_woe": {
+    "rating": "Low",
+    "narrative_sha": "d43dfbd555af1f72",
+    "narrative_chars": 2929
+   },
+   "quantitative_understanding": {
+    "rating": "Low",
+    "narrative_sha": "8fbc060b5a959132",
+    "narrative_chars": 1457
+   },
+   "response_response_relationship": {
+    "rating": null,
+    "narrative_sha": "29f642cc18ac3161",
+    "narrative_chars": 2035
+   },
+   "sex_applicability": {
+    "rating": "Moderate",
+    "narrative_sha": "5256defb475d1b52",
+    "narrative_chars": 1450
+   },
+   "taxonomic_applicability": {
+    "rating": "Moderate",
+    "narrative_sha": "30b81b65dce98e47",
+    "narrative_chars": 1456
+   },
+   "time_scale": {
+    "rating": null,
+    "narrative_sha": "86d6c8e5637bcb46",
+    "narrative_chars": 1670
+   },
+   "uncertainties_inconsistencies": {
+    "rating": null,
+    "narrative_sha": "813b660b04d6c865",
+    "narrative_chars": 5253
+   }
+  }
+ ],
+ "note": "Ratings and narratives are REPORTED, not compared: the model samples them, and a script asserting they match would assert something this pipeline does not provide."
+}

@@ -1,0 +1,522 @@
+"""
+The AOP API surface.
+
+Built as a factory rather than as a module-level router so the handlers reach
+the application's singletons — the store, the loaded snapshot and the shared
+``_jobs`` dictionary — without this module importing ``backend.api.app``, which
+would be circular. ``app.py`` therefore carries exactly one line for this whole
+layer.
+
+Routes are registered WITHOUT the ``/api`` prefix, exactly as every other route
+in the application is: the Vite dev proxy rewrites ``/api/x`` to ``/x``, so a
+prefix here would double it.
+
+Job progress reuses the existing ``_jobs`` dictionary and the existing SSE
+endpoint ``/jobs/{job_id}/stream`` unchanged — an AOP job is an ordinary job.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Callable
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from pydantic import BaseModel, Field
+
+from backend.agent import aop_orchestrator as orch
+from backend.agent.cancellation import JobCancelled
+from backend.ingestion import AdjacencyMissing, AopStructureUnavailable, fetch_aop
+from backend.models.aop import AopEvaluationRecord, AuthoredOrigin, LinkStatus
+from backend.store.aop_db import AopStore
+
+log = logging.getLogger(__name__)
+
+
+class AopEvaluateRequest(BaseModel):
+    aop_id: str
+    force_new: bool = False
+
+
+class AopAuthorRequest(BaseModel):
+    """A new AOP, built here rather than read from AOP-Wiki (roadmap P-09)."""
+    title: str
+    short_name: str | None = None
+    abstract: str | None = None
+    background: str | None = None
+
+
+class KeMatchCandidateIn(BaseModel):
+    """One AOP-Wiki candidate that was offered for a manually entered event."""
+    ke_id: str
+    title: str = ""
+    score: float = 0.0
+    reason: str = ""
+
+
+class AuthoredKeyEvent(BaseModel):
+    """One key event of an authored AOP, after reconciliation.
+
+    ``origin='aopwiki'`` requires ``aopwiki_ke_id`` and adopts the wiki's own
+    structure; ``origin='user'`` requires ``custom_justification`` and keeps what
+    the author typed. ``match_offered`` carries the candidates that were offered
+    and declined, which is what P-03 requires a declined reconciliation to leave
+    behind.
+    """
+    id: str = ""
+    title: str = ""
+    short_name: str | None = None
+    description: str | None = None
+    level: str | None = None
+    role: str = "KE"
+    aopwiki_ke_id: str | None = None
+    origin: str = "user"
+    custom_justification: str | None = None
+    match_offered: list[KeMatchCandidateIn] = Field(default_factory=list)
+
+
+class AuthoredKerLink(BaseModel):
+    """One relationship of an authored AOP.
+
+    ``adjacency`` has no default here either: it is ``str | None`` so a payload
+    that omits it reaches the orchestrator, which raises ``AdjacencyMissing``.
+    Giving it a default would silently assert a topology nobody authored.
+    """
+    ker_id: str | None = None
+    upstream_ke_id: str
+    downstream_ke_id: str
+    adjacency: str | None = None
+    title: str | None = None
+    origin: str = "user"
+    custom_justification: str | None = None
+
+
+class AopStructureRequest(BaseModel):
+    key_events: list[AuthoredKeyEvent] = Field(default_factory=list)
+    ker_links: list[AuthoredKerLink] = Field(default_factory=list)
+
+
+class LevelPlacement(BaseModel):
+    ke_id: str
+    level: str | None = None
+
+
+class LevelPlacementRequest(BaseModel):
+    placements: list[LevelPlacement] = Field(default_factory=list)
+
+
+def make_aop_router(get_store: Callable[[], object],
+                    get_snapshot: Callable[[], object],
+                    jobs: dict,
+                    run_custom_ker: Callable[..., object] | None = None,
+                    ) -> APIRouter:
+    """Build the AOP router over the application's live singletons.
+
+    ``run_custom_ker(job_id, spec) -> evaluation_id | None`` is the application's
+    existing custom-KER pipeline, injected rather than imported: a relationship a
+    user authored inside an AOP is not in the AOP-Wiki snapshot, so
+    ``run_ker_assessment`` cannot resolve it, and it must be assessed by the same
+    pipeline a standalone custom relationship uses. Injected because importing
+    ``backend.api.app`` from here would be circular, and because it lets the
+    authoring tests drive the whole route offline.
+    """
+    router = APIRouter()
+
+    def _cancelled(job_id: str) -> bool:
+        return bool(jobs.get(job_id, {}).get("cancelled"))
+
+    def _store():
+        store = get_store()
+        if store is None:
+            raise HTTPException(503, "The database is not open yet.")
+        return store
+
+    def _aop_store() -> AopStore:
+        return AopStore(_store())
+
+    def _record(aop_eval_id: str) -> AopEvaluationRecord:
+        record = _aop_store().get(aop_eval_id)
+        if record is None:
+            raise HTTPException(404, "AOP evaluation not found")
+        return record
+
+    def _placed_by(request: Request) -> str:
+        caller = getattr(request.state, "caller", None)
+        return getattr(caller, "name", None) or getattr(caller, "email", None) or "a user"
+
+    # ── structure preview, no assessment ──────────────────────────────────────
+
+    @router.get("/aop/{aop_id}/preview")
+    async def preview_aop(aop_id: str):
+        """The AOP's structure as AOP-Wiki holds it. Nothing is assessed or stored."""
+        try:
+            structure = fetch_aop(str(aop_id), get_snapshot())
+        except AdjacencyMissing as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except AopStructureUnavailable as exc:
+            raise HTTPException(502, str(exc)) from exc
+        record = orch.build_record_from_structure(structure, snapshot=get_snapshot())
+        payload = record.api_payload()
+        payload["preview"] = True
+        payload["level_ladder"] = orch.level_ladder_payload()
+        return payload
+
+    # ── create ────────────────────────────────────────────────────────────────
+
+    @router.post("/aop/evaluate")
+    async def create_aop_evaluation(req: AopEvaluateRequest):
+        aop_store = _aop_store()
+        existing = aop_store.list_for_aop(req.aop_id)
+        if existing and not req.force_new:
+            return {
+                "status": "existing",
+                "count": len(existing),
+                "evaluations": [
+                    {"id": r.id, "version": r.version,
+                     "created_at": r.created_at.isoformat()} for r in existing],
+                "message": "This AOP has been assembled before. Set force_new=true "
+                           "to assemble it again as a new version.",
+            }
+        try:
+            record = orch.create_aop_evaluation(
+                req.aop_id, store=_store(), snapshot=get_snapshot())
+        except AdjacencyMissing as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except AopStructureUnavailable as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return record.api_payload()
+
+    # ── author an AOP from scratch ────────────────────────────────────────────
+
+    @router.post("/aop/author")
+    async def author_aop(req: AopAuthorRequest, request: Request):
+        """Start a new AOP here instead of loading one from AOP-Wiki (P-09).
+
+        The record it returns is empty: the structure arrives through
+        ``PUT /aop/{id}/structure``, which is where the P-03 reconciliation rules
+        are applied.
+        """
+        try:
+            record = orch.author_aop(
+                req.title, store=_store(),
+                short_name=req.short_name or "",
+                abstract=req.abstract or "",
+                background=req.background or "",
+                authored_by=_placed_by(request))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return record.api_payload()
+
+    @router.put("/aop/{aop_eval_id}/structure")
+    async def set_structure(aop_eval_id: str, req: AopStructureRequest,
+                            request: Request):
+        """Set this AOP's key events and relationships.
+
+        Refuses, rather than repairs: a key event claiming AOP-Wiki provenance
+        without an id, a user-defined event with no justification, or a
+        relationship with no stated adjacency is rejected before anything is
+        written.
+        """
+        record = _record(aop_eval_id)
+        try:
+            record = orch.apply_structure(
+                record,
+                [ke.model_dump() for ke in req.key_events],
+                [link.model_dump() for link in req.ker_links],
+                store=_store(), snapshot=get_snapshot(),
+                edited_by=_placed_by(request))
+        except AdjacencyMissing as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return record.api_payload()
+
+    @router.delete("/aop/{aop_eval_id}/ker/{ker_id}")
+    async def delete_ker(aop_eval_id: str, ker_id: str):
+        record = _record(aop_eval_id)
+        try:
+            record = orch.remove_ker(record, ker_id, store=_store())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return record.api_payload()
+
+    @router.delete("/aop/{aop_eval_id}/ke/{ke_id}")
+    async def delete_ke(aop_eval_id: str, ke_id: str):
+        """Remove a key event, unless a relationship still uses it."""
+        record = _record(aop_eval_id)
+        try:
+            record = orch.remove_ke(record, ke_id, store=_store())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return record.api_payload()
+
+    @router.get("/aop/ke/reconcile")
+    async def reconcile_key_event(q: str, limit: int = 5):
+        """Ranked AOP-Wiki candidates for a manually entered key event (P-03).
+
+        An offer, never a replacement: the caller accepts one (and sends the KE
+        back with ``origin='aopwiki'`` and its id) or declines them all (and sends
+        them back as ``match_offered``, which is recorded on the event).
+        """
+        snapshot = get_snapshot()
+        if snapshot is None:
+            raise HTTPException(
+                503,
+                "No AOP-Wiki snapshot is loaded, so a manually entered key event "
+                "cannot be checked against the wiki. Load a snapshot in Settings "
+                "first.")
+        candidates = orch.ke_match_candidates(q, snapshot, limit=limit)
+        return {"query": q, "count": len(candidates),
+                "candidates": [c.model_dump() for c in candidates]}
+
+    # ── read ──────────────────────────────────────────────────────────────────
+
+    @router.get("/aops")
+    async def list_aop_evaluations():
+        return _aop_store().list_all()
+
+    @router.get("/aop/{aop_eval_id}")
+    async def get_aop_evaluation(aop_eval_id: str):
+        payload = _record(aop_eval_id).api_payload()
+        payload["level_ladder"] = orch.level_ladder_payload()
+        return payload
+
+    # ── assess one relationship, with the unmodified KER engine ───────────────
+
+    @router.post("/aop/{aop_eval_id}/ker/{ker_id}/evaluate")
+    async def evaluate_ker_in_aop(aop_eval_id: str, ker_id: str,
+                                  bg: BackgroundTasks, request: Request):
+        record = _record(aop_eval_id)
+        if record.link(ker_id) is None:
+            raise HTTPException(404, f"AOP {record.aop_id} does not contain "
+                                     f"relationship {ker_id}")
+        job_id = str(uuid.uuid4())
+        jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
+                        "aop_eval_id": aop_eval_id, "ker_id": ker_id,
+                        "error": None, "cancelled": False}
+        # Read in the request context, as the KER route does: a background task
+        # runs after the response, outside it.
+        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+        jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
+        jobs[job_id]["model"] = CURRENT_MODEL.get()
+        jobs[job_id]["preset"] = CURRENT_PRESET.get()
+        bg.add_task(_run_ker_job, job_id, aop_eval_id, ker_id)
+        return {"job_id": job_id, "status": "queued"}
+
+    # ── (re)derive the AOP-level assessment ───────────────────────────────────
+
+    @router.post("/aop/{aop_eval_id}/assess")
+    async def assess_aop(aop_eval_id: str, bg: BackgroundTasks):
+        _record(aop_eval_id)
+        job_id = str(uuid.uuid4())
+        jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
+                        "aop_eval_id": aop_eval_id, "error": None, "cancelled": False}
+        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+        jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
+        jobs[job_id]["model"] = CURRENT_MODEL.get()
+        jobs[job_id]["preset"] = CURRENT_PRESET.get()
+        bg.add_task(_run_derive_job, job_id, aop_eval_id)
+        return {"job_id": job_id, "status": "queued"}
+
+    # ── biological-level placement ────────────────────────────────────────────
+
+    @router.put("/aop/{aop_eval_id}/levels")
+    async def set_levels(aop_eval_id: str, req: LevelPlacementRequest,
+                         request: Request):
+        """Persist a drag-and-drop placement.
+
+        Recorded as ``level_origin='user'`` with who placed it and when. It
+        survives every later recompute and is carried into the report and the
+        exports as an annotation naming the person who placed it.
+        """
+        record = _record(aop_eval_id)
+        try:
+            record = orch.apply_level_placements(
+                record, [p.model_dump() for p in req.placements],
+                store=_store(), placed_by=_placed_by(request))
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return record.api_payload()
+
+    # ── exports ───────────────────────────────────────────────────────────────
+
+    @router.get("/aop/{aop_eval_id}/report")
+    async def aop_report(aop_eval_id: str, format: str = "md"):
+        from backend.synthesis.aop_page import build_aop_page_html, render_aop_report
+
+        record = _record(aop_eval_id)
+        if format == "html":
+            return HTMLResponse(build_aop_page_html(record))
+        if format != "md":
+            raise HTTPException(422, "format must be 'md' or 'html'")
+        return PlainTextResponse(render_aop_report(record),
+                                 media_type="text/markdown; charset=utf-8")
+
+    @router.get("/aop/{aop_eval_id}/aopwiki.zip")
+    async def aop_page_zip(aop_eval_id: str):
+        from backend.synthesis.aop_page import build_aop_page_zip
+
+        record = _record(aop_eval_id)
+        data = build_aop_page_zip(record)
+        return Response(
+            content=data, media_type="application/zip",
+            headers={"Content-Disposition":
+                     f'attachment; filename="aop_{record.aop_id}_v{record.version}.zip"'})
+
+    # ── background jobs ───────────────────────────────────────────────────────
+
+    async def _run_ker_job(job_id: str, aop_eval_id: str, ker_id: str) -> None:
+        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+
+        job = jobs.get(job_id, {})
+        tokens = (CURRENT_API_KEY.set(job.get("api_key") or ""),
+                  CURRENT_MODEL.set(job.get("model") or ""),
+                  CURRENT_PRESET.set(job.get("preset") or ""))
+
+        def progress(msg: str) -> None:
+            jobs[job_id]["progress"].append(msg)
+
+        try:
+            jobs[job_id]["status"] = "running"
+            jobs[job_id]["progress"].append(f"[STEP] ker-{ker_id} running")
+            record = _record(aop_eval_id)
+            link = record.link(ker_id)
+            if link is None:
+                raise LookupError(
+                    f"AOP {record.aop_id} does not contain relationship {ker_id}")
+
+            if link.origin is AuthoredOrigin.USER:
+                # A user-authored relationship is not in the AOP-Wiki snapshot,
+                # so run_ker_assessment cannot resolve it: it goes through the
+                # existing custom-KER pipeline instead, under this same job id,
+                # which is what makes it cancellable on the same control.
+                if run_custom_ker is None:
+                    raise RuntimeError(
+                        "This relationship was authored by a user and needs the "
+                        "custom-relationship pipeline, which is not wired into this "
+                        "router.")
+                spec = orch.custom_ker_spec(record, link)
+                evaluation_id = await run_custom_ker(job_id, spec)
+                if _cancelled(job_id) or not evaluation_id:
+                    record = orch.attach_ker_evaluation(
+                        aop_eval_id, ker_id, None, store=_store(),
+                        cancelled=_cancelled(job_id),
+                        error=jobs.get(job_id, {}).get("error") or "")
+                else:
+                    record = orch.attach_ker_evaluation(
+                        aop_eval_id, ker_id, str(evaluation_id), store=_store())
+            else:
+                record = orch.run_ker_in_aop(
+                    aop_eval_id, ker_id, store=_store(), progress_cb=progress,
+                    cancel_check=lambda: _cancelled(job_id))
+
+            link = record.link(ker_id)
+            if link is not None and link.status is LinkStatus.CANCELLED:
+                raise JobCancelled()
+            if link is not None and link.status is LinkStatus.FAILED:
+                raise RuntimeError(link.error or "the relationship could not be assessed")
+            jobs[job_id]["evaluation_id"] = link.evaluation_id if link else None
+            jobs[job_id]["progress"].append(f"[STEP] ker-{ker_id} done")
+            jobs[job_id]["status"] = "done"
+        except JobCancelled:
+            # The link already carries the cancelled status; the job says so too,
+            # and the progress log carries the marker the stream and the session
+            # log are read for.
+            jobs[job_id]["status"] = "cancelled"
+            jobs[job_id]["error"] = None
+            jobs[job_id]["progress"].append(
+                f"[CANCELLED] KER {ker_id} stopped at the user's request \u2014 no "
+                f"further model or retrieval calls were made, and no assessment was "
+                f"stored.")
+            log.info("AOP KER job %s cancelled by the user", job_id)
+        except Exception as exc:
+            log.exception("AOP KER job %s failed", job_id)
+            jobs[job_id]["status"] = "error"
+            jobs[job_id]["error"] = str(exc)
+        finally:
+            CURRENT_API_KEY.reset(tokens[0])
+            CURRENT_MODEL.reset(tokens[1])
+            CURRENT_PRESET.reset(tokens[2])
+
+    async def _run_derive_job(job_id: str, aop_eval_id: str) -> None:
+        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+
+        job = jobs.get(job_id, {})
+        tokens = (CURRENT_API_KEY.set(job.get("api_key") or ""),
+                  CURRENT_MODEL.set(job.get("model") or ""),
+                  CURRENT_PRESET.set(job.get("preset") or ""))
+
+        def progress(msg: str) -> None:
+            jobs[job_id]["progress"].append(msg)
+
+        try:
+            jobs[job_id]["status"] = "running"
+            jobs[job_id]["progress"].append("[STEP] aop-derive running")
+            record = _record(aop_eval_id)
+            store = _store()
+            client = _llm_client()
+            from backend.assessment.essentiality import (
+                LiveEssentialityCollector,
+                make_llm_rater,
+            )
+            from backend.assessment.topic_engine import _llm_json
+
+            collector = LiveEssentialityCollector(
+                store=store, client=client, progress_cb=progress)
+            record = orch.derive_aop_assessment(
+                record, store=store,
+                llm_json=lambda prompt: _llm_json(client, prompt),
+                essentiality_collector=collector,
+                essentiality_rater=make_llm_rater(client),
+                progress_cb=progress,
+                cancel_check=lambda: _cancelled(job_id))
+            record.essentiality.queries_issued = dict(collector.queries)
+            AopStore(store).save(record)
+            jobs[job_id]["evaluation_id"] = record.id
+            jobs[job_id]["progress"].append("[STEP] aop-derive done")
+            jobs[job_id]["status"] = "done"
+        except JobCancelled:
+            # The derivation writes nothing on the way out, so the stored record
+            # keeps whatever §4 block it had before the recompute started.
+            jobs[job_id]["status"] = "cancelled"
+            jobs[job_id]["error"] = None
+            jobs[job_id]["progress"].append(
+                "[CANCELLED] The AOP-level derivation stopped at the user's request "
+                "\u2014 nothing was written, so the stored assessment is unchanged.")
+            log.info("AOP derivation job %s cancelled by the user", job_id)
+        except Exception as exc:
+            log.exception("AOP derivation job %s failed", job_id)
+            jobs[job_id]["status"] = "error"
+            jobs[job_id]["error"] = str(exc)
+        finally:
+            CURRENT_API_KEY.reset(tokens[0])
+            CURRENT_MODEL.reset(tokens[1])
+            CURRENT_PRESET.reset(tokens[2])
+
+    return router
+
+
+def _llm_client():
+    """The model client for an AOP job, or None when no key is configured.
+
+    None is not an error here: the derivation still runs, every section records
+    that its call did not complete, and the record says so — which is a better
+    outcome than a 500 that leaves the AOP with no §4 block at all.
+    """
+    try:
+        from backend.api.caller_key import CURRENT_API_KEY
+        from backend.llm_provider import api_key as provider_key
+        from backend.llm_provider import make_client
+
+        key = CURRENT_API_KEY.get() or provider_key()
+        return make_client(key) if key else None
+    except Exception as exc:   # noqa: BLE001
+        log.warning("AOP job: could not build an LLM client: %s", exc)
+        return None

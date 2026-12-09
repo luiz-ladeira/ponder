@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Ponder">
+  <title>Ponder</title>
+  <!-- Inverted mark: the Ponder logo in white on black, replacing the white P on
+       slate. Geometry is the app's own PonderMark (frontend/src/components/PonderMark.tsx),
+       scaled from its rotated bounding box (85.5 x 64.7 in mark units) so the
+       mark occupies 70% of the icon width and clears the rounded corners. -->
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="#000000"/>
+  <g transform="translate(256 256) scale(4.193) translate(-50 -50)">
+    <g transform="rotate(-25 50 50)" fill="none" stroke="#ffffff" stroke-linecap="round">
+      <path d="M40.0,50 A12.5,12.5 0 0 1 15.0,50 A12.5,12.5 0 0 1 40.0,50 L58.0,50 A14.0,14.0 0 0 1 86.0,50 A14.0,14.0 0 0 1 58.0,50" stroke-width="7"/>
+      <circle cx="27.5" cy="50" r="12.5" fill="#ffffff" stroke="none"/>
+      <circle cx="72" cy="50" r="14" fill="#ffffff" stroke="none"/>
+    </g>
+  </g>
+</svg>

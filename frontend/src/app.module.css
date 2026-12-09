@@ -1,0 +1,75 @@
+.layout {
+  /* Exactly the viewport, never taller: the document itself must not scroll, or
+     the fixed left panel would scroll out of view with it. Each page pane owns
+     its own vertical scrolling. */
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  background: #1f2328;
+  color: white;
+  padding: 0.75rem 2rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: 52px;
+  box-sizing: border-box;
+}
+
+.header h1 { font-size: 1.25rem; font-weight: 700; margin: 0; }
+.subtitle { font-size: 0.8rem; color: #9aa0a6; }
+
+.main {
+  flex: 1;
+  min-height: 0;
+  height: 100vh;        /* so the left bar can run header-to-footer */
+  box-sizing: border-box;
+  padding-top: 52px;   /* clear fixed header */
+  padding-bottom: 33px; /* clear fixed footer */
+}
+
+.assessLayout {
+  height: calc(100vh - 52px - 33px);
+  overflow: hidden;
+}
+
+/* Spinner */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid #3f464c;
+  border-top-color: #3f464c;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  display: inline-block;
+}
+.spinnerSm {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #3f464c;
+  border-top-color: #3f464c;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.pulse {
+  animation: pulse 1.5s ease-in-out infinite;
+}

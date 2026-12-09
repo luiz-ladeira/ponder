@@ -1,0 +1,175 @@
+import { useEffect, useState } from 'react'
+import axios from 'axios'
+
+interface PromptSpec {
+  prompt_id: string
+  title: string
+  phase: string
+  purpose: string
+  builder: string
+  topics: string[]
+  editable: boolean
+  notes?: string
+}
+
+interface PromptDetail extends PromptSpec {
+  text: string | null
+  text_note: string
+}
+
+const PHASE_ORDER = ['retrieval', 'grounding', 'extraction', 'rating', 'synthesis', 'structural']
+
+const PHASE_NOTE: Record<string, string> = {
+  retrieval: 'Turns the relationship into literature queries. Runs before any evidence exists.',
+  grounding: 'Walks the indexed full texts and proposes claims, each tied to a verbatim passage.',
+  extraction: 'Reads one paper at a time in full and extracts per-study measurements.',
+  rating: 'Judges one rated axis over the admissible statements and returns a rating with its rationale.',
+  synthesis: 'Writes a narrative over results already produced; grounds nothing new.',
+  structural: 'Reads the AOP-Wiki record rather than the literature.',
+}
+
+/**
+ * The prompts the pipeline runs, grouped by the phase they belong to.
+ *
+ * Read-only: the texts are built in ``backend/assessment/prompts.py`` and carry
+ * rubric blocks that are reproduced verbatim from the Handbook. Editing them
+ * from here would let a run claim a rubric it did not apply, so the registry is
+ * published before the editor is.
+ */
+export default function PromptManagerPanel() {
+  const [prompts, setPrompts] = useState<PromptSpec[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  // Texts are fetched on demand and kept, so reopening a prompt is instant.
+  const [texts, setTexts] = useState<Record<string, PromptDetail>>({})
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const [loadingText, setLoadingText] = useState<string | null>(null)
+
+  function toggle(id: string) {
+    setOpen((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) { next.delete(id); return next }
+      next.add(id)
+      return next
+    })
+    if (!texts[id]) {
+      setLoadingText(id)
+      axios.get(`/api/prompts/${id}`)
+        .then((r) => setTexts((t) => ({ ...t, [id]: r.data })))
+        .catch((e) => setTexts((t) => ({
+          ...t,
+          [id]: {
+            ...(prompts || []).find((p) => p.prompt_id === id)!,
+            text: null,
+            text_note: e?.response?.data?.detail || 'The prompt text could not be loaded.',
+          },
+        })))
+        .finally(() => setLoadingText(null))
+    }
+  }
+
+  useEffect(() => {
+    axios.get('/api/prompts')
+      .then((r) => setPrompts(r.data))
+      .catch((e) => setError(e?.response?.status === 404
+        ? 'This build of the backend does not serve the prompt registry yet.'
+        : (e?.message || 'Could not load the prompt registry.')))
+  }, [])
+
+  if (error) {
+    return (
+      <div style={{ maxWidth: 720 }}>
+        <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Prompt manager</h2>
+        <div style={{
+          background: '#f8eabe', border: '1px solid #e0b73f', color: '#2b3136',
+          borderRadius: 8, padding: '10px 14px', fontSize: 13, lineHeight: 1.6,
+        }}>{error}</div>
+      </div>
+    )
+  }
+  if (!prompts) return <div style={{ padding: 8, fontSize: 13, color: '#6b7178' }}>Loading…</div>
+
+  const phases = [
+    ...PHASE_ORDER.filter((p) => prompts.some((x) => x.phase === p)),
+    ...Array.from(new Set(prompts.map((p) => p.phase))).filter((p) => !PHASE_ORDER.includes(p)),
+  ]
+
+  return (
+    <div style={{ maxWidth: 860 }}>
+      <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Prompt manager</h2>
+      <p style={{ fontSize: 12.5, color: '#6b7178', lineHeight: 1.65, marginBottom: 16 }}>
+        Every model call in an assessment is built by one of these prompts. The phase says when in
+        the run it fires and what it is allowed to do. The same list, with the phase of each prompt,
+        is written into the methods section of every exported report, so a reader can tell which
+        instructions produced which part of the assessment.
+      </p>
+
+      {phases.map((phase) => (
+        <div key={phase} style={{ marginBottom: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+            <h3 style={{ fontSize: 13, fontWeight: 700, color: '#1f2328', textTransform: 'capitalize' }}>
+              {phase}
+            </h3>
+            <span style={{ fontSize: 11.5, color: '#6b7178' }}>{PHASE_NOTE[phase] || ''}</span>
+          </div>
+          {prompts.filter((p) => p.phase === phase).map((p) => (
+            <div key={p.prompt_id} style={{
+              border: '1px solid #e4e5e0', borderRadius: 8, padding: '10px 14px',
+              marginBottom: 6, background: 'white',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 13 }}>{p.title}</strong>
+                <code style={{ fontSize: 11, color: '#6b7178', background: '#f6f7f4', padding: '1px 6px', borderRadius: 4 }}>
+                  {p.prompt_id}
+                </code>
+                {!p.editable && (
+                  <span
+                    title="The text contains a rubric reproduced verbatim from the OECD Handbook. Editing it would let a run report a rubric it did not apply."
+                    style={{ fontSize: 10.5, fontWeight: 600, background: '#f0f1ee', color: '#1f2328', padding: '1px 7px', borderRadius: 9 }}
+                  >locked rubric</span>
+                )}
+              </div>
+              <p style={{ fontSize: 12, color: '#4b5157', margin: '4px 0 0', lineHeight: 1.6 }}>{p.purpose}</p>
+              <p style={{ fontSize: 11, color: '#9aa0a6', margin: '4px 0 0' }}>
+                built by <code>{p.builder}</code>
+                {p.topics.length > 0 && <> · used for {p.topics.join(', ')}</>}
+              </p>
+
+              <button
+                onClick={() => toggle(p.prompt_id)}
+                style={{
+                  marginTop: 6, fontSize: 11.5, padding: '2px 9px', borderRadius: 5,
+                  background: 'white', border: '1px solid #c9ccc6', color: '#3f464c',
+                  cursor: 'pointer',
+                }}
+              >
+                {open.has(p.prompt_id) ? 'Hide prompt text' : 'Show prompt text'}
+              </button>
+
+              {open.has(p.prompt_id) && (
+                <div style={{ marginTop: 8 }}>
+                  {loadingText === p.prompt_id && !texts[p.prompt_id] ? (
+                    <div style={{ fontSize: 12, color: '#6b7178' }}>Loading…</div>
+                  ) : (
+                    <>
+                      <p style={{ fontSize: 11, color: '#6b7178', margin: '0 0 6px', lineHeight: 1.55 }}>
+                        {texts[p.prompt_id]?.text_note}
+                      </p>
+                      {texts[p.prompt_id]?.text && (
+                        <pre style={{
+                          margin: 0, padding: '10px 12px', background: '#1f2328', color: '#e4e5e0',
+                          borderRadius: 6, fontSize: 11.5, lineHeight: 1.55, whiteSpace: 'pre-wrap',
+                          overflowX: 'auto', maxHeight: 420, overflowY: 'auto',
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        }}>{texts[p.prompt_id]!.text}</pre>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}

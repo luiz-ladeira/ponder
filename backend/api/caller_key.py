@@ -1,0 +1,78 @@
+"""Whose API key pays for the call now in flight.
+
+A request-scoped answer, because the alternative does not exist: the key is
+needed six levels down inside the orchestrator, at points that have no idea a
+request ever happened, and threading it through every signature would touch
+the retrieval, extraction and rating paths to deliver one string.
+
+A ContextVar is the narrow version of a global. It is set once per request by
+the policy middleware, read by ``_llm_api_key()``, and reset afterwards, so
+two users running assessments at the same time cannot read each other's key —
+which a module-level variable would allow, silently and intermittently.
+
+Background jobs do NOT inherit it reliably: Starlette runs them after the
+response, outside the context the middleware set. So a job captures the key
+at the moment it is queued and re-sets it inside the worker, explicitly.
+"""
+from __future__ import annotations
+
+from contextvars import ContextVar
+
+#: The caller's own key for this request, or "" to fall back to the
+#: installation key in data/settings.json.
+CURRENT_API_KEY: ContextVar[str] = ContextVar("ponder_caller_api_key", default="")
+
+
+#: The model this caller's runs should use, or "" for the installation
+#: default. Same mechanism and same reasoning as the key above.
+CURRENT_MODEL: ContextVar[str] = ContextVar("ponder_caller_model", default="")
+
+
+def effective_model(store, user_id: str) -> str:
+    """The model this user picked, or "" to fall back to the settings file."""
+    try:
+        row = store.conn.execute(
+            "SELECT preferred_model FROM users WHERE id=?", [user_id]).fetchone()
+        return str(row[0]) if row and row[0] else ""
+    except Exception:       # noqa: BLE001 — a preference must never 500 a request
+        return ""
+
+
+#: The cap bundle this caller's runs should use ("fast"|"balanced"|
+#: "thorough"), or "" for the installation's own caps. A run's breadth is
+#: what their key pays for, so it travels with the caller like the key does.
+CURRENT_PRESET: ContextVar[str] = ContextVar("ponder_caller_preset", default="")
+
+
+def effective_preset(store, user_id: str) -> str:
+    """The cap bundle this user picked, or "" to use the installation's."""
+    try:
+        row = store.conn.execute(
+            "SELECT preferred_preset FROM users WHERE id=?", [user_id]).fetchone()
+        return str(row[0]) if row and row[0] else ""
+    except Exception:       # noqa: BLE001 — a preference must never 500 a request
+        return ""
+
+
+def effective_api_key(store, user_id: str, session_token: str) -> str:
+    """The key this caller's runs should be charged to.
+
+    Session key first: it was typed at sign-in and is deliberately not
+    persisted, so it must win over an older saved one. Then the saved key.
+    Then nothing, which means the installation key — the single-user case,
+    and the admin's own runs.
+    """
+    try:
+        row = store.conn.execute(
+            "SELECT api_key_ephemeral FROM sessions WHERE token=?",
+            [session_token or ""]).fetchone()
+        if row and row[0]:
+            return str(row[0])
+        row = store.conn.execute(
+            "SELECT api_key_encrypted FROM users WHERE id=?", [user_id]).fetchone()
+        if row and row[0]:
+            from backend.store import accounts as acc
+            return acc.decrypt_key(str(row[0]))
+    except Exception:       # noqa: BLE001 — a key lookup must never 500 a request
+        return ""
+    return ""
