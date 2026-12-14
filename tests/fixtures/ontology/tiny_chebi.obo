@@ -1,0 +1,17 @@
+format-version: 1.2
+data-version: releases/2026-02-15
+ontology: chebi
+
+[Term]
+id: CHEBI:24431
+name: chemical entity
+
+[Term]
+id: CHEBI:25812
+name: ozone
+is_a: CHEBI:24431 ! chemical entity
+
+[Term]
+id: CHEBI:28262
+name: dimethyl sulfoxide
+is_a: CHEBI:24431 ! chemical entity

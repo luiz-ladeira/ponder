@@ -1,0 +1,50 @@
+# NOTICE
+#
+# Ponder is all rights reserved. This file is an attribution notice, not a
+# licence grant: it lists the third-party material Ponder vendors, reads or
+# depends on, so a reader can see whose work is inside before using it (D3-03).
+#
+# Every name below also appears in docs/SOURCES.yaml, which carries each
+# entry's version, access date, checksum and terms.
+# tests/unit/test_sources_register.py holds the two files in agreement and
+# fails on any name attributed here that the register does not know, so the
+# format is one source name per line and everything else is a comment.
+#
+# The terms under which each item may be used are recorded in the register
+# and, where they are still to be established, are marked there as such.
+# Nothing in this file grants a permission the item's own terms do not.
+#
+# Image-level components (the PDF engine added by OD7E-06, its Python
+# dependencies and the system libraries it loads) are NOT listed here. This
+# file is generated from docs/SOURCES.yaml, which is the knowledge-source
+# register (NF-02), and tests/unit/test_sources_register.py refuses any name
+# in this file that the register does not hold. Software that runs inside the
+# image is recorded in SUBPROCESSORS.md instead, with the licence each
+# component declares.
+#
+# Third-party sources:
+
+OECD AOP Developers' Handbook
+OECD GD 184, Revised Guidance on AOPs
+OECD No. 344, AOP review guidance
+Sustainability Plan for the AOP-KB and AOP-Wiki
+Methods2AOP (Karmaus et al.)
+Methods2AOP supplementary data
+AOPWikiRDF (Martens, Evelo, Willighagen)
+AOPWikiRDF dataset
+AOP-Wiki XML schema
+AOP-Wiki quarterly XML export
+MINERVA General Terms of Service (LCSB, University of Luxembourg)
+Gawron et al. 2016, MINERVA
+Ives et al. 2017, key-event ontology annotation
+Meek et al. 2014; Becker et al. 2015
+Machado, Oliveira & Oliveira 2009, colour-vision simulation
+WCAG (W3C)
+ORCID OAuth / OpenID Connect
+W3C PROV-O, SKOS, SHACL, JSON-LD; RO-Crate
+OBO ontologies (GO, PATO, CL, UBERON, ChEBI, NCBITaxon, OBI, CLO, UO, PR) and AOPO
+Methods2AOP Extended Data (Supplementary Table 1)
+AOP-Wiki EMOD LinkML schema
+AOPO, the Adverse Outcome Pathway Ontology
+AOP-Wiki RDF (AOPWikiRDF)
+AOPWikiRDF SHACL shapes

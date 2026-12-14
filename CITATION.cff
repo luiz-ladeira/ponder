@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, cite it as below, together with the AOP-Wiki snapshot and the literature sources the run read."
+title: "Ponder"
+abstract: "AI-assisted weight-of-evidence assessment for Adverse Outcome Pathways, grounded in verbatim quotes from open-access literature. Ponder is an independent third-party tool and is not part of AOP-Wiki or the AOP-KB."
+type: software
+version: "0.3.0.dev0"
+license: NOASSERTION
+repository-code: "https://github.com/luiz-ladeira/ponder"
+authors:
+  - family-names: "Ladeira"
+    given-names: "Luiz"
+    email: "lcladeira@uliege.be"
+keywords:
+  - adverse outcome pathway
+  - weight of evidence
+  - toxicology
+  - evidence grounding

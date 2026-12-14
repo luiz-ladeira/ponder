@@ -7,17 +7,32 @@ fixed, and how to find it in git. The narrative detail of each change lives in
 
 Versioning is semantic (`MAJOR.MINOR.PATCH`). A version is fixed by an annotated git
 tag `vMAJOR.MINOR.PATCH`; the tag, not a date or a branch name, is the identifier.
+**No version of Ponder has been released or tagged.** Every row below records a point
+in the development history.
 
 | Version | Date | Git tag | State | One-line summary |
 |---|---|---|---|---|
-| **1.0.0** | 2026-11-25 | `v1.0.0` | current | First fixed release: multi-user platform, Anthropic pipeline with named agent profiles, non-mutating review passes, citation and span integrity, run provenance, test suite and CI, and the interface converted to the landing palette. |
+| **0.3.0** | in development | *untagged* | current | Pre-release line: multi-user platform, Anthropic pipeline with named agent profiles, non-mutating review passes, citation and span integrity, run provenance, test suite and CI, and the interface converted to the landing palette. Declared as `0.3.0.dev0` (Python) and `0.3.0-dev.0` (npm). |
 | 0.2.0 | 2026-06-13 | *untagged* | superseded | Ponder/PonderDB naming, section-complete full-paper extraction, indexed abstracts, provider choice, raised retrieval caps, PRISMA and grounding funnel in-app. |
 | *prototype* | 2026-06-11 | `prototype` | historical | Marker on the early working system (commit `6f3a704`); no version string of its own. |
 | *initial* | 2026-06-09 | *untagged* | historical | First commit (`cd0efb1`), the original 11-phase assessment system. |
 
-Versions 0.2.0 and earlier were never tagged, so they cannot be checked out by version;
-the rows above record where they sit in history. From v1.0.0 onward every release is
-tagged.
+No row carries a release tag. `prototype` is a marker on a commit, not a version tag.
+Tagging begins at the first release, which has not happened.
+
+An earlier revision of this file recorded a `1.0.0` released on 2026-11-25 and tagged
+`v1.0.0`. **That tag was never created and that release never happened.** The work it
+described is real and is listed below under 0.3.0; the version number and the release
+date were not. The number is 0.3.0 because the first release is still ahead.
+
+Six files declare the version, and all six now carry the development line (D-4). The
+three Python declarations — `pyproject.toml`, `backend/version.py` and
+`backend/app_info.py` — read `0.3.0.dev0`; they are coupled to each other by
+`tests/unit/test_run_provenance.py::test_code_version_matches_pyproject`, which asserts
+that the code and `pyproject.toml` agree. The three front-end declarations —
+`frontend/src/appInfo.ts`, `frontend/package.json` and `frontend/package-lock.json` —
+read `0.3.0-dev.0`, npm's spelling of the same version. The About panel and the API
+therefore report the same line, and neither shows a number two steps behind it.
 
 The `CHANGELOG.md` sections headed *v2* and *v3* are development iterations of the
 pre-0.2.0 period, not released versions. They are kept for the record and do not
@@ -25,14 +40,13 @@ correspond to tags.
 
 ---
 
-## v1.0.0 — 2026-11-25
+## 0.3.0, in development, untagged
 
-The release point for the work carried out between 2026-07-03 (`ba415d1`, the last
-commit of the 0.2.x line) and 2026-11-25. It is a major version because the
-installation model changed: Ponder went from a single-operator local tool to a
-multi-user application with accounts, per-user credentials and route-level
-authorisation, and the assessment pipeline gained review and provenance stages that
-alter what a run produces.
+The work carried out between 2026-07-03 (`ba415d1`, the last commit of the 0.2.x line)
+and 2026-11-25. The installation model changed: Ponder went from a single-operator
+local tool to a multi-user application with accounts, per-user credentials and
+route-level authorisation, and the assessment pipeline gained review and provenance
+stages that alter what a run produces.
 
 ### Platform and multi-user
 - **Accounts, sessions and projects** (`backend/store/accounts.py`), kept apart from the
@@ -131,13 +145,13 @@ alter what a run produces.
   `backend/version.py`.
 - **Continuous integration** (`.github/workflows/ci.yml`).
 - **Line-ending normalisation** (`.gitattributes`): text stored as LF, binary assets never
-  normalised. The v1.0.0 commit is where that normalisation takes effect.
+  normalised. The 2026-11-25 commit is where that normalisation takes effect.
 - Local run archives (`test_runs/`) and editor state are excluded from version control.
 
-### Known exclusions at v1.0.0
-- No licence, copyright line or rights notice, pending the institutional rights decision.
+### Known exclusions at 0.3.0
+- No licence file. Ponder is all rights reserved; no licence identifier is set anywhere.
 - API keys are stored unencrypted at rest (roadmap item P-10, deliberately deferred).
-- The release is local only: the tag has not been pushed to `origin`.
+- Nothing is tagged or released; there is no `v0.3.0` to check out.
 
 ---
 

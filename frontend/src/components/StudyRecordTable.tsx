@@ -1,4 +1,4 @@
-import UnderConstruction from './UnderConstruction'
+import { EmptyState } from './UnderConstruction'
 import { paperUrl } from '../links'
 
 /** Mirrors backend ``models.evaluation.StudyEvidenceRecord`` (span fields omitted). */
@@ -100,7 +100,12 @@ export default function StudyRecordTable({
     _suffix?: string
   }>
 }) {
-  if (!records || records.length === 0) return <UnderConstruction feature="studyRecordTable" />
+  if (!records || records.length === 0) return (
+    <EmptyState
+      what="Study records"
+      why="No statement in this assessment carried a species, stressor, dose, time and incidence that could be read into a study row."
+    />
+  )
   const th: React.CSSProperties = {
     textAlign: 'left', padding: '5px 8px', background: '#3f464c', color: '#ffffff',
     fontWeight: 600, fontSize: 11.5, borderBottom: '1px solid #d7d9d3',

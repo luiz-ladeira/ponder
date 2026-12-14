@@ -1,0 +1,17 @@
+format-version: 1.2
+data-version: releases/2026-01-20
+ontology: uberon
+
+[Term]
+id: UBERON:0000105
+name: life cycle stage
+
+[Term]
+id: UBERON:0007023
+name: adult stage
+is_a: UBERON:0000105 ! life cycle stage
+
+[Term]
+id: UBERON:0034919
+name: juvenile stage
+is_a: UBERON:0000105 ! life cycle stage

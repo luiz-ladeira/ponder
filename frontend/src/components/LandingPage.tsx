@@ -25,6 +25,7 @@ import { apiError, setToken, type User } from '../session'
 import { navigate } from '../useHashRoute'
 import Footer from './Footer'
 import PonderMark from './PonderMark'
+import { PARTNER_LINKS } from '../links'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
@@ -39,15 +40,8 @@ const label: React.CSSProperties = {
   fontSize: 12, fontWeight: 600, color: '#3b4147', marginBottom: 5, display: 'block',
 }
 
-/** Where Ponder is developed. Files live in frontend/public/logos/. */
-const LOGOS: { src: string; alt: string; href: string; h: number }[] = [
-  { src: '/logos/biomech-ulg.png', alt: 'biomech — University of Liège Research Unit',
-    href: 'http://www.biomech.ulg.ac.be/news/', h: 76 },
-  { src: '/logos/giga.png', alt: 'GIGA Institute, University of Liège',
-    href: 'https://www.giga.uliege.be/cms/c_4113263/fr/giga', h: 74 },
-  { src: '/logos/uliege.png', alt: 'University of Liège',
-    href: 'https://www.uliege.be/cms/c_8699436/fr/uliege', h: 104 },
-]
+/** Where Ponder is developed. One definition, in `links.ts` (D-8). */
+const LOGOS = PARTNER_LINKS
 
 const CSS = `
 .pl{--pl-measure:none}

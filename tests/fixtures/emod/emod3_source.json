@@ -1,0 +1,140 @@
+{
+ "_comment": "An EMOD-shaped fixture for NA-25: the records a 3.0 source would return, under EMOD's own class and attribute names (AOP-Wiki EMOD LinkML schema, commit ef5e26d). The entities are invented; a fixture reproducing a real AOP-Wiki entry would make a failure ambiguous.",
+ "Aop": [
+  {
+   "id": 9001,
+   "title": "EMOD fixture pathway",
+   "short_name": "EMOD fixture",
+   "events": [
+    9101,
+    9102
+   ],
+   "ke_relationships": [
+    9201
+   ]
+  }
+ ],
+ "Event": [
+  {
+   "id": 9101,
+   "title": "EMOD fixture upstream event, increased",
+   "short_name": "EMOD upstream",
+   "description": "An upstream event in the EMOD fixture.",
+   "key_event_type": "MolecularInitiatingEvent",
+   "level_of_biological_organization": "Molecular",
+   "event_components": [
+    {
+     "biological_action": "increased",
+     "biological_object": "PR:000031316",
+     "biological_process": "GO:0008137"
+    }
+   ],
+   "assays": [
+    9301
+   ]
+  },
+  {
+   "id": 9102,
+   "title": "EMOD fixture downstream event, decreased",
+   "short_name": "EMOD downstream",
+   "description": "A downstream event in the EMOD fixture.",
+   "key_event_type": "AdverseOutcome",
+   "level_of_biological_organization": "Cellular",
+   "event_components": [
+    {
+     "biological_action": "decreased",
+     "biological_object": "CHEBI:25812",
+     "biological_process": "GO:0006915"
+    }
+   ],
+   "assays": [
+    9302
+   ]
+  }
+ ],
+ "KeRelationship": [
+  {
+   "id": 9201,
+   "upstream_event": 9101,
+   "downstream_event": 9102,
+   "title": "EMOD fixture upstream leads to EMOD fixture downstream",
+   "description": "A relationship that exists only in this fixture.",
+   "directness": "adjacent"
+  }
+ ],
+ "Assay": [
+  {
+   "id": 9301,
+   "title": "EMOD fixture absorbance assay",
+   "description": "Absorbance readout described for the contract test.",
+   "detection_technology": "absorbance",
+   "classification": "in vitro",
+   "events": [
+    9101
+   ],
+   "test_guidelines": [
+    9401
+   ],
+   "citations": [
+    9501
+   ]
+  },
+  {
+   "id": 9302,
+   "title": "EMOD fixture imaging assay",
+   "description": "Imaging readout described for the contract test.",
+   "detection_technology": "fluorescence microscopy",
+   "classification": "in vitro",
+   "events": [
+    9102
+   ],
+   "citations": [
+    9501
+   ]
+  }
+ ],
+ "Observation": [
+  {
+   "id": 9601,
+   "assay_id": 9301,
+   "biological_action_id": "increased",
+   "biological_object_id": "PR:000031316",
+   "events": [
+    9101
+   ],
+   "citations": [
+    9501
+   ]
+  },
+  {
+   "id": 9602,
+   "assay_id": 9302,
+   "biological_action_id": "decreased",
+   "biological_object_id": "CHEBI:25812",
+   "events": [
+    9102
+   ],
+   "citations": [
+    9501
+   ]
+  }
+ ],
+ "TestGuideline": [
+  {
+   "id": 9401,
+   "short_title": "FIXTURE TG 1",
+   "full_title": "Fixture test guideline, invented for this test",
+   "citation_id": 9501
+  }
+ ],
+ "Citation": [
+  {
+   "id": 9501,
+   "doi": "10.0000/fixture",
+   "title": "A fixture paper",
+   "authors": "Fixture, A.",
+   "journal": "Journal of Fixtures",
+   "year": "2026"
+  }
+ ]
+}

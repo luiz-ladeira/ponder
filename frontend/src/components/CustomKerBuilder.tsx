@@ -298,8 +298,8 @@ export default function CustomKerBuilder({
           fontSize: 11.5, color: '#2b3136', background: '#f8eabe', border: '1px solid #e0b73f',
           borderRadius: 6, padding: '7px 10px', marginBottom: 10, lineHeight: 1.55,
         }}>
-          This relationship will carry a custom key event, so it has no AOP-Wiki page: the page
-          replica export and any comparison against an authored assessment do not apply to it.
+          This relationship will carry a custom key event, so it has no page on AOP-Wiki: the
+          submission-proposal export and any comparison with a source page do not apply to it.
           The reason you gave is stored with the assessment.
         </div>
       )}

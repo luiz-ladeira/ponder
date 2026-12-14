@@ -8,7 +8,9 @@ AOP-Wiki is a STRUCTURE source only — never read its causality ratings.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -30,12 +32,32 @@ from backend.models import (
     WeightOfEvidence,
 )
 from backend.models.aop import Adjacency, AopStressor, AopStructure, KeyEventRole
+from backend.sources.source_ref import SourceKind, SourceRef, WikiStatus
 
 # Re-exported here so every caller resolving an AOP imports its failure
 # modes from one place.
-from .aopwiki_native import AdjacencyMissing
+from .native_json import AdjacencyMissing
 
 log = logging.getLogger(__name__)
+
+
+def _read_release_meta(path: Path) -> dict:
+    """The ``.meta.json`` sidecar the downloader writes beside a snapshot.
+
+    Holds the quarterly release date, the source URL, the digest recorded at
+    download time and the retrieval timestamp. Read here rather than imported
+    from ``backend.api.settings_mgr`` so ingestion does not depend on the API
+    layer, and so a snapshot opened from any path finds its own sidecar.
+    """
+    for candidate in (path.with_suffix(path.suffix + ".meta.json"),
+                      path.with_suffix(".meta.json")):
+        try:
+            if candidate.exists():
+                data = json.loads(candidate.read_text())
+                return data if isinstance(data, dict) else {}
+        except Exception as exc:  # noqa: BLE001 — provenance is never fatal
+            log.warning("Could not read snapshot meta %s: %s", candidate, exc)
+    return {}
 
 NS = "http://www.aopkb.org/aop-xml"
 _NS = {"a": NS}
@@ -55,7 +77,7 @@ def get_active_snapshot() -> "AopWikiSnapshot | None":
     return _ACTIVE_SNAPSHOT
 
 # Native content-negotiated JSON feeds (the old /api/v1/ REST path is dead — §6).
-# Resolution now uses backend.ingestion.aopwiki_native.
+# Resolution now uses backend.sources.aopwiki.native_json.
 
 
 class AopWikiSnapshot:
@@ -63,7 +85,14 @@ class AopWikiSnapshot:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.version = self._compute_version(path)
+        #: Full sha256 of the file. ``version`` keeps the 12-character content
+        #: id every existing row and renderer already quotes; the full digest
+        #: is what the snapshot register and every ``SourceRef`` carry, because
+        #: a 12-character prefix identifies a file but does not verify it.
+        self.sha256 = self._compute_sha256(path)
+        self.version = self.sha256[:12]
+        self.release_meta = _read_release_meta(path)
+        self.loaded_at = datetime.now(UTC)
         log.info("Loading AOP-Wiki snapshot from %s (version=%s)", path, self.version)
         self._tree = etree.parse(str(path))
         self._root = self._tree.getroot()
@@ -133,12 +162,22 @@ class AopWikiSnapshot:
         log.info("AOP-Wiki taxonomy vocabulary indexed: %d terms", len(self._taxonomy_map))
 
     @staticmethod
-    def _compute_version(path: Path) -> str:
+    def _compute_sha256(path: Path) -> str:
         h = hashlib.sha256()
         with open(path, "rb") as f:
             for chunk in iter(lambda: f.read(65536), b""):
                 h.update(chunk)
-        return h.hexdigest()[:12]
+        return h.hexdigest()
+
+    def source_ref(self, **kw) -> SourceRef:
+        """The provenance block every structure read from this file carries."""
+        return SourceRef.from_snapshot(self, **kw)
+
+    def entity_counts(self) -> dict[str, int]:
+        """What this file holds, for the snapshot register (NA-20)."""
+        return {"key_events": len(self._ke_guid_map),
+                "relationships": len(self._ker_guid_map),
+                "aops": len(self._aop_guid_map)}
 
     def find_ker(self, ker_id: str) -> etree._Element | None:
         guid = self._ker_guid_map.get(ker_id)
@@ -413,6 +452,7 @@ def _parse_biological_term(el: etree._Element | None, tag: str) -> BiologicalTer
 def _parse_ke(
     el: etree._Element, snapshot_version: str,
     taxonomy_map: dict[str, tuple[str | None, str | None, str | None]] | None = None,
+    source_ref: SourceRef | None = None,
 ) -> KeyEventStructure:
     ke_id = el.get("id", "")
     bol_text = _text(el, "biological-organization-level")
@@ -437,6 +477,7 @@ def _parse_ke(
         source=_text(el, "source"),
         source_internal_id=_text(el, "source-internal-id"),
         uri=_text(el, "uri"),
+        source_ref=source_ref,
         aop_wiki_snapshot_version=snapshot_version,
     )
 
@@ -444,6 +485,7 @@ def _parse_ke(
 def _parse_ker(
     el: etree._Element, snapshot_version: str,
     taxonomy_map: dict[str, tuple[str | None, str | None, str | None]] | None = None,
+    source_ref: SourceRef | None = None,
 ) -> KERStructure:
     ker_id = el.get("id", "")
     title_el = el.find("a:title", _NS)
@@ -491,6 +533,7 @@ def _parse_ker(
         source=_text(el, "source"),
         source_internal_id=_text(el, "source-internal-id"),
         uri=_text(el, "uri"),
+        source_ref=source_ref,
         aop_wiki_snapshot_version=snapshot_version,
     )
 
@@ -500,7 +543,8 @@ def fetch_ker(ker_id: str, snapshot: AopWikiSnapshot | None = None) -> KERStruct
     if snapshot is not None:
         el = snapshot.find_ker(ker_id)
         if el is not None:
-            ker = _parse_ker(el, snapshot.version, snapshot._taxonomy_map)
+            ker = _parse_ker(el, snapshot.version, snapshot._taxonomy_map,
+                             source_ref=snapshot.source_ref())
             # Attach human-readable numeric ID; ker_id itself may already be numeric
             num = snapshot._ker_num_map.get(ker.id) or (ker_id if ker_id.isdigit() else None)
             ker.aop_wiki_id = num
@@ -508,6 +552,9 @@ def fetch_ker(ker_id: str, snapshot: AopWikiSnapshot | None = None) -> KERStruct
     try:
         ker = _fetch_ker_rest(ker_id)
         ker.aop_wiki_id = ker_id if ker_id.isdigit() else None
+        ker.source_ref = SourceRef(source=SourceKind.AOPWIKI_NATIVE,
+                                   retrieved_at=datetime.now(UTC),
+                                   source_url=f"https://aopwiki.org/relationships/{ker_id}")
         return ker
     except Exception as exc:
         msg = _unwrap_error(exc)
@@ -523,13 +570,17 @@ def fetch_ke(ke_id: str, snapshot: AopWikiSnapshot | None = None) -> KeyEventStr
     if snapshot is not None:
         el = snapshot.find_ke(ke_id)
         if el is not None:
-            ke = _parse_ke(el, snapshot.version, snapshot._taxonomy_map)
+            ke = _parse_ke(el, snapshot.version, snapshot._taxonomy_map,
+                           source_ref=snapshot.source_ref())
             num = snapshot._ke_num_map.get(ke.id) or (ke_id if ke_id.isdigit() else None)
             ke.aop_wiki_id = num
             return ke
     try:
         ke = _fetch_ke_rest(ke_id)
         ke.aop_wiki_id = ke_id if ke_id.isdigit() else None
+        ke.source_ref = SourceRef(source=SourceKind.AOPWIKI_NATIVE,
+                                  retrieved_at=datetime.now(UTC),
+                                  source_url=f"https://aopwiki.org/events/{ke_id}")
         return ke
     except Exception as exc:
         msg = _unwrap_error(exc)
@@ -561,6 +612,7 @@ def _stub_ker(ker_id: str, reason: str) -> KERStructure:
             f"[STRUCTURE UNAVAILABLE — {reason}. "
             "Upload an AOP-Wiki snapshot via Settings → AOP-Wiki to resolve this.]"
         ),
+        source_ref=SourceRef.stub(reason),
         aop_wiki_snapshot_version="stub",
     )
 
@@ -574,6 +626,7 @@ def _stub_ke(ke_id: str, reason: str) -> KeyEventStructure:
             f"[STRUCTURE UNAVAILABLE — {reason}. "
             "Upload an AOP-Wiki snapshot via Settings → AOP-Wiki to resolve this.]"
         ),
+        source_ref=SourceRef.stub(reason),
         aop_wiki_snapshot_version="stub",
     )
 
@@ -585,7 +638,7 @@ def _stub_ke(ke_id: str, reason: str) -> KeyEventStructure:
 )
 def _fetch_ker_rest(ker_id: str) -> KERStructure:
     """Resolve KER structure from the native content-negotiated JSON feed (§6)."""
-    from .aopwiki_native import fetch_relationship_json, ker_from_native_json
+    from .native_json import fetch_relationship_json, ker_from_native_json
     data = fetch_relationship_json(ker_id)
     if not data:
         raise ValueError(f"AOP-Wiki relationships/{ker_id}.json returned no data")
@@ -599,7 +652,7 @@ def _fetch_ker_rest(ker_id: str) -> KERStructure:
 )
 def _fetch_ke_rest(ke_id: str) -> KeyEventStructure:
     """Resolve KE structure from the native content-negotiated JSON feed (§6)."""
-    from .aopwiki_native import fetch_event_json, ke_from_native_json
+    from .native_json import fetch_event_json, ke_from_native_json
     data = fetch_event_json(ke_id)
     if not data:
         raise ValueError(f"AOP-Wiki events/{ke_id}.json returned no data")
@@ -708,6 +761,13 @@ def _parse_aop(el: etree._Element, snapshot: AopWikiSnapshot,
         stressors=stressors,
         overall_assessment=overall,
         potential_applications=_text(el, "potential-applications") or "",
+        source_ref=snapshot.source_ref(
+            wiki_status=WikiStatus.from_status_map({
+                "oecd_status": (_text(status_el, "oecd-status")
+                                if status_el is not None else "") or "",
+                "wiki_license": (_text(status_el, "wiki-license")
+                                 if status_el is not None else "") or "",
+            })),
         snapshot_version=snapshot.version,
         source="snapshot",
     )
@@ -726,7 +786,7 @@ def fetch_aop(aop_id: str, snapshot: AopWikiSnapshot | None = None) -> AopStruct
         if structure is not None:
             return structure
     try:
-        from .aopwiki_native import aop_from_native_json, fetch_aop_json
+        from .native_json import aop_from_native_json, fetch_aop_json
         data = fetch_aop_json(aop_id)
         if not data:
             raise ValueError(f"AOP-Wiki aops/{aop_id}.json returned no data")

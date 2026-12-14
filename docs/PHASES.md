@@ -44,7 +44,7 @@ evaluations still load and re-assess.
 ### Empirical support is real concordance
 `StudyEvidenceRecord` (one record per species, with the upstream and downstream
 dose/time/incidence side by side, each numeric field grounded by its own verified span)
-lets Gemini reason species-by-species about dose/temporal/incidence concordance and judge
+lets the LLM reason species-by-species about dose/temporal/incidence concordance and judge
 whether a discordance is a genuine contradiction or explicable by design/assay sensitivity
 (§3G-iii). The JATS chunker emits `<table-wrap>` cells and figure captions as spannable
 units so BMD/dose/incidence values can be grounded.

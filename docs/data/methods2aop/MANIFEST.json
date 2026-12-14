@@ -1,0 +1,46 @@
+{
+ "record": "https://doi.org/10.5281/zenodo.18400991",
+ "concept_doi": "10.5281/zenodo.17650865",
+ "title": "Methods2AOP Extended Data: Supplementary Table of Structured Method Metadata and Ontology Terms",
+ "creators": [
+  "Karmaus, Agnes",
+  "Bisson, William",
+  "Fostel, Jennifer",
+  "Masci, Anna Maria",
+  "Wittwehr, Clemens",
+  "Hogberg, Helena"
+ ],
+ "publication_date": "2026-01-28",
+ "licence": "CC-BY-4.0",
+ "attribution": "Methods2AOP Extended Data (Karmaus, Bisson, Fostel, Masci, Wittwehr, Hogberg), doi:10.5281/zenodo.18400991, CC BY 4.0. Converted to TSV by Ponder; content unchanged.",
+ "upstream_file": {
+  "name": "Methods2AOP_SUPPLEMENTAL_v2.xlsx",
+  "bytes": 34777,
+  "md5": "5c1afa5562dc2ed0aa156941416e84a3",
+  "sha256": "4b0c539fa254058824badf065977d652d50e8eedafed43707e16244fccd25f34"
+ },
+ "accessed": "2026-12-11",
+ "sheets": [
+  "Ontology Sources Defined",
+  "Suggested Ontologies and Fields",
+  "EXAMPLE_in vitro_hCLAT",
+  "EXAMPLE_in chemico_ADRA",
+  "EXAMPLE_in vitro_EpiSensA",
+  "EXAMPLE_in vivo_electrocardio"
+ ],
+ "derived_files": {
+  "fields.tsv": {
+   "bytes": 15446,
+   "sha256": "f720036467a934e116239e6cefc3bea0a38b2056217b5446bd4af67a37a20268"
+  },
+  "examples.tsv": {
+   "bytes": 10066,
+   "sha256": "b0120d6a9159999eec8be058b6ed80981993fa72092a598ea7ba96af097366b5"
+  },
+  "ontology_sources.tsv": {
+   "bytes": 981,
+   "sha256": "d953dd092745dc333a58c17f4be17b4e179be3dfa74f7ec087365f4d265872a1"
+  }
+ },
+ "converter": "scripts/convert_methods2aop_seed.py"
+}

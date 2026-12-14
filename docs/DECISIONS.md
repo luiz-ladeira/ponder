@@ -442,3 +442,51 @@ itself a finding.
 **Revisit if.** The Handbook introduces an AOP-level confidence call. Until then
 the AOP page reports each relationship's ratings as the facts they are, and
 reasons in prose about what the pattern of them means.
+
+## D-26 — The third-party scope, and what it binds
+*2026-12-11 · NH-26 · data-steward lane (7F, 7G, 7H)*
+
+**Decision.** Ponder's relationship to the AOP Knowledge Base is a read-through-
+public-interfaces relationship, and the seven principles of the revised plan's
+§3 are recorded here as binding on the work, not as guidance. The items each
+principle binds, as the plan states them:
+
+| § | Principle | Items it binds |
+|---|---|---|
+| 3.1 | Public interfaces only, through one adapter | NA-19, NR-01, NA-25 |
+| 3.2 | Source, release, checksum, retrieval time and status on every derived field | NA-20, NA-21, NF-04, NM-03 (`source_record`), NM-06 (`wiki_span`) |
+| 3.3 | Two status systems, never merged: `wiki_status` and `ponder_status` | NA-21, NM-10 (the authority ladder keeps `aopwiki_authoritative` distinct from every `ponder_*` value) |
+| 3.4 | AI output is not authoritative | NH-22, NA-23, NM-06, NM-10, NO-07 |
+| 3.5 | Exports are proposals for human submission; Ponder never writes to AOP-Wiki | NA-22, NF-06, NF-08 |
+| 3.6 | No Core functions in Ponder | the catalogue carries no review workflow and no endorsement state; NM-08 keeps it out of weight-of-evidence |
+| 3.7 | Ready for 3.0 and EMOD | NA-19, NA-24, NM-03, NA-25 |
+
+**OD-12 is closed, answered B: federation is ruled out** for this release. The
+consequence for 7H is recorded rather than left implicit. Federation readiness as
+a goal is withdrawn; what survives, and is built, is **adapter hygiene**: the
+`KnowledgeSource` protocol now has two implementations — the AOP-Wiki 2.x adapter
+and an EMOD-shaped stub — and one contract suite runs against both
+(`tests/unit/test_knowledge_source_contract.py`, NA-25).
+
+**What that suite found on its first run**, which is the argument for keeping it:
+three defects in the 2.x adapter that had been invisible while it was the only
+implementation. Relationships came back with both endpoint ids empty, because the
+adapter read `upstream_ke` (a field of an evaluation record) instead of
+`upstream_ke_id` (the field the structure has). AOPs came back with empty
+membership, because `key_event_ids` holds `(id, role)` pairs and the adapter took
+`.id` off each pair. And a missing entity was reported as an availability error
+after a network attempt, because the adapter did not ask the pinned snapshot
+whether it held the id before falling through to the live feed.
+
+**Why a decision and not a note.** Federation being ruled out could be read as
+"7H is cancelled", and the EMOD alignment with it. It is not: §3.7 binds the
+adapter, the crosswalk and the EMOD-aligned catalogue regardless, and those three
+are what turn a 3.0 migration into mapping work. A decision recorded now is what
+stops the alignment being re-litigated as scope creep later.
+
+**Revisit if.** OD-12 is reopened, or the Core publishes an EMOD release whose
+class names differ from the ones pinned at
+`tests/fixtures/emod/emod_names.json`. The pinned inventory is what the schema
+test compares against, and a Core release is the event that should change it.
+
+---

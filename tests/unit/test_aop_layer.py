@@ -43,7 +43,7 @@ from backend.assessment.essentiality import (
     build_essentiality_query,
     essentiality_rubric_block,
 )
-from backend.ingestion import AdjacencyMissing, AopWikiSnapshot, fetch_aop
+from backend.sources.aopwiki import AdjacencyMissing, AopWikiSnapshot, fetch_aop
 from backend.models.aop import (
     Adjacency,
     AopEssentiality,
@@ -359,7 +359,7 @@ def test_a_missing_adjacency_raises_a_named_error():
 
 def test_a_non_adjacent_link_carries_its_caveat_everywhere(record):
     link = record.link("1689")
-    assert link.caveat and "no rating policy for indirect linkage" in link.caveat
+    assert link.caveat and "non-adjacent in this AOP" in link.caveat
     assert link.caveat in render_aop_report(record)
     assert "non-adjacent" in build_aop_page_html(record)
 
@@ -637,7 +637,7 @@ def test_the_native_json_path_reads_the_biological_level():
     relationship crosses levels, and cannot carry the level annotation into its
     exports — so the mapper has to read the field the snapshot path already did.
     """
-    from backend.ingestion import aopwiki_native as N
+    from backend.sources.aopwiki import native_json as N
 
     ke = N.ke_from_native_json("100", {
         "id": 100, "title": "Inhibition of CYP17 enzyme activity",
@@ -655,7 +655,7 @@ def test_the_native_json_path_reads_adjacency_off_the_aop():
     It used to be read off the AOP object itself on this path, which is a
     different field and is not per-relationship.
     """
-    from backend.ingestion import aopwiki_native as N
+    from backend.sources.aopwiki import native_json as N
 
     structure = N.aop_from_native_json("42", {
         "id": 42, "title": "A pathway",
@@ -676,7 +676,7 @@ def test_the_native_json_path_reads_adjacency_off_the_aop():
 
 
 def test_the_native_json_path_refuses_a_missing_adjacency():
-    from backend.ingestion import aopwiki_native as N
+    from backend.sources.aopwiki import native_json as N
 
     with pytest.raises(AdjacencyMissing) as exc:
         N.aop_from_native_json("42", {"id": 42, "relationships": [{"id": 1689}]})

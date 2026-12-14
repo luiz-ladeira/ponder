@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A minimal but structurally complete AOP-Wiki snapshot carrying ONE AOP with
+  three key events and TWO relationships: one adjacent, one non-adjacent.
+
+  It exists so the whole AOP layer can be exercised offline: the levels differ
+  across the three events (Molecular / Cellular / unstated), so one relationship
+  spans two rungs of the ladder and the third key event deliberately declares NO
+  biological level, which gives the inference path and the user-placement path
+  something to act on.
+-->
+<data xmlns="http://www.aopkb.org/aop-xml" xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1">
+
+  <key-event-reference aop-wiki-id="100" id="aaaaaaaa-0000-4000-8000-000000000100"/>
+  <key-event-reference aop-wiki-id="200" id="aaaaaaaa-0000-4000-8000-000000000200"/>
+  <key-event-reference aop-wiki-id="300" id="aaaaaaaa-0000-4000-8000-000000000300"/>
+  <key-event-relationship-reference aop-wiki-id="1688" id="bbbbbbbb-0000-4000-8000-000000001688"/>
+  <key-event-relationship-reference aop-wiki-id="1689" id="bbbbbbbb-0000-4000-8000-000000001689"/>
+  <aop-reference aop-wiki-id="42" id="cccccccc-0000-4000-8000-000000000042"/>
+
+  <stressor id="dddddddd-0000-4000-8000-000000000001">
+    <name>Prototypical CYP17 inhibitor</name>
+    <description>A model inhibitor used to characterise this pathway.</description>
+  </stressor>
+
+  <key-event id="aaaaaaaa-0000-4000-8000-000000000100">
+    <title>Inhibition of CYP17 enzyme activity</title>
+    <short-name>CYP17 inhibition</short-name>
+    <biological-organization-level>Molecular</biological-organization-level>
+    <description>Catalytic inhibition of the CYP17 enzyme reduces conversion of pregnenolone to the androgen precursors.</description>
+    <measurement-methodology>Enzyme activity assay in microsomal preparations.</measurement-methodology>
+  </key-event>
+
+  <key-event id="aaaaaaaa-0000-4000-8000-000000000200">
+    <title>Reduced testosterone synthesis in Leydig cells</title>
+    <short-name>Reduced testosterone synthesis</short-name>
+    <biological-organization-level>Cellular</biological-organization-level>
+    <description>Leydig cells produce less testosterone when the upstream enzymatic step is blocked.</description>
+  </key-event>
+
+  <key-event id="aaaaaaaa-0000-4000-8000-000000000300">
+    <title>Impaired fertility in the adult male</title>
+    <short-name>Impaired fertility</short-name>
+    <description>Reduced fertility measured as decreased fecundity in the adult male. AOP-Wiki states no biological level for this event.</description>
+  </key-event>
+
+  <key-event-relationship id="bbbbbbbb-0000-4000-8000-000000001688">
+    <title>
+      <upstream-id>aaaaaaaa-0000-4000-8000-000000000100</upstream-id>
+      <downstream-id>aaaaaaaa-0000-4000-8000-000000000200</downstream-id>
+      <detail-level>One to One</detail-level>
+    </title>
+    <description>CYP17 inhibition leads to reduced testosterone synthesis.</description>
+    <evidence-collection-strategy>Targeted search of enzyme-inhibition and steroidogenesis literature.</evidence-collection-strategy>
+  </key-event-relationship>
+
+  <key-event-relationship id="bbbbbbbb-0000-4000-8000-000000001689">
+    <title>
+      <upstream-id>aaaaaaaa-0000-4000-8000-000000000100</upstream-id>
+      <downstream-id>aaaaaaaa-0000-4000-8000-000000000300</downstream-id>
+      <detail-level>Hypothetical</detail-level>
+    </title>
+    <description>CYP17 inhibition leads to impaired fertility, skipping the cellular step.</description>
+  </key-event-relationship>
+
+  <aop id="cccccccc-0000-4000-8000-000000000042">
+    <title>CYP17 inhibition leading to impaired fertility in the adult male</title>
+    <short-name>CYP17 inhibition to impaired fertility</short-name>
+    <point-of-contact>Fixture contact</point-of-contact>
+    <authors>Fixture authors</authors>
+    <status>
+      <wiki-license>BY-SA</wiki-license>
+      <oecd-status>Under Development</oecd-status>
+    </status>
+    <oecd-project>1.99</oecd-project>
+    <handbook-version>2.7</handbook-version>
+    <abstract>A fixture pathway linking inhibition of a steroidogenic enzyme to impaired fertility.</abstract>
+    <background>Assembled for offline testing of the AOP layer; the biology is deliberately conventional.</background>
+    <molecular-initiating-event key-event-id="aaaaaaaa-0000-4000-8000-000000000100"/>
+    <key-events>
+      <key-event key-event-id="aaaaaaaa-0000-4000-8000-000000000100"/>
+      <key-event key-event-id="aaaaaaaa-0000-4000-8000-000000000200"/>
+      <key-event key-event-id="aaaaaaaa-0000-4000-8000-000000000300"/>
+    </key-events>
+    <adverse-outcome key-event-id="aaaaaaaa-0000-4000-8000-000000000300"/>
+    <key-event-relationships>
+      <relationship id="bbbbbbbb-0000-4000-8000-000000001688">
+        <adjacency>adjacent</adjacency>
+        <quantitative-understanding-value>Moderate</quantitative-understanding-value>
+        <evidence>High</evidence>
+      </relationship>
+      <relationship id="bbbbbbbb-0000-4000-8000-000000001689">
+        <adjacency>non-adjacent</adjacency>
+        <quantitative-understanding-value>Low</quantitative-understanding-value>
+        <evidence>Moderate</evidence>
+      </relationship>
+    </key-event-relationships>
+    <overall-assessment>
+      <description>Authored overall description. Context only: Ponder never reads this as evidence.</description>
+      <key-event-essentiality-summary>Authored essentiality summary, carried as context only.</key-event-essentiality-summary>
+    </overall-assessment>
+    <potential-applications>Authored potential applications, context only.</potential-applications>
+    <aop-stressors>
+      <aop-stressor stressor-id="dddddddd-0000-4000-8000-000000000001">
+        <evidence>High</evidence>
+      </aop-stressor>
+    </aop-stressors>
+    <creation-timestamp>2020-01-01T00:00:00</creation-timestamp>
+    <last-modification-timestamp>2024-01-01T00:00:00</last-modification-timestamp>
+  </aop>
+</data>

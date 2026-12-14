@@ -16,7 +16,7 @@ from backend.agent.cancellation import JobCancelled, raise_if_cancelled
 from backend.api.settings_mgr import get_cap
 from backend.assessment import KERAssessor
 from backend.assessment.run_provenance import capture_corpus_hash, detect_cap_degradations
-from backend.ingestion import AopWikiSnapshot, fetch_ke, fetch_ker
+from backend.sources.aopwiki import AopWikiSnapshot, fetch_ke, fetch_ker
 from backend.models import EvaluationRecord
 from backend.retrieval import EpmcClient, JatsChunker, search_articles
 from backend.retrieval.epmc import (
@@ -77,7 +77,7 @@ def run_ker_assessment(
     up_ke = fetch_ke(ker.upstream_ke_id, snapshot)
     dn_ke = fetch_ke(ker.downstream_ke_id, snapshot)
     _log(f"KER: {up_ke.title} → {dn_ke.title}")
-    from backend.ingestion import is_stub
+    from backend.sources.aopwiki import is_stub
     if is_stub(ker) or is_stub(up_ke) or is_stub(dn_ke):
         raise RuntimeError(
             f"AOP-Wiki structure for KER {ker_id} could not be resolved "

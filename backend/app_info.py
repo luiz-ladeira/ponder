@@ -8,7 +8,7 @@ from __future__ import annotations
 
 APP_NAME = "Ponder"
 DB_NAME = "PonderDB"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0.dev0"
 GITHUB_URL = "https://github.com/luiz-ladeira/ponder"
 CONTACT_EMAIL = "lcladeira@uliege.be"
 

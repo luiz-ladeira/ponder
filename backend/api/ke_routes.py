@@ -1,0 +1,201 @@
+"""
+NA-10's ``/ke/...`` routes and NA-14's key-event export routes.
+
+NA-14's acceptance clause is the one that shapes this module: *a partial run
+gets 409 with a named reason.* The reason is computed on the record
+(:meth:`KeEvaluationRecord.is_complete`) and not in the route, so the Markdown,
+HTML, XML and ZIP paths cannot disagree about whether a record is exportable.
+
+Formats follow OD-13: AOP-Wiki XML plus JSON-LD, CSV for tables. ``md`` and
+``html`` are the reading formats; the ZIP is the submission proposal and
+carries all of them.
+
+The write route refuses on policy rather than validating afterwards: a
+``human_only`` field written by anything other than a named person is a 403
+with the policy's own sentence in it.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from backend.assessment.ke_topics import (
+    FIELD_POLICY,
+    FieldPolicyViolation,
+    KE_TOPIC_REGISTRY,
+)
+from backend.models.ke import Author, GroundedSentence, KeEvaluationRecord, write_field
+
+log = logging.getLogger(__name__)
+
+
+class KeEvaluateRequest(BaseModel):
+    ke_id: str
+    max_articles: int = 12
+    max_full_text: int = 6
+
+
+class KeFieldWrite(BaseModel):
+    field: str
+    text: str = ""
+    sentences: list[dict] = Field(default_factory=list)
+
+
+def make_ke_router(get_store: Callable[[], object],
+                   current_user: Callable[[Request], str] | None = None) -> APIRouter:
+    """The key-event router. ``get_store`` returns the ``CausalityStore``."""
+    router = APIRouter()
+
+    def _ke_store():
+        from backend.store.ke_db import KeStore
+        return KeStore(get_store())
+
+    def _record(eval_id: str) -> KeEvaluationRecord:
+        record = _ke_store().get(eval_id)
+        if record is None:
+            raise HTTPException(404, f"Key-event evaluation {eval_id} not found")
+        return record
+
+    def _user(request: Request) -> str:
+        if current_user is None:
+            return ""
+        try:
+            return current_user(request) or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _require_complete(record: KeEvaluationRecord) -> None:
+        """NA-14: a partial run is 409, and the reason is named."""
+        complete, why = record.is_complete()
+        if complete:
+            return
+        raise HTTPException(
+            409,
+            f"Key-event evaluation {record.id} is a partial run and was not "
+            f"exported: {why}. Finish or re-run those topics, or export the "
+            "record from the workspace as a draft.")
+
+    # ── reading ───────────────────────────────────────────────────────────────
+
+    @router.get("/ke/topics")
+    async def ke_topics():
+        """The registry and its field policy, so the interface cannot invent one."""
+        return {
+            "topics": [
+                {"key": t.key, "label": t.label, "section": t.handbook_section,
+                 "kind": t.kind.value, "policy": t.policy.value, "note": t.note}
+                for t in KE_TOPIC_REGISTRY.values()
+            ],
+            "policies": {k: v.value for k, v in FIELD_POLICY.items()},
+        }
+
+    @router.get("/ke/{ke_id}/preview")
+    async def preview_ke(ke_id: str):
+        from backend.agent.ke_orchestrator import build_ke_record
+
+        record = build_ke_record(ke_id)
+        return {"ke_id": record.ke_id, "title": record.structure.title,
+                "short_name": record.structure.short_name,
+                "level": getattr(record.structure.biological_organization_level,
+                                 "value", None),
+                "description": record.structure.description}
+
+    @router.get("/ke-evals")
+    async def list_ke_evaluations():
+        return _ke_store().list_records()
+
+    @router.get("/ke-eval/{eval_id}")
+    async def get_ke_evaluation(eval_id: str):
+        record = _record(eval_id)
+        complete, why = record.is_complete()
+        return {
+            "id": record.id, "ke_id": record.ke_id, "version": record.version,
+            "complete": complete, "incomplete_reason": why,
+            "fields": {k: {"text": v.text, "policy": v.policy.value,
+                           "label": v.label(), "author_kind": v.author_kind,
+                           "statement_ids": v.statement_ids()}
+                       for k, v in record.fields.items()},
+            "n_statements": len(record.statements),
+        }
+
+    # ── writing ───────────────────────────────────────────────────────────────
+
+    @router.put("/ke-eval/{eval_id}/field")
+    async def put_field(eval_id: str, body: KeFieldWrite, request: Request):
+        record = _record(eval_id)
+        user = _user(request)
+        if not user:
+            raise HTTPException(
+                401, "A field write names its author. Sign in before writing.")
+        sentences = [GroundedSentence(text=str(s.get("text") or ""),
+                                      statement_ids=list(s.get("statement_ids") or []))
+                     for s in body.sentences]
+        try:
+            value = write_field(record, body.field, body.text,
+                                author_kind=Author.USER, authored_by=user,
+                                sentences=sentences)
+        except FieldPolicyViolation as exc:
+            raise HTTPException(403, str(exc)) from exc
+        _ke_store().save(record)
+        return {"field": value.field, "label": value.label()}
+
+    # ── NA-14: the export routes ─────────────────────────────────────────────
+
+    @router.get("/ke-eval/{eval_id}/report")
+    async def ke_report(eval_id: str, format: str = "md"):
+        from backend.synthesis.ke_page import (
+            build_ke_page_html, build_ke_xml_document, render_ke_report,
+        )
+        from lxml import etree
+
+        record = _record(eval_id)
+        if format not in ("md", "html", "xml", "pdf"):
+            raise HTTPException(422, "format must be 'md', 'html', 'xml' or 'pdf'")
+        _require_complete(record)
+        if format == "pdf":
+            # NA-15 / OD-16: the engine is optional. When the image does not
+            # carry Pango and Cairo the refusal NAMES them, because a 500 here
+            # reads as a bug in the export.
+            from backend.synthesis.pdf import PdfEngineUnavailable, render_pdf
+
+            try:
+                data = render_pdf(build_ke_page_html(record))
+            except PdfEngineUnavailable as exc:
+                raise HTTPException(503, str(exc)) from exc
+            return Response(content=data, media_type="application/pdf")
+        if format == "html":
+            return HTMLResponse(build_ke_page_html(record))
+        if format == "xml":
+            xml = etree.tostring(build_ke_xml_document(record), encoding="UTF-8",
+                                 xml_declaration=True, pretty_print=True)
+            return Response(content=xml, media_type="application/xml")
+        return PlainTextResponse(render_ke_report(record),
+                                 media_type="text/markdown; charset=utf-8")
+
+    @router.get("/ke-eval/{eval_id}/proposal.zip")
+    async def ke_proposal_zip(eval_id: str):
+        from backend.synthesis.ke_page import build_ke_proposal_zip
+
+        record = _record(eval_id)
+        _require_complete(record)
+        data = build_ke_proposal_zip(record)
+        name = f"ke_{record.ke_id}_v{record.version}_proposal.zip"
+        return Response(content=data, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @router.get("/ke-eval/{eval_id}/prov.jsonld")
+    async def ke_prov(eval_id: str):
+        from backend.synthesis.export_bundle import build_prov_jsonld
+
+        return JSONResponse(build_prov_jsonld(_record(eval_id)),
+                            media_type="application/ld+json")
+
+    return router
+
+
+__all__ = ["KeEvaluateRequest", "KeFieldWrite", "make_ke_router"]

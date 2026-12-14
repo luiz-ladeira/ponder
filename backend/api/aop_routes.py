@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 
 from backend.agent import aop_orchestrator as orch
 from backend.agent.cancellation import JobCancelled
-from backend.ingestion import AdjacencyMissing, AopStructureUnavailable, fetch_aop
+from backend.sources.aopwiki import AdjacencyMissing, AopStructureUnavailable, fetch_aop
 from backend.models.aop import AopEvaluationRecord, AuthoredOrigin, LinkStatus
 from backend.store.aop_db import AopStore
 
@@ -164,8 +164,37 @@ def make_aop_router(get_store: Callable[[], object],
 
     # ── create ────────────────────────────────────────────────────────────────
 
+    def _place_in_project(record, request) -> None:
+        """Record which project a newly created AOP belongs to (NA-05).
+
+        Without this the record sits in ``project_items`` nowhere, the policy
+        middleware resolves no project for it, and its creator gets a 404 on
+        the thing they have just made. The project is the active one the
+        caller sent, checked against their memberships, exactly as a KER
+        assessment's is.
+        """
+        from backend.store import entities_db
+        caller = getattr(request.state, "caller", None)
+        store = _store()
+        asked = (request.headers.get("x-ponder-project") or "").strip()
+        mine = store.list_projects(
+            None if getattr(caller, "is_admin", False) else
+            getattr(caller, "user_id", None))
+        ids = {p["id"] for p in mine}
+        project_id = asked if asked in ids else (mine[0]["id"] if mine else None)
+        if project_id is None:
+            row = store.conn.execute(
+                "SELECT id FROM projects WHERE name='Legacy' LIMIT 1"
+            ).fetchone()
+            project_id = row[0] if row else None
+        if project_id:
+            entities_db.add_item_to_project(
+                store.conn, project_id=project_id, kind="aop_eval",
+                item_id=record.id,
+                added_by=getattr(caller, "user_id", None))
+
     @router.post("/aop/evaluate")
-    async def create_aop_evaluation(req: AopEvaluateRequest):
+    async def create_aop_evaluation(req: AopEvaluateRequest, request: Request):
         aop_store = _aop_store()
         existing = aop_store.list_for_aop(req.aop_id)
         if existing and not req.force_new:
@@ -185,6 +214,7 @@ def make_aop_router(get_store: Callable[[], object],
             raise HTTPException(422, str(exc)) from exc
         except AopStructureUnavailable as exc:
             raise HTTPException(502, str(exc)) from exc
+        _place_in_project(record, request)
         return record.api_payload()
 
     # ── author an AOP from scratch ────────────────────────────────────────────
@@ -206,6 +236,7 @@ def make_aop_router(get_store: Callable[[], object],
                 authored_by=_placed_by(request))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        _place_in_project(record, request)
         return record.api_payload()
 
     @router.put("/aop/{aop_eval_id}/structure")
@@ -277,8 +308,26 @@ def make_aop_router(get_store: Callable[[], object],
     # ── read ──────────────────────────────────────────────────────────────────
 
     @router.get("/aops")
-    async def list_aop_evaluations():
-        return _aop_store().list_all()
+    async def list_aop_evaluations(request: Request):
+        """Every AOP the caller may see, which is not every AOP (NA-05).
+
+        A list route names no single resource, so the policy middleware cannot
+        scope it; the filtering has to happen here. Returning the whole table
+        leaked the same information a read route would have, more
+        conveniently: the titles of user-authored key events name what
+        somebody is working on before they have published it.
+        """
+        from backend.store import entities_db
+        caller = getattr(request.state, "caller", None)
+        store = _store()
+        rows = _aop_store().list_all()
+        if getattr(caller, "is_admin", False):
+            return rows
+        pids = [p["id"] for p in store.list_projects(
+            getattr(caller, "user_id", None))]
+        visible = entities_db.items_in_projects(store.conn, "aop_eval", pids)
+        return [r for r in rows
+                if (r.get("id") if isinstance(r, dict) else r.id) in visible]
 
     @router.get("/aop/{aop_eval_id}")
     async def get_aop_evaluation(aop_eval_id: str):
@@ -346,6 +395,38 @@ def make_aop_router(get_store: Callable[[], object],
         return record.api_payload()
 
     # ── exports ───────────────────────────────────────────────────────────────
+
+    @router.get("/aop/{aop_eval_id}/assessment")
+    async def aop_assessment(aop_eval_id: str):
+        """The assessment screen's payload, in Handbook order 4A-4G (NH-17).
+
+        Assembled here rather than in the browser because the order is a
+        Handbook fact: a front end that assembles \u00a74 in its own order will
+        eventually assemble it in a different one, and the difference is
+        invisible to everyone who has not read \u00a74.
+
+        The child evaluations are loaded once each, so the screen costs one
+        read per assessed relationship and not one per table.
+        """
+        from backend.synthesis.aop_assessment_view import build_assessment_view
+
+        record = _record(aop_eval_id)
+        store = _store()
+        children: dict = {}
+        for link in record.ker_links:
+            if link.evaluation_id and link.evaluation_id not in children:
+                child = store.get_evaluation(link.evaluation_id)
+                if child is not None:
+                    children[link.evaluation_id] = child
+        stale_authored: list[dict] = []
+        try:
+            from backend.store.authored_db import AuthoredStore
+
+            stale_authored = AuthoredStore(store).stale_in(record)
+        except Exception as exc:            # noqa: BLE001 — reported, not fatal
+            log.debug("authored staleness unavailable: %s", exc)
+        return build_assessment_view(record, children,
+                                     stale_authored=stale_authored)
 
     @router.get("/aop/{aop_eval_id}/report")
     async def aop_report(aop_eval_id: str, format: str = "md"):

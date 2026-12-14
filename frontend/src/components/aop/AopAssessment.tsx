@@ -25,8 +25,39 @@ import { aopReportHref, aopWikiZipHref, assessAop } from '../../aop/api'
 import {
   AOP_TOPICS, type AopEvaluationRecord, type AopTopicResult,
 } from '../../aop/types'
-import { ConfidencePill, KindTag, StatusPill, srOnly } from './pills'
+import { ConfidencePill, KindTag, StatusPill } from './pills'
+import ExportMenu from '../ExportMenu'
+import {
+  download, pathwayFilename, pathwayPng, pathwaySvg,
+} from '../pathwayExport'
 import EssentialityBlock from './EssentialityBlock'
+import HandbookAssessment from './HandbookAssessment'
+
+/**
+ * The pathway `<svg>` currently on screen, or null.
+ *
+ * `AopPathway` draws the RELATIONSHIPS in SVG and the key events as HTML
+ * cards, so serialising the `<svg>` alone produces the arrows without the
+ * events. The two figure items are therefore offered and disabled with that
+ * reason rather than silently exporting a figure missing its nodes; the
+ * serialiser they will use is written and tested in `pathwayExport.ts`.
+ */
+function pathwaySvgElement(): SVGSVGElement | null {
+  if (typeof document === 'undefined') return null
+  return document.querySelector<SVGSVGElement>('svg[data-pathway-complete]')
+}
+
+const PATHWAY_FIGURE_PENDING =
+  'The pathway figure is not exportable yet: the diagram draws its arrows in '
+  + 'SVG and its key events as HTML cards, so the file would carry the arrows '
+  + 'alone.'
+
+function pathwayMeta(record: { aop_id: string; version: number; snapshot_version?: string | null }) {
+  return {
+    title: `AOP ${record.aop_id} (Ponder v${record.version})`,
+    provenance: `Ponder proposal; AOP-Wiki snapshot ${record.snapshot_version || 'not recorded'}; not an AOP-Wiki record`,
+  }
+}
 
 export default function AopAssessment({ record, onJobStarted, onOpenKer, canAssess, canExport }: {
   record: AopEvaluationRecord
@@ -37,7 +68,6 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
 }) {
   const [recomputing, setRecomputing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [exportOpen, setExportOpen] = useState(false)
 
   const links = record.ker_links
   const nDone = links.filter((l) => l.status === 'done').length
@@ -83,48 +113,60 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
               cursor: canAssess ? 'pointer' : 'not-allowed',
             }}
           >{recomputing ? 'Re-deriving…' : '↻ Recompute AOP'}</button>
-          <button
-            onClick={() => setExportOpen((o) => !o)}
-            aria-expanded={exportOpen}
-            style={{
-              fontSize: 12.5, padding: '6px 12px', borderRadius: 6, background: 'transparent',
-              border: '1px solid #c9ccc6', color: '#3f464c', cursor: 'pointer',
-            }}
-          >Export ▾</button>
-          {exportOpen && (
-            <div style={{
-              position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 20,
-              background: 'white', border: '1px solid #d7d9d3', borderRadius: 8, padding: 6,
-              boxShadow: '0 6px 18px rgba(0,0,0,0.10)', minWidth: 260,
-            }}>
-              {canExport ? (
-                <>
-                  <ExportLink
-                    href={aopReportHref(record.id, 'md')}
-                    download={`AOP-${record.aop_id}-report.md`}
-                    title="AOP report (Markdown)"
-                    note="Every block above in reading order, with its kind, Handbook section and provenance."
-                  />
-                  <ExportLink
-                    href={aopReportHref(record.id, 'html')}
-                    blank
-                    title="AOP report (HTML / print to PDF)"
-                    note="The same content laid out for reading and printing."
-                  />
-                  <ExportLink
-                    href={aopWikiZipHref(record.id)}
-                    download={`AOP-${record.aop_id}-aopwiki.zip`}
-                    title="AOP-Wiki page replica (.zip)"
-                    note="A standalone page following the AOP-Wiki AOP layout, for comparison with the authored page."
-                  />
-                </>
-              ) : (
-                <p style={{ fontSize: 12, color: '#6b7178', margin: 6, lineHeight: 1.55 }}>
-                  Exporting needs export rights in this project.
-                </p>
-              )}
-            </div>
-          )}
+          <ExportMenu
+            disabledReason={canExport ? undefined : 'Exporting needs export rights in this project.'}
+            items={[
+              {
+                id: 'report-md',
+                href: aopReportHref(record.id, 'md'),
+                download: `AOP-${record.aop_id}-v${record.version}-report.md`,
+                title: 'AOP report (Markdown)',
+                note: 'Every block above in reading order, with its kind, Handbook section and provenance.',
+              },
+              {
+                id: 'report-html',
+                href: aopReportHref(record.id, 'html'),
+                blank: true,
+                title: 'AOP report (HTML, print to PDF)',
+                note: 'The same content laid out for reading and printing. The printed footer carries the snapshot checksum.',
+              },
+              {
+                id: 'proposal-zip',
+                href: aopWikiZipHref(record.id),
+                download: `ponder-aop-${record.aop_id}-v${record.version}-proposal.zip`,
+                title: 'Submission proposal (.zip)',
+                note: 'The page, the AOP-Wiki XML, origins.csv, PROVENANCE.txt and a README with the submission steps.',
+              },
+              {
+                id: 'pathway-svg',
+                title: 'Pathway diagram (.svg)',
+                note: 'The diagram as drawn on screen, self-contained, with its provenance line.',
+                download: pathwayFilename(record.aop_id, record.version, 'svg'),
+                disabledReason: pathwaySvgElement() ? undefined : PATHWAY_FIGURE_PENDING,
+                onSelect: () => {
+                  const svg = pathwaySvgElement()
+                  if (!svg) return
+                  download(pathwaySvg(svg, pathwayMeta(record)),
+                           pathwayFilename(record.aop_id, record.version, 'svg'),
+                           'image/svg+xml')
+                },
+              },
+              {
+                id: 'pathway-png',
+                title: 'Pathway diagram (.png)',
+                note: 'The same diagram, rasterised at twice the screen size.',
+                download: pathwayFilename(record.aop_id, record.version, 'png'),
+                disabledReason: pathwaySvgElement() ? undefined : PATHWAY_FIGURE_PENDING,
+                onSelect: async () => {
+                  const svg = pathwaySvgElement()
+                  if (!svg) return
+                  download(await pathwayPng(svg, pathwayMeta(record)),
+                           pathwayFilename(record.aop_id, record.version, 'png'),
+                           'image/png')
+                },
+              },
+            ]}
+          />
         </div>
       </div>
 
@@ -160,7 +202,7 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
               {l.ratings && <ConfidencePill rating={l.ratings.biological_plausibility} title="Biological plausibility" />}
               {l.ratings && <ConfidencePill rating={l.ratings.empirical_support} title="Empirical support" />}
               {l.adjacency === 'non-adjacent' && (
-                <span style={{ fontSize: 10.5, color: '#7d6212' }}>indirect, unrated</span>
+                <span style={{ fontSize: 10.5, color: '#7d6212' }}>non-adjacent</span>
               )}
             </button>
           ))}
@@ -168,11 +210,18 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
         {links.some((l) => l.adjacency === 'non-adjacent') && (
           <p style={{ fontSize: 11.5, color: '#7d6212', lineHeight: 1.6, margin: '8px 0 0' }}>
             {links.find((l) => l.adjacency === 'non-adjacent')?.non_adjacent_caveat
-              || 'An indirect linkage carries no weight-of-evidence rating: no rating policy for '
-                 + 'indirect linkage has been adopted.'}
+              || 'Some relationships are non-adjacent in this AOP: key events lie between their '
+                 + 'endpoints. They are rated under the same rubric as the adjacent ones.'}
           </p>
         )}
       </section>
+
+      {/* The Handbook-ordered §4 screen (NH-17). Server-assembled: §4's order
+          is a Handbook fact, and a screen that assembled its own sections
+          would eventually assemble them in a different one. The topic blocks
+          below remain the per-topic working surface; this is the assessment
+          as §4 reads it. */}
+      <HandbookAssessment aopEvalId={record.id} />
 
       {AOP_TOPICS.map((meta) => {
         const result: AopTopicResult | undefined = record.aop_topic_results?.[meta.key]
@@ -263,29 +312,5 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
         </details>
       )}
     </div>
-  )
-}
-
-function ExportLink({ href, download, blank, title, note }: {
-  href: string
-  download?: string
-  blank?: boolean
-  title: string
-  note: string
-}) {
-  return (
-    <a
-      href={href}
-      {...(download ? { download } : {})}
-      {...(blank ? { target: '_blank', rel: 'noreferrer' } : {})}
-      style={{
-        display: 'block', textDecoration: 'none', borderRadius: 6, padding: '7px 9px',
-        color: '#3f464c',
-      }}
-    >
-      <div style={{ fontSize: 12.5, fontWeight: 600 }}>{title}</div>
-      <div style={{ fontSize: 11, color: '#6b7178', lineHeight: 1.5 }}>{note}</div>
-      <span style={srOnly}>Downloads through your signed-in session</span>
-    </a>
   )
 }

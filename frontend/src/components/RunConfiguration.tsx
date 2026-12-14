@@ -1,4 +1,4 @@
-import UnderConstruction from './UnderConstruction'
+import { EmptyState } from './UnderConstruction'
 
 /** Mirrors backend ``models.evaluation.RunFingerprint``. */
 export interface RunFingerprint {
@@ -23,7 +23,12 @@ export interface RunFingerprint {
  * for those runs, and inventing it would be worse than saying so.
  */
 export default function RunConfiguration({ fp }: { fp?: RunFingerprint | null }) {
-  if (!fp) return <UnderConstruction feature="runConfiguration" />
+  if (!fp) return (
+    <EmptyState
+      what="Run configuration"
+      why="This assessment was stored before the run captured its provider, models, caps and code version, so there is nothing to show for it."
+    />
+  )
   const row = (k: string, v?: string | number | null, title?: string) =>
     v == null || v === '' ? null : (
       <div key={k} style={{ display: 'flex', gap: 8, fontSize: 12, lineHeight: 1.7 }}>

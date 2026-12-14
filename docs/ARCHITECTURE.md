@@ -24,7 +24,7 @@ graph TB
     subgraph External["🌐 External Services"]
         AOP["AOP-Wiki<br/>(KE/KER Data)"]
         EPMC["Europe PMC<br/>(Article Search)"]
-        Gemini["Google Gemini<br/>(AI Assessment)"]
+        LLM["LLM provider<br/>(Anthropic now; Google / OpenAI planned)"]
         NCBI["NCBI API<br/>(Metadata)"]
     end
 
@@ -52,7 +52,7 @@ graph TB
     Assessment -->|retrieve| Retrieval
     Retrieval -->|query| EPMC
     Retrieval -->|fetch full-text| EPMC
-    Assessment -->|grade evidence| Gemini
+    Assessment -->|grade evidence| LLM
 
     %% Data persistence
     Assessment -->|store results| DB
@@ -86,12 +86,12 @@ sequenceDiagram
     participant Frontend
     participant Backend as Backend/API
     participant EPMC as Europe PMC
-    participant Gemini
+    participant LLM as LLM provider
     participant DB as DuckDB
 
     rect rgb(200, 220, 255)
     Note over User,Backend: Setup (One-time)
-    User->>Frontend: Enter Gemini & NCBI keys
+    User->>Frontend: Enter LLM provider & NCBI keys
     Frontend->>Backend: POST /api/settings
     Backend->>Backend: Save to data/settings.json
     User->>Frontend: Download AOP-Wiki Snapshot
@@ -117,8 +117,8 @@ sequenceDiagram
         Backend->>EPMC: Search articles (PUB_TYPE filter; reviews excluded unless selected)
         EPMC->>Backend: Return metadata + URLs
         Backend->>EPMC: Fetch full-text XMLs
-        Backend->>Gemini: Grade evidence (LLM loop)
-        Gemini->>Backend: Assessment scores
+        Backend->>LLM: Grade evidence (LLM loop)
+        LLM->>Backend: Assessment scores
         Backend->>DB: Store progress_log + results
         Backend->>Frontend: Stream status line
     end
@@ -285,7 +285,7 @@ graph TD
 
     Bank["Statement Bank<br/>(prior grounded statements,<br/>mechanism-matched, validated preferred,<br/>up to MAX_BANK_REUSE)"]
 
-    Assessment["LLM Assessment<br/>(Gemini)"]
+    Assessment["LLM Assessment<br/>(configured provider and model)"]
     
     subgraph Topics["Topics Evaluated"]
         Structural["Structural<br/>(KE definitions)"]

@@ -1,0 +1,41 @@
+{
+  "@context": "https://doi.org/10.5063/schema/codemeta-2.0",
+  "@type": "SoftwareSourceCode",
+  "name": "Ponder",
+  "version": "0.3.0.dev0",
+  "license": "NOASSERTION",
+  "description": "AI-assisted weight-of-evidence assessment for Adverse Outcome Pathways, grounded in verbatim quotes from open-access literature. Ponder is an independent third-party tool and is not part of AOP-Wiki or the AOP-KB.",
+  "codeRepository": "https://github.com/luiz-ladeira/ponder",
+  "programmingLanguage": [
+    "Python",
+    "TypeScript"
+  ],
+  "runtimePlatform": "Python 3.12",
+  "operatingSystem": [
+    "Linux",
+    "Windows Subsystem for Linux"
+  ],
+  "developmentStatus": "active",
+  "author": [
+    {
+      "@type": "Person",
+      "familyName": "Ladeira",
+      "givenName": "Luiz",
+      "email": "lcladeira@uliege.be"
+    }
+  ],
+  "maintainer": [
+    {
+      "@type": "Person",
+      "familyName": "Ladeira",
+      "givenName": "Luiz",
+      "email": "lcladeira@uliege.be"
+    }
+  ],
+  "keywords": [
+    "adverse outcome pathway",
+    "weight of evidence",
+    "toxicology",
+    "evidence grounding"
+  ]
+}

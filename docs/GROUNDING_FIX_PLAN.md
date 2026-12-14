@@ -1,4 +1,5 @@
 # Span-Grounding Failure Fix Plan
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Status:** Diagnosis Complete | **Target:** 20%+ acceptance → 70%+ acceptance
 

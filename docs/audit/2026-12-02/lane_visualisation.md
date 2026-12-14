@@ -1,4 +1,5 @@
 # Lane report: visualisation
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Ponder full-scope audit, 2026-12-02. Lane tag for new issues: `VZ`.**
 Scope: every chart, graph, diagram and visual encoding the product shows or exports, judged on

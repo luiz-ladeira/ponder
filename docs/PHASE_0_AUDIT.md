@@ -1,4 +1,5 @@
 # Phase 0 Audit Report — AOP Causality Assessment System
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Date:** 2026-06-13  
 **Status:** 🟢 **GREEN — READY FOR TESTING**

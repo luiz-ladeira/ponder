@@ -1,4 +1,5 @@
 # Ponder audit 2026-12-02, lane: grounding engine, data layer and exports
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 Lane tag for new issues: **DX**. Scope: the grounding engine end to end; the data layer and
 persistence; every export path the product produces, including the formatted report and the PDF it

@@ -1,4 +1,5 @@
 # Lane ST: evidence evaluation, measurement and benchmark design
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 *Ponder full-scope audit, 2026-12-02. Lane tag for new issues: `ST`. Scope: how evidence is
 counted, weighted and converted into a rating; the statistical defensibility of every number the

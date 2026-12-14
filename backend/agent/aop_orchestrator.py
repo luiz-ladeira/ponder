@@ -33,7 +33,7 @@ from backend.assessment.essentiality import (
     ESSENTIALITY_RUBRIC_PROVENANCE,
     assess_essentiality,
 )
-from backend.ingestion import AdjacencyMissing, fetch_aop, fetch_ke, is_stub
+from backend.sources.aopwiki import AdjacencyMissing, fetch_aop, fetch_ke, is_stub
 from backend.models.aop import (
     Adjacency,
     AopEvaluationRecord,
@@ -57,23 +57,23 @@ log = logging.getLogger(__name__)
 
 # ── roadmap A-11: how a non-adjacent relationship is handled ──────────────────
 
-#: An OPEN OWNER DECISION, recorded in ``docs/DECISIONS.md`` and awaiting the
-#: owner. A non-adjacent relationship's empirical support is indirect by
-#: construction — one or more key events sit between its endpoints — and no
-#: rating policy for indirect linkage has been adopted. The safe default is to
-#: assess the relationship exactly as any other and to MARK it, carrying the
-#: caveat into every surface that renders it, rather than to silently rate it
-#: under a rubric written for adjacent steps or to refuse to assess it at all.
+#: Non-adjacency is a topology fact: one or more key events sit between the two
+#: endpoints of the relationship in this AOP. It says where the relationship sits
+#: in the pathway and nothing about how strong its evidence is, so the same KER
+#: is rated identically whether it is adjacent in one AOP and non-adjacent in
+#: another (Handbook p.25 ll.954-987, p.40 ll.1601-1609). The relationship is
+#: assessed exactly as any other and MARKED, with the note carried into every
+#: surface that renders it. The "skip" policy exists only so an operator can
+#: leave the non-adjacent links of a pathway unassessed.
 NON_ADJACENT_POLICIES: tuple[str, ...] = ("assess_with_caveat", "skip")
 DEFAULT_NON_ADJACENT_POLICY = "assess_with_caveat"
 
 NON_ADJACENT_CAVEAT = (
     "This relationship is non-adjacent in this AOP: one or more key events lie "
-    "between its two endpoints, so its empirical support is indirect by "
-    "construction. Ponder has adopted no rating policy for indirect linkage "
-    "(roadmap A-11 is an open decision awaiting the project owner), so the "
-    "ratings below were produced by the same rubric used for an adjacent "
-    "relationship and should be read with that in mind."
+    "between its two endpoints. Non-adjacency is a fact about where the "
+    "relationship sits in this pathway, not a statement about the strength of "
+    "its evidence. It is assessed and rated under the same rubric as any other "
+    "relationship, and its ratings are read the same way."
 )
 
 
@@ -164,6 +164,10 @@ def build_record_from_structure(
         id=str(uuid.uuid4()),
         aop_id=structure.aop_id,
         aop_guid=structure.guid,
+        # The structure's provenance travels onto the record it becomes, so a
+        # stored AOP answers where it came from without re-reading the snapshot
+        # (NA-20). One line; everything else about the record is unchanged.
+        source_ref=structure.source_ref,
         snapshot_version=structure.snapshot_version,
         title=structure.title,
         short_name=structure.short_name,
@@ -183,7 +187,7 @@ def build_record_from_structure(
 def _resolve_link_endpoints(record: AopEvaluationRecord, *, snapshot=None,
                             by_id: dict | None = None) -> None:
     """Fill each link's endpoints, title and level span from the KER structures."""
-    from backend.ingestion import fetch_ker, is_stub
+    from backend.sources.aopwiki import fetch_ker, is_stub
 
     by_id = by_id or {ke.id: ke for ke in record.key_events}
     for link in record.ker_links:

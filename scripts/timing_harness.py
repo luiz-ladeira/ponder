@@ -5,11 +5,11 @@ Drives a RUNNING Ponder backend over HTTP: POSTs /evaluate, streams the job's
 progress events, timestamps each one locally, and reports total time plus the
 slowest stages (largest gaps between consecutive progress messages). Stdlib only.
 
-The sandbox has no Gemini key/network, so run this on the machine hosting the
-backend, with GEMINI_API_KEY configured in Ponder:
+The sandbox has no provider key and no network, so run this on the machine hosting
+the backend, with the LLM provider's API key configured in Ponder:
 
     python scripts/timing_harness.py --ker 31 --force-new
-    python scripts/timing_harness.py --ker 31 --url http://127.0.0.1:8000 --top 12
+    python scripts/timing_harness.py --ker 31 --url http://127.0.0.1:8010 --top 12
 
 Compare presets by setting Fast/Balanced/Thorough in Settings between runs, or
 toggle ENABLE_SHARDED_GATHER / EXTRACTION_MODEL / VERDICT_MODEL and re-run.
@@ -43,7 +43,7 @@ def _stream(url: str):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Ponder assessment timing harness")
-    ap.add_argument("--url", default="http://127.0.0.1:8000", help="backend base URL")
+    ap.add_argument("--url", default="http://127.0.0.1:8010", help="backend base URL")
     ap.add_argument("--ker", required=True, help="KER id to assess (e.g. 31)")
     ap.add_argument("--force-new", action="store_true", help="force a fresh run (ignore cache)")
     ap.add_argument("--top", type=int, default=10, help="how many slowest stages to report")

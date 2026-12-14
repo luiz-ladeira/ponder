@@ -13,6 +13,7 @@ from typing import AsyncGenerator
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 import re
 
 from pydantic import BaseModel, Field
@@ -27,8 +28,9 @@ from backend.app_info import (
     DB_NAME,
     GITHUB_URL,
 )
+# NA-21: one source label, consumed by every renderer, including this one.
+from backend.synthesis.source_labels import label_text
 from backend.api.settings_mgr import (
-    snapshot_release_label,
     apply_saved_settings,
     reset_caps_to_recommended,
     download_aopwiki_snapshot,
@@ -44,7 +46,8 @@ from backend.assessment import KERAssessor
 from backend.assessment.assessor import build_search_query
 from backend.assessment.grounding_diagnostics import GroundingDiagnosticsSession
 from backend.assessment.ker_page_order import KER_PAGE_ORDER, TOPIC_LABELS, event_url
-from backend.ingestion import AopWikiSnapshot, fetch_ke, fetch_ker, set_active_snapshot
+from backend.sources.aopwiki import AopWikiSnapshot, fetch_ke, fetch_ker, set_active_snapshot
+from backend.sources.aopwiki import links as _source_links
 from backend.models import (
     ConfidenceLevel,
     EvaluationRecord,
@@ -61,28 +64,134 @@ log = logging.getLogger(__name__)
 
 from backend.api.admin import make_admin
 from backend.api.aop_routes import make_aop_router
+from backend.api.authored_routes import make_authored_router
+from backend.api.project_items_routes import make_project_items_router
 from backend.api.auth import install_policy_middleware, make_auth
 
 app = FastAPI(title="Ponder — AOP Causality Assessment API", version=APP_VERSION)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+# CORS and the security headers are added at the BOTTOM of this module, after
+# the policy middleware, because Starlette runs the most recently added
+# middleware outermost. Added here they sat inside the policy layer, so a 401
+# or a 403 produced by the policy middleware carried no CORS headers and the
+# browser reported a network failure instead of the refusal the server sent.
 
 # Singletons (initialised on startup)
 _store: CausalityStore | None = None
 _snapshot: AopWikiSnapshot | None = None
-_jobs: dict[str, dict] = {}  # job_id → {status, progress, evaluation_id, error}
+
+
+class _JobRegistry(dict):
+    """Background job records, each stamped with the caller who started it.
+
+    The stamp is applied here and not at the creation sites because there are
+    five of them across two modules, and the AOP router writes into this very
+    mapping. A creation site that forgets the owner would produce a record that
+    no ownership check can refuse; stamping on insertion makes forgetting
+    impossible instead of merely discouraged.
+
+    ``CURRENT_USER_ID`` is a request-scoped value, so a record created outside a
+    request gets ``None`` — which the ownership check treats as deny, not as
+    "anybody".
+    """
+
+    def __setitem__(self, key, value):
+        if isinstance(value, dict) and "owner_id" not in value:
+            from backend.api.caller_key import CURRENT_USER_ID
+            value = {**value, "owner_id": CURRENT_USER_ID.get() or None}
+        super().__setitem__(key, value)
+
+
+_jobs: _JobRegistry = _JobRegistry()  # job_id → {status, progress, …, owner_id}
+
+
+#: The only fields of a job record that may leave the server. Named rather than
+#: blocked: a job record also holds the caller's provider API key, their model
+#: and their preset, and a deny-list would have had to be updated by whoever
+#: added the next credential. This list is checked by a test that adds a field
+#: and expects it not to appear.
+_JOB_PUBLIC_FIELDS = (
+    "status", "progress", "evaluation_id", "error", "cancelled",
+    "aop_eval_id", "ker_id", "project_id",
+)
+
+
+def _job_view(job: dict) -> dict:
+    """A job record as the API may return it."""
+    return {k: job.get(k) for k in _JOB_PUBLIC_FIELDS if k in job}
+
+
+def _owned_job(registry: dict, job_id: str, request) -> dict:
+    """The job, if it belongs to the caller. 404 in every other case.
+
+    One status for "no such job", "not yours" and "no owner recorded". An
+    opaque identifier is not an authorisation mechanism, and a 403 on a job id
+    confirms that the id exists, which is the half of the answer an attacker
+    enumerating ids actually wants.
+    """
+    job = registry.get(job_id)
+    caller = getattr(request.state, "caller", None)
+    if job is None or caller is None:
+        raise HTTPException(404, "Job not found")
+    owner = job.get("owner_id")
+    if not owner:
+        log.error("job %s has no owner recorded — refused", job_id)
+        raise HTTPException(404, "Job not found")
+    if owner != caller.user_id and not getattr(caller, "is_admin", False):
+        raise HTTPException(404, "Job not found")
+    return job
 
 
 @app.on_event("startup")
 async def startup() -> None:
     global _store, _snapshot
-    apply_saved_settings()          # push saved API keys into os.environ
+    from backend.store import accounts as _acc
+
+    # Refused here rather than at first use. A check at first use passes
+    # startup and then fails the first time somebody saves a provider key,
+    # which is the worst moment to learn that the installation was never
+    # configured to protect it.
+    _acc.require_kek_at_startup()
+    # Origins are resolved at import; calling it again makes the production
+    # refusal happen at startup with the rest of the configuration errors.
+    allowed_origins()
+
+    apply_saved_settings()          # non-secret settings only; keys stay encrypted
     reset_caps_to_recommended()     # caps are session-scoped: start from recommended each run
     _store = CausalityStore()
+    # NA-20. The snapshot this instance read is registered as a release, so a
+    # stored quote resolves to the release it came from rather than to a bare
+    # version string. Provenance is never fatal to start-up.
+    if _snapshot is not None:
+        from backend.sources import snapshot_releases
+        try:
+            snapshot_releases.register(
+                _store.conn, _snapshot.source_ref(),
+                file_bytes=_snapshot.path.stat().st_size,
+                counts=_snapshot.entity_counts())
+        except Exception as exc:   # noqa: BLE001 - provenance is never fatal to startup
+            log.warning("Could not register the snapshot release: %s", exc)
+    # LS-32. Modes are fixed, not merely reported: an operator who is told
+    # that six files are world-readable has six commands to run and will run
+    # five. What cannot be fixed is logged with its mode.
+    # NA-05. Every AOP evaluation written before project scoping existed sits
+    # in no project, and a middleware that resolves "no project" to "no rights"
+    # would make each of them unreachable by the person who created it. They go
+    # into Legacy, where everything from before tenancy already lives.
+    try:
+        from backend.store import entities_db as _ent
+        _ent.backfill_unassigned(_store.conn, kind="aop_eval",
+                                 table="aop_evaluations")
+    except Exception as exc:        # noqa: BLE001 — a backfill must not stop a start
+        log.error("AOP project backfill failed: %s", exc)
+
+    moved = _acc.harden_data_dir()
+    if moved:
+        log.warning("tightened file modes to 0600 on: %s", ", ".join(moved))
+    still_open = _acc.audit_data_dir_modes()
+    if still_open:
+        log.error("these files are readable by other users and could not be "
+                  "tightened: %s", ", ".join(still_open))
     _try_load_snapshot()
     from backend.assessment.span_canonical import (
         SEGMENTER_INSTALL_HINT, segmenter_available)
@@ -169,9 +278,121 @@ async def _run_custom_ker_for_aop(job_id: str, spec: dict) -> str | None:
 
 app.include_router(make_aop_router(lambda: _store, lambda: _snapshot, _jobs,
                                    run_custom_ker=_run_custom_ker_for_aop))
+# Versioned authored key events and relationships (NA-06) and what a project
+# holds (NA-16). Separate routers for the reason the AOP layer is one: this
+# file carries one line per layer instead of the layer's handlers.
+app.include_router(make_authored_router(lambda: _store, lambda: _snapshot))
+app.include_router(make_project_items_router(lambda: _store))
+
+# NA-10 / NA-14: the key-event routes. Mounted beside the AOP router and before
+# the policy middleware, for the same reason: the middleware resolves its
+# templates over the routes that are registered when it is installed.
+from backend.api.ke_routes import make_ke_router  # noqa: E402
+app.include_router(make_ke_router(lambda: _store))
+
+# NM-07: the methods catalogue, read-only but for the confirmation route.
+from backend.api.catalogue_routes import make_catalogue_router   # noqa: E402
+app.include_router(make_catalogue_router(lambda: _store, current_caller))
 # Default-deny policy over every route. Installed AFTER the router so the auth
 # routes are registered when the middleware resolves templates.
 install_policy_middleware(app, _live_store)
+
+
+# ── what a browser is allowed to do with this origin ──────────────────────────
+
+#: Origins allowed to call the API from a browser, exactly. Comma-separated in
+#: ``PONDER_ALLOWED_ORIGINS``. There is no wildcard and no regex: a pattern is
+#: how ``https://ponder.example.com.attacker.test`` gets admitted.
+_DEV_ORIGINS = (
+    "http://localhost:5173", "http://127.0.0.1:5173",
+    "http://localhost:8000", "http://127.0.0.1:8000",
+)
+
+
+def is_production() -> bool:
+    return (os.getenv("PONDER_ENV") or "development").strip().lower() in (
+        "production", "prod")
+
+
+def allowed_origins() -> list[str]:
+    """The configured origins, or the development defaults.
+
+    In production an empty setting is a refusal, not a default: inheriting the
+    developer's localhost list on a public host is how a deployment ends up
+    with a CORS policy nobody chose.
+    """
+    raw = (os.getenv("PONDER_ALLOWED_ORIGINS") or "").strip()
+    if raw:
+        return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    if is_production():
+        raise RuntimeError(
+            "PONDER_ALLOWED_ORIGINS is not set. In production the browser "
+            "origins allowed to call this API must be listed explicitly, "
+            "comma-separated and exact, for example "
+            "PONDER_ALLOWED_ORIGINS=https://ponder.uliege.be")
+    return list(_DEV_ORIGINS)
+
+
+#: Where the ORCID authorisation page lives, so ``form-action`` can allow a
+#: sign-in form to post to it and nothing else.
+def orcid_hosts() -> list[str]:
+    return ["https://orcid.org", "https://sandbox.orcid.org"]
+
+
+class SecurityHeaders(BaseHTTPMiddleware):
+    """Headers that do not depend on the route, applied in one place.
+
+    ``frame-ancestors 'none'`` rather than ``X-Frame-Options`` as the primary
+    control, with the older header kept for browsers that read only that one.
+    ``form-action`` is restricted to this origin and the ORCID hosts, so a
+    sign-in form injected into a page cannot post a credential elsewhere.
+
+    ``Cache-Control: no-store`` is set on every ``/auth`` response, because the
+    bodies there carry a session token, an account's own details and the
+    refusals that reveal whether a throttle has fired. A shared cache holding
+    any of those serves them to the next person on the machine.
+    """
+
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        csp = (
+            "default-src 'self'; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "object-src 'none'; "
+            "img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; "
+            "form-action 'self' " + " ".join(orcid_hosts())
+        )
+        response.headers.setdefault("Content-Security-Policy", csp)
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        if request.url.path.startswith("/auth"):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+        if is_production():
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains")
+        return response
+
+
+app.add_middleware(SecurityHeaders)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins(),
+    # Bearer tokens, not cookies: the SPA reads the token and sets the header
+    # itself, so credentialed CORS buys nothing and would make the origin list
+    # load-bearing for session theft as well as for reads.
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Ponder-Project"],
+    max_age=600,
+)
 
 
 # ── DTOs ──────────────────────────────────────────────────────────────────────
@@ -389,7 +610,7 @@ async def post_settings(payload: SettingsPayload):
 
 # ── AOP-Wiki download ─────────────────────────────────────────────────────────
 
-_download_jobs: dict[str, dict] = {}
+_download_jobs: _JobRegistry = _JobRegistry()
 
 
 @app.post("/aopwiki/download")
@@ -411,9 +632,8 @@ async def aopwiki_latest():
 
 
 @app.get("/aopwiki/download/{job_id}/stream")
-async def stream_download(job_id: str):
-    if job_id not in _download_jobs:
-        raise HTTPException(404, "Download job not found")
+async def stream_download(job_id: str, request: Request):
+    _owned_job(_download_jobs, job_id, request)
 
     async def gen():
         while True:
@@ -492,7 +712,7 @@ async def find_ker_by_endpoints(upstream: str, downstream: str):
     a relationship is directional, so the reverse is a different relationship,
     but the user should be told it exists rather than left to duplicate it.
     """
-    from backend.ingestion.aopwiki import get_active_snapshot
+    from backend.sources.aopwiki.snapshot import get_active_snapshot
 
     snap = get_active_snapshot()
     if snap is None:
@@ -510,7 +730,7 @@ async def find_ker_by_endpoints(upstream: str, downstream: str):
         "downstream": downstream,
         "ker_id": hit["ker_id"],
         "reversed": hit["reversed"],
-        "aop_wiki_url": f"https://aopwiki.org/relationships/{hit['ker_id']}",
+        "aop_wiki_url": _source_links.relationship_url(hit["ker_id"]),
     }
 
 
@@ -538,7 +758,7 @@ async def get_ker_preview(ker_id: str):
         ker = fetch_ker(ker_id, _snapshot)
         up_ke = fetch_ke(ker.upstream_ke_id, _snapshot)
         dn_ke = fetch_ke(ker.downstream_ke_id, _snapshot)
-        from backend.ingestion import is_stub
+        from backend.sources.aopwiki import is_stub
         if is_stub(ker) or is_stub(up_ke) or is_stub(dn_ke):
             raise HTTPException(404, f"KER {ker_id} could not be resolved from AOP-Wiki.")
     except HTTPException:
@@ -552,7 +772,7 @@ async def get_ker_preview(ker_id: str):
         "downstream_ke": {"id": dn_ke.id, "title": _strip_html(dn_ke.title)},
         "relationship_title": _strip_html(getattr(ker, "relationship_title", None) or f"KE {ker.upstream_ke_id} → KE {ker.downstream_ke_id}"),
         "description": description,
-        "aop_wiki_url": f"https://aopwiki.org/relationships/{ker_id}",
+        "aop_wiki_url": _source_links.relationship_url(ker_id),
     }
 
 
@@ -569,7 +789,7 @@ async def search_key_events(q: str, limit: int = 12):
     makes the AOP-Wiki identifier the default and a custom event the deliberate
     exception.
     """
-    from backend.ingestion.aopwiki import get_active_snapshot
+    from backend.sources.aopwiki.snapshot import get_active_snapshot
 
     snap = get_active_snapshot()
     if snap is None:
@@ -687,7 +907,7 @@ def _resolve_custom_endpoint(ke: "KeSpec", snapshot) -> KeyEventStructure:
                 "key event.",
             )
         resolved = fetch_ke(ke.aop_wiki_id, snapshot)
-        from backend.ingestion import is_stub
+        from backend.sources.aopwiki import is_stub
         if is_stub(resolved):
             raise HTTPException(
                 400,
@@ -706,8 +926,14 @@ def _resolve_custom_endpoint(ke: "KeSpec", snapshot) -> KeyEventStructure:
             "entity whose relationship can never be compared with the authored page.",
         )
     short = (ke.short_name or "").strip() or title[:60]
+    # NA-04 / NF-12. The id was derived from the title, which both collided
+    # between two events with the same short name and leaked the title into
+    # every surface that shows an id (the privacy exposure behind OD-P2-05).
+    # It is now allocated. The owner's resolution makes NF-12 canonical, and
+    # ``mint_canonical_id`` writes the NA-04 form beside it as an alias.
+    from backend.store.entity_ids import mint_canonical_id
     return KeyEventStructure(
-        id=f"custom-ke:{short.lower().replace(' ', '-')[:50]}",
+        id=mint_canonical_id(_store.conn, "ke"),
         aop_wiki_id=None,
         title=title,
         short_name=short,
@@ -772,7 +998,7 @@ async def build_search_strategy_endpoint(req: KerRequest):
     # paying for it only to be refused at Confirm is the worse order.
     _require_segmenter()
     ker, up_ke, dn_ke, ker_id = _resolve_ker_inputs(req)
-    from backend.ingestion import is_stub
+    from backend.sources.aopwiki import is_stub
     if req.custom_ker is None and (is_stub(ker) or is_stub(up_ke) or is_stub(dn_ke)):
         raise HTTPException(
             400,
@@ -840,9 +1066,8 @@ def _raise_if_cancelled(job_id: str) -> None:
 
 
 @app.post("/jobs/{job_id}/cancel")
-async def cancel_job(job_id: str):
-    if job_id not in _jobs:
-        raise HTTPException(404, "Job not found")
+async def cancel_job(job_id: str, request: Request):
+    _owned_job(_jobs, job_id, request)
     _jobs[job_id]["cancelled"] = True
     _jobs[job_id]["status"] = "cancelled"
     _jobs[job_id]["progress"].append("⛔ Cancellation requested…")
@@ -850,9 +1075,8 @@ async def cancel_job(job_id: str):
 
 
 @app.get("/jobs/{job_id}/stream")
-async def stream_job(job_id: str):
-    if job_id not in _jobs:
-        raise HTTPException(404, "Job not found")
+async def stream_job(job_id: str, request: Request):
+    _owned_job(_jobs, job_id, request)
 
     async def event_gen() -> AsyncGenerator[dict, None]:
         while True:
@@ -878,10 +1102,16 @@ async def stream_job(job_id: str):
 
 
 @app.get("/jobs/{job_id}")
-async def get_job(job_id: str):
-    if job_id not in _jobs:
-        raise HTTPException(404, "Job not found")
-    return _jobs[job_id]
+async def get_job(job_id: str, request: Request):
+    """Progress for one job, projected to the fields that may be returned.
+
+    The record itself holds the caller's provider API key, captured when the
+    job was queued so the background worker can charge the run to them.
+    Returning the record whole handed that key to anyone who could reach the
+    route; it is now never serialised, by construction rather than by
+    remembering to delete it.
+    """
+    return _job_view(_owned_job(_jobs, job_id, request))
 
 
 @app.get("/evaluation/{eval_id}")
@@ -984,8 +1214,20 @@ async def get_completeness(eval_id: str):
         "failure_counts": _ledger.failure_counts(record),
         "unread_papers": [u.model_dump() for u in (record.unread_papers or [])],
         "failures": [f.model_dump() for f in (record.failures or [])],
-        "may_export_aopwiki": not (comp.partial if comp else False),
+        "may_export_aopwiki": _export_fitness_summary(record)["may_export"],
+        "export_fitness": _export_fitness_summary(record),
     }
+
+
+def _export_fitness_summary(record) -> dict:
+    """TX-03. ``may_export_aopwiki`` used to mean ``not partial``.
+
+    That answered a retrieval question with a retrieval measure and was read as an
+    evidence-adequacy answer. It now reports the export-fitness verdict, and
+    ``partial`` travels beside it carrying its own, unchanged meaning.
+    """
+    from backend.assessment.export_fitness import compute_export_fitness
+    return compute_export_fitness(record).to_dict()
 
 
 class AcceptCompletePayload(BaseModel):
@@ -1272,6 +1514,44 @@ async def get_report_html(eval_id: str):
     return Response(content=html, media_type="text/html")
 
 
+def _gate_aopwiki_export(record):
+    """TX-03. Refuse an AOP-Wiki page export that no person has validated.
+
+    ``partial`` stays where it is and keeps measuring what it measures, which is
+    retrieval failure. This gate answers the separate question: is there evidence
+    adequacy behind the ratings this page would publish. It is a Ponder safety
+    check and never an approval status, and the 403 body says so rather than
+    leaving the reader to infer that a passing export was approved by someone.
+    """
+    from backend.assessment.export_fitness import compute_export_fitness, page_block
+    fitness = compute_export_fitness(record)
+    if not fitness.may_export:
+        raise HTTPException(403, detail={
+            "error": "export_refused",
+            "reasons": fitness.block_reasons,
+            "export_fitness": fitness.to_dict(),
+            "page_block": page_block(fitness),
+        })
+    return fitness
+
+
+@app.get("/evaluation/{eval_id}/export-fitness")
+async def get_export_fitness(eval_id: str):
+    """The four export-fitness quantities, whether or not an export would proceed.
+
+    Always available. A reader needs the read-to-identified ratio, the per-axis
+    source counts, the in-domain study-record count and the human-validated
+    fraction to judge an assessment, and those do not become relevant only at the
+    moment of an export.
+    """
+    from backend.assessment.export_fitness import compute_export_fitness, page_block
+    record = _store.get_evaluation(eval_id)
+    if not record:
+        raise HTTPException(404, "Evaluation not found")
+    fitness = compute_export_fitness(record)
+    return {"export_fitness": fitness.to_dict(), "page_block": page_block(fitness)}
+
+
 @app.get("/evaluation/{eval_id}/aopwiki.html")
 async def get_aopwiki_page(eval_id: str):
     """AOP-Wiki KER *page* export — print-ready HTML in the AOP-Wiki layout
@@ -1280,18 +1560,20 @@ async def get_aopwiki_page(eval_id: str):
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
+    _gate_aopwiki_export(record)
     html = build_aopwiki_page_html(record)
     return Response(content=html, media_type="text/html")
 
 
 @app.get("/evaluation/{eval_id}/aopwiki.zip")
 async def get_aopwiki_zip(eval_id: str):
-    """AOP-Wiki page as a ZIP bundle (AOP-Wiki.htm + AOP-Wiki_files/ CSS) that
+    """Submission proposal as a ZIP bundle (AOP-Wiki.htm + AOP-Wiki_files/ CSS) that
     reproduces the page offline with this evaluation's content."""
     from backend.synthesis.aopwiki_page import build_aopwiki_page_zip
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
+    _gate_aopwiki_export(record)
     data = build_aopwiki_page_zip(record)
     return Response(content=data, media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="sample.zip"'})
@@ -1780,12 +2062,11 @@ and listed in the report's Expert Actions section.</p>
 
 <table>
   <tr><th>Tool / Model</th><th>Version / ID</th><th>Licence</th><th>Use</th></tr>
-  <tr><td>Anthropic Claude</td><td>claude-sonnet-5-5 (default); claude-haiku-5-5 / claude-opus-5-5 (optional)</td><td>Commercial API (Anthropic)</td><td>Query gen, evidence grounding loop, per-paper extraction, rating derivation, topic prose</td></tr>
-  <tr><td>Anthropic Claude</td><td>claude-sonnet-5-5 (default); claude-haiku-5-5 / claude-opus-5-5 (optional)</td><td>Commercial API (Anthropic)</td><td>Same stages, when <code>LLM_PROVIDER=anthropic</code></td></tr>
+  <tr><td>LLM provider: Anthropic Claude (the only adapter in this version)</td><td>claude-sonnet-5-5 (default); claude-haiku-5-5 / claude-opus-5-5 (optional)</td><td>Commercial API (Anthropic)</td><td>Query gen, evidence grounding loop, per-paper extraction, rating derivation, topic prose. The provider and model that actually ran are recorded with each run.</td></tr>
   <tr><td>sentence-transformers</td><td>all-MiniLM-L6-v2 (384-dim)</td><td>MIT</td><td>Passage embeddings for hybrid retrieval</td></tr>
   <tr><td>rank-bm25</td><td>0.2.2</td><td>Apache 2.0</td><td>BM25Okapi passage scoring</td></tr>
   <tr><td>Europe PMC REST API</td><td>v5 / v6 (search, fullTextXML)</td><td>CC BY 4.0 (API usage per EBI terms)</td><td>Article search, full-text JATS XML retrieval</td></tr>
-  <tr><td>AOP-Wiki JSON feeds</td><td>Live (<code>aopwiki.org/*.json</code>)</td><td>CC BY SA 4.0</td><td>KER / KE structure, AOP membership (structure only, not ratings)</td></tr>
+  <tr><td>AOP-Wiki public JSON endpoints</td><td><code>aopwiki.org/*.json</code>, read at the time shown on each field</td><td>CC BY SA 4.0</td><td>KER / KE structure, AOP membership (structure only, not ratings). Every field carries the source and the time it was read; the pinned snapshot is the reference copy.</td></tr>
   <tr><td>DuckDB</td><td>≥0.10</td><td>MIT</td><td>PonderDB — local evaluation storage (EvaluationRecord, statements, validations)</td></tr>
   <tr><td>FastAPI</td><td>≥0.110</td><td>MIT</td><td>REST API + SSE progress streaming</td></tr>
   <tr><td>lxml</td><td>≥4.9</td><td>BSD</td><td>AOP-Wiki snapshot XML parsing, JATS chunking</td></tr>
@@ -2141,7 +2422,7 @@ def _topics_html(record) -> str:
                 # Structural columns only — NO causality ratings (Weight-of-Evidence, QU)
                 rows = "".join(
                     f'<tr><td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">'
-                    f'<a href="{_esc(r.get("url") or ("https://aopwiki.org/aops/" + str(r.get("aop_id",""))))}" target="_blank">AOP {_esc(str(r.get("aop_id","")))}</a></td>'
+                    f'<a href="{_esc(r.get("url") or _source_links.aop_url(r.get("aop_id","")))}" target="_blank">AOP {_esc(str(r.get("aop_id","")))}</a></td>'
                     f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("title","") or "—")}</td>'
                     f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("adjacency","—") or "—")}</td>'
                     f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("wiki_license") or r.get("author_status","—") or "—")}</td>'
@@ -2459,7 +2740,7 @@ def _build_html_report(record) -> str:
   <div style="background:#111827;border-top:1px solid #1e293b">
     <div style="max-width:960px;margin:0 auto;padding:.6rem 2rem;display:flex;gap:2rem;flex-wrap:wrap">
       <span style="font-size:12px;color:#64748b">v{record.version}</span>
-      <span style="font-size:12px;color:#64748b">Snapshot: {_esc(snapshot_release_label(record.aop_wiki_snapshot_version))}</span>
+      <span style="font-size:12px;color:#64748b">{_esc(label_text(record.source_ref or record.ker_structure, field="This record"))}</span>
       <span style="font-size:12px;color:#64748b">Generated: {generated}</span>
     </div>
   </div>
@@ -2748,14 +3029,258 @@ async def backfill_statement_ids():
 
 # ── statement bank (cross-evaluation, reusable evidence source) ────────────────
 
+#: The fields a bank row may carry when the caller is NOT a member of the
+#: project it came from (NP-03). Named rather than subtracted, for the reason
+#: the job projection is: a field added to ``statement_bank`` later is then
+#: excluded by default instead of leaking until somebody notices.
+_BANK_PUBLIC_FIELDS = (
+    "statement_id", "public_id", "claim", "quote", "section_xpath",
+    "consideration", "supports", "study_type", "pmcid", "pmid", "doi",
+    "validation_status", "created_at",
+)
+
+#: Fields that name where a statement came from. Present for a member, absent
+#: for everyone else.
+_BANK_ORIGIN_FIELDS = ("evaluation_id", "ker_id", "upstream_title",
+                       "downstream_title", "appears_in_kers", "mechanism",
+                       "project_id", "project_name", "run_notes")
+
+
+def _ker_id_is_from_aop_wiki(ker_id: str) -> bool:
+    """Whether a relationship id is AOP-Wiki's rather than one Ponder derived.
+
+    This is the pinch point between NP-03 and §1.5. A custom relationship has
+    no AOP-Wiki identifier, so Ponder builds one out of the two key event
+    TITLES (``custom:ke25--x-slug``). Those titles are the private thing: they
+    are what somebody has decided to work on and has not published. Returning
+    the id of such a row through a projection whose whole purpose is to omit
+    private titles would hand them over in the one field nobody was looking at.
+
+    So the terms travel ONLY when the relationship is AOP-Wiki's, which is the
+    scope NP-03 names. The proper fix is NF-12's identifier scheme, which stops
+    deriving ids from titles at all; until that lands this function is what
+    stands between the bank and the titles.
+    """
+    rid = str(ker_id or "")
+    return bool(rid) and not rid.lower().startswith("custom:")
+
+
+def _provenance_token(evaluation_id: str) -> str:
+    """An opaque, stable handle for the run a statement came from.
+
+    Opaque so it names nothing: it is a keyed digest under the installation's
+    own key, so it cannot be turned back into an evaluation id by anyone who
+    does not hold that key, and it is stable so two rows from the same run are
+    visibly from the same run without saying which run.
+    """
+    import hashlib
+    import hmac as _hmac
+    from backend.store import accounts as _acc
+    try:
+        key = _acc._derive(_acc._raw_kek())
+    except Exception:       # noqa: BLE001 — a token is never worth a 500
+        key = b"ponder-provenance-fallback"
+    return "prov_" + _hmac.new(key, (evaluation_id or "").encode("utf-8"),
+                               hashlib.sha256).hexdigest()[:24]
+
+
+def _vote_summary(statement_id: str, *, named: bool) -> dict:
+    """The validation tally for one statement, as this caller may see it.
+
+    **The tally** is the owner's rule of 2026-10-24, not last-write and not a
+    raw count of rows: each user's MOST RECENT action counts once, a most
+    recent action of ``pending`` is a withdrawal and counts as neither, more
+    accepts is ``accepted``, more rejects is ``rejected``, and equal non-zero
+    counts are ``unresolved``. Both counts are always carried, so a reader can
+    see how contested a statement was and not only which way it went.
+
+    **The attribution** is the owner's answer to OD-P2-07, option (d): a name
+    inside the originating project, a count outside it. ``named`` says which
+    caller this is. When it is false the ``votes`` list is not built at all
+    — not emptied, not pseudonymised, not reduced to initials — because the
+    way an identity leaks is a field somebody forgot to redact, and a field
+    that is never constructed cannot be forgotten.
+    """
+    rows = _store.conn.execute(
+        "SELECT v.action, v.user_session, CAST(v.timestamp AS VARCHAR), "
+        "v.rationale, u.name, u.orcid FROM user_validations v "
+        "LEFT JOIN users u ON u.id = v.user_session "
+        "WHERE v.statement_id = ? ORDER BY v.timestamp", [statement_id]
+    ).fetchall()
+
+    # Most recent action per user. The rows arrive in timestamp order, so the
+    # last write for a user wins by overwriting.
+    latest: dict[str, tuple] = {}
+    for r in rows:
+        latest[r[1]] = r
+    decisions = [r for r in latest.values() if r[0] in ("accepted", "rejected")]
+    accepted = sum(1 for r in decisions if r[0] == "accepted")
+    rejected = sum(1 for r in decisions if r[0] == "rejected")
+
+    if accepted > rejected:
+        verdict = "accepted"
+    elif rejected > accepted:
+        verdict = "rejected"
+    elif accepted:            # equal and non-zero
+        verdict = "unresolved"
+    else:
+        verdict = "pending"
+
+    summary = {
+        "accepted": accepted,
+        "rejected": rejected,
+        "total": len(decisions),
+        "verdict": verdict,
+        # Votes on both sides, whatever the counts. This is what an
+        # administrator unties under NP-09, and it is not the same question as
+        # "is the tally unresolved": 2 accepts and 1 reject is a decided
+        # statement that was still contested.
+        "split": bool(accepted and rejected),
+        "withdrawn": sum(1 for r in latest.values() if r[0] == "pending"),
+    }
+    if named:
+        # Attribution by name and iD (OD-06), inside the originating project
+        # only. The session identifier is never returned even here: it is an
+        # internal handle, and in older rows a browser session string that
+        # identifies a device.
+        summary["votes"] = [
+            {"action": r[0], "by": r[4] or "a reader", "orcid": r[5] or "",
+             "at": r[2], "rationale": r[3] or ""}
+            for r in sorted(latest.values(), key=lambda r: r[2])
+        ]
+    return summary
+
+
+def _bank_projection(row: dict, *, member: bool) -> dict:
+    """One bank row, as this caller may see it.
+
+    ``member`` means a member of the project the statement was GENERATED in.
+    That caller sees the row whole, including who validated it. Every other
+    caller — including a member of a project that CARRIED THIS ROW IN by reuse
+    — sees the evidence and a validation count, and nothing that names a
+    person, a run or a project.
+
+    The owner's rule, 2026-12-11: "evidence from the bank should be visible to
+    users only at the project level … Never display identity, only validation
+    counts", with OD-P2-07 answered (d), "name inside the originating project,
+    count outside it".
+    """
+    votes = _vote_summary(row.get("statement_id") or "", named=member)
+    row = {**row, "validation": votes}
+    row["validation_status"] = votes["verdict"]
+    if member:
+        return row
+    out = {k: row.get(k) for k in _BANK_PUBLIC_FIELDS if k in row}
+    out["validation"] = votes
+    if _ker_id_is_from_aop_wiki(row.get("ker_id")):
+        out["ker_id"] = row.get("ker_id")
+        out["upstream_title"] = row.get("upstream_title")
+        out["downstream_title"] = row.get("downstream_title")
+        out["terms_source"] = "aop-wiki"
+    else:
+        # Not even the id: it is built from the two key event titles.
+        out["terms_source"] = "withheld"
+        out["terms_note"] = (
+            "This statement was extracted for a relationship a user described "
+            "themselves. Its identifier is derived from the key event titles, "
+            "so neither is shown here.")
+    # Opaque, stable, and nobody's name: a keyed digest of the run, so two
+    # rows from one assessment are visibly from one assessment without that
+    # assessment being named. Unchanged by the owner's rule, which is about
+    # identity and project scope, not about this token.
+    out["provenance"] = _provenance_token(row.get("evaluation_id") or "")
+    out["origin"] = "carried in from another project"
+    out["attribution"] = (
+        "Validation counts only. Who validated this is shown inside the "
+        "project the statement was generated in.")
+    return out
+
+
+@app.patch("/evaluation/{eval_id}/visibility")
+async def set_evaluation_visibility(eval_id: str, payload: dict,
+                                    request: Request):
+    """Set one assessment's privacy level (NP-02, NP-05, NP-06).
+
+    A component defaults to ``inherit``, which is the project's level. It may
+    be set more RESTRICTIVE freely, and more OPEN with an explicit
+    confirmation that is recorded against the person who gave it — which is
+    the owner's decision, and the reverse of what the plan originally said.
+    """
+    from datetime import datetime as _dt
+    from datetime import timezone as _tz
+
+    from backend.api import visibility as vis
+    caller = request.state.caller
+    level = str(payload.get("visibility") or "").strip().lower()
+    pids = _store.projects_of_evaluation(eval_id)
+    if not pids:
+        raise HTTPException(404, "Evaluation not found")
+    before = vis.component_visibility(_store.conn, "evaluations", eval_id)
+    try:
+        vis.check_change(_store.conn, caller=caller, project_ids=pids,
+                         new_level=level,
+                         confirmed=bool(payload.get("confirm_more_open")),
+                         kind="component")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    parent = vis.effective(_store.conn, project_ids=pids)
+    widened = vis.is_more_open(level, parent)
+    _store.conn.execute(
+        "UPDATE evaluations SET visibility=?, visibility_confirmed_by=?, "
+        "visibility_confirmed_at=? WHERE id=?",
+        [level, caller.user_id if widened else None,
+         _dt.now(_tz.utc) if widened else None, eval_id])
+    from backend.store import accounts as _acc
+    _acc.record_audit(_store.conn, actor=caller, action="visibility.change",
+                      subject_kind="evaluation", subject_id=eval_id,
+                      field="visibility", before=before, after=level,
+                      note=("set more open than the project, confirmed"
+                            if widened else None))
+    return {"ok": True, "visibility": level, "project_level": parent,
+            "more_open_than_project": widened,
+            "label": vis.LEVEL_LABEL[level]}
+
+
 @app.get("/statements")
 async def list_bank_statements(request: Request, status: str | None = None,
                                search: str | None = None):
-    """Browse the statement bank. `status` ∈ {pending, accepted, rejected};
-    pending = unvalidated, accepted = human-validated."""
-    return _store.list_bank_statements(
-        status=status, search=search,
-        project_ids=_store.visible_project_ids(request.state.caller))
+    """The bank, at the caller's project level (owner's rule, 2026-12-11).
+
+    This reverses NP-07's installation-wide listing, on the owner's
+    instruction: "evidence from the bank should be visible to users only at
+    the project level. That means, for a user member of a project, they will
+    see only what was generated in that project + what was reused. Never the
+    complete bank. The complete bank stays private to the tool
+    administrators."
+
+    So the filter is back, and the projection stays. Both are load-bearing:
+    the filter decides WHICH rows a caller sees, and the projection decides
+    what travels with a row the caller sees but did not generate — the quote,
+    the paper, the span and a validation COUNT, with no name on it.
+
+    Reuse candidate selection is unaffected. It reads the whole bank
+    server-side and must keep doing so; this rule governs what reaches a
+    client, not what the server may query.
+
+    An administrator gets the same project-level answer here. The whole bank
+    is at ``GET /admin/statements``, which is the only unscoped listing, so a
+    client that was not updated fails closed rather than seeing more.
+    """
+    caller = request.state.caller
+    mine = _store.visible_project_ids(caller)
+    if mine is None:                     # an admin, scoped like everyone else
+        mine = [p["id"] for p in _store.list_projects(caller.user_id)]
+    carried = _store.bank_ids_reused_into(mine)
+    rows = _store.list_bank_statements(status=status, search=search,
+                                       project_ids=mine,
+                                       also_statement_ids=carried)
+    mine_set = set(mine)
+    out = []
+    for row in rows:
+        member = bool(set(_store.projects_of_evaluation(
+            row.get("evaluation_id") or "")) & mine_set)
+        out.append(_bank_projection(row, member=member))
+    return out
 
 
 @app.get("/statements/stats")
@@ -3199,7 +3724,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
 
         # Fail loudly on a stub (snapshot missing + native JSON unreachable) — never
         # drive a phantom assessment on placeholder structure (design §6).
-        from backend.ingestion import is_stub
+        from backend.sources.aopwiki import is_stub
         if req.custom_ker is None and (is_stub(ker) or is_stub(up_ke) or is_stub(dn_ke)):
             raise RuntimeError(
                 f"AOP-Wiki structure for KER {req.ker_id} could not be resolved "
@@ -3724,7 +4249,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             progress(f"  degraded: {_d}")
 
         # What the run actually read, and which papers it did not. A partial run
-        # renders and may export a report, but never an AOP-Wiki page; the unread
+        # renders and may export a report, but never a submission proposal; the unread
         # set is always listed, with enough detail to be judged by hand, because a
         # count of unread papers cannot be judged at all.
         _threshold = float(os.environ.get("PARTIAL_RUN_THRESHOLD", "0.05") or 0.05)
@@ -3737,8 +4262,8 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             progress(
                 f"  \u26a0 This run is PARTIAL: {_comp.unread} of {_comp.queued} queued "
                 f"paper(s) were not read ({_comp.fraction_unread:.0%}, threshold "
-                f"{_threshold:.0%}). It can be reported, but not exported as an "
-                f"AOP-Wiki page until the outstanding papers are retried or the run "
+                f"{_threshold:.0%}). It can be reported, and not exported as a "
+                f"submission proposal until the outstanding papers are retried or the run "
                 f"is accepted as complete."
             )
         for _u in record.unread_papers[:20]:

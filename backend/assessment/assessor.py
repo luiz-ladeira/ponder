@@ -1,5 +1,5 @@
 """
-KER assessor: orchestrates a Gemini function-calling loop to gather grounded
+KER assessor: orchestrates an LLM tool-calling loop to gather grounded
 statements (supporting AND counter-evidence) for the three tailored-BH
 considerations, then hands off to verdict_engine.derive_ratings for the
 qualitative verdict. No numeric scoring; no original Bradford Hill phase.
@@ -279,7 +279,7 @@ def topic_date_window(topic_key: str, default_years: int | None = 15) -> int | N
 
 class KERAssessor:
     """
-    Drives a Gemini function-calling loop to:
+    Drives an LLM tool-calling loop to:
     1. Retrieve supporting + counter passages per tailored-BH consideration.
     2. Ground every claim in a verified verbatim span.
     3. Hand off to verdict_engine.derive_ratings for the qualitative verdict.
@@ -1461,7 +1461,7 @@ class KERAssessor:
     ) -> None:
         """Parallel evidence gather: split the full-text corpus into ``n_shards``
         by ranked pmcid (whole papers, round-robin), run an independent gather agent
-        per shard concurrently (each gated by the global Gemini limiter), then merge
+        per shard concurrently (each gated by the global LLM limiter), then merge
         the accepted statements deterministically with dedup. Grounding counters are
         summed onto ``self`` for PRISMA. Reference semantics: the merged accepted set
         is a superset-or-equal of any single shard's; it approximates the single-agent

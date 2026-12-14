@@ -119,7 +119,7 @@ def _seed(app, c):
     """An admin, a project, and one user at each rights level."""
     import backend.api.app as app_mod
     store = app_mod._store
-    admin = store.get_user_by_email("lcladeira@uliege.be")
+    admin = store.get_user_by_email("admin@ponder.test")
     pr = store.create_project(name="P", owner_id=admin["id"])
     tokens = {}
     for rights in (acc.FULL, acc.CURATOR, acc.READ_ONLY):
@@ -249,6 +249,6 @@ def test_an_admin_sees_every_project(app_and_client):
     app, c = app_and_client
     _seed(app, c)
     r = c.post("/auth/login",
-               json={"email": "lcladeira@uliege.be", "password": "adminponder"})
+               json={"email": "admin@ponder.test", "password": "ponder-test-admin-pw"})
     h = {"Authorization": f"Bearer {r.json()['token']}"}
     assert any(e["id"] == "e1" for e in c.get("/evaluations", headers=h).json())

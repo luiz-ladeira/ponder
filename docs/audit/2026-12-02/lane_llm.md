@@ -1,4 +1,5 @@
 # Ponder audit 2026-12-02. Lane: LLM framework, prompts and agent architecture
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 Lane tag for new issues: **LLM**. Scope: the LLM framework; prompts; LLM architecture; agent
 orchestration; provider engineering; LLM evaluation and cost. Roadmap topics 4 (Agents,

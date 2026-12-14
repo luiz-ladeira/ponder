@@ -1,0 +1,16 @@
+prefix	name	weblink
+CHEBI	Chemical Entities of Biological Interest	https://www.ebi.ac.uk/chebi/
+CLO	Cell Line Ontology	https://www.ebi.ac.uk/ols4/ontologies/clo
+CO	Cell Ontology	https://www.ebi.ac.uk/ols4/ontologies/cl
+EFO	Experimental Factor Ontology	https://www.ebi.ac.uk/efo
+EXO	Exposure Ontology	https://www.ebi.ac.uk/efo
+GO	Gene Ontology	http://geneontology.org/
+IAO	Information Artifact Ontology	https://www.ebi.ac.uk/ols4/ontologies/iao
+NCBI Taxon	NCBI Taxonomy Database	https://www.ncbi.nlm.nih.gov/taxonomy
+NCIT	NCI Thesaurus	https://ncithesaurus.nci.nih.gov/
+OBI	Ontology for Biomedical Investigations	https://obi-ontology.org/
+PATO	Phenotype and Trait Ontology	http://obofoundry.org/ontology/pato.html
+RO	Relation Ontology	http://obofoundry.org/ontology/ro.html
+UBERON	Uber Anatomy Ontology	https://www.ebi.ac.uk/ols4/ontologies/uberon
+UO	Units of Measurement Ontology	https://www.ebi.ac.uk/ols4/ontologies/uo
+VO	Vaccine Ontology	http://www.ebi.ac.uk/ols4/ontologies/vo

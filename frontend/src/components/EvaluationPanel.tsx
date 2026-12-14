@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react'
-import UnderConstruction from './UnderConstruction'
+import { EmptyState } from './UnderConstruction'
 import RunConfiguration, { type RunFingerprint } from './RunConfiguration'
 import StudyRecordTable, { type StudyEvidenceRecord } from './StudyRecordTable'
 import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
 import { type NavIconName } from './NavIcon'
 import axios from 'axios'
+import { useAopWikiExportGate, type AopWikiExportGate } from './useAopWikiExportGate'
 import { openStream } from '../session'
 import StatementCard from './StatementCard'
 import BoundNarrative from './BoundNarrative'
@@ -232,6 +233,9 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   const [statements, setStatements] = useState<Statement[]>([])
   const tab = section
   const [exportOpen, setExportOpen] = useState(false)
+  // UX-02: the server's own answer about whether this run may leave as an
+  // AOP-Wiki submission export, read once per evaluation.
+  const aopwikiGate = useAopWikiExportGate(evalId)
   const [reassessing, setReassessing] = useState(false)
   // The re-assessment's own ladder, driven by the same `[STEP] <key> <state>`
   // events a full run emits. A re-assessment is minutes of model calls with no
@@ -415,14 +419,11 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
               >
                 🖨 Formatted report / PDF
               </a>
-              <a
-                href={`/api/evaluation/${evalId}/aopwiki.zip`}
-                download="sample.zip"
-                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none', borderTop: '1px solid #f6f7f4' }}
-                onClick={() => setExportOpen(false)}
-              >
-                🌐 Formatted webpage / HTML (.zip)
-              </a>
+              <AopWikiMenuItem
+                evalId={evalId}
+                gate={aopwikiGate}
+                onChoose={() => setExportOpen(false)}
+              />
               <a
                 href={`/api/evaluation/${evalId}/session-log`}
                 download={`KER-log-${evalId.slice(0, 8)}.txt`}
@@ -559,7 +560,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
           onRun={handleReview}
         />
       )}
-      {tab === 'export' && <ExportPanel evalId={evalId} />}
+      {tab === 'export' && <ExportPanel evalId={evalId} gate={aopwikiGate} />}
     </div>
   )
 }
@@ -709,9 +710,67 @@ function parseRollup(text: string): RollupParts {
   }
 }
 
+/**
+ * UX-02 and UX-11 — the AOP-Wiki item of the header export menu.
+ *
+ * Its own component so the refusal can be tested without mounting the
+ * assessment panel and the twelve requests it makes.
+ *
+ * A partial run does not leave as this export. The control says so and the
+ * server refuses the request as well; neither of the two is the other's
+ * substitute, and the one that was missing was both of them.
+ *
+ * No `download` attribute. The server names the file after the relationship
+ * and its version; the literal that used to be here overrode that header and
+ * gave three different exports one indistinguishable name.
+ */
+export function AopWikiMenuItem({ evalId, gate, onChoose }: {
+  evalId: string
+  gate: AopWikiExportGate
+  onChoose: () => void
+}) {
+  const base: React.CSSProperties = {
+    display: 'block', padding: '10px 14px', fontSize: 13, textDecoration: 'none',
+    borderTop: '1px solid #f6f7f4',
+  }
+  if (!gate.allowed) {
+    return (
+      <span
+        data-testid="aopwiki-export-refused"
+        aria-disabled="true"
+        title={gate.reason}
+        style={{ ...base, color: '#9aa0a6', cursor: 'not-allowed' }}
+      >
+        🌐 Formatted webpage / HTML (.zip)
+        <span style={{ display: 'block', fontSize: 11, lineHeight: 1.5, marginTop: 3 }}>
+          {gate.reason}
+        </span>
+      </span>
+    )
+  }
+  return (
+    <a
+      href={`/api/evaluation/${evalId}/aopwiki.zip`}
+      data-testid="aopwiki-export-link"
+      style={{ ...base, color: '#3f464c' }}
+      onClick={onChoose}
+    >
+      🌐 Formatted webpage / HTML (.zip)
+    </a>
+  )
+}
+
 /** The export formats, as a page rather than only a header dropdown. */
-function ExportPanel({ evalId }: { evalId: string }) {
-  const items: { href: string; download?: string; blank?: boolean; title: string; note: string }[] = [
+export function ExportPanel({ evalId, gate }: {
+  evalId: string
+  /** UX-02. Refuses the AOP-Wiki item, with the reason on it. */
+  gate: AopWikiExportGate
+}) {
+  const items: {
+    href: string; download?: string; blank?: boolean; title: string; note: string
+    /** UX-02: refused, with the reason the server gives. */
+    refusedBecause?: string
+  }[] = [
     {
       href: `/api/evaluation/${evalId}/report`,
       download: `KER-report-${evalId.slice(0, 8)}.txt`,
@@ -725,10 +784,13 @@ function ExportPanel({ evalId }: { evalId: string }) {
       note: 'The same content laid out for reading and printing; open and use the browser print dialogue for PDF.',
     },
     {
+      // UX-11: no `download` here. The server sets the filename from the
+      // relationship and its version; a literal overrode that header and gave
+      // three different exports the same name.
       href: `/api/evaluation/${evalId}/aopwiki.zip`,
-      download: 'sample.zip',
-      title: 'AOP-Wiki page replica (.zip)',
-      note: 'A standalone webpage following the AOP-Wiki KER layout, for side-by-side comparison with the authored page.',
+      title: 'Submission proposal (.zip)',
+      note: 'A standalone page of this assessment, laid out for a person to read, check and submit to AOP-Wiki through the wiki\'s own author interface. Ponder never writes to AOP-Wiki.',
+      refusedBecause: gate.allowed ? undefined : gate.reason,
     },
     {
       href: `/api/evaluation/${evalId}/session-log`,
@@ -744,21 +806,42 @@ function ExportPanel({ evalId }: { evalId: string }) {
         Each export is generated from the stored evaluation at download time, so it always reflects
         the current accept/reject state and any human overrides in force.
       </p>
-      {items.map((it) => (
-        <a
-          key={it.href}
-          href={it.href}
-          {...(it.download ? { download: it.download } : {})}
-          {...(it.blank ? { target: '_blank', rel: 'noreferrer' } : {})}
-          style={{
-            display: 'block', textDecoration: 'none', border: '1px solid #e4e5e0',
-            borderRadius: 8, padding: '10px 14px', marginBottom: 8, background: 'white',
-          }}
-        >
-          <div style={{ fontSize: 13, fontWeight: 600, color: '#3f464c' }}>{it.title}</div>
-          <div style={{ fontSize: 12, color: '#6b7178', marginTop: 2, lineHeight: 1.55 }}>{it.note}</div>
-        </a>
-      ))}
+      {items.map((it) => {
+        const box: React.CSSProperties = {
+          display: 'block', textDecoration: 'none', border: '1px solid #e4e5e0',
+          borderRadius: 8, padding: '10px 14px', marginBottom: 8, background: 'white',
+        }
+        if (it.refusedBecause) {
+          return (
+            <div
+              key={it.href}
+              data-testid="aopwiki-export-refused-panel"
+              aria-disabled="true"
+              style={{ ...box, background: '#fcfcfb', cursor: 'not-allowed' }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#9aa0a6' }}>{it.title}</div>
+              <div style={{ fontSize: 12, color: '#6b7178', marginTop: 2, lineHeight: 1.55 }}>
+                {it.note}
+              </div>
+              <div style={{ fontSize: 12, color: '#7d5200', marginTop: 6, lineHeight: 1.55 }}>
+                {it.refusedBecause}
+              </div>
+            </div>
+          )
+        }
+        return (
+          <a
+            key={it.href}
+            href={it.href}
+            {...(it.download ? { download: it.download } : {})}
+            {...(it.blank ? { target: '_blank', rel: 'noreferrer' } : {})}
+            style={box}
+          >
+            <div style={{ fontSize: 13, fontWeight: 600, color: '#3f464c' }}>{it.title}</div>
+            <div style={{ fontSize: 12, color: '#6b7178', marginTop: 2, lineHeight: 1.55 }}>{it.note}</div>
+          </a>
+        )
+      })}
     </div>
   )
 }
@@ -1045,9 +1128,9 @@ function OverrideControl({
   )
 }
 
-// Canonical KER-page order (aligned to AOP-Wiki layout, design §7)
+// Ponder's KER report order (Handbook §3 section sequence, design §7)
 // Left-panel navigation. Section order is the review path: how the evidence was
-// collected, what was collected, how it was rated, then the AOP-Wiki page itself.
+// collected, what was collected, how it was rated, then the exports.
 export type Section =
   | 'review' | 'statements' | 'tailored' | 'topics' | 'findings' | 'export'
 
@@ -1105,7 +1188,7 @@ const TOPIC_ORDER: [string, string][] = [
   ['domain_of_applicability', 'Domain of Applicability'],
 ]
 
-/** Topic key → display label, derived from the canonical page order. */
+/** Topic key → display label, derived from the report topic order. */
 export const TOPIC_LABELS: Record<string, string> =
   Object.fromEntries(TOPIC_ORDER) as Record<string, string>
 
@@ -1416,7 +1499,7 @@ function CompletenessPanel({ eval_ }: { eval_: EvalData }) {
           <strong>This assessment is partial.</strong> More than{' '}
           {Math.round(comp.threshold_fraction * 100)}% of the papers it was configured to
           read were not read. It can
-          be read and exported as a report, but not exported as an AOP-Wiki page until the
+          be read and exported as a report, but not exported as a submission proposal until the
           outstanding papers are retried or the run is accepted as complete.
         </p>
       )}
@@ -1504,7 +1587,12 @@ function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: State
       <div style={{ marginBottom: 16 }}>
         <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Run degradations</h4>
         {eval_.degradations == null
-          ? <UnderConstruction feature="degradations" />
+          ? (
+            <EmptyState
+              what="Run degradations"
+              why="This assessment was stored before the run recorded its departures from configuration, so whether there were any is unknown for it."
+            />
+          )
           : eval_.degradations.length === 0
             ? <p style={{ fontSize: 12, color: '#3f464c' }}>None recorded — the run completed as configured.</p>
             : (
@@ -1541,7 +1629,12 @@ function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: State
               </p>
             )
           )
-          : <UnderConstruction feature="prismaCoverage" />}
+          : (
+            <EmptyState
+              what="PubMed coverage"
+              why="This assessment was stored before the counts-only coverage audit ran, so it carries no coverage line."
+            />
+          )}
       </div>
 
       {/* Filters applied — full transparency */}

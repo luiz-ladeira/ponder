@@ -101,9 +101,11 @@ export default function App() {
   const [showAbout, setShowAbout] = useState(false)
   const [showPlatform, setShowPlatform] = useState(false)
   // The build-status card is addressed to whoever decides what gets built
-  // next, not to an assessor: a list of fourteen unfinished surfaces tells a
-  // curator nothing they can act on. Local mode counts as administrator,
-  // since there is nobody else there.
+  // next, not to an assessor: a list of unfinished surfaces tells a curator
+  // nothing they can act on. The count is read from FEATURES and stated in
+  // the card itself (UX-12); it is not repeated here, because the number
+  // written in this comment said fourteen while the registry held six. Local
+  // mode counts as administrator, since there is nobody else there.
   const isAdmin = !session.authEnabled || session.user?.role === 'admin'
   const [section, setSection] = useState<Section>('review')
   const showEvidence = view === 'evaluation' && !!evalId

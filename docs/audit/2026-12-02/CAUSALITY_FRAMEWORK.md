@@ -1,4 +1,5 @@
 # Formal causal assessment of Key Event Relationships in Ponder
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Lane:** causal framework (`CA`) of the Ponder full-scope audit
 **Date:** 2026-12-02

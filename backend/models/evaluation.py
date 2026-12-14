@@ -8,6 +8,8 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.sources.source_ref import PonderStatus, SourceRef
+
 from .xsd_types import ConfidenceLevel, KERStructure, KeyEventStructure
 
 
@@ -108,6 +110,14 @@ class GroundedStatement(BaseModel):
     origin: str = "epmc"
     reused_from_evaluation_id: str | None = None
     reused_from_ker_id: str | None = None
+    #: The bank row this copy came from. Needed to answer "was this statement
+    #: reused INTO project P", which is half of the bank's visibility rule:
+    #: the source evaluation and KER are too coarse, because two statements
+    #: from one evaluation can have different reuse histories and scoping on
+    #: the evaluation would show a project a statement it never reused.
+    #: Absent on copies written before the rule, which therefore stay inside
+    #: their originating project.
+    reused_from_statement_id: str | None = None
     bank_validation_status: str | None = None  # status the statement held in the bank at reuse time
     mechanism_similarity: float | None = None  # 0-1 mechanism-match score when reused
     #: How many independent extractions of this evidence were seen. 1 for a
@@ -334,6 +344,11 @@ class TopicResult(BaseModel):
     """
     topic_key: str
     kind: str                              # TopicKind value
+    #: Local quality control on THIS field (NA-23): who drafted it, the hash of
+    #: the draft that was signed off, and who signed it off in Ponder. ``None``
+    #: on a record written before the field existed, which renders the same way
+    #: an unsigned field does: "AI-drafted, not expert reviewed".
+    ponder_status: PonderStatus | None = None
     rating: ConfidenceLevel | None = None  # rated/synthesis topics only
     narrative: str = ""                     # reasoned prose, inline (cite, year)
     table_rows: list[dict] = Field(default_factory=list)  # applicability/modulating tables
@@ -839,6 +854,7 @@ FAILURE_KINDS: tuple[str, ...] = (
     "no_fulltext",         # Europe PMC holds no open-access body (HTTP 404)
     "unrenderable",        # Europe PMC holds the record but will not serve a body (HTTP 500)
     "not_requested",       # the walk stopped before reaching it; never attempted
+    "store_error",         # Ponder's own DuckDB store refused or failed (CS-03)
     "error",               # anything else, with exception_class recorded
 )
 
@@ -864,7 +880,7 @@ class RunCompleteness(BaseModel):
     """How much of what this run queued it actually read.
 
     ``partial`` is a product state, not a diagnostic: a partial run renders in the
-    UI and may export a report, but never an AOP-Wiki page. The threshold is
+    UI and may export a report, but never a submission proposal. The threshold is
     configurable and defended in the methods section, not hard-coded in a helper.
     """
     queued: int = 0                  # papers put on the fetch queue
@@ -918,6 +934,14 @@ class EvaluationRecord(BaseModel):
     ker_id: str
     version: int
     aop_wiki_snapshot_version: str
+    #: Where the structure under this evaluation came from, with the release,
+    #: checksum, retrieval time and the platform version that read it (NA-20).
+    #: ``None`` on a record stored before provenance was captured.
+    source_ref: SourceRef | None = None
+    #: The Ponder-preferred version of this assessment: the one Ponder shows and
+    #: exports by default when several versions exist. It is a local preference
+    #: inside this installation. It is not an authoritative, endorsed or
+    #: canonical version of anything, and it says nothing about AOP-Wiki.
     is_canonical: bool = False
     ker_structure: KERStructure
     upstream_ke: KeyEventStructure

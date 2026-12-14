@@ -24,12 +24,16 @@ recommendation whose runs can no longer be reconstructed.
 from __future__ import annotations
 
 from backend.models.xsd_types import BiologicalOrganizationLevel as _Level
+from backend.vocab.terms import scheme as _vocab_scheme
 
 #: The ladder, in order, from ``schema/aop-wiki.xsd``.
-LEVEL_LADDER: tuple[str, ...] = (
-    "Molecular", "Organelle", "Cellular", "Tissue", "Organ", "Organ System",
-    "Individual", "Population", "Species", "Communities", "Ecosystem", "Biosphere",
-)
+#:
+#: Read from the one vocabulary (``backend.vocab.terms``) rather than retyped:
+#: the enumeration lived here as a literal tuple AND in
+#: :class:`~backend.models.xsd_types.BiologicalOrganizationLevel`, so the same
+#: closed XSD vocabulary had two editable copies (NO-02).
+LEVEL_LADDER: tuple[str, ...] = tuple(
+    c.notation for c in _vocab_scheme("biological_level").concepts)
 
 #: Level name → rung index. The only ordering in the module.
 LEVEL_INDEX: dict[str, int] = {name: i for i, name in enumerate(LEVEL_LADDER)}

@@ -11,12 +11,16 @@
  * so a second near-identical screen would only be two places to fix a bug.
  */
 import axios from 'axios'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { APP_NAME } from '../appInfo'
 import { apiError, type Project, type Rights, type SessionState, type User } from '../session'
+import { navigate, useHashRoute } from '../useHashRoute'
 import Footer from './Footer'
+import AopAssessmentsPanel from './AopAssessmentsPanel'
 import DatabasePanel from './DatabasePanel'
 import StatementsDatabasePanel from './StatementsDatabasePanel'
+import UserEditDrawer from './UserEditDrawer'
+import EvidenceBankNotice from './EvidenceBankNotice'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
@@ -34,7 +38,7 @@ export interface EvalRow {
   overall_woe?: string
 }
 
-type Tab = 'projects' | 'account' | 'users' | 'rights' | 'assessments' | 'statements'
+type Tab = 'projects' | 'account' | 'users' | 'rights' | 'assessments' | 'aops' | 'statements'
 
 const TABS: { id: Tab; label: string; admin: boolean; hint: string }[] = [
   { id: 'projects', label: 'Projects', admin: false,
@@ -44,8 +48,13 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string }[] = [
   { id: 'users', label: 'Users', admin: true, hint: 'Every account' },
   { id: 'rights', label: 'Rights', admin: true,
     hint: 'What each rights level may do, across the whole installation' },
-  { id: 'assessments', label: 'Assessments', admin: true,
-    hint: 'Every stored assessment and which project it sits in' },
+  // Named for what it holds. It listed KER assessments and was called
+  // "Assessments", which left an assembled AOP with no place in the console
+  // and no way to say that it had one (NU-06).
+  { id: 'assessments', label: 'KER assessments', admin: true,
+    hint: 'Every stored relationship assessment and which project it sits in' },
+  { id: 'aops', label: 'AOP assessments', admin: true,
+    hint: 'Every assembled AOP, how far it is, and whether it can be exported' },
   { id: 'statements', label: 'Statements', admin: true,
     hint: 'The statement bank across all assessments' },
 ]
@@ -76,6 +85,13 @@ const field: React.CSSProperties = {
   fontSize: 13, padding: '8px 10px', borderRadius: 8, border: '1px solid #c9ccc6',
   boxSizing: 'border-box', background: 'white',
 }
+/** Visible to a screen reader, not on screen. One definition, used by every
+ *  control in this console whose purpose is clear from its placeholder but
+ *  not to anybody who cannot see the placeholder. */
+const srOnlyLabel: React.CSSProperties = {
+  position: 'absolute', width: 1, height: 1, padding: 0, margin: -1,
+  overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
+}
 
 export default function Console({ session, onOpenProject, onOpenEvaluation }: {
   session: SessionState
@@ -85,6 +101,29 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
 }) {
   const isAdmin = session.user?.role === 'admin' || !session.authEnabled
   const [tab, setTab] = useState<Tab>('projects')
+  // NU-04. The console's deep links live in the hash: `#/console/users/<id>`
+  // opens that account's drawer. The drawer is therefore a place and not a
+  // state variable — it can be linked to, reloaded into, and left with Back.
+  const [, , routeParams] = useHashRoute()
+  const editingUserId = routeParams[0] === 'users' ? (routeParams[1] || '') : ''
+  // True when this console pushed the drawer's entry, so closing can pop it
+  // rather than push a second one. A drawer that was deep-linked into has no
+  // entry of ours behind it, and Back there belongs to the browser.
+  const pushedDrawer = useRef(false)
+  const openUser = (id: string) => {
+    pushedDrawer.current = true
+    navigate('console', ['users', id])
+  }
+  const closeUser = () => {
+    if (pushedDrawer.current) {
+      pushedDrawer.current = false
+      window.history.back()
+    } else {
+      navigate('console')
+    }
+  }
+  // A link straight into an account opens the tab that account belongs to.
+  useEffect(() => { if (editingUserId) setTab('users') }, [editingUserId])
   const [users, setUsers] = useState<User[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [evaluations, setEvaluations] = useState<EvalRow[]>([])
@@ -211,7 +250,8 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
             )}
             {tab === 'account' && <AccountTab session={session} />}
             {tab === 'users' && (
-              <UsersTab users={users} meId={session.user?.id} busy={busy} act={act} />
+              <UsersTab users={users} meId={session.user?.id} busy={busy} act={act}
+                        editingUserId={editingUserId} onEdit={openUser} />
             )}
             {tab === 'rights' && <RightsTab onSaved={() => session.refresh()} />}
             {tab === 'assessments' && (
@@ -219,6 +259,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
                              onClose={() => setTab('projects')}
                              onOpen={onOpenEvaluation} />
             )}
+            {tab === 'aops' && <AopAssessmentsPanel />}
             {tab === 'statements' && (
               <StatementsDatabasePanel embedded onClose={() => setTab('projects')}
                                        onOpenEvaluation={onOpenEvaluation} />
@@ -228,6 +269,21 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
       </div>
 
       <Footer />
+
+      {/* NU-04. Mounted at the console root rather than inside the table, so
+          the list keeps its scroll position and the drawer is not clipped by
+          it. Only an administrator reaches the users tab at all; the drawer
+          asks the server anyway and renders its refusal, because a control
+          the interface decides not to show is not an authorisation rule. */}
+      {editingUserId && (
+        <UserEditDrawer
+          userId={editingUserId}
+          meId={session.user?.id}
+          onClose={closeUser}
+          onSaved={() => { void load(); void session.refresh() }}
+          onRemoved={() => { void load() }}
+        />
+      )}
     </div>
   )
 }
@@ -340,11 +396,18 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                       </td>
                       <td style={cell}>{m.affiliation || '—'}</td>
                       <td style={{ ...cell, width: 170 }}>
-                        {mayAdminister(p) ? (
+                        {/* Phase 2 removed `POST /projects/{id}/members`:
+                            granting access is an administrator's act now, and
+                            the route a project administrator used is gone.
+                            The control is therefore shown to a system
+                            administrator only; everyone else reads the level.
+                            Offering a select that the server refuses is worse
+                            than not offering it. */}
+                        {isAdmin ? (
                           <select value={m.rights} disabled={busy}
+                            aria-label={`Rights of ${m.name} in ${p.name}`}
                             onChange={(e) => act(() => axios.post(
-                              isAdmin ? `/api/admin/projects/${p.id}/members`
-                                      : `/api/projects/${p.id}/members`,
+                              `/api/admin/projects/${p.id}/members`,
                               { user_id: m.user_id, rights: e.target.value }))}
                             style={{ ...field, padding: '4px 7px', fontSize: 12 }}>
                             {RIGHTS.map((r) => (
@@ -358,12 +421,10 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                         )}
                       </td>
                       <td style={{ ...cell, width: 110 }}>
-                        {mayAdminister(p) && m.user_id !== p.owner_id && (
+                        {isAdmin && m.user_id !== p.owner_id && (
                           <button style={btn} disabled={busy}
                             onClick={() => act(() => axios.delete(
-                              isAdmin
-                                ? `/api/admin/projects/${p.id}/members/${m.user_id}`
-                                : `/api/projects/${p.id}/members/${m.user_id}`))}>
+                              `/api/admin/projects/${p.id}/members/${m.user_id}`))}>
                             Revoke
                           </button>
                         )}
@@ -377,9 +438,14 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                   onGrant={(uid, rights) => act(() => axios.post(
                     `/api/admin/projects/${p.id}/members`, { user_id: uid, rights }))} />
               ) : mayAdminister(p) ? (
-                <GrantByEmailRow busy={busy}
-                  onGrant={(email, rights) => act(() => axios.post(
-                    `/api/projects/${p.id}/members`, { email, rights }))} />
+                <p style={{ fontSize: 12, color: MUTED, lineHeight: 1.6, margin: '10px 0 0' }}>
+                  Access to a project is granted by an administrator of the
+                  installation. The grant-by-address control that stood here asked
+                  the server whether an address had an account, which answered a
+                  question about the installation to anyone who could create a
+                  project. Somebody who needs access to this project asks for it
+                  from their own console, and an administrator decides.
+                </p>
               ) : null}
             </div>
             )}
@@ -404,27 +470,49 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
         )
       })}
 
-      {(
+      {/* Phase 2 removed `POST /projects`. Creating a project is an
+          administrator's act; a user who needs one asks for it. Both halves
+          are shown here, each to the person who can act on it. */}
+      {isAdmin ? (
         <div style={{ marginTop: 20 }}>
           <SubHeading text="New project" />
           <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 10px',
                       lineHeight: 1.55 }}>
-            Whoever creates a project administers it: you hold full access on
-            it and decide who else may see it. That is a rights level inside
-            that project — it gives no access to anything else.
+            A project holds assessments and the people who may see them. You
+            decide who is in it; a rights level inside a project gives no
+            access to anything else.
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input style={{ ...field, width: 230 }} placeholder="Name" value={draft.name}
+            <label style={{ ...srOnlyLabel }} htmlFor="new-project-name">Project name</label>
+            <input id="new-project-name" style={{ ...field, width: 230 }} placeholder="Name"
+                   value={draft.name}
                    onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <input style={{ ...field, width: 340 }} placeholder="Description (optional)"
+            <label style={{ ...srOnlyLabel }} htmlFor="new-project-desc">
+              Project description, optional
+            </label>
+            <input id="new-project-desc" style={{ ...field, width: 340 }}
+                   placeholder="Description (optional)"
                    value={draft.description}
                    onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
             <button style={primaryBtn} disabled={busy || !draft.name.trim()}
               onClick={() => act(async () => {
-                await axios.post(isAdmin ? '/api/admin/projects' : '/api/projects',
-                                 draft)
+                await axios.post('/api/admin/projects', draft)
                 setDraft({ name: '', description: '' })
               })}>Create</button>
+          </div>
+          {/* NP-04. Beside the decision, not in a document somebody reads
+              afterwards: whoever creates the project is choosing on behalf of
+              everyone who will work in it. */}
+          <div style={{ marginTop: 12 }}>
+            <EvidenceBankNotice />
+          </div>
+        </div>
+      ) : (
+        <div style={{ marginTop: 20 }}>
+          <SubHeading text="Access to another project" />
+          <RequestMembershipRow busy={busy} act={act} />
+          <div style={{ marginTop: 12 }}>
+            <EvidenceBankNotice />
           </div>
         </div>
       )}
@@ -434,16 +522,19 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
 
 /* ── users ────────────────────────────────────────────────────────────── */
 
-function UsersTab({ users, meId, busy, act }: {
+function UsersTab({ users, meId, busy, act, editingUserId, onEdit }: {
   users: User[]
   meId?: string
   busy: boolean
   act: (fn: () => Promise<unknown>) => void
+  /** The account whose drawer is open, from the route. */
+  editingUserId: string
+  /** Open that account's drawer, which is a navigation (NU-04). */
+  onEdit: (id: string) => void
 }) {
   const [draft, setDraft] = useState({
     name: '', email: '', password: '', affiliation: '', role: 'user',
   })
-  const [editing, setEditing] = useState<string | null>(null)
   return (
     <>
       <Heading title="Users"
@@ -483,10 +574,21 @@ function UsersTab({ users, meId, busy, act }: {
               <td style={cell}>{u.has_saved_api_key ? 'saved' : '—'}</td>
               <td style={cell}>{u.disabled ? 'disabled' : 'active'}</td>
               <td style={{ ...cell, whiteSpace: 'nowrap' }}>
-                <button style={btn} disabled={busy}
-                  onClick={() => setEditing(editing === u.id ? null : u.id)}>
-                  {editing === u.id ? 'Close' : 'Edit'}
-                </button>{' '}
+                {/* Named for the account it opens. "Edit" repeated down a
+                    column tells a reader moving by links nothing about where
+                    any of them goes. */}
+                <a
+                  href={`#/console/users/${encodeURIComponent(u.id)}`}
+                  aria-label={`Edit the account of ${u.name}`}
+                  aria-current={editingUserId === u.id ? 'true' : undefined}
+                  onClick={(e) => { e.preventDefault(); onEdit(u.id) }}
+                  style={{
+                    ...btn, display: 'inline-block', textDecoration: 'none',
+                    borderColor: editingUserId === u.id ? PRIMARY : '#c9ccc6',
+                  }}
+                >
+                  Edit
+                </a>{' '}
                 <button style={btn} disabled={busy || u.id === meId}
                   title={u.id === meId ? 'You cannot disable your own account' : ''}
                   onClick={() => act(() => axios.patch(
@@ -504,14 +606,7 @@ function UsersTab({ users, meId, busy, act }: {
                 )}
               </td>
             </tr>
-          )).flatMap((row, i) => {
-            const u = users[i]
-            return editing === u.id
-              ? [row, <EditUserRow key={`${u.id}-edit`} user={u} busy={busy}
-                        isSelf={u.id === meId}
-                        onDone={() => setEditing(null)} act={act} />]
-              : [row]
-          })}
+          ))}
         </tbody>
       </table>
 
@@ -546,95 +641,11 @@ function UsersTab({ users, meId, busy, act }: {
   )
 }
 
-/**
- * Editing somebody else's account.
- *
- * Name, email and affiliation are corrections — a misspelt address locks a
- * person out of their own account, and nobody should need a database client
- * to fix that. The password field is different in kind, so it is separated
- * and labelled: setting it signs the person out everywhere and forces them
- * to choose a new one at next sign-in, because a password an administrator
- * typed is a credential two people know.
- *
- * Nothing is sent that was not changed. A PATCH carrying every field would
- * rewrite the email on every save, and an unchanged-but-rewritten unique
- * column is a conflict waiting for the day two accounts differ only by case.
- */
-function EditUserRow({ user, busy, isSelf, onDone, act }: {
-  user: User
-  busy: boolean
-  isSelf: boolean
-  onDone: () => void
-  act: (fn: () => Promise<unknown>) => void
-}) {
-  const [name, setName] = useState(user.name)
-  const [email, setEmail] = useState(user.email)
-  const [affiliation, setAffiliation] = useState(user.affiliation || '')
-  const [password, setPassword] = useState('')
-  const [showPw, setShowPw] = useState(false)
-
-  const changed: Record<string, string> = {}
-  if (name.trim() !== user.name) changed.name = name.trim()
-  if (email.trim().toLowerCase() !== user.email) changed.email = email.trim()
-  if (affiliation.trim() !== (user.affiliation || '')) changed.affiliation = affiliation.trim()
-  const willSetPassword = password.length > 0
-  const nothingToDo = Object.keys(changed).length === 0 && !willSetPassword
-
-  return (
-    <tr>
-      <td colSpan={8} style={{
-        padding: '14px 16px', background: '#fcfcfb',
-        borderBottom: '1px solid #e4e5e0',
-      }}>
-        <SubHeading text={`Editing ${user.email}`} />
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input style={{ ...field, width: 170 }} value={name} placeholder="Name"
-                 onChange={(e) => setName(e.target.value)} />
-          <input style={{ ...field, width: 220 }} value={email} placeholder="Email"
-                 onChange={(e) => setEmail(e.target.value)} />
-          <input style={{ ...field, width: 190 }} value={affiliation}
-                 placeholder="Affiliation"
-                 onChange={(e) => setAffiliation(e.target.value)} />
-        </div>
-
-        <div style={{ marginTop: 12 }}>
-          <SubHeading text="Set a new password" />
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <input style={{ ...field, width: 240 }}
-                   type={showPw ? 'text' : 'password'} value={password}
-                   placeholder="Leave empty to keep the current one"
-                   autoComplete="new-password"
-                   onChange={(e) => setPassword(e.target.value)} />
-            <button style={btn} type="button" onClick={() => setShowPw(!showPw)}>
-              {showPw ? 'Hide' : 'Show'}
-            </button>
-            <span style={{ fontSize: 11.5, color: MUTED, maxWidth: 440, lineHeight: 1.5 }}>
-              {isSelf
-                ? 'Changing your own password here does not sign you out.'
-                : 'Signs them out everywhere and requires them to choose their own at next sign-in. At least 10 characters.'}
-            </span>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, marginTop: 14, alignItems: 'center' }}>
-          <button style={primaryBtn} disabled={busy || nothingToDo}
-            onClick={() => {
-              const payload = { ...changed }
-              if (willSetPassword) payload.password = password
-              act(async () => {
-                await axios.patch(`/api/admin/users/${user.id}`, payload)
-                onDone()
-              })
-            }}>Save changes</button>
-          <button style={btn} disabled={busy} onClick={onDone}>Cancel</button>
-          {nothingToDo && (
-            <span style={{ fontSize: 12, color: MUTED }}>Nothing changed yet.</span>
-          )}
-        </div>
-      </td>
-    </tr>
-  )
-}
+/* The inline `EditUserRow` that lived here is gone (NU-04). Editing one
+   account now opens `UserEditDrawer` at `#/console/users/<id>`: the list
+   stays on screen and keeps its place, the panel has an address, and Back
+   closes it. The authorisation contract it works to is documented in that
+   file. */
 
 /* ── rights ───────────────────────────────────────────────────────────── */
 
@@ -1053,35 +1064,55 @@ function GrantRow({ users, members, busy, onGrant }: {
 }
 
 /**
- * Granting access as a project administrator: by email address.
+ * Asking for access to a project (Phase 2, NS-05).
  *
- * Not from a list of accounts. A project administrator is an ordinary user
- * and has no business browsing the installation's user register — that
- * belongs to the system administrator. They know who they are inviting.
+ * What stood here granted access by email address, which made every project
+ * creator an account-enumeration oracle: the server had to answer "no account
+ * with that address" to somebody who was not entitled to ask. Both the route
+ * and the control are gone.
+ *
+ * What replaces it is a request. The caller names a project by its readable
+ * identifier, an administrator sees it in their console and decides. The
+ * server answers a request for an invented project exactly as it answers one
+ * for a real project the caller is not in, so this form cannot be used to
+ * discover which projects exist either.
  */
-function GrantByEmailRow({ busy, onGrant }: {
+function RequestMembershipRow({ busy, act }: {
   busy: boolean
-  onGrant: (email: string, rights: Rights) => void
+  act: (fn: () => Promise<unknown>) => void
 }) {
-  const [email, setEmail] = useState('')
-  const [rights, setRights] = useState<Rights>('curator')
+  const [projectId, setProjectId] = useState('')
+  const [note, setNote] = useState('')
+  const [sent, setSent] = useState(false)
   return (
-    <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center',
-                  flexWrap: 'wrap' }}>
-      <input style={{ ...field, width: 230, fontSize: 12.5 }} type="email"
-             placeholder="Give access by email address" value={email}
-             onChange={(e) => setEmail(e.target.value)} />
-      <select style={{ ...field, fontSize: 12.5 }} value={rights}
-              onChange={(e) => setRights(e.target.value as Rights)}>
-        {RIGHTS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-      </select>
-      <button style={btn} disabled={busy || !email.trim()}
-              onClick={() => { onGrant(email.trim(), rights); setEmail('') }}>
-        Grant
-      </button>
-      <span style={{ fontSize: 11.5, color: MUTED }}>
-        {RIGHTS.find((r) => r.value === rights)?.hint}
-      </span>
+    <div>
+      <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 10px', lineHeight: 1.6 }}>
+        Ask for access to a project somebody else runs. An administrator
+        decides, and you are told either way. Whatever you type here, the
+        answer is the same for a project that does not exist and one you may
+        not see.
+      </p>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <label style={srOnlyLabel} htmlFor="request-project-id">Project identifier</label>
+        <input id="request-project-id" style={{ ...field, width: 190, fontSize: 12.5 }}
+               placeholder="Project identifier (PJ0001)" value={projectId}
+               onChange={(e) => { setProjectId(e.target.value); setSent(false) }} />
+        <label style={srOnlyLabel} htmlFor="request-note">Why you need access</label>
+        <input id="request-note" style={{ ...field, width: 300, fontSize: 12.5 }}
+               placeholder="Why you need it (optional)" value={note}
+               onChange={(e) => setNote(e.target.value)} />
+        <button style={primaryBtn} disabled={busy || !projectId.trim()}
+          onClick={() => act(async () => {
+            await axios.post('/api/projects/request-membership',
+                             { project_id: projectId.trim(), note: note.trim() })
+            setProjectId(''); setNote(''); setSent(true)
+          })}>Request access</button>
+      </div>
+      {sent && (
+        <p role="status" style={{ fontSize: 12, color: MUTED, marginTop: 8 }}>
+          The request was recorded. An administrator decides on it.
+        </p>
+      )}
     </div>
   )
 }

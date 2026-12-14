@@ -33,6 +33,7 @@ import {
   stepLevel, unplacedEvents, type LaneLayout,
 } from '../../aop/lanes'
 import { aopWikiKerUrl, aopWikiKeUrl } from '../../links'
+import { PATHWAY } from '../../design/tokens'
 import {
   ConfidencePill, LevelOriginMark, OriginMark, StatusPill, WikiLink, srOnly,
 } from './pills'
@@ -164,6 +165,20 @@ export default function AopPathway({
     else cardRefs.current.delete(id)
   }
 
+  // NU-08. The edge under the pointer, or the one holding focus — the two are
+  // one state, so the keyboard reader gets the same emphasis as the pointer
+  // reader rather than a second-class version of it.
+  const [highlighted, setHighlighted] = useState<string | null>(null)
+  // NU-07's toggle. Hidden from the DIAGRAM only: the table below keeps every
+  // relationship, because a view that quietly drops rows is a view that
+  // misreports how many there are.
+  const [hideNonAdjacent, setHideNonAdjacent] = useState(false)
+  const nonAdjacentCount = record.ker_links
+    .filter((l) => l.adjacency === 'non-adjacent').length
+  const drawnLinks = hideNonAdjacent
+    ? record.ker_links.filter((l) => l.adjacency !== 'non-adjacent')
+    : record.ker_links
+
   return (
     <div style={{ padding: '1.25rem 1.5rem 2rem' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 4 }}>
@@ -187,13 +202,38 @@ export default function AopPathway({
 
       <div style={srOnly} role="status" aria-live="polite">{announcement}</div>
 
+      <PathwayLegend
+        hideNonAdjacent={hideNonAdjacent}
+        onToggleNonAdjacent={setHideNonAdjacent}
+        nonAdjacentCount={nonAdjacentCount}
+      />
+
       {/* ---- the lanes ---- */}
       <div ref={containerRef} style={{ position: 'relative', marginBottom: 20 }}>
         <svg
-          width={box.w} height={box.h} aria-hidden="true"
+          width={box.w} height={box.h}
+          role="group"
+          aria-label="Relationships between the key events, drawn between their levels"
           style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible' }}
         >
-          {record.ker_links.map((link, i) => (
+          <defs>
+            {/* One marker per edge colour. `context-stroke` would be one
+                marker, and is not carried everywhere this has to run. */}
+            {[['ker-arrow-within', PATHWAY.withinLevel],
+              ['ker-arrow-cross', PATHWAY.crossesLevels]].map(([id, fill]) => (
+                <marker
+                  key={id} id={id} viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="6" markerHeight="6" orient="auto-start-reverse"
+                >
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill={fill} />
+                </marker>
+            ))}
+          </defs>
+          <style>
+            {'[data-testid^="ker-edge-"]:focus-visible .ker-edge-focus'
+              + '{visibility:visible!important}'}
+          </style>
+          {drawnLinks.map((link, i) => (
             <KerEdge
               key={link.ker_id}
               link={link}
@@ -201,7 +241,10 @@ export default function AopPathway({
               pts={box.pts}
               width={box.w}
               rank={i}
-              total={record.ker_links.length}
+              total={drawnLinks.length}
+              dimmed={!!highlighted && highlighted !== link.ker_id}
+              onHighlight={setHighlighted}
+              onActivate={() => onOpenKer(link.ker_id)}
             />
           ))}
         </svg>
@@ -505,6 +548,80 @@ function KeCard({
   )
 }
 
+/**
+ * NU-08 — the legend, and the one control over what is drawn.
+ *
+ * The diagram uses four channels and each one means one thing. Said here, in
+ * words, beside a sample of the mark: a key that the reader has to infer from
+ * the drawing is not a key.
+ *
+ * The samples carry a text label each, so the legend works without colour.
+ */
+function PathwayLegend({ hideNonAdjacent, onToggleNonAdjacent, nonAdjacentCount }: {
+  hideNonAdjacent: boolean
+  onToggleNonAdjacent: (next: boolean) => void
+  nonAdjacentCount: number
+}) {
+  const item: React.CSSProperties = {
+    display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: '#3f464c',
+  }
+  const sample = (stroke: string, dash?: string) => (
+    <svg width={34} height={10} aria-hidden="true" style={{ flex: '0 0 auto' }}>
+      <defs>
+        <marker id={`legend-${stroke.slice(1)}${dash ? '-d' : ''}`} viewBox="0 0 10 10"
+                refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill={stroke} />
+        </marker>
+      </defs>
+      <line
+        x1={1} y1={5} x2={27} y2={5} stroke={stroke} strokeWidth={2}
+        strokeDasharray={dash}
+        markerEnd={`url(#legend-${stroke.slice(1)}${dash ? '-d' : ''})`}
+      />
+    </svg>
+  )
+  return (
+    <section
+      aria-label="How to read the pathway diagram"
+      style={{
+        border: '1px solid #e4e5e0', borderRadius: 9, background: '#fcfcfb',
+        padding: '10px 13px', marginBottom: 14, display: 'flex', gap: 20,
+        flexWrap: 'wrap', alignItems: 'center', maxWidth: 1000,
+      }}
+    >
+      <div style={item}>{sample(PATHWAY.withinLevel)}<span>Adjacent, within one level</span></div>
+      <div style={item}>
+        {sample(PATHWAY.crossesLevels)}<span>Adjacent, crossing levels</span>
+      </div>
+      <div style={item}>
+        {sample(PATHWAY.withinLevel, '6 4')}<span>Non-adjacent</span>
+      </div>
+      <div style={item}>
+        <svg width={16} height={16} aria-hidden="true" style={{ flex: '0 0 auto' }}>
+          <circle cx={8} cy={8} r={7} fill="#fcfcfb"
+                  stroke={PATHWAY.withinLevel} strokeWidth={1} />
+          <path d="M 4.8 9.6 a 3.2 3.2 0 1 1 3.2 2.4" fill="none"
+                stroke={PATHWAY.withinLevel} strokeWidth={1.2} />
+        </svg>
+        <span>Closes a feedback loop</span>
+      </div>
+      <div style={{ ...item, marginLeft: 'auto' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={hideNonAdjacent}
+            onChange={(e) => onToggleNonAdjacent(e.target.checked)}
+          />
+          <span>
+            Hide the {nonAdjacentCount} non-adjacent {nonAdjacentCount === 1
+              ? 'relationship' : 'relationships'} in the diagram
+          </span>
+        </label>
+      </div>
+    </section>
+  )
+}
+
 /** A point on a cubic bezier, used to put a label on its own curve. */
 function bezierAt(
   t: number, p0: [number, number], p1: [number, number],
@@ -527,7 +644,9 @@ function bezierAt(
  * top of each other; and the plate is clamped inside the measured box, so a
  * long label on an edge near the right margin cannot push the page sideways.
  */
-function KerEdge({ link, kes, pts, width, rank, total }: {
+function KerEdge({
+  link, kes, pts, width, rank, total, dimmed, onActivate, onHighlight,
+}: {
   link: AopKerLink
   kes: AopKeyEvent[]
   pts: Record<string, Pt>
@@ -535,18 +654,27 @@ function KerEdge({ link, kes, pts, width, rank, total }: {
   width: number
   rank: number
   total: number
+  /** Another edge is under the pointer or holds focus (NU-08). */
+  dimmed: boolean
+  /** Open this relationship. Enter and Space, and a click on the edge. */
+  onActivate: () => void
+  /** This edge took or lost the reader's attention. */
+  onHighlight: (kerId: string | null) => void
 }) {
   const a = pts[link.upstream_ke_id]
   const b = pts[link.downstream_ke_id]
   if (!a || !b) return null
   const g = kerGeometry(link, kes)
-  const indirect = link.adjacency === 'non-adjacent'
-  // Amber and dashed for a relationship that leaves its level; grey and solid
-  // for one that stays inside it. A relationship skipping two or more lanes is
-  // drawn heavier still, because that is the one a reader should question.
-  const colour = indirect ? '#7d6212' : g.crossesLevels ? '#e0b73f' : '#9aa0a6'
+  const nonAdjacent = link.adjacency === 'non-adjacent'
+  // NU-07, the whole of it: the dash pattern means adjacency and nothing
+  // else, so a reader can read one property off one channel. Level-crossing
+  // was the other thing the dashes used to mean; it is now the lane the edge
+  // runs between and the colour it runs in. An edge skipping two lanes or
+  // more is drawn heavier, because that is the one to question.
+  const colour = g.crossesLevels ? PATHWAY.crossesLevels : PATHWAY.withinLevel
   const strokeWidth = g.skipsLanes ? 3 : g.crossesLevels ? 2 : 1.5
-  const dash = indirect ? '2 4' : g.crossesLevels ? '6 4' : undefined
+  const dash = nonAdjacent ? '6 4' : undefined
+  const marker = g.crossesLevels ? 'url(#ker-arrow-cross)' : 'url(#ker-arrow-within)'
 
   const sameLane = !g.crossesLevels
   const x1 = sameLane ? a.right : a.cx
@@ -565,7 +693,17 @@ function KerEdge({ link, kes, pts, width, rank, total }: {
   const spanLabel = g.levelSpan === null ? 'span unknown'
     : g.levelSpan === 0 ? 'within level'
     : `${g.levelSpan} level${g.levelSpan === 1 ? '' : 's'}`
-  const text = `KER ${link.ker_id} · ${spanLabel}${indirect ? ' · indirect' : ''}`
+  const text = `KER ${link.ker_id} · ${spanLabel}`
+    + `${nonAdjacent ? ' · non-adjacent' : ''}${link.feedback_loop ? ' · feedback' : ''}`
+  const upstream = kes.find((k) => k.id === link.upstream_ke_id)
+  const downstream = kes.find((k) => k.id === link.downstream_ke_id)
+  // What a screen reader hears when the edge takes focus. The direction is
+  // spelled out, because an arrowhead is not announced.
+  const spoken = `Relationship ${link.ker_id}, from `
+    + `${upstream?.title || link.upstream_ke_id} to `
+    + `${downstream?.title || link.downstream_ke_id}, `
+    + `${nonAdjacent ? 'non-adjacent' : 'adjacent'}, ${spanLabel}`
+    + `${link.feedback_loop ? ', closes a feedback loop' : ''}`
 
   // Stagger the labels along their curves so edges leaving the same lane do
   // not put their plates in the same place.
@@ -577,17 +715,72 @@ function KerEdge({ link, kes, pts, width, rank, total }: {
     ? Math.min(Math.max(bx, half + 2), width - half - 2)
     : bx
 
+  const [fx, fy] = bezierAt(0.5, [x1, y1], c1, c2, [x2, y2])
+
   return (
-    <g>
+    <g
+      role="button"
+      tabIndex={0}
+      aria-label={`${spoken}. Opens this relationship.`}
+      data-testid={`ker-edge-${link.ker_id}`}
+      opacity={dimmed ? 0.25 : 1}
+      style={{ pointerEvents: 'stroke', cursor: 'pointer', outline: 'none' }}
+      onMouseEnter={() => onHighlight(link.ker_id)}
+      onMouseLeave={() => onHighlight(null)}
+      onFocus={() => onHighlight(link.ker_id)}
+      onBlur={() => onHighlight(null)}
+      onClick={onActivate}
+      onKeyDown={(e) => {
+        // Enter and Space only. The arrow keys keep the meaning they have on
+        // the cards — move a key event between levels — and binding them here
+        // would give one key two meanings on one screen.
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onActivate()
+        }
+      }}
+    >
       <title>{text}</title>
-      <path d={d} fill="none" stroke={colour} strokeWidth={strokeWidth} strokeDasharray={dash} />
-      {(g.crossesLevels || indirect) && (
+      {/* A 12 px invisible band along the curve. A 1.5 px stroke is a target
+          nobody can hit with a pointer, and WCAG 2.2 SC 2.5.8 asks for 24. */}
+      <path d={d} fill="none" stroke="transparent" strokeWidth={12} />
+      <path
+        d={d}
+        data-ker-id={link.ker_id}
+        data-adjacency={link.adjacency}
+        fill="none"
+        stroke={colour}
+        strokeWidth={strokeWidth}
+        strokeDasharray={dash}
+        markerEnd={marker}
+      />
+      {/* The focus ring. SVG takes no outline in several engines, so the ring
+          is drawn: a wider halo of the same path, shown only while focused. */}
+      <path
+        className="ker-edge-focus"
+        d={d}
+        fill="none"
+        stroke={colour}
+        strokeWidth={strokeWidth + 5}
+        strokeOpacity={0.28}
+        style={{ visibility: 'hidden' }}
+      />
+      {link.feedback_loop && (
+        <g aria-hidden="true">
+          <circle cx={fx} cy={fy} r={7} fill="#fcfcfb" stroke={colour} strokeWidth={1} />
+          <path
+            d={`M ${fx - 3.2} ${fy + 1.6} a 3.2 3.2 0 1 1 3.2 2.4`}
+            fill="none" stroke={colour} strokeWidth={1.2}
+          />
+        </g>
+      )}
+      {(g.crossesLevels || nonAdjacent || link.feedback_loop) && (
         <>
           <rect
             x={mx - half} y={my - 8} width={plateWidth} height={15} rx={4}
             fill="#fcfcfb" stroke={colour} strokeWidth={0.75}
           />
-          <text x={mx} y={my + 3} textAnchor="middle" fontSize={9.5} fill="#4b5157">{text}</text>
+          <text x={mx} y={my + 3} textAnchor="middle" fontSize={9.5} fill="#3f464c">{text}</text>
         </>
       )}
     </g>
@@ -629,8 +822,8 @@ function KerRow({ link, kes, canAssess, onOpen, onEvaluate }: {
             padding: '5px 8px',
           }}>
             {link.non_adjacent_caveat
-              || 'Indirect linkage: no rating policy for indirect linkage has been adopted, so this '
-                 + 'relationship carries no weight-of-evidence rating.'}
+              || 'Non-adjacent in this AOP: one or more key events lie between its endpoints. '
+                 + 'It is rated under the same rubric as any other relationship.'}
           </div>
         )}
       </td>

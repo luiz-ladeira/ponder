@@ -162,10 +162,10 @@ describe('relationships', () => {
     expect(row.textContent).toContain('skips lanes')
   })
 
-  it('shows the indirect-linkage caveat rather than hiding it', () => {
+  it('shows the non-adjacency note rather than hiding it', () => {
     renderPathway()
     const row = screen.getByTestId('ker-row-1694')
-    expect(row.textContent).toMatch(/no rating policy for indirect linkage/i)
+    expect(row.textContent).toMatch(/non-adjacent in this AOP/i)
   })
 
   it('states the span is unknown when an endpoint has no level', () => {

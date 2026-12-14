@@ -182,7 +182,11 @@ CREATE TABLE IF NOT EXISTS users (
     password_salt        VARCHAR NOT NULL,
     password_params      VARCHAR NOT NULL,          -- "scrypt:n:r:p"
     affiliation          VARCHAR,
-    role                 VARCHAR NOT NULL DEFAULT 'user',   -- 'admin' | 'user'
+    role                 VARCHAR NOT NULL DEFAULT 'user',
+    -- 'pending' | 'rejected' | 'user' | 'admin'. A self-registered or
+    -- ORCID-created account starts 'pending' and holds nothing until an
+    -- administrator approves it; 'rejected' is kept rather than deleted so a
+    -- refused account cannot be recreated by signing in again.
     must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
     api_key_encrypted    VARCHAR,                   -- only when the user opted in
     created_at           TIMESTAMPTZ NOT NULL,
@@ -266,6 +270,32 @@ CREATE TABLE IF NOT EXISTS rights_capabilities (
     PRIMARY KEY (rights, capability)
 );
 
+-- Every administrative mutation, before and after. Append-only: there is no
+-- route that updates or deletes a row here, and there is a test that says so.
+-- An audit trail an administrator can edit records only what they were willing
+-- to leave behind.
+--
+-- ``subject_*`` is who or what was acted on, ``actor_*`` is who acted. The
+-- actor's iD and name are copied in rather than referenced, because a deleted
+-- account must not take its own trail with it (OD: deleted users keep iD and
+-- name on the audit trail).
+CREATE TABLE IF NOT EXISTS admin_audit (
+    id           VARCHAR PRIMARY KEY,
+    -- ``occurred_at`` rather than ``at``: AT is reserved in DuckDB's parser.
+    occurred_at  TIMESTAMPTZ NOT NULL,
+    actor_id     VARCHAR,
+    actor_name   VARCHAR,
+    actor_email  VARCHAR,
+    actor_orcid  VARCHAR,
+    action       VARCHAR NOT NULL,
+    subject_kind VARCHAR NOT NULL,      -- user | project | membership | statement
+    subject_id   VARCHAR NOT NULL,
+    field        VARCHAR,
+    before_value VARCHAR,
+    after_value  VARCHAR,
+    note         VARCHAR
+);
+
 CREATE TABLE IF NOT EXISTS project_members (
     project_id VARCHAR NOT NULL REFERENCES projects(id),
     user_id    VARCHAR NOT NULL REFERENCES users(id),
@@ -278,6 +308,15 @@ CREATE TABLE IF NOT EXISTS project_members (
 
 
 # ── passwords ────────────────────────────────────────────────────────────────
+
+#: What an ORCID-only account carries where a password hash would be. Not an
+#: empty string and not NULL: ``verify_password`` parses the parameters and
+#: returns False for anything it cannot read, so a sentinel that no password
+#: can ever verify against is both a valid column value and a closed door. The
+#: owner's decision allows ORCID-only accounts; this is what "no password"
+#: means in the table for a DuckDB version that will not drop the NOT NULL.
+NO_PASSWORD = "no-password"
+
 
 def hash_password(password: str) -> tuple[str, str, str]:
     """``(hash_hex, salt_hex, params)``. Params travel with the hash."""
@@ -301,68 +340,386 @@ def verify_password(password: str, hash_hex: str, salt_hex: str,
     return hmac.compare_digest(dk.hex(), hash_hex)
 
 
-# ── the secret used to encrypt opted-in API keys ─────────────────────────────
+# ── secrets at rest: authenticated encryption under a key-encryption key ─────
+#
+# What changed and why. The previous scheme XOR-ed a SHA-256 keystream under a
+# secret kept in ``data/secret.key``, beside the database it protected, and was
+# honestly labelled as obfuscation. Two properties were missing and both are
+# load-bearing.
+#
+# It was **unauthenticated**: a flipped byte in a stored key produced a
+# different key, silently, and ``decrypt_key`` returned "" for anything it could
+# not decode — so a corrupted record and an absent one were indistinguishable,
+# and a run charged to a mangled key failed at the provider with an error nobody
+# could trace back here.
+#
+# It was **unbound**: the ciphertext said nothing about which row it belonged
+# to, so a value copied from one user's row into another's decrypted perfectly
+# and the second user's assessments were billed to the first user's account.
+#
+# AES-256-GCM fixes both: the tag refuses a modified ciphertext, and the record
+# id travels as associated data, so a row-swapped value fails to authenticate.
+# The key-encryption key lives OUTSIDE the data directory, so a leaked backup of
+# ``data/`` is not also a leak of the keys that protect it.
 
-def _secret_path() -> str:
+#: Raised instead of returning "" for anything that cannot be decrypted:
+#: corrupted, truncated, wrapped under a key that is gone, or moved from
+#: another row. The caller decides what to do about it; silently substituting
+#: an empty key is how a configuration failure becomes a provider error two
+#: layers away.
+class SecretUnreadable(RuntimeError):
+    pass
+
+
+class KEKMissing(RuntimeError):
+    """No key-encryption key is configured. Named so the message can say so."""
+
+
+_CIPHER_PREFIX = "v2"
+_KEK_ENV = "PONDER_KEK"
+_KEK_FILE_ENV = "PONDER_KEK_FILE"
+
+
+def _is_production() -> bool:
+    return (os.getenv("PONDER_ENV") or "development").strip().lower() in (
+        "production", "prod")
+
+
+def _data_dir() -> str:
+    return os.path.abspath(os.getenv("PONDER_DATA_DIR", "data"))
+
+
+def kek_file_path() -> str | None:
+    """Where the KEK file is, if one is configured. Never inside ``data/``.
+
+    Checked rather than documented: a key file under the directory that is
+    backed up, copied to a laptop and attached to a bug report is not a key
+    file, it is a second copy of the plaintext.
+    """
+    path = (os.getenv(_KEK_FILE_ENV) or "").strip()
+    if not path:
+        return None
+    full = os.path.abspath(path)
+    data = _data_dir()
+    if full == data or full.startswith(data + os.sep):
+        raise RuntimeError(
+            f"{_KEK_FILE_ENV}={path} is inside PONDER_DATA_DIR ({data}). The "
+            f"key-encryption key must live outside the data directory, "
+            f"otherwise a backup of the data is a backup of the key.")
+    return full
+
+
+_kek_warned: dict[str, bool] = {}
+
+
+def _raw_kek() -> bytes:
+    """The configured key material, or raise.
+
+    Three sources, in order: the environment variable, a file named by a second
+    variable, and — outside production only — the legacy ``data/secret.key``,
+    with a warning. The legacy path exists so an installation that predates this
+    change still opens; it is not a supported configuration and says so.
+    """
+    env = (os.getenv(_KEK_ENV) or "").strip()
+    if env:
+        return env.encode("utf-8")
+    path = kek_file_path()
+    if path:
+        if not os.path.exists(path):
+            raise KEKMissing(
+                f"{_KEK_FILE_ENV} points at {path}, which does not exist. "
+                f"Create it with 32 random bytes, mode 0600.")
+        _require_private_mode(path)
+        with open(path, "rb") as fh:
+            material = fh.read()
+        if not material:
+            raise KEKMissing(f"{path} is empty.")
+        return material
+    if _is_production():
+        raise KEKMissing(
+            f"No key-encryption key. Set {_KEK_ENV} to a long random value, or "
+            f"{_KEK_FILE_ENV} to a file holding one, outside PONDER_DATA_DIR. "
+            f"Ponder will not start in production without it, because every "
+            f"stored provider key would otherwise be protected by a secret "
+            f"sitting in the directory that gets backed up.")
+    legacy = _legacy_secret_path()
+    if os.path.exists(legacy):
+        if not _kek_warned.get("legacy"):
+            _kek_warned["legacy"] = True
+            log.warning(
+                "No %s is set; falling back to the legacy %s, which lives "
+                "inside the data directory. Development only — set %s before "
+                "this installation is reachable by anyone else.",
+                _KEK_ENV, legacy, _KEK_ENV)
+        with open(legacy, "rb") as fh:
+            return fh.read()
+    # Last resort, development only: a key file in the operator's home, which
+    # is outside the data directory by construction. Created rather than
+    # demanded so a fresh checkout runs; announced rather than silent so the
+    # person deploying it knows there is a file to carry over or replace.
+    path = _dev_kek_path()
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(secrets.token_bytes(32))
+        log.warning(
+            "No %s is set. A development key-encryption key was created at "
+            "%s (mode 0600). Set %s explicitly before deploying: a key this "
+            "process invented is a key no backup knows about, and losing it "
+            "loses every stored provider key.", _KEK_ENV, path, _KEK_ENV)
+    _require_private_mode(path)
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def _dev_kek_path() -> str:
+    base = os.getenv("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config")
+    return os.path.join(base, "ponder", "kek")
+
+
+def _derive(material: bytes) -> bytes:
+    """A 32-byte key from whatever the operator configured.
+
+    HKDF rather than a bare hash so a short or low-entropy value is at least
+    spread over the whole key, and so the same material used for a different
+    purpose later cannot produce the same key.
+    """
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                info=b"ponder/secret-at-rest/v2").derive(material)
+
+
+def kek_id(material: bytes | None = None) -> str:
+    """A short, public identifier for a key, so rotation can see what it did.
+
+    Derived from the key, never the key itself: it is written into every
+    ciphertext, so it has to be safe to read.
+    """
+    raw = material if material is not None else _raw_kek()
+    return hashlib.sha256(b"ponder-kek-id" + raw).hexdigest()[:8]
+
+
+def _aesgcm(material: bytes | None = None):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    raw = material if material is not None else _raw_kek()
+    return AESGCM(_derive(raw)), kek_id(raw)
+
+
+def kek_configured() -> bool:
+    """Whether a key is available, without raising. For the status endpoint."""
+    try:
+        _raw_kek()
+        return True
+    except (KEKMissing, RuntimeError):
+        return False
+
+
+def require_kek_at_startup() -> None:
+    """Refuse to start when production has no KEK. Called by the startup hook.
+
+    A check at first use would pass startup and then fail the first time a user
+    saved a key, which is the worst moment to discover it.
+    """
+    if _is_production():
+        _raw_kek()          # raises KEKMissing, naming PONDER_KEK
+
+
+def _aad(record_id: str) -> bytes:
+    """The associated data binding a ciphertext to its row.
+
+    Empty is not allowed: the whole point is that a value lifted from another
+    row fails, and a blank binding would make every row interchangeable again.
+    """
+    rid = (record_id or "").strip()
+    if not rid:
+        raise ValueError("A secret must be bound to the record it belongs to; "
+                         "pass the row's id as aad.")
+    return b"ponder/v2/" + rid.encode("utf-8")
+
+
+def encrypt_secret(plaintext: str, *, aad: str, material: bytes | None = None) -> str:
+    """``v2:<kid>:<base64(nonce||ciphertext||tag)>``.
+
+    The key id is in the clear on purpose: rotation has to be able to tell which
+    rows are still wrapped under the old key without trying to decrypt them.
+    """
+    import base64
+    cipher, kid = _aesgcm(material)
+    nonce = secrets.token_bytes(12)
+    blob = nonce + cipher.encrypt(nonce, plaintext.encode("utf-8"), _aad(aad))
+    return f"{_CIPHER_PREFIX}:{kid}:{base64.b64encode(blob).decode('ascii')}"
+
+
+def decrypt_secret(blob: str, *, aad: str, material: bytes | None = None) -> str:
+    """The plaintext, or ``SecretUnreadable``. Never "".
+
+    Every failure is the same exception with a message that names the cause for
+    the operator and discloses nothing to a caller: which key wrapped the value
+    is already public, and whether it was tampered with or mis-bound tells an
+    attacker nothing they could not learn by trying.
+    """
+    import base64
+    raw = (blob or "").strip()
+    if not raw:
+        raise SecretUnreadable("No stored secret.")
+    parts = raw.split(":", 2)
+    if len(parts) != 3 or parts[0] != _CIPHER_PREFIX:
+        raise SecretUnreadable(
+            "Stored secret is not in the v2 envelope format. Run "
+            "scripts/migrate_secrets.py to re-wrap values written before "
+            "authenticated encryption was introduced.")
+    _, kid, body = parts
+    cipher, current = _aesgcm(material)
+    if kid != current:
+        raise SecretUnreadable(
+            f"Stored secret was wrapped under key {kid}; the configured key is "
+            f"{current}. Run scripts/rotate_kek.py, or restore the old key.")
+    try:
+        payload = base64.b64decode(body, validate=True)
+        return cipher.decrypt(payload[:12], payload[12:], _aad(aad)).decode("utf-8")
+    except Exception as exc:    # noqa: BLE001 — every failure is one answer
+        raise SecretUnreadable(
+            "Stored secret failed authentication: it has been modified, "
+            "truncated, or moved from another record.") from exc
+
+
+def is_encrypted(blob: str | None) -> bool:
+    return bool(blob) and str(blob).startswith(_CIPHER_PREFIX + ":")
+
+
+# ── the legacy scheme, kept only so migration can read it ────────────────────
+
+def _legacy_secret_path() -> str:
     return os.path.join(os.getenv("PONDER_DATA_DIR", "data"), "secret.key")
 
 
-def server_secret() -> bytes:
-    """A per-installation secret, generated on first use at mode 0600.
-
-    What this protects against is disclosure of the database file alone. It does
-    NOT protect a key from anyone who can read the filesystem the app runs on,
-    and saying otherwise would be the kind of claim that stops people taking the
-    real precaution.
-    """
-    path = _secret_path()
-    if os.path.exists(path):
-        with open(path, "rb") as fh:
-            # Read the bytes EXACTLY. An earlier .strip() here silently
-            # truncated any secret whose first or last byte happened to be
-            # whitespace (0x09-0x0d, 0x20) — 6 values out of 256 at each end,
-            # so ~5% of installations. The process that created the file
-            # returned the full 32 bytes while every later read returned a
-            # shorter one, and every API key stored before that point
-            # decrypted to nothing. It is binary, not text; never strip it.
-            return fh.read()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    secret = secrets.token_bytes(32)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(secret)
-    return secret
+#: Kept under its old name because ``scripts/migrate_secrets.py`` is the only
+#: caller left and it needs to read what the old code wrote.
+def _legacy_server_secret() -> bytes:
+    path = _legacy_secret_path()
+    if not os.path.exists(path):
+        raise SecretUnreadable(f"No {path}; nothing written by the old scheme "
+                               f"can be read.")
+    with open(path, "rb") as fh:
+        return fh.read()
 
 
-def encrypt_key(plaintext: str) -> str:
-    """Keystream XOR under the server secret, with a random nonce.
-
-    Deliberately simple and deliberately labelled: this is obfuscation at rest
-    against database disclosure, not authenticated encryption. A real AEAD would
-    need `cryptography`, which cannot be installed into the read-only production
-    venv — so the honest move is a scheme whose limits are written down rather
-    than one that merely looks stronger.
-    """
-    nonce = secrets.token_bytes(16)
-    data = plaintext.encode("utf-8")
-    stream = b""
-    while len(stream) < len(data):
-        stream += hashlib.sha256(server_secret() + nonce
-                                 + len(stream).to_bytes(4, "big")).digest()
-    return (nonce + bytes(a ^ b for a, b in zip(data, stream))).hex()
-
-
-def decrypt_key(blob: str) -> str:
+def legacy_decrypt(blob: str) -> str:
+    """Read a value written by the pre-v2 keystream scheme. Migration only."""
     try:
         raw = bytes.fromhex(blob)
-        nonce, data = raw[:16], raw[16:]
-        stream = b""
-        while len(stream) < len(data):
-            stream += hashlib.sha256(server_secret() + nonce
-                                     + len(stream).to_bytes(4, "big")).digest()
+    except Exception as exc:    # noqa: BLE001
+        raise SecretUnreadable("Not a legacy ciphertext.") from exc
+    nonce, data = raw[:16], raw[16:]
+    secret = _legacy_server_secret()
+    stream = b""
+    while len(stream) < len(data):
+        stream += hashlib.sha256(secret + nonce
+                                 + len(stream).to_bytes(4, "big")).digest()
+    try:
         return bytes(a ^ b for a, b in zip(data, stream)).decode("utf-8")
-    except Exception:   # noqa: BLE001 — an unreadable key is an absent key
-        return ""
+    except Exception as exc:    # noqa: BLE001
+        raise SecretUnreadable("Legacy ciphertext did not decode.") from exc
+
+
+# ── the names the rest of the app uses ───────────────────────────────────────
+
+def encrypt_key(plaintext: str, *, aad: str) -> str:
+    """A user's provider key, bound to the user id it is stored against."""
+    return encrypt_secret(plaintext, aad=aad)
+
+
+def decrypt_key(blob: str, *, aad: str) -> str:
+    """The provider key, or ``SecretUnreadable``.
+
+    The signature changed with the scheme: ``aad`` is required, because a
+    binding the caller may omit is a binding that will be omitted.
+    """
+    return decrypt_secret(blob, aad=aad)
+
+
+# ── one-way values: tokens are stored as digests, never as tokens ────────────
+
+def token_digest(token: str) -> str:
+    """SHA-256 of a session token or stream ticket, hex.
+
+    A session token is a bearer credential: whoever reads the row can use it.
+    Storing the digest means a leaked database, backup or write-ahead log
+    yields no usable session, and costs one hash per request to look up.
+
+    No salt and no password KDF, deliberately. The token is 32 random bytes
+    from ``secrets``, so there is no dictionary to attack and a slow hash would
+    only tax the server once per request.
+    """
+    return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
+
+
+# ── file modes (LS-32) ───────────────────────────────────────────────────────
+
+#: Files that must never be group- or world-readable, relative to the data
+#: directory. Glob patterns, because the write-ahead log and the rotated keys
+#: carry suffixes the application does not choose.
+PRIVATE_PATTERNS = ("*.duckdb", "*.duckdb.wal", "*.wal", "settings.json",
+                    "secret.key", "*.key", "*.bak", "backups/*", "ledger*")
+
+
+def _require_private_mode(path: str) -> None:
+    mode = os.stat(path).st_mode & 0o777
+    if mode & 0o077:
+        raise RuntimeError(
+            f"{path} is mode {mode:04o}: readable by users other than the one "
+            f"running Ponder. Set it to 0600 and re-run.")
+
+
+def harden_file(path: str) -> None:
+    """Make one file private, if it exists. Never raises on a missing file."""
+    try:
+        if os.path.exists(path):
+            os.chmod(path, 0o600)
+    except OSError as exc:      # noqa: BLE001 — a mode we cannot set is reported
+        log.warning("could not set mode 0600 on %s: %s", path, exc)
+
+
+def audit_data_dir_modes(data_dir: str | None = None) -> list[str]:
+    """Every file under the data directory that others can read.
+
+    Returned rather than raised, so the startup hook can report all of them at
+    once: fixing them one restart at a time is how the third one gets left.
+    """
+    import glob
+    base = os.path.abspath(data_dir or _data_dir())
+    bad: list[str] = []
+    if not os.path.isdir(base):
+        return bad
+    if os.stat(base).st_mode & 0o077:
+        bad.append(f"{base} (directory, mode "
+                   f"{os.stat(base).st_mode & 0o777:04o})")
+    for pattern in PRIVATE_PATTERNS:
+        for path in glob.glob(os.path.join(base, pattern)):
+            if os.path.isfile(path) and os.stat(path).st_mode & 0o077:
+                bad.append(f"{path} (mode {os.stat(path).st_mode & 0o777:04o})")
+    return sorted(set(bad))
+
+
+def harden_data_dir(data_dir: str | None = None) -> list[str]:
+    """Set 0600 on everything that should be private, and report what moved."""
+    import glob
+    base = os.path.abspath(data_dir or _data_dir())
+    moved: list[str] = []
+    if not os.path.isdir(base):
+        return moved
+    if os.stat(base).st_mode & 0o077:
+        os.chmod(base, 0o700)
+        moved.append(base)
+    for pattern in PRIVATE_PATTERNS:
+        for path in glob.glob(os.path.join(base, pattern)):
+            if os.path.isfile(path) and os.stat(path).st_mode & 0o077:
+                harden_file(path)
+                moved.append(path)
+    return sorted(set(moved))
 
 
 # ── the caller ───────────────────────────────────────────────────────────────
@@ -379,7 +736,21 @@ class Caller:
 
     @property
     def is_admin(self) -> bool:
-        return self.role == "admin"
+        return self.role == ADMIN
+
+    @property
+    def is_approved(self) -> bool:
+        """Whether this account has been admitted to the installation.
+
+        An administrator is approved by definition: the seeded one has nobody
+        to approve it, and an account that can approve others but not act
+        itself would be a tier nobody asked for.
+        """
+        return self.role in APPROVED_ROLES
+
+    @property
+    def is_pending(self) -> bool:
+        return self.role == PENDING
 
     def may(self, capability: str, rights,
             matrix: dict | None = None) -> bool:
@@ -407,6 +778,108 @@ class Caller:
         return any(r in allowed for r in held)
 
 
+# ── the administrative audit trail (NS-04) ──────────────────────────────────
+
+#: Actions the trail records. A closed set, so a grep for an action finds every
+#: place that writes it and the console can label them all.
+AUDIT_ACTIONS = (
+    "user.create", "user.approve", "user.reject", "user.role",
+    "user.disable", "user.enable", "user.password", "user.email",
+    "user.profile", "user.delete", "user.link_orcid",
+    "project.create", "project.update", "project.delete",
+    "membership.grant", "membership.revoke", "membership.request",
+    "statement.update", "statement.delete", "visibility.change",
+    "rights_matrix.change",
+)
+
+
+def record_audit(conn, *, actor, action: str, subject_kind: str,
+                 subject_id: str, field: str | None = None,
+                 before: object = None, after: object = None,
+                 note: str | None = None) -> str:
+    """Write one audit row. Append-only; nothing in this module updates one.
+
+    The actor's name, address and iD are COPIED rather than referenced. A
+    foreign key would be the tidier schema and would also mean that deleting an
+    account erased the record of what it did, which is the opposite of what an
+    audit trail is for (owner decision: a deleted user keeps iD and name on the
+    trail).
+
+    Values are stringified and never truncated silently: a before/after pair
+    that does not round-trip is a trail that cannot be used to undo anything.
+    Password material is never passed here — the callers write the word
+    "changed", because a trail holding old passwords is a credential store with
+    a different name.
+    """
+    if action not in AUDIT_ACTIONS:
+        raise ValueError(f"unknown audit action: {action}")
+    row_id = new_id()
+    conn.execute(
+        "INSERT INTO admin_audit (id,occurred_at,actor_id,actor_name,"
+        "actor_email,actor_orcid,action,subject_kind,subject_id,field,"
+        "before_value,after_value,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [row_id, datetime.now(timezone.utc),
+         getattr(actor, "user_id", None), getattr(actor, "name", None),
+         getattr(actor, "email", None), getattr(actor, "orcid", None),
+         action, subject_kind, subject_id, field,
+         None if before is None else str(before),
+         None if after is None else str(after), note])
+    return row_id
+
+
+def count_admins(conn, *, excluding: str | None = None) -> int:
+    """Enabled administrators, optionally ignoring one account.
+
+    Used by the last-admin guard. Counting the ENABLED ones matters: an
+    installation whose only other administrator is disabled has one
+    administrator, not two, and the guard that cannot see that is the guard
+    that lets the last one demote themselves.
+    """
+    sql = ("SELECT COUNT(*) FROM users WHERE role='admin' "
+           "AND (disabled IS NULL OR disabled = FALSE)")
+    params: list = []
+    if excluding:
+        sql += " AND id <> ?"
+        params.append(excluding)
+    return int(conn.execute(sql, params).fetchone()[0])
+
+
+# ── account tiers (NS-01) ────────────────────────────────────────────────────
+#
+# Two axes that are easy to confuse and must not be. ``role`` is the account's
+# standing in the installation; ``rights`` is what it holds inside one project.
+# An account can be an administrator with no project membership, and a project
+# member with no standing at all.
+#
+# The tier that was missing is the one between "has a session" and "is a user
+# of this installation". Membership is requested and approved (OD-02), so an
+# account exists before anyone has agreed that it should. Until then it must be
+# able to see its own status and nothing else — not the model list, not the
+# reference lookups that spend an upstream quota, and not the project picker.
+
+PENDING = "pending"
+REJECTED = "rejected"
+USER = "user"
+ADMIN = "admin"
+ROLES = (PENDING, REJECTED, USER, ADMIN)
+
+#: The roles an administrator may set, and what the console calls them.
+ROLE_LABEL: dict[str, str] = {
+    PENDING: "Awaiting approval",
+    REJECTED: "Refused",
+    USER: "User",
+    ADMIN: "Administrator",
+}
+
+#: Roles that may use the installation. Membership of this set is the whole
+#: meaning of the ``approved`` tier.
+APPROVED_ROLES = frozenset({USER, ADMIN})
+
+
+def is_approved(role: str) -> bool:
+    return role in APPROVED_ROLES
+
+
 #: How long a stream ticket lives. Long enough to cover an EventSource
 #: reconnect during a run, short enough that a ticket in a log is stale by the
 #: time anyone reads it.
@@ -419,6 +892,16 @@ def new_stream_ticket() -> str:
 
 def stream_ticket_expiry() -> datetime:
     return datetime.now(timezone.utc) + timedelta(minutes=STREAM_TICKET_MINUTES)
+
+
+def new_admin_password() -> str:
+    """A password for the seeded administrator, chosen by the machine.
+
+    URL-safe base64 of 18 random bytes: 144 bits, nothing to memorise, and
+    nothing to guess. It is shown once at first start and is flagged
+    ``must_change_password``, so it is a way in rather than a credential.
+    """
+    return secrets.token_urlsafe(18)
 
 
 def new_session_token() -> str:

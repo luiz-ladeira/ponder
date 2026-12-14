@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  NA-25 fixture: a minimal AOP-Wiki XML snapshot, shaped like the real export
+  but holding invented entities. The numbers are outside the wiki's range on
+  purpose, so a record stored from this fixture can never be mistaken for a
+  real AOP-Wiki entry.
+-->
+<data xmlns="http://www.aopkb.org/aop-xml">
+  <key-event-reference id="ke-guid-a" aop-wiki-id="90101"/>
+  <key-event-reference id="ke-guid-b" aop-wiki-id="90102"/>
+  <key-event-relationship-reference id="ker-guid-a" aop-wiki-id="90201"/>
+  <aop-reference id="aop-guid-a" aop-wiki-id="90001"/>
+
+  <key-event id="ke-guid-a">
+    <title>Contract fixture upstream event, increased</title>
+    <short-name>Contract upstream</short-name>
+    <description>An upstream key event that exists only in this fixture.</description>
+    <measurement-methodology>Fixture absorbance assay, described for the contract test.</measurement-methodology>
+    <biological-organization-level>Molecular</biological-organization-level>
+    <references>Fixture et al. 2026.</references>
+  </key-event>
+
+  <key-event id="ke-guid-b">
+    <title>Contract fixture downstream event, decreased</title>
+    <short-name>Contract downstream</short-name>
+    <description>A downstream key event that exists only in this fixture.</description>
+    <measurement-methodology>Fixture imaging assay, described for the contract test.</measurement-methodology>
+    <biological-organization-level>Cellular</biological-organization-level>
+  </key-event>
+
+  <key-event-relationship id="ker-guid-a">
+    <title>
+      <upstream-id>ke-guid-a</upstream-id>
+      <downstream-id>ke-guid-b</downstream-id>
+    </title>
+    <description>A relationship that exists only in this fixture.</description>
+  </key-event-relationship>
+
+  <aop id="aop-guid-a">
+    <title>Contract fixture pathway</title>
+    <short-name>Contract fixture</short-name>
+    <key-event-relationships>
+      <relationship id="ker-guid-a">
+        <adjacency>adjacent</adjacency>
+      </relationship>
+    </key-event-relationships>
+    <key-events>
+      <key-event key-event-id="ke-guid-a"/>
+      <key-event key-event-id="ke-guid-b"/>
+    </key-events>
+  </aop>
+</data>

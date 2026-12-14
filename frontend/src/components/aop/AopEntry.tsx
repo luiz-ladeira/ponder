@@ -23,12 +23,19 @@ import { buildLanes, kerGeometry, unplacedEvents } from '../../aop/lanes'
 import { aopWikiAopUrl } from '../../links'
 import AopAuthor from './AopAuthor'
 import { LevelOriginMark, OriginMark, WikiLink } from './pills'
+import { ProjectSelector, type ProjectOption } from '../ProjectAopControls'
 
-export default function AopEntry({ onOpen, canAssess }: {
+export default function AopEntry({ onOpen, canAssess, projects = [],
+  projectId = '', onProjectChange }: {
   /** An AOP evaluation to open — either just created or picked from the list. */
   onOpen: (aopEvalId: string) => void
   /** Whether this user may start a run; the backend refuses it regardless. */
   canAssess: boolean
+  /** The projects this user may put an AOP in (NU-10). */
+  projects?: ProjectOption[]
+  /** The project a new AOP will belong to. */
+  projectId?: string
+  onProjectChange?: (id: string) => void
 }) {
   const [aopId, setAopId] = useState('')
   const [preview, setPreview] = useState<AopPreview | null>(null)
@@ -267,6 +274,12 @@ export default function AopEntry({ onOpen, canAssess }: {
           round-tripped to AOP-Wiki XML and is excluded from the benchmark. It is assessed by the
           same engine, against the same rubrics.
         </p>
+        {projects.length > 0 && (
+          <div style={{ margin: '8px 0 12px' }}>
+            <ProjectSelector projects={projects} value={projectId}
+              onChange={(id) => onProjectChange?.(id)} />
+          </div>
+        )}
         <button
           onClick={() => setAuthoring(true)}
           style={{
@@ -278,7 +291,14 @@ export default function AopEntry({ onOpen, canAssess }: {
 
       {stored.length > 0 && (
         <div style={card}>
-          <strong style={{ fontSize: 14 }}>AOPs already in this project</strong>
+          {/* NU-10, the wording fix. This list is every AOP the API returns
+              for this account, which is every AOP in every project they are a
+              member of — not the active project's. Calling it "in this
+              project" told a member of three projects that the other two held
+              nothing. */}
+          <strong style={{ fontSize: 14 }}>
+            AOPs in the projects you can open
+          </strong>
           <div style={{ marginTop: 8 }}>
             {stored.map((s) => (
               <div key={s.id} style={{

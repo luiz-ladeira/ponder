@@ -1,4 +1,5 @@
 # Ponder, full-scope audit, 2026-12-02
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Eleven specialists screened the working tree against the roadmap of 2026-12-01.** The previous
 screening, on 2026-10-30, used five specialists and could not execute a single test. This one used

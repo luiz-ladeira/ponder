@@ -45,7 +45,7 @@ from .ker_page_order import TOPIC_LABELS
 log = logging.getLogger(__name__)
 
 _MODEL_DEFAULT = "gemini-2.5-flash"
-# Model for this run — set by run_topics() from the configured GEMINI_MODEL so
+# Model for this run — set by run_topics() from the configured model setting so
 # every per-topic LLM call uses the model the user chose (not a hardcoded default).
 _ACTIVE_MODEL: str | None = None
 
@@ -130,8 +130,8 @@ def run_topics(
         return False
 
     # Applicability axes first (DOA depends on them). These three LLM calls are
-    # independent, so they run concurrently (Phase-2) — gated by the global Gemini
-    # limiter inside each generate_content. Results are assigned in canonical order
+    # independent, so they run concurrently (Phase-2) — gated by the global LLM
+    # limiter inside each generate_content. Results are assigned in a fixed order
     # so record.topic_results is identical to the serial walk.
     _do_descriptive = phase in ("all", "descriptive")
     _do_synthesis = phase in ("all", "synthesis")
@@ -272,7 +272,7 @@ def _aops_referencing_topic(record: EvaluationRecord, log_cb) -> TopicResult:
     # Prefer the authoritative in-memory snapshot: it holds the full AOP↔KER graph,
     # whereas the live per-entity JSON feeds expose NO reverse KER→AOP index. Fall
     # back to the live resolver only when no snapshot contains this KER.
-    from backend.ingestion.aopwiki import get_active_snapshot
+    from backend.sources.aopwiki.snapshot import get_active_snapshot
     snap = get_active_snapshot()
     try:
         if snap is not None and snap.find_ker(ker_id) is not None:
@@ -290,7 +290,7 @@ def _aops_referencing_topic(record: EvaluationRecord, log_cb) -> TopicResult:
                 f"ratings held in AOP-Wiki were not consulted at any point."
             )
         else:
-            from backend.ingestion.aopwiki_native import resolve_referencing_aops
+            from backend.sources.aopwiki.native_json import resolve_referencing_aops
             rows, method = resolve_referencing_aops(ker_id)
             if snap is None:
                 method = (
@@ -1039,7 +1039,8 @@ def _evidence_strategy_topic(
                  if s.origin == "bank" and s.reused_from_evaluation_id}),
         ),
         "- Tools: Europe PMC REST search + fullTextXML, JATS chunker, hybrid "
-        "BM25+embedding retrieval, Gemini grounded-statement extraction.",
+        "BM25+embedding retrieval, LLM grounded-statement extraction (the provider "
+        "and model that ran are recorded with the run).",
     ]
     # Declare the KER-as-module scoping decision explicitly. The query builder is
     # instructed to discard AOP-specific organ/tissue/species/life-stage scoping, so

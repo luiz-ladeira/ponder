@@ -41,6 +41,8 @@ from enum import Enum
 
 from pydantic import BaseModel, Field, computed_field
 
+from backend.sources.source_ref import SourceRef
+
 from .evaluation import GroundedStatement, RatingOverride, TopicResult
 from .xsd_types import BiologicalOrganizationLevel, ConfidenceLevel, KeyEventStructure
 
@@ -100,7 +102,7 @@ class Adjacency(str, Enum):
     """XSD ``aop/key-event-relationships/relationship/adjacency`` — mandatory,
     with no default. There is deliberately no third member: a relationship whose
     adjacency the source does not state raises
-    :class:`backend.ingestion.aopwiki.AdjacencyMissing` rather than being
+    :class:`backend.sources.aopwiki.snapshot.AdjacencyMissing` rather than being
     defaulted to ``adjacent``, which would assert a topology the data does not
     support."""
     ADJACENT = "adjacent"
@@ -170,6 +172,13 @@ class AopKeyEvent(BaseModel):
     custom_justification: str = ""
     #: Reconciliations offered and declined for this event (P-03 part 2).
     match_offered: list[KeMatchOffer] = Field(default_factory=list)
+    #: The authored entity this event IS, when a user wrote it here (NA-06).
+    #: ``authored_version`` is the version the AOP was built against, not the
+    #: current one: an AOP rests on a version, and the difference between the
+    #: two is what the stale flag reports. Both default to empty, so an AOP
+    #: payload written before authored entities existed still loads.
+    authored_id: str = ""
+    authored_version: int = 0
     level_origin: LevelOrigin = LevelOrigin.AOPWIKI
     #: Who placed the level, when ``level_origin`` is ``user``. Carried into the
     #: report and the exports: a placement is attributable or it is not a placement.
@@ -274,6 +283,15 @@ class AopKerLink(BaseModel):
     #: requires a GUID on every exported ``relationship`` element; where it is
     #: unknown the export derives a stable one and says so.
     ker_guid: str = ""
+    #: The authored relationship this link IS, when a user wrote it here, and
+    #: the version this AOP was built against (NA-06, NA-07). Empty on a
+    #: relationship read from AOP-Wiki and on any payload stored before
+    #: authored entities existed.
+    authored_id: str = ""
+    authored_version: int = 0
+    #: Where this came from, with release, checksum, retrieval time and the
+    #: platform version that read it (NA-20). ``None`` on a legacy record.
+    source_ref: SourceRef | None = None
     evaluation_id: str | None = None
     order_index: int = 0
     adjacency: Adjacency
@@ -291,9 +309,9 @@ class AopKerLink(BaseModel):
     ratings: dict[str, str] = Field(default_factory=dict)
     #: Why the link failed, when it did. A failed KER is reported, never hidden.
     error: str = ""
-    #: Set on a non-adjacent link. No rating policy for indirect linkage has been
-    #: adopted (roadmap A-11 is an open owner decision), so the caveat travels
-    #: with the link into every surface that renders it.
+    #: Set on a non-adjacent link. Non-adjacency is a topology fact about this
+    #: pathway, not a weaker-evidence fact, so the note travels with the link
+    #: into every surface that renders it and the ratings are unaffected.
     caveat: str = ""
 
     def is_assessed(self) -> bool:
@@ -385,6 +403,9 @@ class AopEvaluationRecord(BaseModel):
     authored_by: str = ""
     #: The AOP's own AOP-Wiki GUID, when the source gave one.
     aop_guid: str = ""
+    #: Where this came from, with release, checksum, retrieval time and the
+    #: platform version that read it (NA-20). ``None`` on a legacy record.
+    source_ref: SourceRef | None = None
     version: int = 1
     snapshot_version: str = ""
     title: str = ""
@@ -456,6 +477,44 @@ class AopEvaluationRecord(BaseModel):
         return [link for link in self.ker_links
                 if ke_id in (link.upstream_ke_id, link.downstream_ke_id)]
 
+    def authored_refs(self) -> list[dict]:
+        """Every authored entity this AOP uses, and the version it uses.
+
+        One list for both element kinds, because the questions asked of it —
+        "is any of this stale", "which AOPs use this entity" — are asked of
+        the AOP and not of one kind of element.
+        """
+        out: list[dict] = []
+        for ke in self.key_events:
+            if ke.authored_id:
+                out.append({"entity_id": ke.authored_id, "kind": "ke",
+                            "element_id": ke.id,
+                            "version": int(ke.authored_version or 0),
+                            "title": ke.title})
+        for link in self.ker_links:
+            if link.authored_id:
+                out.append({"entity_id": link.authored_id, "kind": "ker",
+                            "element_id": link.ker_id,
+                            "version": int(link.authored_version or 0),
+                            "title": link.title})
+        return out
+
+    def stale_authored(self, current_versions: dict[str, int]) -> list[dict]:
+        """The authored elements whose entity has moved on since (NA-07).
+
+        ``current_versions`` is ``{entity_id: current version}``, read in one
+        query by the caller. Reported rather than auto-upgraded: adopting a
+        newer version of a key event silently changes what an assessment was
+        made about.
+        """
+        stale: list[dict] = []
+        for ref in self.authored_refs():
+            current = int(current_versions.get(ref["entity_id"], 0) or 0)
+            if current and current > ref["version"]:
+                stale.append({**ref, "current_version": current,
+                              "behind_by": current - ref["version"]})
+        return stale
+
     # ── the API contract payload ──────────────────────────────────────────────
 
     def api_payload(self) -> dict:
@@ -498,6 +557,19 @@ class AopEvaluationRecord(BaseModel):
         )
         data["benchmark_eligibility"] = benchmark_eligibility_report(self)
         data["lossy_fields"] = lossy_field_manifest(self)
+        # The same source and status labels every other surface shows, so the
+        # interface renders provenance without rebuilding the sentence (NA-21).
+        from backend.synthesis.source_labels import label_attrs, label_text
+
+        data["source_label"] = {
+            "text": label_text(self, field="This AOP record"),
+            "fields": label_attrs(self.source_ref),
+        }
+        data["key_event_source_labels"] = {
+            ke.id: {"text": label_text(ke.structure, field=f"key event {ke.id}"),
+                    "fields": label_attrs(getattr(ke.structure, "source_ref", None))}
+            for ke in self.key_events
+        }
         return data
 
 
@@ -526,5 +598,8 @@ class AopStructure(BaseModel):
     #: The authored §4 prose, by XSD child name. Context only.
     overall_assessment: dict[str, str] = Field(default_factory=dict)
     potential_applications: str = ""
+    #: Where this came from, with release, checksum, retrieval time and the
+    #: platform version that read it (NA-20). ``None`` on a legacy record.
+    source_ref: SourceRef | None = None
     snapshot_version: str = ""
     source: str = "snapshot"          # "snapshot" | "native-json"

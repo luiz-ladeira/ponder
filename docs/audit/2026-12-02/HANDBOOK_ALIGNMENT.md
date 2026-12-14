@@ -1,4 +1,5 @@
 # Alignment of Ponder with the OECD AOP Developers' Handbook
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **A standalone fidelity audit at the Key Event Relationship and Key Event level**
 

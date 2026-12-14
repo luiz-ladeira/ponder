@@ -7,6 +7,8 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
+from backend.sources.source_ref import SourceRef
+
 
 class ConfidenceLevel(str, Enum):
     """XSD confidence-level-type — use these exact strings in XML export."""
@@ -164,6 +166,11 @@ class KeyEventStructure(BaseModel):
     uri: str | None = None
     creation_timestamp: datetime | None = None
     last_modification_timestamp: datetime | None = None
+    #: Where this structure was read from, with the release, checksum,
+    #: retrieval time and platform version that read it (NA-20). ``None`` on a
+    #: record stored before provenance was captured; renderers show the
+    #: "snapshot checksum not recorded" sentence for those.
+    source_ref: SourceRef | None = None
     aop_wiki_snapshot_version: str = ""
     # Where this key event came from: "aop-wiki" when it was resolved from the
     # wiki, "custom" when a user entered it because the wiki has no such event.
@@ -193,4 +200,9 @@ class KERStructure(BaseModel):
     uri: str | None = None
     creation_timestamp: datetime | None = None
     last_modification_timestamp: datetime | None = None
+    #: Where this structure was read from, with the release, checksum,
+    #: retrieval time and platform version that read it (NA-20). ``None`` on a
+    #: record stored before provenance was captured; renderers show the
+    #: "snapshot checksum not recorded" sentence for those.
+    source_ref: SourceRef | None = None
     aop_wiki_snapshot_version: str = ""

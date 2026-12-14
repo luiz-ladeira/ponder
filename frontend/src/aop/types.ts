@@ -130,6 +130,19 @@ export interface AopKerLink {
    * non-adjacent KER; the view renders it and never hides it.
    */
   non_adjacent_caveat?: string | null
+  /**
+   * True when this relationship closes a loop in the pathway (NU-07).
+   *
+   * A structured field, deliberately, rather than a second arrowhead: a
+   * two-headed arrow says the relationship runs both ways, which is not what
+   * a feedback loop is. The pathway draws a small glyph on the edge when this
+   * is set, and nothing at all when it is absent.
+   *
+   * Nothing in the backend writes it yet, so the glyph does not appear in any
+   * current record. The field is here so the drawing rule exists before the
+   * data does, instead of the loop being inferred from the geometry.
+   */
+  feedback_loop?: boolean | null
   /** AOP-Wiki relationship, or drawn here. Decides whether a page exists. */
   origin: EntityOrigin
   /** Why this relationship was drawn rather than taken from AOP-Wiki. */

@@ -1,0 +1,166 @@
+{
+  "schema": "ponder.rating_thresholds/1",
+  "title": "Rating reproducibility: estimand, design, acceptance criteria and stopping rule",
+  "replaces": "the rating clause of OD-53",
+  "status": "PRE-COMMITTED, BASELINE NOT YET MEASURED",
+  "committed_before_any_result": true,
+  "prose": "docs/benchmark/RATING_REPRODUCIBILITY_PROTOCOL.md",
+  "estimand": {
+    "primary": "For a key event relationship drawn from the frozen fixture, and for one rated axis, the probability that two independent runs of the pipeline over the same frozen corpus publish the same level.",
+    "secondary": "The probability that a single run reproduces that KER's modal level.",
+    "population": "the NL-41 frozen fixture",
+    "generalisation": "to the fixture. It extends to the AOP-Wiki only if the fixture is drawn as a probability sample of it, which the NL-41 sampling frame must state.",
+    "is_not": [
+      "correctness. Agreement with expert gold is a separate estimand on the OD-48 adjudicated sample.",
+      "agreement between a baseline and a replacement. That is C2, and it is a different quantity from test-retest reproducibility."
+    ],
+    "scale_note": "High, Moderate and Low are ordinal. Not Specified is an abstention with no ordinal position (rating_vote.py:36) and is excluded from every ordinal statistic and analysed as its own binary outcome."
+  },
+  "design": {
+    "K": 20,
+    "K_minimum": 20,
+    "n_per_ker": 5,
+    "n_minimum_per_ker": 5,
+    "cluster": "key event relationship",
+    "bootstrap_B": 2000,
+    "bootstrap_seed": 20261210,
+    "axes": [
+      "biological_plausibility",
+      "empirical_support",
+      "quantitative_understanding"
+    ],
+    "held_fixed": [
+      "the corpus: frozen JATS plus a sha256 manifest (NL-37)",
+      "the query, deterministic after NL-32",
+      "prompt_bundle_sha and every per-prompt hash",
+      "model identity and version for every role",
+      "every cap, including MAX_STMTS_PER_KEY",
+      "quote_window_chars, the span segmenter and the retrieval embedder"
+    ],
+    "allowed_to_vary": "the provider's sampling. That is the measurement.",
+    "excluded": "a run whose fingerprint differs from the locked arm is EXCLUDED by name, not analysed.",
+    "nested_level": "within each run, the k vote members of EVERY rated axis are recorded (NL-60). Vote members read an identical evidence set by construction, so the within-run spread estimates rating-stage variance with the evidence fixed and the between-run spread estimates the total.",
+    "analysis": "pairwise concordance of the published level with a KER-cluster bootstrap; variance components from the three-level structure (vote member within run, run within KER, KER); Not Specified as a separate binary outcome.",
+    "ci_method_correction": "NL-38 specifies a cluster bootstrap by PAPER within KER. That is the right cluster for a per-paper extraction metric and the wrong one for a rating: a rating has one value per run, and papers are not exchangeable units of it. Every rating metric clusters by KER."
+  },
+  "criteria": {
+    "C1": {
+      "name": "absolute reproducibility floor",
+      "statistic": "lower bound of the 95% KER-cluster-bootstrap interval on pairwise concordance of the published level, per axis",
+      "lower_bound_at_least": 0.8,
+      "owner_decision": "BS-01",
+      "rationale": "At a concordance of 0.80 two runs of the same KER disagree once in five. A published confidence level that changes that often is uninterpretable without its agreement qualifier. The number is a judgement about what a published confidence level means, not a statistic, which is why it is pre-committed and why the agreement qualifier is published beside the level.",
+      "applies_to_every_arm": true,
+      "note": "An arm that fails C1 is not accepted even if it matches the baseline."
+    },
+    "C2": {
+      "name": "non-inferiority against a frozen baseline",
+      "statistic": "TOST on the paired KER-cluster-bootstrap difference in concordance, replacement minus baseline",
+      "margin": 0.1,
+      "comparator": "the baseline point estimate in the baseline block below, MEASURED AND LOCKED before the replacement arm runs",
+      "rationale": "Turning the comparator into a committed constant is what removes OD-53's circularity. A margin of 0.10 is one disagreement in ten runs of the same KER."
+    },
+    "C3": {
+      "name": "no systematic ordinal shift",
+      "statistic": "exact two-sided sign test on the signed change in modal level between arms, over the K KERs",
+      "alpha": 0.05,
+      "scale": [
+        "Low",
+        "Moderate",
+        "High"
+      ],
+      "note": "Not Specified is excluded here and carried in C4. The direction is reported whatever the p-value."
+    },
+    "C4": {
+      "name": "instrument failure",
+      "parse_failure_rate_at_most": 0.01,
+      "parse_failure_upper_bound_at_most": 0.03,
+      "abstention_non_inferiority_margin": 0.05,
+      "rationale": "2 of 60 axis ratings in the 2026-10-23 replicate set (3.3%, 95% CI 0.4 to 11.5) were unparseable verdict replies over 29 and 30 supporting statements, and both propagated to an overall Not Specified through rollup guardrails 1 and 1b. A parse failure is an instrument failure and is not a level.",
+      "reported_separately": [
+        "evidence-gate abstention",
+        "unparseable reply"
+      ],
+      "pooled_over_axes": true,
+      "owner_decision": "BS-02",
+      "pooling_rationale": "A parse failure is a property of the verdict call, not of the axis: the three axes share one call path and one reply parser. Pooling is also what makes the ceiling attainable at the committed design. Per axis at K=20, n=5 there are 100 observations and even zero failures leave an exact upper bound of 0.036, above the stated 0.03; pooled over three axes the campaign has 300 observations, where zero failures bound at 0.012, one at 0.018 and two at 0.024. Per-axis rates are reported beside the pooled figure as context. See decision BS-02."
+    }
+  },
+  "stopping_rule": {
+    "type": "fixed sample",
+    "committed_before_first_run": true,
+    "interim_analyses": "one pre-planned futility look at 50% of the runs of each arm. It may stop an arm for FAILURE only. Stopping for failure spends no alpha on the success claim, which is made at the full sample or not at all.",
+    "forbidden": [
+      "adding KERs or replicates after seeing a result",
+      "re-running a KER whose result is disliked",
+      "reporting a success claim at an interim look"
+    ],
+    "thin_slice_rule": "any slice below its minimum n fails CLOSED. The arm is not accepted on the remaining slices."
+  },
+  "baseline": {
+    "_note": "Named blanks until the baseline campaign is run and locked. The checker refuses to evaluate C2 against UNMEASURED and reports C2 as failed closed; it does not treat a blank as no constraint.",
+    "arm_id": "UNMEASURED",
+    "campaign_id": "UNMEASURED",
+    "locked_at": "UNMEASURED",
+    "biological_plausibility": {
+      "concordance": "UNMEASURED",
+      "concordance_ci": "UNMEASURED",
+      "modal_rate": "UNMEASURED",
+      "parse_failure_rate": "UNMEASURED",
+      "abstention_rate": "UNMEASURED"
+    },
+    "empirical_support": {
+      "concordance": "UNMEASURED",
+      "concordance_ci": "UNMEASURED",
+      "modal_rate": "UNMEASURED",
+      "parse_failure_rate": "UNMEASURED",
+      "abstention_rate": "UNMEASURED"
+    },
+    "quantitative_understanding": {
+      "concordance": "UNMEASURED",
+      "concordance_ci": "UNMEASURED",
+      "modal_rate": "UNMEASURED",
+      "parse_failure_rate": "UNMEASURED",
+      "abstention_rate": "UNMEASURED",
+      "discrimination_check": "UNMEASURED"
+    }
+  },
+  "power": {
+    "source": "half-width of a 95% interval on pooled concordance, from the only variance estimate available: biological plausibility over the 4 KERs of the 2026-10-23 set, between-KER variance 0.0367 on 3 degrees of freedom.",
+    "half_width_by_K_and_n": {
+      "K=4": {
+        "n=3": 0.259,
+        "n=5": 0.233,
+        "n=10": 0.212,
+        "n=20": 0.2
+      },
+      "K=10": {
+        "n=3": 0.164,
+        "n=5": 0.148,
+        "n=10": 0.134,
+        "n=20": 0.127
+      },
+      "K=20": {
+        "n=3": 0.116,
+        "n=5": 0.104,
+        "n=10": 0.095,
+        "n=20": 0.089
+      },
+      "K=30": {
+        "n=3": 0.095,
+        "n=5": 0.085,
+        "n=10": 0.077,
+        "n=20": 0.073
+      }
+    },
+    "detects": "a shift of about 0.15 in concordance at K=20, n=5. It does not detect 0.05.",
+    "driver": "the number of KERs, not the replicates per KER. K=15 is the floor imposed by between-KER variance alone even with unlimited replicates.",
+    "revisit": "re-estimate the variance after the baseline campaign and revisit the sizing once.",
+    "provisional": true
+  },
+  "forbidden_statistics": {
+    "weighted_kappa": "Not Specified has no ordinal position, and kappa is undefined on a constant axis. Quantitative understanding read Low in 20 of 20 archived runs, giving Pbar = Pe = 1 and kappa = 0/0. A statistic that is undefined on a perfectly agreeing axis is the wrong instrument for a release gate.",
+    "fleiss_kappa": "its chance term is the marginal of the same observations, computed from K items; at this K it carries no sampling stability.",
+    "bare_max_ordinal_distance": "an axis reading Low, Low, Low, Low, Not Specified scores 0, a perfect result, while flipping between assessable and unassessable. Report the distance and the abstention-flip count together or neither."
+  }
+}

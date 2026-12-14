@@ -14,8 +14,8 @@ open-access literature.
 
 ## Quick start
 
-Linux, macOS, or Windows through WSL2 (Ubuntu). Requires Python 3.12, Node 20+ and
-[`uv`](https://docs.astral.sh/uv/).
+Linux, or Windows through WSL2 (Ubuntu) with the checkout on the Linux filesystem.
+Requires Python 3.12, Node 20+ and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
 uv venv --python 3.12 .venv
@@ -32,11 +32,8 @@ set -a; . ./.env; set +a      # the backend does not read .env by itself yet
 Open http://localhost:5173. On the first start, a seed administrator is created from
 `PONDER_ADMIN_EMAIL` and `PONDER_ADMIN_PASSWORD` in `.env`.
 
-**Windows:** run the commands inside WSL2, with the checkout on the Linux filesystem (for
-example `~/ponder`), not under `/mnt/c`.
-
-**LLM providers:** Anthropic today. Google Gemini and OpenAI support is planned (NL- tasks
-in the plan).
+**LLM provider:** Anthropic Claude is the only provider this version runs. Google Gemini
+and OpenAI adapters are planned for after the first release (the NL- tasks in the plan).
 
 ## Repository layout
 
@@ -52,5 +49,13 @@ design/     design prototypes and brand assets (not used by the app)
 
 ## Licence and citation
 
-No licence has been chosen yet, so all rights are reserved until a `LICENSE` file is added.
-Content derived from AOP-Wiki is CC BY-SA 4.0 and must be attributed to AOP-Wiki.
+Ponder is all rights reserved. No `LICENSE` file is committed and no licence identifier is
+set anywhere in the repository. Content derived from AOP-Wiki is CC BY-SA 4.0 and must be
+attributed to AOP-Wiki.
+
+## Terms of use
+
+Draft Terms of Service, a privacy notice and a sub-processor register are in
+[`docs/legal/`](docs/legal/). **They are drafts, they are not in force, and no lawyer has
+read them.** They must be reviewed by counsel and accepted at sign-up before any person
+other than the owner can reach an instance.

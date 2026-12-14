@@ -1,0 +1,52 @@
+diff --git a/tests/unit/test_evidence_anchors.py b/tests/unit/test_evidence_anchors.py
+index 9a95b9c..9c23864 100644
+--- a/tests/unit/test_evidence_anchors.py
++++ b/tests/unit/test_evidence_anchors.py
+@@ -11,9 +11,9 @@ citation is ever published as a bare accession.
+ """
+ from __future__ import annotations
+ 
+-import glob
+ import json
+ import re
++from pathlib import Path
+ 
+ import pytest
+ 
+@@ -26,9 +26,25 @@ from backend.assessment.evidence_anchors import (
+ from backend.models import EvaluationRecord
+ 
+ 
++#: Every path this module opens is resolved from the repository root, not from
++#: the current working directory, so the module reports the same result from
++#: wherever pytest is invoked.
++_ROOT = Path(__file__).resolve().parents[2]
++
++#: Archived evaluation runs (D-05). The directory is gitignored and is not part
++#: of a checkout, so these tests say so by name instead of failing on an
++#: IndexError.
++_RUNS = _ROOT / "test_runs"
++
++
+ def _archived(pattern: str) -> EvaluationRecord:
+-    path = sorted(glob.glob(f"test_runs/{pattern}"))[0]
+-    with open(path, encoding="utf-8") as fh:
++    matches = sorted(_RUNS.glob(pattern))
++    if not matches:
++        pytest.skip(
++            f"no archived run matching {pattern!r} in {_RUNS}; test_runs/ is "
++            "untracked (D-05), so this assertion has no input on a clean checkout"
++        )
++    with open(matches[0], encoding="utf-8") as fh:
+         return EvaluationRecord(**json.load(fh))
+ 
+ 
+@@ -441,7 +457,7 @@ def test_the_panel_is_gated_to_the_two_narrative_pages():
+     """The plan scopes the panel to the KER page and the WoE evaluation. On any
+     other section there is no narrative for evidence to be bound to, and a
+     docked panel would take width from pages that need it."""
+-    src = open("frontend/src/App.tsx", encoding="utf-8").read()
++    src = (_ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
+     gate = re.search(r"const showEvidence = ([^\n]*\n[^\n]*)", src)
+     assert gate, "the panel's render gate should be a single named condition"
+     cond = gate.group(1)

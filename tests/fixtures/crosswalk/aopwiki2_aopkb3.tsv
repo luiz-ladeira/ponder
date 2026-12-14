@@ -1,0 +1,6 @@
+left_source	left_id	right_source	right_id	entity_kind	relation	note
+aopwiki2	1496	aopkb3	KE:1496	ke	exact	synthetic fixture, not a real AOP-KB mapping
+aopwiki2	279	aopkb3	KE:279	ke	exact	synthetic fixture
+aopwiki2	2039	aopkb3	KER:2039	ker	exact	synthetic fixture
+aopwiki2	42	aopkb3	AOP:42	aop	exact	synthetic fixture
+aopwiki2	999	aopkb3		ke	exact	deliberately incomplete; must be skipped

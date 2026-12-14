@@ -2,7 +2,7 @@
 Per-species StudyEvidenceRecord extraction for empirical_support (design §3, §5.2).
 
 Empirical support is about CONCORDANCE between the two KEs, which is relational and
-cannot be expressed by a single GroundedStatement. Gemini extracts per-species
+cannot be expressed by a single GroundedStatement. The LLM extracts per-species
 study records in which the upstream and downstream measurements (dose / time /
 incidence) sit side by side. Each numeric field is grounded by its OWN verbatim
 span verified against the passage store — a field whose span cannot be verified is
@@ -10,7 +10,7 @@ dropped (the same no-quote-without-span invariant). Table/figure-caption units
 (emitted by the JATS chunker) carry most of the BMD/dose/incidence numbers.
 
 This module performs extraction + grounding only; the concordance reasoning is the
-Gemini verdict step (prompts.build_empirical_support_prompt, §5.2).
+LLM verdict step (prompts.build_empirical_support_prompt, §5.2).
 """
 
 from __future__ import annotations

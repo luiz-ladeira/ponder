@@ -1,0 +1,25 @@
+format-version: 1.2
+data-version: releases/2026-03-04
+ontology: pato
+
+[Term]
+id: PATO:0000047
+name: biological sex
+
+[Term]
+id: PATO:0000384
+name: male
+is_a: PATO:0000047 ! biological sex
+
+[Term]
+id: PATO:0000383
+name: female
+is_a: PATO:0000047 ! biological sex
+
+[Term]
+id: PATO:0000470
+name: increased amount
+
+[Term]
+id: PATO:0001997
+name: decreased amount

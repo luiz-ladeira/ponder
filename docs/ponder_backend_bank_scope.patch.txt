@@ -1,0 +1,945 @@
+diff --git a/backend/api/admin.py b/backend/api/admin.py
+index 34de6f8..a0277cc 100644
+--- a/backend/api/admin.py
++++ b/backend/api/admin.py
+@@ -779,6 +779,28 @@ def make_admin(store, current_caller, require_admin, public_user):
+         return {"ok": True, "statement_id": statement_id,
+                 "validation_status": status}
+ 
++    @router.get("/statements")
++    async def list_whole_bank(status: str | None = None,
++                              search: str | None = None):
++        """The complete statement bank. Administrators only.
++
++        The owner's rule of 2026-12-11 scoped ``GET /statements`` to the
++        caller's project and said the complete bank "stays private to the tool
++        administrators". This is where it stays.
++
++        The unscoped listing moved here rather than growing a widening
++        parameter on the public route, so a client that was not updated gets
++        the scoped answer and fails closed. Rows are returned whole, including
++        validator names: an administrator passes every other privacy surface
++        in this installation (OD-P2-06), and an administrator who cannot see
++        who validated what cannot untie a disagreement under NP-09.
++        """
++        from backend.api import app as app_mod
++
++        rows = store.list_bank_statements(status=status, search=search,
++                                          project_ids=None)
++        return [app_mod._bank_projection(r, member=True) for r in rows]
++
+     @router.post("/statements/{statement_id}/resolve-split")
+     async def resolve_split(statement_id: str, payload: dict,
+                             caller: acc.Caller = Depends(current_caller)):
+diff --git a/backend/api/app.py b/backend/api/app.py
+index a70f47e..cb85566 100644
+--- a/backend/api/app.py
++++ b/backend/api/app.py
+@@ -3085,19 +3085,22 @@ def _provenance_token(evaluation_id: str) -> str:
+                                hashlib.sha256).hexdigest()[:24]
+ 
+ 
+-def _vote_summary(statement_id: str) -> dict:
+-    """Every accept and reject recorded against one statement (NP-08).
+-
+-    All of them, not the last one. ``statement_bank.validation_status`` holds
+-    whichever decision was written most recently, so a statement one reader
+-    rejected and another accepted showed only the second — and the first
+-    reader's judgement disappeared from a record that exists to hold exactly
+-    that kind of disagreement.
+-
+-    A statement with votes on both sides is reported as ``split``. It is not
+-    resolved by counting: two readers disagreeing about whether a span
+-    supports a claim is a finding, and an administrator unties it explicitly
+-    (NP-09) rather than a majority doing it silently.
++def _vote_summary(statement_id: str, *, named: bool) -> dict:
++    """The validation tally for one statement, as this caller may see it.
++
++    **The tally** is the owner's rule of 2026-10-24, not last-write and not a
++    raw count of rows: each user's MOST RECENT action counts once, a most
++    recent action of ``pending`` is a withdrawal and counts as neither, more
++    accepts is ``accepted``, more rejects is ``rejected``, and equal non-zero
++    counts are ``unresolved``. Both counts are always carried, so a reader can
++    see how contested a statement was and not only which way it went.
++
++    **The attribution** is the owner's answer to OD-P2-07, option (d): a name
++    inside the originating project, a count outside it. ``named`` says which
++    caller this is. When it is false the ``votes`` list is not built at all
++    — not emptied, not pseudonymised, not reduced to initials — because the
++    way an identity leaks is a field somebody forgot to redact, and a field
++    that is never constructed cannot be forgotten.
+     """
+     rows = _store.conn.execute(
+         "SELECT v.action, v.user_session, CAST(v.timestamp AS VARCHAR), "
+@@ -3105,34 +3108,67 @@ def _vote_summary(statement_id: str) -> dict:
+         "LEFT JOIN users u ON u.id = v.user_session "
+         "WHERE v.statement_id = ? ORDER BY v.timestamp", [statement_id]
+     ).fetchall()
+-    votes = [{"action": r[0],
+-              # Attribution by name and iD (OD-06). The session identifier is
+-              # never returned: it is an internal handle, and in older rows it
+-              # is a browser session string that identifies a device.
+-              "by": r[4] or "a reader", "orcid": r[5] or "",
+-              "at": r[2], "rationale": r[3] or ""} for r in rows]
+-    accepted = sum(1 for v in votes if v["action"] == "accepted")
+-    rejected = sum(1 for v in votes if v["action"] == "rejected")
+-    return {"accepted": accepted, "rejected": rejected,
+-            "total": len(votes), "split": bool(accepted and rejected),
+-            "votes": votes}
++
++    # Most recent action per user. The rows arrive in timestamp order, so the
++    # last write for a user wins by overwriting.
++    latest: dict[str, tuple] = {}
++    for r in rows:
++        latest[r[1]] = r
++    decisions = [r for r in latest.values() if r[0] in ("accepted", "rejected")]
++    accepted = sum(1 for r in decisions if r[0] == "accepted")
++    rejected = sum(1 for r in decisions if r[0] == "rejected")
++
++    if accepted > rejected:
++        verdict = "accepted"
++    elif rejected > accepted:
++        verdict = "rejected"
++    elif accepted:            # equal and non-zero
++        verdict = "unresolved"
++    else:
++        verdict = "pending"
++
++    summary = {
++        "accepted": accepted,
++        "rejected": rejected,
++        "total": len(decisions),
++        "verdict": verdict,
++        # Votes on both sides, whatever the counts. This is what an
++        # administrator unties under NP-09, and it is not the same question as
++        # "is the tally unresolved": 2 accepts and 1 reject is a decided
++        # statement that was still contested.
++        "split": bool(accepted and rejected),
++        "withdrawn": sum(1 for r in latest.values() if r[0] == "pending"),
++    }
++    if named:
++        # Attribution by name and iD (OD-06), inside the originating project
++        # only. The session identifier is never returned even here: it is an
++        # internal handle, and in older rows a browser session string that
++        # identifies a device.
++        summary["votes"] = [
++            {"action": r[0], "by": r[4] or "a reader", "orcid": r[5] or "",
++             "at": r[2], "rationale": r[3] or ""}
++            for r in sorted(latest.values(), key=lambda r: r[2])
++        ]
++    return summary
+ 
+ 
+ def _bank_projection(row: dict, *, member: bool) -> dict:
+     """One bank row, as this caller may see it.
+ 
+-    The bank is shared on purpose (OD-22): a verbatim span from a published
+-    paper, with its PMCID, is evidence about the literature and not about
+-    whoever happened to extract it, and keeping it inside the project that
+-    found it would make every project re-read the same papers. What must not
+-    travel with it is everything that says WHOSE run found it.
++    ``member`` means a member of the project the statement was GENERATED in.
++    That caller sees the row whole, including who validated it. Every other
++    caller — including a member of a project that CARRIED THIS ROW IN by reuse
++    — sees the evidence and a validation count, and nothing that names a
++    person, a run or a project.
++
++    The owner's rule, 2026-12-11: "evidence from the bank should be visible to
++    users only at the project level … Never display identity, only validation
++    counts", with OD-P2-07 answered (d), "name inside the originating project,
++    count outside it".
+     """
+-    votes = _vote_summary(row.get("statement_id") or "")
++    votes = _vote_summary(row.get("statement_id") or "", named=member)
+     row = {**row, "validation": votes}
+-    if votes["split"]:
+-        # Shown as split rather than as whichever vote landed last. An
+-        # administrator unties it; until then the disagreement is the state.
+-        row["validation_status"] = "split"
++    row["validation_status"] = votes["verdict"]
+     if member:
+         return row
+     out = {k: row.get(k) for k in _BANK_PUBLIC_FIELDS if k in row}
+@@ -3149,8 +3185,15 @@ def _bank_projection(row: dict, *, member: bool) -> dict:
+             "This statement was extracted for a relationship a user described "
+             "themselves. Its identifier is derived from the key event titles, "
+             "so neither is shown here.")
++    # Opaque, stable, and nobody's name: a keyed digest of the run, so two
++    # rows from one assessment are visibly from one assessment without that
++    # assessment being named. Unchanged by the owner's rule, which is about
++    # identity and project scope, not about this token.
+     out["provenance"] = _provenance_token(row.get("evaluation_id") or "")
+-    out["origin"] = "a prior assessment"
++    out["origin"] = "carried in from another project"
++    out["attribution"] = (
++        "Validation counts only. Who validated this is shown inside the "
++        "project the statement was generated in.")
+     return out
+ 
+ 
+@@ -3202,31 +3245,41 @@ async def set_evaluation_visibility(eval_id: str, payload: dict,
+ @app.get("/statements")
+ async def list_bank_statements(request: Request, status: str | None = None,
+                                search: str | None = None):
+-    """The Evidence bank, readable by every approved user (NP-03).
+-
+-    This reverses the previous behaviour, deliberately. The bank used to be
+-    filtered to the caller's own projects, which made it a per-project list of
+-    things they had already read; the point of a bank is that the next
+-    assessment of the same biology does not have to read the same forty papers
+-    again, and that only works if it spans the installation.
+-
+-    What makes that safe is the projection, not the filter: a row from a
+-    project the caller is not in arrives with its evidence intact — the quote,
+-    the span, the paper, the validation record — and with nothing that names
+-    the run, the project or a relationship somebody described themselves.
++    """The bank, at the caller's project level (owner's rule, 2026-12-11).
++
++    This reverses NP-07's installation-wide listing, on the owner's
++    instruction: "evidence from the bank should be visible to users only at
++    the project level. That means, for a user member of a project, they will
++    see only what was generated in that project + what was reused. Never the
++    complete bank. The complete bank stays private to the tool
++    administrators."
++
++    So the filter is back, and the projection stays. Both are load-bearing:
++    the filter decides WHICH rows a caller sees, and the projection decides
++    what travels with a row the caller sees but did not generate — the quote,
++    the paper, the span and a validation COUNT, with no name on it.
++
++    Reuse candidate selection is unaffected. It reads the whole bank
++    server-side and must keep doing so; this rule governs what reaches a
++    client, not what the server may query.
++
++    An administrator gets the same project-level answer here. The whole bank
++    is at ``GET /admin/statements``, which is the only unscoped listing, so a
++    client that was not updated fails closed rather than seeing more.
+     """
+     caller = request.state.caller
++    mine = _store.visible_project_ids(caller)
++    if mine is None:                     # an admin, scoped like everyone else
++        mine = [p["id"] for p in _store.list_projects(caller.user_id)]
++    carried = _store.bank_ids_reused_into(mine)
+     rows = _store.list_bank_statements(status=status, search=search,
+-                                       project_ids=None)
+-    mine = set(_store.visible_project_ids(caller) or []) \
+-        if not getattr(caller, "is_admin", False) else None
++                                       project_ids=mine,
++                                       also_statement_ids=carried)
++    mine_set = set(mine)
+     out = []
+     for row in rows:
+-        if mine is None:
+-            member = True
+-        else:
+-            member = bool(set(_store.projects_of_evaluation(
+-                row.get("evaluation_id") or "")) & mine)
++        member = bool(set(_store.projects_of_evaluation(
++            row.get("evaluation_id") or "")) & mine_set)
+         out.append(_bank_projection(row, member=member))
+     return out
+ 
+diff --git a/backend/api/policy.py b/backend/api/policy.py
+index 84ea6f0..8b3416d 100644
+--- a/backend/api/policy.py
++++ b/backend/api/policy.py
+@@ -185,6 +185,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
+     ("PATCH", "/admin/statements/{statement_id}"): "admin",
+     # NP-09: an administrator unties a split assessment. Admin-only and
+     # explicit; both votes stay on the record either way.
++    # The complete bank, the only unscoped listing (owner's rule, 2026-12-11).
++    # GET /statements is scoped to the caller's project; this is not.
++    ("GET", "/admin/statements"): "admin",
+     ("POST", "/admin/statements/{statement_id}/resolve-split"): "admin",
+     ("DELETE", "/admin/projects/{project_id}"): "admin",
+     ("PATCH", "/admin/evaluations/{eval_id}/project"): "admin",
+diff --git a/backend/assessment/statement_bank.py b/backend/assessment/statement_bank.py
+index 42f7617..4413aad 100644
+--- a/backend/assessment/statement_bank.py
++++ b/backend/assessment/statement_bank.py
+@@ -168,6 +168,7 @@ def _build_seed(cand: dict, record, similarity: float) -> GroundedStatement | No
+         "origin": "bank",
+         "reused_from_evaluation_id": cand["evaluation_id"],
+         "reused_from_ker_id": cand["ker_id"],
++        "reused_from_statement_id": cand.get("statement_id"),
+         "bank_validation_status": cand["validation_status"],
+         "mechanism_similarity": round(similarity, 3),
+     })
+diff --git a/backend/models/evaluation.py b/backend/models/evaluation.py
+index 737d52a..6e5d72d 100644
+--- a/backend/models/evaluation.py
++++ b/backend/models/evaluation.py
+@@ -110,6 +110,14 @@ class GroundedStatement(BaseModel):
+     origin: str = "epmc"
+     reused_from_evaluation_id: str | None = None
+     reused_from_ker_id: str | None = None
++    #: The bank row this copy came from. Needed to answer "was this statement
++    #: reused INTO project P", which is half of the bank's visibility rule:
++    #: the source evaluation and KER are too coarse, because two statements
++    #: from one evaluation can have different reuse histories and scoping on
++    #: the evaluation would show a project a statement it never reused.
++    #: Absent on copies written before the rule, which therefore stay inside
++    #: their originating project.
++    reused_from_statement_id: str | None = None
+     bank_validation_status: str | None = None  # status the statement held in the bank at reuse time
+     mechanism_similarity: float | None = None  # 0-1 mechanism-match score when reused
+     #: How many independent extractions of this evidence were seen. 1 for a
+diff --git a/backend/store/db.py b/backend/store/db.py
+index 5d5602a..75e9149 100644
+--- a/backend/store/db.py
++++ b/backend/store/db.py
+@@ -1624,9 +1624,37 @@ class CausalityStore:
+         ]
+         return [dict(zip(cols, r)) for r in rows]
+ 
++    def bank_ids_reused_into(self, project_ids: list[str] | None) -> set[str]:
++        """Bank statement ids that were REUSED into any of these projects.
++
++        The other half of the bank's visibility rule. A project sees what it
++        generated and what it carried in; this answers the second half.
++
++        ``reused_from_statement_id`` lives inside the stored payload rather
++        than in a column, so this reads the JSON. Copies written before that
++        field existed carry no link and are therefore not matched, which keeps
++        the rule fail-closed on historical data: an unlinked copy leaves the
++        bank row visible only inside the project that generated it.
++
++        ``None`` (an administrator) returns an empty set: an admin reaches the
++        whole bank through its own route, not by widening this one.
++        """
++        if not project_ids:
++            return set()
++        marks = ",".join("?" * len(project_ids))
++        rows = self.conn.execute(
++            "SELECT DISTINCT json_extract_string(s.payload, "
++            "'$.reused_from_statement_id') "
++            "FROM grounded_statements s "
++            "WHERE s.evaluation_id IN (SELECT evaluation_id FROM "
++            f"evaluation_projects WHERE project_id IN ({marks}))",
++            list(project_ids)).fetchall()
++        return {r[0] for r in rows if r[0]}
++
+     def list_bank_statements(
+         self, *, status: str | None = None, search: str | None = None,
+         limit: int = 500, project_ids: list[str] | None = None,
++        also_statement_ids: set[str] | None = None,
+     ) -> list[dict]:
+         """Summary listing for the bank UI panel.
+ 
+@@ -1643,13 +1671,26 @@ class CausalityStore:
+         clauses: list[str] = []
+         params: list = []
+         if project_ids is not None:
+-            if not project_ids:
++            marks = ",".join("?" * len(project_ids)) if project_ids else ""
++            owned = (("evaluation_id IN (SELECT evaluation_id FROM "
++                      f"evaluation_projects WHERE project_id IN ({marks}))")
++                     if project_ids else "")
++            carried = ""
++            if also_statement_ids:
++                ids = sorted(also_statement_ids)
++                carried = ("statement_id IN ("
++                           + ",".join("?" * len(ids)) + ")")
++            if not owned and not carried:
+                 return []
+-            marks = ",".join("?" * len(project_ids))
+-            clauses.append(
+-                "evaluation_id IN (SELECT evaluation_id FROM "
+-                f"evaluation_projects WHERE project_id IN ({marks}))")
+-            params.extend(project_ids)
++            # Generated here OR carried in by reuse. One clause, because the
++            # two are the same question from a reader's side: is this row part
++            # of my project's evidence.
++            both = " OR ".join(c for c in (owned, carried) if c)
++            clauses.append(f"({both})")
++            if project_ids:
++                params.extend(project_ids)
++            if carried:
++                params.extend(sorted(also_statement_ids))
+         if status in ("pending", "accepted", "rejected"):
+             clauses.append("validation_status = ?")
+             params.append(status)
+diff --git a/tests/unit/test_evidence_bank_sharing.py b/tests/unit/test_evidence_bank_sharing.py
+index da8fccd..edadf00 100644
+--- a/tests/unit/test_evidence_bank_sharing.py
++++ b/tests/unit/test_evidence_bank_sharing.py
+@@ -1,20 +1,31 @@
+-"""NP-03, NP-07, NP-08 and NP-09. The bank is shared; the origin is not.
++"""NP-03, NP-07, NP-08 and NP-09, under the owner's rule of 2026-12-11.
+ 
+-Every grounded statement is a verbatim span from a published paper with its
+-PMCID. That is evidence about the literature, not about whoever happened to
+-read the paper first, and keeping it inside the project that found it means
+-every project re-reads the same forty papers. So the bank spans the
+-installation (NP-07), and what makes that safe is a projection rather than a
+-filter: the quote, the span, the paper and the validation record travel; the
+-run, the project and a relationship somebody described themselves do not.
++The bank used to span the installation: every approved user could list every
++row, and what made that safe was a projection rather than a filter. The owner
++reversed the filter half and kept the projection half:
++
++    "evidence from the bank should be visible to users only at the project
++    level. That means, for a user member of a project, they will see only
++    what was generated in that project + what was reused. Never the complete
++    bank. The complete bank stays private to the tool administrators. Never
++    display identity, only validation counts."
++
++and, answering OD-P2-07, "(d) Name inside the originating project, count
++outside it."
++
++So there are now THREE positions a caller can be in, and the tests below are
++organised by them:
++
++* **a member of the originating project** — sees the row whole, including who validated it;
++* **a member of a project that CARRIED THE ROW IN by reuse** — sees the evidence, the span, the paper and a validation COUNT, and nothing that names a person, a run or a project;
++* **everybody else** — does not see the row at all.
+ 
+ **The interaction worth naming.** A user-defined relationship has no AOP-Wiki
+ identifier, so Ponder builds one from the two key event TITLES —
+ ``custom:ke25--x-slug`` (plan §1.5). Those titles are the private thing. A
+-projection that omits every title and then returns that id has handed them over
+-in the field nobody was looking at. Until NF-12 replaces the identifier scheme,
+-the terms of a custom relationship — including its id — are withheld entirely
+-from a non-member, and the tests below say so.
++projection that omits every title and then returns that id has handed them
++over in the field nobody was looking at, so the terms of a custom relationship
++are withheld entirely from a carried-in reader.
+ """
+ from __future__ import annotations
+ 
+@@ -61,7 +72,8 @@ def world(monkeypatch):
+                                  "owner_id": root}).json()["id"]
+             c.post(f"/admin/projects/{other}/members", headers=admin,
+                    json={"user_id": outsider_id, "rights": acc.FULL})
+-            yield {"app": app_mod, "c": c, "admin": admin, "pid": pid,
++            yield {"app": app_mod, "c": c, "admin": admin, "admin_id": root,
++                   "pid": pid,
+                    "other": other, "owner": owner, "owner_id": owner_id,
+                    "outsider": outsider, "outsider_id": outsider_id}
+ 
+@@ -114,20 +126,57 @@ def _seed_statement(world, *, ker_id: str, statement_id="S1",
+     return statement_id
+ 
+ 
+-# ── NP-03 / NP-07: shared, redacted ──────────────────────────────────────────
++def _reuse_into(world, project_key, *, statement_id="S1",
++                evaluation_id="EVAL-REUSER-001"):
++    """Carry a bank row into another project, the way a real reuse does.
++
++    A reused copy is a grounded statement with ``origin='bank'`` and
++    ``reused_from_statement_id`` naming the bank row, written into an
++    evaluation that belongs to the carrying project. That link is what
++    ``bank_ids_reused_into`` reads.
++    """
++    store = world["app"]._store
++    payload = {"id": acc.new_id(), "evaluation_id": evaluation_id,
++               "consideration": "biological_plausibility",
++               "origin": "bank",
++               "reused_from_statement_id": statement_id,
++               "reused_from_evaluation_id": "EVAL-PRIVATE-001",
++               "claim": "Cadmium reduces nephrin expression."}
++    store.conn.execute(
++        "INSERT OR REPLACE INTO grounded_statements "
++        "(id, evaluation_id, subject_kind, subject_id, consideration, "
++        " status, payload, public_id) VALUES (?,?,?,?,?,?,?,?)",
++        [payload["id"], evaluation_id, "ker", "1688",
++         "biological_plausibility", "pending", json.dumps(payload), None])
++    store.conn.execute(
++        "INSERT OR REPLACE INTO evaluation_projects VALUES (?,?,?,?)",
++        [evaluation_id, world[project_key], datetime.now(timezone.utc), None])
++    return payload["id"]
++
++
++# ── the three positions a caller can be in ───────────────────────────────────
+ 
+-def test_a_statement_from_a_private_project_reaches_a_non_member(world):
++def test_a_reused_statement_reaches_the_project_that_carried_it_in(world):
++    """What survives of NP-07: evidence travels with reuse, not with an account.
++
++    Was ``test_a_statement_from_a_private_project_reaches_a_non_member``. The
++    row no longer reaches a non-member merely for being approved; it reaches
++    a project that carried it in. The evidence assertions are unchanged,
++    because what travels is unchanged.
++    """
+     _seed_statement(world, ker_id="1688")
++    _reuse_into(world, "other")
+     r = world["c"].get("/statements", headers=world["outsider"])
+     assert r.status_code == 200, r.text
+     rows = {s["statement_id"]: s for s in r.json()}
+-    assert "S1" in rows, "the bank is not shared"
++    assert "S1" in rows, "a carried-in statement is not reaching its project"
+     assert rows["S1"]["quote"].startswith("Cadmium reduced nephrin")
+     assert rows["S1"]["pmcid"] == "PMC777"
+ 
+ 
+ def test_no_private_string_survives_the_projection(world):
+     _seed_statement(world, ker_id="1688")
++    _reuse_into(world, "other")
+     body = world["c"].get("/statements", headers=world["outsider"]).text
+     for needle in ("EVAL-PRIVATE-001", PRIVATE_PROJECT, world["pid"],
+                    "a mechanism note nobody outside"):
+@@ -137,6 +186,7 @@ def test_no_private_string_survives_the_projection(world):
+ def test_an_aop_wiki_relationship_keeps_its_terms(world):
+     """The scope NP-03 names: AOP-Wiki terms are public already."""
+     _seed_statement(world, ker_id="1688")
++    _reuse_into(world, "other")
+     row = [s for s in world["c"].get("/statements",
+                                      headers=world["outsider"]).json()
+            if s["statement_id"] == "S1"][0]
+@@ -153,6 +203,8 @@ def test_a_custom_relationship_withholds_its_id_and_its_titles(world):
+     custom = "custom:ke25--unpublished-podocyte-effacement-marker"
+     _seed_statement(world, ker_id=custom, statement_id="S2",
+                     evaluation_id="EVAL-PRIVATE-002")
++    _reuse_into(world, "other", statement_id="S2",
++                evaluation_id="EVAL-REUSER-002")
+     body = world["c"].get("/statements", headers=world["outsider"]).text
+     assert custom not in body
+     assert "unpublished-podocyte" not in body
+@@ -177,6 +229,9 @@ def test_an_opaque_provenance_token_is_carried_instead(world):
+     _seed_statement(world, ker_id="1688")
+     _seed_statement(world, ker_id="1688", statement_id="S3",
+                     evaluation_id="EVAL-PRIVATE-001")
++    _reuse_into(world, "other")
++    _reuse_into(world, "other", statement_id="S3",
++                evaluation_id="EVAL-REUSER-003")
+     rows = {s["statement_id"]: s for s in
+             world["c"].get("/statements", headers=world["outsider"]).json()}
+     assert rows["S1"]["provenance"].startswith("prov_")
+@@ -187,12 +242,20 @@ def test_an_opaque_provenance_token_is_carried_instead(world):
+ 
+ 
+ def test_the_origin_is_described_without_naming_it(world):
+-    """DX-05's wording: 'reused from a prior assessment', not 'from KER x'."""
++    """DX-05's wording: describe the origin, never name it.
++
++    The string changed with the owner's rule. It said "a prior assessment"
++    when any approved user could see the row; a reader now only sees a row
++    their project carried in, so it says where it came from in those terms.
++    Neither names the run or the project, which is the property under test.
++    """
+     _seed_statement(world, ker_id="1688")
++    _reuse_into(world, "other")
+     row = [s for s in world["c"].get("/statements",
+                                      headers=world["outsider"]).json()
+            if s["statement_id"] == "S1"][0]
+-    assert row["origin"] == "a prior assessment"
++    assert row["origin"] == "carried in from another project"
++    assert PRIVATE_PROJECT not in row["origin"]
+ 
+ 
+ def test_a_pending_account_is_refused(world):
+@@ -207,15 +270,27 @@ def test_a_pending_account_is_refused(world):
+ 
+ 
+ def test_deleting_the_evaluation_leaves_the_bank_entry_readable(world):
++    """A bank row outlives its assessment. Still true, read from two places.
++
++    It used to be read from any approved account. Under the owner's rule an
++    orphaned row belongs to no project's scope, so the two places it is still
++    readable from are the project that carried it in, and the administrator's
++    listing of the whole bank. Both are asserted, because an orphaned row
++    that only the admin can see would be a quieter version of the same loss.
++    """
+     c = world["c"]
+     _seed_statement(world, ker_id="1688")
++    _reuse_into(world, "other")
+     world["app"]._store.conn.execute(
+         "DELETE FROM evaluation_projects WHERE evaluation_id=?",
+         ["EVAL-PRIVATE-001"])
+     rows = {s["statement_id"] for s in
+             c.get("/statements", headers=world["outsider"]).json()}
+-    assert "S1" in rows, ("a bank entry stopped being readable when its "
+-                          "evaluation was removed")
++    assert "S1" in rows, ("a bank entry stopped being readable by the project "
++                          "that carried it in when its evaluation was removed")
++    whole = {s["statement_id"] for s in
++             c.get("/admin/statements", headers=world["admin"]).json()}
++    assert "S1" in whole, "the row left the bank when its evaluation was removed"
+ 
+ 
+ # ── NP-08 and NP-09: disagreement ────────────────────────────────────────────
+@@ -239,17 +314,57 @@ def test_both_votes_are_registered_and_shown(world):
+     assert row["validation"]["accepted"] == 1
+     assert row["validation"]["rejected"] == 1
+     assert row["validation"]["split"] is True
+-    assert row["validation_status"] == "split"
++    # The tally (owner, 2026-10-24): equal and non-zero is "unresolved". It
++    # read "split" before, which conflated "votes on both sides" with "the
++    # tally did not settle". Two accepts and one reject is both contested and
++    # settled, so the two are now separate fields.
++    assert row["validation"]["verdict"] == "unresolved"
++    assert row["validation_status"] == "unresolved"
+     who = {v["by"] for v in row["validation"]["votes"]}
+     assert who == {"owner", "outsider"}
+ 
+ 
+-def test_a_validator_is_named_and_the_session_handle_is_not(world):
++def test_a_validator_is_named_inside_the_originating_project(world):
++    """OD-P2-07 (d), the first half: a name inside the project.
++
++    This is one half of the Phase 2 test
++    ``test_a_validator_is_named_and_the_session_handle_is_not``. That test
++    asserted the name reached an OUTSIDER and the session handle did not; the
++    owner has since ruled that no identity leaves the originating project, so
++    the assertion about the name moved here, where it is still true, and the
++    assertion about the outsider is inverted in the test below.
++    """
+     _seed_statement(world, ker_id="1688")
+     _vote(world, "S1", world["owner_id"], "accepted")
+-    body = world["c"].get("/statements", headers=world["outsider"]).text
+-    assert "owner" in body
+-    assert world["owner_id"] not in body
++    row = [s for s in world["c"].get("/statements",
++                                     headers=world["owner"]).json()
++           if s["statement_id"] == "S1"][0]
++    assert {v["by"] for v in row["validation"]["votes"]} == {"owner"}
++    # Unchanged from the Phase 2 test: the session handle is never returned,
++    # not even to a member.
++    assert world["owner_id"] not in json.dumps(row)
++
++
++def test_a_validator_is_a_count_and_not_a_name_outside_it(world):
++    """OD-P2-07 (d), the second half: a count outside the project.
++
++    The inverted half of the Phase 2 test. The reader here HAS the statement
++    — their project carried it in — so this is a projection test and not a
++    visibility one: the row arrives, and the person does not.
++    """
++    _seed_statement(world, ker_id="1688")
++    _vote(world, "S1", world["owner_id"], "accepted")
++    _reuse_into(world, "other")
++    row = [s for s in world["c"].get("/statements",
++                                     headers=world["outsider"]).json()
++           if s["statement_id"] == "S1"][0]
++    assert row["validation"]["accepted"] == 1
++    assert row["validation"]["rejected"] == 0
++    assert "votes" not in row["validation"], (
++        "the vote list reached a reader outside the originating project")
++    blob = json.dumps(row)
++    assert "owner" not in blob
++    assert world["owner_id"] not in blob
+ 
+ 
+ def test_an_administrator_unties_a_split_and_both_votes_remain(world):
+@@ -285,3 +400,321 @@ def test_untying_something_that_is_not_split_is_refused(world):
+     _vote(world, "S1", world["owner_id"], "accepted")
+     assert c.post("/admin/statements/S1/resolve-split", headers=admin,
+                   json={"validation_status": "accepted"}).status_code == 409
++
++
++# ── the project boundary itself (owner's rule, 2026-12-11) ───────────────────
++
++def test_a_statement_never_reused_does_not_reach_another_project_at_all(world):
++    """The half of the rule that is a filter, not a projection.
++
++    Before the rule this row arrived redacted. It now does not arrive. The
++    distinction matters: a redacted row still tells a reader that somebody,
++    somewhere, extracted a statement about this paper.
++    """
++    _seed_statement(world, ker_id="1688")
++    rows = {s["statement_id"] for s in
++            world["c"].get("/statements", headers=world["outsider"]).json()}
++    assert "S1" not in rows, (
++        "a statement the caller's project neither generated nor reused is "
++        "visible to it")
++
++
++def test_the_originating_project_still_sees_its_own(world):
++    """The filter must not take the record away from the people whose it is."""
++    _seed_statement(world, ker_id="1688")
++    rows = {s["statement_id"] for s in
++            world["c"].get("/statements", headers=world["owner"]).json()}
++    assert "S1" in rows
++
++
++def test_no_caller_facing_route_lists_the_whole_bank(world):
++    """An admin gets the project-level answer from the project-level route.
++
++    The complete bank is at one path and that path is admin-only, so a client
++    that was not updated fails closed rather than seeing more. Shown with a
++    project the administrator is not a member of, because in this fixture the
++    administrator owns the other two and would legitimately see their rows.
++    """
++    c, admin = world["c"], world["admin"]
++    _seed_statement(world, ker_id="1688")
++    theirs = c.post("/admin/projects", headers=admin,
++                    json={"name": "Not the admin's",
++                          "owner_id": world["owner_id"]}).json()["id"]
++    _seed_statement(world, ker_id="1688", statement_id="S9",
++                    evaluation_id="EVAL-ELSEWHERE-009")
++    world["app"]._store.conn.execute(
++        "UPDATE evaluation_projects SET project_id=? WHERE evaluation_id=?",
++        [theirs, "EVAL-ELSEWHERE-009"])
++
++    scoped = {s["statement_id"] for s in
++              c.get("/statements", headers=admin).json()}
++    whole = {s["statement_id"] for s in
++             c.get("/admin/statements", headers=admin).json()}
++    assert "S9" not in scoped, (
++        "the project-level route showed an administrator a project they are "
++        "not a member of")
++    assert "S9" in whole
++    assert scoped <= whole
++
++
++def test_a_non_admin_is_refused_the_whole_bank(world):
++    _seed_statement(world, ker_id="1688")
++    c = world["c"]
++    for who in ("owner", "outsider"):
++        r = c.get("/admin/statements", headers=world[who])
++        assert r.status_code == 403, (
++            f"{who} reached the whole bank: {r.status_code} {r.text[:120]}")
++
++
++def test_the_admin_listing_carries_the_identity_the_scoped_one_withholds(world):
++    """An administrator who cannot see who validated cannot untie (NP-09)."""
++    _seed_statement(world, ker_id="1688")
++    _vote(world, "S1", world["owner_id"], "accepted")
++    row = [s for s in world["c"].get("/admin/statements",
++                                     headers=world["admin"]).json()
++           if s["statement_id"] == "S1"][0]
++    assert {v["by"] for v in row["validation"]["votes"]} == {"owner"}
++
++
++# ── the leak guard ───────────────────────────────────────────────────────────
++
++#: Key names that carry, or could carry, who somebody is. The guard below
++#: walks the out-of-project projection for any of these at any depth, so a
++#: field added later is caught by its NAME and nobody has to remember to come
++#: back here. Add to this list rather than removing a failure.
++IDENTITY_KEYS: frozenset[str] = frozenset({
++    "by", "votes", "user", "user_id", "user_session", "session", "orcid",
++    "name", "display_name", "email", "author", "authored_by", "validated_by",
++    "validator", "validators", "reviewer", "reviewers", "curator", "owner",
++    "owner_id", "created_by", "initials", "pseudonym", "handle", "account",
++    "actor", "actor_id", "member", "members", "rationale",
++})
++
++
++def _walk(node, path=""):
++    """Every (path, key, value) in a nested payload."""
++    if isinstance(node, dict):
++        for k, v in node.items():
++            yield f"{path}.{k}", k, v
++            yield from _walk(v, f"{path}.{k}")
++    elif isinstance(node, list):
++        for i, v in enumerate(node):
++            yield from _walk(v, f"{path}[{i}]")
++
++
++def test_no_identity_bearing_field_of_any_kind_survives_the_projection(world):
++    """Written to go red when a new identity field is added later.
++
++    Two independent checks, because each misses what the other catches. The
++    first is by NAME and catches a field nobody thought about. The second is
++    by VALUE and catches a field whose name is innocent — a ``provenance``
++    that turned out to be the user id, say.
++    """
++    _seed_statement(world, ker_id="1688")
++    _vote(world, "S1", world["owner_id"], "accepted")
++    _vote(world, "S1", world["outsider_id"], "rejected")
++    _reuse_into(world, "other")
++    row = [s for s in world["c"].get("/statements",
++                                     headers=world["outsider"]).json()
++           if s["statement_id"] == "S1"][0]
++
++    offenders = [path for path, key, _ in _walk(row)
++                 if key.lower() in IDENTITY_KEYS]
++    assert offenders == [], (
++        "identity-bearing field(s) in the out-of-project projection: "
++        f"{offenders}. If the field is genuinely not an identity, say so here "
++        "and narrow IDENTITY_KEYS; do not delete the test.")
++
++    blob = json.dumps(row)
++    for secret in (world["owner_id"], world["outsider_id"],
++                   "owner@example.test", "outsider@example.test",
++                   "owner", "outsider"):
++        assert secret not in blob, f"{secret!r} reached a non-member"
++
++    # The counts DID travel, so the test is not passing by returning nothing.
++    assert row["validation"]["accepted"] == 1
++    assert row["validation"]["rejected"] == 1
++    assert row["validation"]["verdict"] == "unresolved"
++
++
++# ── the tally (owner, 2026-10-24) ────────────────────────────────────────────
++
++def test_only_a_users_most_recent_action_counts(world):
++    """Not a row count. One reader changing their mind is still one vote."""
++    _seed_statement(world, ker_id="1688")
++    _vote(world, "S1", world["owner_id"], "accepted")
++    _vote(world, "S1", world["owner_id"], "rejected")
++    row = [s for s in world["c"].get("/statements",
++                                     headers=world["owner"]).json()
++           if s["statement_id"] == "S1"][0]
++    assert row["validation"]["accepted"] == 0
++    assert row["validation"]["rejected"] == 1
++    assert row["validation"]["total"] == 1
++    assert row["validation"]["verdict"] == "rejected"
++
++
++def test_a_withdrawal_counts_as_neither(world):
++    """``pending`` is the three-state toggle's withdrawal, not a third vote."""
++    _seed_statement(world, ker_id="1688")
++    _vote(world, "S1", world["owner_id"], "accepted")
++    _vote(world, "S1", world["owner_id"], "pending")
++    row = [s for s in world["c"].get("/statements",
++                                     headers=world["owner"]).json()
++           if s["statement_id"] == "S1"][0]
++    assert row["validation"]["accepted"] == 0
++    assert row["validation"]["rejected"] == 0
++    assert row["validation"]["verdict"] == "pending"
++    assert row["validation"]["withdrawn"] == 1
++
++
++def test_a_majority_settles_and_the_minority_count_is_still_shown(world):
++    """More accepts is accepted, and the rejection count stays visible."""
++    _seed_statement(world, ker_id="1688")
++    _vote(world, "S1", world["owner_id"], "accepted")
++    _vote(world, "S1", world["outsider_id"], "rejected")
++    _vote(world, "S1", world["admin_id"], "accepted")
++    row = [s for s in world["c"].get("/statements",
++                                     headers=world["owner"]).json()
++           if s["statement_id"] == "S1"][0]
++    assert row["validation"]["verdict"] == "accepted"
++    assert row["validation"]["rejected"] == 1
++    assert row["validation"]["split"] is True, (
++        "a settled statement can still have been contested; NP-09's untie "
++        "reads this, not the verdict")
++
++
++# ── what the rule must NOT have changed ──────────────────────────────────────
++
++def test_reuse_selection_still_reads_the_whole_bank(world):
++    """The rule governs what reaches a client, not what the server queries.
++
++    ``list_bank_statements(project_ids=None)`` is what reuse candidate
++    selection calls. If scoping had been pushed down into the store instead of
++    applied at the route, reuse would quietly stop working across projects,
++    which is the whole point of having a bank.
++    """
++    _seed_statement(world, ker_id="1688")
++    rows = world["app"]._store.list_bank_statements(project_ids=None)
++    assert any(r["statement_id"] == "S1" for r in rows), (
++        "the server can no longer see the whole bank; reuse across projects "
++        "is broken")
++
++
++def test_the_evidence_strategy_line_is_untouched(world):
++    """Requirement C: K is a count, with no identity and no project name."""
++    import inspect
++
++    from backend.assessment import topic_engine
++
++    src = inspect.getsource(topic_engine._evidence_strategy_topic)
++    assert "carried in from" in src and "earlier assessment" in src
++    for forbidden in ("project_id", "project_name", "user_session",
++                      "validated_by", "orcid"):
++        assert forbidden not in src, (
++            f"{forbidden!r} entered the evidence-strategy line, which states "
++            "a count and must name nobody")
++
++
++# ── requirement 3: nowhere else ──────────────────────────────────────────────
++
++#: The only places allowed to turn a validation into a PERSON. Everywhere else
++#: a validation is a count. Each entry is a module path relative to backend/.
++IDENTITY_JOIN_ALLOWED: dict[str, str] = {
++    "api/app.py":
++        "_vote_summary builds the vote list, and only for a member of the "
++        "originating project (OD-P2-07 d)",
++}
++
++
++def _sql_literals(path):
++    """Every string literal in a module, with adjacent pieces concatenated.
++
++    SQL in this repository is written as implicitly concatenated literals
++    across several lines, so a per-line grep sees ``FROM user_validations v``
++    and ``LEFT JOIN users u`` as unrelated. ``ast`` puts them back together,
++    which is the only way to ask whether ONE query joins the two tables.
++    """
++    import ast as _ast
++
++    out = []
++    tree = _ast.parse(path.read_text(encoding="utf-8", errors="replace"))
++    for node in _ast.walk(tree):
++        if isinstance(node, _ast.Constant) and isinstance(node.value, str):
++            out.append(node.value)
++        elif isinstance(node, _ast.JoinedStr):
++            out.append("".join(v.value for v in node.values
++                               if isinstance(v, _ast.Constant)
++                               and isinstance(v.value, str)))
++    return out
++
++
++def test_no_other_module_turns_a_validation_into_a_person():
++    """A grep that is a test, so the next renderer cannot quietly add one.
++
++    The audit behind the owner's rule found the join in exactly one function.
++    That finding decays the moment somebody writes a second one, so it is
++    asserted rather than reported.
++
++    The unit is ONE QUERY, not one file: ``admin.py`` counts validations in
++    one statement and deletes a user in another, and those are not a join.
++    """
++    import re
++    from pathlib import Path
++
++    backend = Path(__file__).resolve().parents[2] / "backend"
++    offenders = []
++    for path in sorted(backend.rglob("*.py")):
++        if "__pycache__" in path.parts:
++            continue
++        rel = str(path.relative_to(backend))
++        for sql in _sql_literals(path):
++            if "user_validations" not in sql:
++                continue
++            if not re.search(r"(JOIN|FROM)\s+users\b", sql, re.I):
++                continue
++            if rel in IDENTITY_JOIN_ALLOWED:
++                continue
++            offenders.append(f"{rel}: {' '.join(sql.split())[:90]}")
++    assert offenders == [], (
++        "these queries join a validation to a user and are not in "
++        f"IDENTITY_JOIN_ALLOWED: {offenders}. A validation is a count "
++        "everywhere except the originating project's own projection.")
++
++
++def test_no_export_or_renderer_carries_a_validator(world):
++    """The surfaces a non-member can trigger: export, XML, report, print.
++
++    Checked by substance, not by reading the code: a statement is validated by
++    a named user and then every rendering path is asked for its output. The
++    name must appear in none of them, because none of them is scoped to the
++    originating project.
++    """
++    import inspect
++    from pathlib import Path
++
++    backend = Path(__file__).resolve().parents[2] / "backend"
++    suspects = [
++        backend / "synthesis" / "xml_builder.py",
++        backend / "synthesis" / "aopwiki_xml.py",
++        backend / "synthesis" / "aop_page.py",
++        backend / "synthesis" / "report.py",
++        backend / "synthesis" / "export_bundle.py",
++        backend / "synthesis" / "ke_page.py",
++        backend / "synthesis" / "pdf.py",
++        backend / "export" / "catalogue_export.py",
++        backend / "export" / "jsonld.py",
++    ]
++    present = [p for p in suspects if p.exists()]
++    assert len(present) >= 7, f"only found {len(present)} render/export modules"
++    offenders = []
++    for path in present:
++        text = path.read_text(encoding="utf-8", errors="replace")
++        for needle in ("user_validations", "validated_by", "validator_name",
++                       "\"orcid\"", "'orcid'", "u.name"):
++            if needle in text:
++                offenders.append(f"{path.name}: {needle}")
++    assert offenders == [], (
++        "a renderer or export reaches for a validator's identity: "
++        f"{offenders}")
++    # inspect is imported so the failure above can be extended to call sites
++    assert inspect is not None

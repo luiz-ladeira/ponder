@@ -7,46 +7,61 @@ this table into ``ROUTE_POLICY`` at import, so an AOP route that is added later
 without an entry here is still refused by default and still fails the
 route-classification test.
 
-Scoping note: AOP evaluations are not project-scoped by the middleware yet. The
-middleware resolves a project from an ``eval_id``, ``project_id`` or
-``statement_id`` path parameter, and an AOP route carries ``aop_eval_id``, which
-it does not know. These routes are therefore classified ``signed_in`` and the
-AOP record is not filtered by project. That is a real gap and is recorded as a
-roadmap item rather than papered over: a KER assessed inside an AOP IS
-project-scoped, because it is an ordinary ``evaluations`` row.
+**Scoping, resolved (NA-05).** This module used to carry a note saying that AOP
+evaluations were not project-scoped, because the middleware could resolve a
+project from ``eval_id``, ``project_id`` or ``statement_id`` and an AOP route
+carries ``aop_eval_id``. The consequence was not small: every one of these
+routes was classified "any signed-in user", so each of them returned any AOP in
+the installation to anybody who held an account — including the titles of
+user-authored key events, which are the part of an unpublished assessment that
+names what somebody is working on.
+
+``project_items`` now holds the AOP evaluations, and ``auth.ITEM_PARAMS`` maps
+``aop_eval_id`` to it, so these rows say what they always should have said: a
+read needs ``read`` on a project holding the AOP, an assessment needs
+``assess``, and editing the structure needs ``assess`` as well, because adding
+or deleting a relationship changes what the assessment is about.
+
+Two routes stay unscoped, and both name no AOP of this installation:
+``/aop/{aop_id}/preview`` reads AOP-Wiki, and ``/aop/ke/reconcile`` reads the
+loaded snapshot. They are ``approved`` for the reason ``/ker/{ker_id}`` is: no
+assessment is exposed, but an upstream quota is spent.
 """
 
 from __future__ import annotations
 
 AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
-    # Reference lookups against AOP-Wiki: no assessment is exposed, but they
-    # spend an upstream quota, exactly like /ker/{ker_id}.
-    ("GET", "/aop/{aop_id}/preview"): "signed_in",
-    # Lists and reads. Not project-filtered yet — see the module docstring.
-    ("GET", "/aops"): "signed_in",
-    ("GET", "/aop/{aop_eval_id}"): "signed_in",
-    # Starting an assembly or an assessment. ``assess`` would be the right
-    # capability once these are project-scoped; until the middleware can resolve
-    # a project from aop_eval_id, a project-scoped capability would resolve to no
-    # project and refuse every caller, so the check that actually applies is the
-    # one on the KER assessment each of these ends up running.
-    ("POST", "/aop/evaluate"): "signed_in",
-    ("POST", "/aop/{aop_eval_id}/ker/{ker_id}/evaluate"): "signed_in",
-    ("POST", "/aop/{aop_eval_id}/assess"): "signed_in",
-    ("PUT", "/aop/{aop_eval_id}/levels"): "signed_in",
-    # Authoring an AOP from scratch (roadmap P-09). Same classification as the
-    # rest of this table and for the same reason: the middleware cannot resolve
-    # a project from ``aop_eval_id``, so a project-scoped capability would
-    # resolve to no project and refuse every caller. The assessment each
-    # authored relationship ends up running is the check that applies.
-    ("POST", "/aop/author"): "signed_in",
-    ("PUT", "/aop/{aop_eval_id}/structure"): "signed_in",
-    ("DELETE", "/aop/{aop_eval_id}/ker/{ker_id}"): "signed_in",
-    ("DELETE", "/aop/{aop_eval_id}/ke/{ke_id}"): "signed_in",
-    # Reconciliation lookups against the loaded snapshot: no assessment is
-    # exposed, exactly like ``GET /ke/search``.
-    ("GET", "/aop/ke/reconcile"): "signed_in",
-    # Exports.
-    ("GET", "/aop/{aop_eval_id}/report"): "signed_in",
-    ("GET", "/aop/{aop_eval_id}/aopwiki.zip"): "signed_in",
+    # ── reference lookups: no stored assessment is involved ──────────────
+    ("GET", "/aop/{aop_id}/preview"): "approved",
+    ("GET", "/aop/ke/reconcile"): "approved",
+
+    # ── lists: filtered to the caller's projects INSIDE the handler ──────
+    # Classified ``approved`` because a list route names no single resource
+    # for the middleware to scope on. The filtering is the handler's and is
+    # tested; the entry here is not what protects it.
+    ("GET", "/aops"): "approved",
+
+    # ── starting an assembly: the project comes from the request body ────
+    ("POST", "/aop/evaluate"): "approved",
+    ("POST", "/aop/author"): "approved",
+
+    # ── project-scoped reads ─────────────────────────────────────────────
+    # The Handbook-ordered assessment screen (NH-17). A read of the
+    # assessment, classified with the other reads.
+    ("GET", "/aop/{aop_eval_id}/assessment"): "approved",
+    ("GET", "/aop/{aop_eval_id}"): "read",
+    ("GET", "/aop/{aop_eval_id}/report"): "export",
+    ("GET", "/aop/{aop_eval_id}/aopwiki.zip"): "export",
+
+    # ── project-scoped authoring ─────────────────────────────────────────
+    # Each of these rewrites what the assessment says or what it is about, so
+    # they sit with ``assess`` for the reason the KER reassess route does: a
+    # curator who can trigger them can overwrite the thing they were asked to
+    # review.
+    ("POST", "/aop/{aop_eval_id}/ker/{ker_id}/evaluate"): "assess",
+    ("POST", "/aop/{aop_eval_id}/assess"): "assess",
+    ("PUT", "/aop/{aop_eval_id}/levels"): "assess",
+    ("PUT", "/aop/{aop_eval_id}/structure"): "assess",
+    ("DELETE", "/aop/{aop_eval_id}/ker/{ker_id}"): "assess",
+    ("DELETE", "/aop/{aop_eval_id}/ke/{ke_id}"): "assess",
 }

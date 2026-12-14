@@ -1,0 +1,29 @@
+# NR-05 fixture: cross-reference triples in the shape AOPWikiRDF-Enriched.ttl
+# publishes. The identifiers are INVENTED: a fixture carrying real CAS numbers
+# would make a failure ambiguous, and Ponder would be asserting a mapping it
+# did not check.
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix cas: <https://identifiers.org/cas/> .
+@prefix chebi: <https://identifiers.org/chebi/CHEBI:> .
+@prefix pubchem.compound: <https://identifiers.org/pubchem.compound/> .
+@prefix comptox: <https://identifiers.org/comptox/> .
+@prefix hgnc: <https://identifiers.org/hgnc/> .
+@prefix uniprot: <https://identifiers.org/uniprot/> .
+@prefix ncbigene: <https://identifiers.org/ncbigene/> .
+
+cas:00-00-1
+	skos:exactMatch	chebi:25812, pubchem.compound:99901, comptox:DTXSID90000001 ;
+	.
+
+cas:00-00-2
+	skos:exactMatch	chebi:28262, pubchem.compound:99902 ;
+	.
+
+cas:00-00-3
+	skos:exactMatch	pubchem.compound:99903 ;
+	.
+
+hgnc:00001
+	skos:exactMatch	uniprot:X00001, ncbigene:900001 ;
+	.

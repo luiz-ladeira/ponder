@@ -20,6 +20,8 @@ Outputs:
 
 from __future__ import annotations
 
+from backend.sources.aopwiki import links as _source_links
+
 import base64
 import html as _html
 import io
@@ -29,6 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from backend.assessment.ker_page_order import event_url, aop_url
+from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
+from backend.synthesis.source_labels import block_label_html, label_html
 
 _ASSETS = Path(__file__).parent / "aopwiki_assets"
 
@@ -60,14 +64,9 @@ _TOC = [
     (1, "references", "References"),
 ]
 
-_NAV_LINKS = [
-    ("https://aopwiki.org/aops", "AOPs"),
-    ("https://aopwiki.org/events", "Key Events"),
-    ("https://aopwiki.org/relationships", "KE Relationships"),
-    ("https://aopwiki.org/stressors", "Prototypical Stressors"),
-    ("https://aopwiki.org/sub_events", "Event Components"),
-    ("https://aopwiki.org/handbooks/6", "Developers' Handbook"),
-]
+# The source's own navigation, reproduced on the styled export page. Owned by
+# the source (NA-19): this module renders it, it does not decide it.
+_NAV_LINKS = list(_source_links.NAV_LINKS)
 
 # Overrides layered on AOP-Wiki's CSS: always show the TOC sidebar (no JS toggler),
 # keep long tokens from overflowing, style the Ponder draft note, print page box.
@@ -78,6 +77,10 @@ td,th{overflow-wrap:anywhere;word-break:break-word}
 .ponder-note{min-height:3rem;margin-bottom:1.25rem;padding:.6rem .75rem;background-color:#fffbe6;
   border:1px solid #e6d9a8;border-radius:.25rem;font-size:.875rem;color:#6b5900}
 .badge{font-size:85%;font-weight:600}
+/* Where this block came from. Per block, never once per page (NA-21). */
+.ponder-source-label{font-size:.78125rem;color:#5a5a5a;background-color:#f7f7f9;
+  border-left:3px solid #c9c9d1;padding:.25rem .5rem;margin:.35rem 0 .6rem}
+.ponder-independence{font-size:.8125rem;color:#6b5900;margin-top:.5rem}
 /* Provenance, not content — compact, and it must not compete with the
    assessment it describes. */
 .ponder-runconfig{margin:.5rem 0 0;font-size:.8125rem;background-color:#fff}
@@ -150,6 +153,25 @@ def _uncert(t) -> str:
     return f'<p><strong>Uncertainties:</strong> {esc(u)}</p>' if u else ""
 
 
+def _ponder_ref(record, key: str | None = None):
+    """The Ponder-side provenance of drafted text on this page.
+
+    Every prose section here is Ponder's reading of the literature about a
+    relationship AOP-Wiki defines. The section therefore carries two labels:
+    one for the structure it is about, one for the text in front of the reader.
+    """
+    from backend.sources.source_ref import PonderStatus, SourceKind, SourceRef
+    from backend.version import APP_VERSION
+
+    topic = (record.topic_results or {}).get(key) if key else None
+    status = getattr(topic, "ponder_status", None) if topic is not None else None
+    return SourceRef(source=SourceKind.PONDER_AUTHORED, platform_version=APP_VERSION,
+                     ponder_status=status or PonderStatus(
+                         drafted_by="llm",
+                         draft_hash=PonderStatus.hash_of(
+                             getattr(topic, "narrative", "") if topic else "")))
+
+
 def _snapshot_label(version: str) -> str:
     try:
         from backend.api.settings_mgr import snapshot_release_label
@@ -158,13 +180,28 @@ def _snapshot_label(version: str) -> str:
         return version or "unknown"
 
 
+def _source_label_html(source) -> str:
+    """The label for one section. A list means the block mixes sources."""
+    if source is None:
+        return ""
+    if isinstance(source, (list, tuple)):
+        return block_label_html(source[0], fields=source[1]) if (
+            len(source) == 2 and isinstance(source[1], (list, tuple))) else block_label_html(source)
+    return label_html(source)
+
+
 def _section(title: str, inner: str, *, level: int = 2, hid: str | None = None,
-             badge: str | None = None) -> str:
+             badge: str | None = None, source=None) -> str:
+    """One AOP-Wiki page section, with the label for what is inside it.
+
+    The label sits INSIDE ``.section-content``, so a reader who copies a
+    section out of the page copies its provenance with it (NA-21).
+    """
     aid = f' id="{hid}"' if hid else ""
     return (
         f'<section{aid}><div class="section-h{level}"><div class="section-title">'
         f'<h{level}>{esc(title)}{_badge(badge)}</h{level}></div></div>'
-        f'<div class="section-content">{inner}</div></section>'
+        f'<div class="section-content">{_source_label_html(source)}{inner}</div></section>'
     )
 
 
@@ -200,7 +237,8 @@ def _overview_inner(record) -> str:
         sub = _table(["AOP Name", "Adjacency", "Licence", "OECD Status"], rows)
     if aops is not None and getattr(aops, "methods", ""):
         sub += f'<p class="text-muted"><small><strong>Methods:</strong> {esc(aops.methods)}</small></p>'
-    parts.append(_section("AOPs Referencing Relationship", sub, level=4, hid="aops_referencing"))
+    parts.append(_section("AOPs Referencing Relationship", sub, level=4, hid="aops_referencing",
+                          source=record.ker_structure))
 
     appl = [("taxon_terms", "Taxonomic Applicability", "taxonomic_applicability"),
             ("sex_terms", "Sex Applicability", "sex_applicability"),
@@ -346,7 +384,7 @@ def _navbar(logo_src: str) -> str:
     return (
         '<nav class="navbar fixed-top navbar-expand-md navbar-dark bg-dark">'
         '<div class="container-fluid">'
-        f'<a class="navbar-brand" href="https://aopwiki.org/"><img class="aop-wiki-logo" src="{logo_src}"></a>'
+        f'<a class="navbar-brand" href="{_source_links.BASE}/"><img class="aop-wiki-logo" src="{logo_src}"></a>'
         '<div class="collapse navbar-collapse show">'
         f'<ul class="navbar-nav mr-auto">{links}</ul></div></div></nav>'
     )
@@ -413,16 +451,23 @@ def _article_html(record) -> str:
         'the human author is the accountable rater. Ratings are qualitative (High / Moderate / Low) '
         'and follow OECD AOP Developers\u2019 Handbook descriptors. '
         f'AOP-Wiki snapshot: {esc(_snapshot_label(record.aop_wiki_snapshot_version))}. '
-        f'Evaluation {esc(record.id)} (v{esc(record.version)}), generated {esc(gen)}.</div>'
+        f'Evaluation {esc(record.id)} (v{esc(record.version)}), generated {esc(gen)}.'
+        f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)} '
+        f'{esc(EXPORT_IS_A_PROPOSAL)}</div>'
+        '</div>'
+        + label_html(record.source_ref or record.ker_structure, field="This record")
     )
 
     evidence_inner = (
         _section("Biological Plausibility", _prose(record, "biological_plausibility"),
-                 level=5, hid="bio_plausibility", badge=rb("biological_plausibility"))
+                 level=5, hid="bio_plausibility", badge=rb("biological_plausibility"),
+                 source=_ponder_ref(record, "biological_plausibility"))
         + _section("Empirical Evidence", _empirical_inner(record), level=5, hid="link_support",
-                   badge=rb("empirical_support"))
+                   badge=rb("empirical_support"),
+                   source=_ponder_ref(record, "empirical_support"))
         + _section("Uncertainties and Inconsistencies", _prose(record, "uncertainties_inconsistencies"),
-                   level=5, hid="uncertainties")
+                   level=5, hid="uncertainties",
+                   source=_ponder_ref(record, "uncertainties_inconsistencies"))
     )
     qu_inner = (
         _paras((tr.get("quantitative_understanding").narrative if tr.get("quantitative_understanding") else "") or "")
@@ -433,24 +478,44 @@ def _article_html(record) -> str:
         + (_uncert(tr.get("quantitative_understanding")) if tr.get("quantitative_understanding") else "")
     )
 
+    from backend.synthesis.export_bundle import provenance_html
     body = (
         note
+        + provenance_html(record)
         + _run_configuration_html(record)
         + f"<h6>Relationship: {esc(ker_id)}</h6>"
-        + _section("Title", f'<h1 class="title">{esc(up)} leads to {esc(dn)}</h1>', hid="rel_title")
-        + _section("Upstream event", _event_link(up, up_url), level=5, hid="rel_upstream")
-        + _section("Downstream event", _event_link(dn, dn_url), level=5, hid="rel_downstream")
-        + _section("Key Event Relationship Overview", _overview_inner(record), hid="rel_overview")
-        + _section("Key Event Relationship Description", _prose(record, "ker_description"), hid="how_does_rel_work")
-        + _section("Evidence Collection Strategy", _prose(record, "evidence_strategy"), hid="evidence_collection_strategy")
-        + _section("Evidence Supporting this KER", evidence_inner, hid="evidence")
-        + _section("Known modulating factors", _modulating_inner(record), hid="modulating_factors")
+        + _section("Title", f'<h1 class="title">{esc(up)} leads to {esc(dn)}</h1>', hid="rel_title",
+                   source=record.ker_structure)
+        + _section("Upstream event", _event_link(up, up_url), level=5, hid="rel_upstream",
+                   source=record.upstream_ke)
+        + _section("Downstream event", _event_link(dn, dn_url), level=5, hid="rel_downstream",
+                   source=record.downstream_ke)
+        + _section("Key Event Relationship Overview", _overview_inner(record), hid="rel_overview",
+                   source=record.ker_structure)
+        + _section("Key Event Relationship Description", _prose(record, "ker_description"),
+                   hid="how_does_rel_work",
+                   source=[record.ker_structure, _ponder_ref(record, "ker_description")])
+        + _section("Evidence Collection Strategy", _prose(record, "evidence_strategy"),
+                   hid="evidence_collection_strategy", source=[record.ker_structure, _ponder_ref(record)])
+        + _section("Evidence Supporting this KER", evidence_inner, hid="evidence",
+                   source=[record.ker_structure, _ponder_ref(record)])
+        + _section("Known modulating factors", _modulating_inner(record), hid="modulating_factors",
+                   source=[record.ker_structure, _ponder_ref(record)])
         + _section("Quantitative Understanding of the Linkage", qu_inner, hid="understand_link",
-                   badge=rb("quantitative_understanding"))
-        + _section("Domain of Applicability", _prose(record, "domain_of_applicability"), hid="tax_evidence")
-        + _section("References", _references_inner(record), hid="references")
+                   badge=rb("quantitative_understanding"), source=[record.ker_structure, _ponder_ref(record)])
+        + _section("Domain of Applicability", _prose(record, "domain_of_applicability"),
+                   hid="tax_evidence", source=[record.ker_structure, _ponder_ref(record)])
+        + _section("References", _references_inner(record), hid="references",
+                   source=_ponder_ref(record))
+        + _print_footer(record)
     )
     return f'<div class="doc-container"><article>{body}</article></div>'
+
+
+def _print_footer(record) -> str:
+    from backend.synthesis.pdf import print_footer_html
+
+    return print_footer_html(record)
 
 
 def _read_asset(name: str) -> str:
@@ -481,22 +546,55 @@ def _doc(record, head: str, logo_src: str) -> str:
 
 
 def build_aopwiki_page_html(record) -> str:
-    css = _read_asset("bootstrap.min.css") + "\n" + _read_asset("application.css") + "\n" + _EXTRA_CSS
+    # NA-15: the printed page carries the source checksum in a running footer.
+    from backend.synthesis.pdf import print_footer_css
+
+    css = (_read_asset("bootstrap.min.css") + "\n" + _read_asset("application.css")
+           + "\n" + _EXTRA_CSS + "\n" + print_footer_css(record))
     return _doc(record, f"<style>{css}</style>", _logo_data_uri())
 
 
 def build_aopwiki_page_bundle(record) -> dict[str, Any]:
+    """The proposal bundle for one relationship.
+
+    NA-13 and NA-22: ``README.md``, ``PROVENANCE.txt``, ``origins.csv`` and the
+    PROV-O sidecar travel with every bundle, and the XML goes in beside the
+    page so the bundle carries the machine-readable form too.
+    """
+    from lxml import etree as _etree
+
+    from backend.synthesis.export_bundle import attach_bundle_files
+    from backend.synthesis.xml_builder import build_ker_xml, ker_origin_map
+
     head = (
         '<link rel="stylesheet" href="./AOP-Wiki_files/bootstrap.min.css">'
         '<link rel="stylesheet" href="./AOP-Wiki_files/application.css">'
         f'<style>{_EXTRA_CSS}</style>'
     )
-    return {
-        "AOP-Wiki.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
+    stem = f"ker_{_re.sub(r'[^A-Za-z0-9_.-]', '_', str(record.ker_id))}_v{record.version}"
+    origins = ker_origin_map(record)
+    bundle: dict[str, Any] = {
+        "proposal.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
         "AOP-Wiki_files/bootstrap.min.css": _read_asset("bootstrap.min.css"),
         "AOP-Wiki_files/application.css": _read_asset("application.css"),
         "AOP-Wiki_files/logo.png": (_ASSETS / "logo.png").read_bytes(),
     }
+    try:
+        bundle[f"{stem}.xml"] = _etree.tostring(
+            build_ker_xml(record), encoding="unicode", pretty_print=True)
+    except Exception as exc:  # noqa: BLE001
+        # A record the XML builder refuses (a stub, under NA-20) still gets a
+        # bundle, and the refusal is stated instead of producing a silent gap.
+        bundle["XML_NOT_EXPORTED.txt"] = (
+            f"The AOP-Wiki XML was not written for this record: {exc}\n")
+    bundle["AOP-Wiki.htm"] = bundle["proposal.htm"]
+    return attach_bundle_files(
+        bundle, record, origins_csv=origins.csv(),
+        xml_name=f"{stem}.xml",
+        descriptions={
+            "proposal.htm": "The assessment, laid out for reading and printing.",
+            "AOP-Wiki.htm": "The same page under its previous file name.",
+        })
 
 
 def build_aopwiki_page_zip(record) -> bytes:

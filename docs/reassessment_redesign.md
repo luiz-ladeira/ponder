@@ -16,7 +16,7 @@ becomes safe *after* Change 1.
 
 These changes make the pipeline **honest, complete, and corroborating** — they do
 not make the output identical run-to-run. The irreducible stochastic sources
-(Gemini at T=0 is not bit-deterministic; live Europe PMC ranking) remain. What
+(an LLM call is not bit-deterministic; live Europe PMC ranking) remain. What
 changes:
 
 - the **bank feedback loop** (hidden mutable state that reshaped each run's seeds)
@@ -216,7 +216,7 @@ def _extract_all_papers(self, record, statements, papers,
                             progress_cb, cancel_check, diagnostics)
 ```
 
-**Parallelism:** `gated_generate` already serialises through the global Gemini
+**Parallelism:** `gated_generate` already serialises through the global LLM
 limiter, so `_extract_all_papers` can fan out one task per paper with a
 `ThreadPoolExecutor` exactly as `_sharded_gather` does today (shard = one whole
 paper). Statements append under the existing dispatch; keep the same dedup.

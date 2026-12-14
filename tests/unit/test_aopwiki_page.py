@@ -97,7 +97,13 @@ def test_aopwiki_page_shows_quarterly_date_not_hash(monkeypatch):
                         lambda: {"release": "2026-10-01", "sha256": "68d69ec06e92ffff"})
     html = build_aopwiki_page_html(_record())
     assert "2026-10-01 quarterly release" in html
-    assert "68d69ec06e92" not in html.split("</head>")[1]  # hash not shown in the body
+    # The hash is not what the page LEADS with: the draft note quotes the
+    # quarterly date. NA-13 then requires the checksum itself to appear, so it
+    # is looked for in the provenance block and nowhere else.
+    body = html.split("</head>")[1]
+    before_provenance = body.split('class="ponder-note ponder-provenance"')[0]
+    assert "68d69ec06e92" not in before_provenance
+    assert "68d69ec06e92" in body
 
 
 def test_aopwiki_page_renders_badges_and_tables():
@@ -109,10 +115,21 @@ def test_aopwiki_page_renders_badges_and_tables():
     assert "Smith J (2019)" in html                           # APA reference
 
 
+#: NA-22 and NA-13 added four files to every bundle, and renamed the page to
+#: ``proposal.htm`` while keeping ``AOP-Wiki.htm`` as an alias for one release.
+BUNDLE_CONTENTS = {
+    "proposal.htm", "AOP-Wiki.htm",
+    "AOP-Wiki_files/bootstrap.min.css", "AOP-Wiki_files/application.css",
+    "AOP-Wiki_files/logo.png",
+    "README.md", "PROVENANCE.txt", "origins.csv", "prov.jsonld",
+}
+
+
 def test_aopwiki_bundle_has_html_and_css_assets():
     bundle = build_aopwiki_page_bundle(_record())
-    assert set(bundle) == {"AOP-Wiki.htm", "AOP-Wiki_files/bootstrap.min.css",
-                           "AOP-Wiki_files/application.css", "AOP-Wiki_files/logo.png"}
+    xml = {n for n in bundle if n.endswith(".xml")}
+    assert len(xml) == 1
+    assert set(bundle) == BUNDLE_CONTENTS | xml
     htm = bundle["AOP-Wiki.htm"]
     assert './AOP-Wiki_files/bootstrap.min.css' in htm   # links the local assets
     assert './AOP-Wiki_files/application.css' in htm
@@ -126,8 +143,9 @@ def test_aopwiki_zip_is_valid_and_complete():
     data = build_aopwiki_page_zip(_record())
     z = zipfile.ZipFile(io.BytesIO(data))
     names = set(z.namelist())
-    assert names == {"AOP-Wiki.htm", "AOP-Wiki_files/bootstrap.min.css",
-                     "AOP-Wiki_files/application.css", "AOP-Wiki_files/logo.png"}
+    assert names == BUNDLE_CONTENTS | {n for n in names if n.endswith(".xml")}
+    assert "README.md" in names          # NA-22: every ZIP carries it
+    assert "PROVENANCE.txt" in names     # NA-13
     assert z.testzip() is None
 
 

@@ -21,7 +21,7 @@ import pytest
 from backend.agent import aop_orchestrator as orch
 from backend.agent import orchestrator as ker_orch
 from backend.agent.cancellation import JobCancelled, raise_if_cancelled
-from backend.ingestion import AopWikiSnapshot, fetch_aop
+from backend.sources.aopwiki import AopWikiSnapshot, fetch_aop
 from backend.models.aop import AuthoredOrigin, LinkStatus
 from backend.store.aop_db import AopStore
 

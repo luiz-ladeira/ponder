@@ -1,0 +1,314 @@
+{
+  "bootstrap": {
+    "b": 2000,
+    "cluster": "key event relationship id",
+    "seed": 20261210
+  },
+  "fields": {
+    "evidence": {
+      "block": {
+        "bowker": {},
+        "confusion": {},
+        "degenerate_rater": [
+          "AOP:150",
+          "AOP:156",
+          "AOP:21",
+          "AOP:470"
+        ],
+        "gwet_ac2": 0.8626583293724979,
+        "kappa_linear": 0.6615185064650586,
+        "kappa_linear_ci": {
+          "b": 2000,
+          "hi": 0.8276697946373094,
+          "lo": 0.4516516228154407,
+          "n_clusters": 52,
+          "n_resamples_ok": 2000,
+          "point": 0.6615185064650586,
+          "seed": 20261210
+        },
+        "krippendorff_ordinal": 0.6554520462251959,
+        "marginals": {
+          "High": 61,
+          "Low": 13,
+          "Moderate": 55
+        },
+        "marginals_by_rater": {
+          "AOP:12": {
+            "High": 1,
+            "Low": 3,
+            "Moderate": 3
+          },
+          "AOP:13": {
+            "High": 1,
+            "Low": 4,
+            "Moderate": 1
+          },
+          "AOP:15": {
+            "High": 1
+          },
+          "AOP:150": {
+            "High": 3
+          },
+          "AOP:155": {
+            "High": 1,
+            "Moderate": 5
+          },
+          "AOP:156": {
+            "Moderate": 5
+          },
+          "AOP:157": {
+            "High": 1,
+            "Low": 1,
+            "Moderate": 4
+          },
+          "AOP:158": {
+            "Low": 1,
+            "Moderate": 4
+          },
+          "AOP:159": {
+            "High": 2,
+            "Moderate": 5
+          },
+          "AOP:17": {
+            "High": 1,
+            "Moderate": 2
+          },
+          "AOP:21": {
+            "High": 3
+          },
+          "AOP:23": {
+            "High": 4,
+            "Moderate": 3
+          },
+          "AOP:25": {
+            "High": 4,
+            "Moderate": 3
+          },
+          "AOP:272": {
+            "High": 7,
+            "Moderate": 3
+          },
+          "AOP:296": {
+            "High": 6,
+            "Moderate": 1
+          },
+          "AOP:38": {
+            "High": 1
+          },
+          "AOP:42": {
+            "High": 3,
+            "Moderate": 1
+          },
+          "AOP:455": {
+            "High": 2,
+            "Moderate": 3
+          },
+          "AOP:456": {
+            "High": 4,
+            "Moderate": 2
+          },
+          "AOP:470": {
+            "High": 5
+          },
+          "AOP:478": {
+            "High": 5,
+            "Low": 2,
+            "Moderate": 5
+          },
+          "AOP:48": {
+            "Low": 1,
+            "Moderate": 2
+          },
+          "AOP:482": {
+            "High": 1
+          },
+          "AOP:483": {
+            "High": 3,
+            "Moderate": 2
+          },
+          "AOP:54": {
+            "High": 2,
+            "Low": 1,
+            "Moderate": 1
+          }
+        },
+        "mean_signed_difference": null,
+        "n_clusters": 52,
+        "n_gradings": 129,
+        "n_items": 52,
+        "n_pairs": 113,
+        "not_specified": {
+          "ci_hi": 0.028190969749726368,
+          "ci_lo": 0.0,
+          "count": 0,
+          "n": 129,
+          "rate": 0.0
+        },
+        "notes": [
+          "A rater answered one rated level for every item it graded (AOP:150, AOP:156, AOP:21, AOP:470). Its coefficients are not evidence of concordance: a constant rater carries no information, and the criterion must fail on the marginals whatever the coefficient says."
+        ],
+        "raw_agreement": 0.8053097345132744
+      },
+      "ceiling_statement": "Over 52 endorsed key event relationships graded by more than one endorsed AOP (113 pairwise gradings), the evidence grade has raw agreement 0.805, Krippendorff's ordinal alpha 0.655 and linear-weighted kappa 0.662 with a KER-bootstrap 95% interval of [0.452, 0.828].",
+      "n_kers_graded_more_than_once": 52,
+      "n_kers_with_a_disagreement": 14,
+      "n_pairwise_gradings": 113
+    },
+    "quantitative-understanding-value": {
+      "block": {
+        "bowker": {},
+        "confusion": {},
+        "degenerate_rater": [
+          "AOP:296"
+        ],
+        "gwet_ac2": 0.8917455751538335,
+        "kappa_linear": 0.7283877396090339,
+        "kappa_linear_ci": {
+          "b": 2000,
+          "hi": 0.8840636945900103,
+          "lo": 0.4930588990531215,
+          "n_clusters": 42,
+          "n_resamples_ok": 2000,
+          "point": 0.7283877396090339,
+          "seed": 20261210
+        },
+        "krippendorff_ordinal": 0.7529433604164275,
+        "marginals": {
+          "High": 10,
+          "Low": 53,
+          "Moderate": 44
+        },
+        "marginals_by_rater": {
+          "AOP:15": {
+            "Moderate": 1
+          },
+          "AOP:150": {
+            "Low": 1,
+            "Moderate": 2
+          },
+          "AOP:155": {
+            "Low": 5,
+            "Moderate": 1
+          },
+          "AOP:156": {
+            "Low": 3,
+            "Moderate": 2
+          },
+          "AOP:157": {
+            "Low": 5,
+            "Moderate": 1
+          },
+          "AOP:158": {
+            "Low": 3,
+            "Moderate": 2
+          },
+          "AOP:159": {
+            "Low": 5,
+            "Moderate": 2
+          },
+          "AOP:21": {
+            "Low": 1,
+            "Moderate": 2
+          },
+          "AOP:23": {
+            "Low": 2,
+            "Moderate": 5
+          },
+          "AOP:25": {
+            "Low": 1,
+            "Moderate": 6
+          },
+          "AOP:272": {
+            "High": 3,
+            "Low": 5,
+            "Moderate": 2
+          },
+          "AOP:296": {
+            "Low": 7
+          },
+          "AOP:42": {
+            "Low": 1,
+            "Moderate": 3
+          },
+          "AOP:455": {
+            "Low": 1,
+            "Moderate": 4
+          },
+          "AOP:456": {
+            "Low": 2,
+            "Moderate": 4
+          },
+          "AOP:470": {
+            "High": 2,
+            "Low": 1,
+            "Moderate": 2
+          },
+          "AOP:478": {
+            "High": 4,
+            "Low": 7,
+            "Moderate": 1
+          },
+          "AOP:482": {
+            "Moderate": 1
+          },
+          "AOP:483": {
+            "High": 1,
+            "Low": 2,
+            "Moderate": 2
+          },
+          "AOP:54": {
+            "Low": 1,
+            "Moderate": 1
+          }
+        },
+        "mean_signed_difference": null,
+        "n_clusters": 42,
+        "n_gradings": 107,
+        "n_items": 42,
+        "n_pairs": 99,
+        "not_specified": {
+          "ci_hi": 0.033887999474011485,
+          "ci_lo": 0.0,
+          "count": 0,
+          "n": 107,
+          "rate": 0.0
+        },
+        "notes": [
+          "A rater answered one rated level for every item it graded (AOP:296). Its coefficients are not evidence of concordance: a constant rater carries no information, and the criterion must fail on the marginals whatever the coefficient says."
+        ],
+        "raw_agreement": 0.8181818181818182
+      },
+      "ceiling_statement": "Over 42 endorsed key event relationships graded by more than one endorsed AOP (99 pairwise gradings), the quantitative-understanding-value grade has raw agreement 0.818, Krippendorff's ordinal alpha 0.753 and linear-weighted kappa 0.728 with a KER-bootstrap 95% interval of [0.493, 0.884].",
+      "n_kers_graded_more_than_once": 42,
+      "n_kers_with_a_disagreement": 9,
+      "n_pairwise_gradings": 99
+    }
+  },
+  "readings": [
+    "Shared authorship inflates this figure: AOP author teams overlap, and a grade copied from a sibling AOP is not an independent second judgement.",
+    "Legitimate contextual difference deflates it: the Handbook grades a relationship within an AOP, so the same KER can honestly carry different grades in two AOPs with different stressors, species or life stages.",
+    "The two cannot be separated in this snapshot. Quote the figure with both readings or do not quote it."
+  ],
+  "schema": "ponder.reference_consistency/1",
+  "snapshot": {
+    "filename": "aop-wiki-snapshot.xml",
+    "release": "2026-10-01",
+    "sha256": "68d69ec06e92b3ca86f5107caed32a318544b4f272de6b9d7a757afaa39a313e",
+    "size_bytes": 51986317
+  },
+  "strata": [
+    "WPHA/WNT Endorsed"
+  ],
+  "universe": {
+    "evidence": {
+      "distinct_aops": 42,
+      "distinct_kers": 259,
+      "slots": 340
+    },
+    "quantitative-understanding-value": {
+      "distinct_aops": 42,
+      "distinct_kers": 259,
+      "slots": 340
+    }
+  }
+}

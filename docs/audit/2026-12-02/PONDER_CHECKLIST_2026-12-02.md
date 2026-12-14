@@ -1,4 +1,5 @@
 # Ponder, development checklist from the 2026-12-02 audit
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 Every task below is an action item extracted from one of the thirteen audit documents, with a
 reference back to the document, the section and the line it came from. Nothing here is new: it is the

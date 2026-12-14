@@ -1,4 +1,5 @@
 # Lane AO: AOP-level evaluation, essentiality, AOP exports and the KE-to-method quantification mapping
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 *Ponder full-scope audit, 2026-12-02. Lane tag for new issues: `AO`. Scope: roadmap topic 9 in full, topic 11 for its AOP parts; items A-01 to A-15, H-10, H-11, H-12, H-17, H-20, and the AOP-Wiki XSD obligations.*
 

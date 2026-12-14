@@ -1,0 +1,90 @@
+# Ponder, deployed (NA-28).
+#
+# One service. The image is built and published by CI on a version tag and is
+# never built here: a host that builds its own image cannot be told which commit
+# it is running, which is the whole point of pinning PONDER_VERSION.
+#
+#   docker compose pull && docker compose up -d
+#
+# Staging is this same file under a second project name, so the two share no
+# container, no volume and no port:
+#
+#   COMPOSE_PROJECT_NAME=ponder-staging PONDER_PORT=8011 docker compose up -d
+#
+# HTTPS comes from a reverse proxy (Caddy or nginx) in front of PONDER_PORT.
+# Only the proxy's port faces the network; the bind address below is the
+# loopback by default, so an instance is not reachable before the proxy exists
+# and the §2 gate (owner-only until G6) holds by construction.
+
+name: ponder
+
+services:
+  ponder:
+    # Pinned by digest-checked tag. scripts/deploy.sh verifies that the digest
+    # matches the release notes before it pulls.
+    image: ghcr.io/${PONDER_IMAGE_OWNER:?set PONDER_IMAGE_OWNER in .env}/ponder:${PONDER_VERSION:?set PONDER_VERSION in .env}
+    container_name: ${COMPOSE_PROJECT_NAME:-ponder}-app
+    restart: unless-stopped
+
+    # Loopback by default. Put the reverse proxy in front of it; publishing
+    # 0.0.0.0 here would expose the instance the moment the host has a public
+    # address, before any of G6 is done.
+    ports:
+      - "${PONDER_BIND:-127.0.0.1}:${PONDER_PORT:-8010}:8010"
+
+    environment:
+      # The version the application reports at /about. Compared against the
+      # running image's tag by `deploy.sh status`, so a half-finished upgrade
+      # is visible rather than silent.
+      PONDER_VERSION: ${PONDER_VERSION}
+      PONDER_DATA_DIR: /data
+      DB_PATH: /data/causality.duckdb
+      AOPWIKI_DUMP_PATH: /data/aop-wiki-snapshot.xml
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Anthropic is the only provider until after the first release.
+      LLM_PROVIDER: anthropic
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      # The key-encryption key lives OUTSIDE data/, in the environment or in a
+      # file the container reads; it is never written into the volume it
+      # protects, because a backup of that volume would then carry both halves.
+      PONDER_KEK: ${PONDER_KEK:-}
+      PONDER_KEK_FILE: ${PONDER_KEK_FILE:-}
+      PONDER_SOURCE: ${PONDER_SOURCE:-aopwiki}
+
+    volumes:
+      # The DuckDB file, the snapshot and secret.key. One writer: DuckDB holds
+      # the file lock, so this volume is mounted by exactly one container and
+      # `--workers 2` is not a configuration this file supports.
+      - ponder-data:/data
+      # The key-encryption key, mounted read-only from outside the data volume.
+      # OD5-08 (b). Required, not defaulted to /dev/null: an encryption key
+      # that is silently absent is the failure noticed last, and the
+      # application's key reader exists now, so Compose refuses to start
+      # rather than starting without one.
+      - ${PONDER_KEK_HOST_FILE:?set PONDER_KEK_HOST_FILE to the host path of the key-encryption key file}:/run/secrets/ponder-kek:ro
+
+    healthcheck:
+      # /health is what deploy.sh waits for after an upgrade and what triggers
+      # the automatic rollback when it does not come back.
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=5).status==200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+    # A migration runs at start-up and takes its own copy of the database
+    # first. Stopping the container mid-migration is the one way to leave a
+    # half-applied schema, so the stop grace period is generous.
+    stop_grace_period: 120s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  ponder-data:
+    name: ${COMPOSE_PROJECT_NAME:-ponder}-data

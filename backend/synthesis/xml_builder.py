@@ -19,6 +19,56 @@ import xmlschema
 from lxml import etree
 
 from backend.models import EvaluationRecord, canonical_sex
+from backend.synthesis.aopwiki_xml import (
+    Origin,
+    OriginMap,
+    _proposal_preamble,
+    classify_origins,
+    origin_map_element,
+)
+
+#: ``<key-event-relationship>`` field paths and where each value comes from
+#: (NA-22). Everything under ``weight-of-evidence`` and
+#: ``quantitative-understanding`` is Ponder's own assessment, never AOP-Wiki's:
+#: the builder never re-exports an AOP-Wiki rating.
+KER_FIELD_ORIGINS: dict[str, str] = {
+    "title": Origin.AOPWIKI,
+    "title/upstream-id": Origin.AOPWIKI,
+    "title/downstream-id": Origin.AOPWIKI,
+    "title/detail-level": Origin.AOPWIKI,
+    "description": Origin.AOPWIKI,
+    "evidence-collection-strategy": Origin.AOPWIKI,
+    "weight-of-evidence": Origin.PONDER_LLM,
+    "weight-of-evidence/value": Origin.PONDER_LLM,
+    "weight-of-evidence/biological-plausibility": Origin.PONDER_LLM,
+    "weight-of-evidence/emperical-support-linkage": Origin.PONDER_LLM,
+    "weight-of-evidence/uncertainties-or-inconsistencies": Origin.PONDER_LLM,
+    "known-modulating-factors": Origin.PONDER_LLM,
+    "quantitative-understanding": Origin.PONDER_LLM,
+    "quantitative-understanding/description": Origin.PONDER_LLM,
+    "quantitative-understanding/support-evidence": Origin.PONDER_LLM,
+    "quantitative-understanding/response-response-relationship": Origin.PONDER_LLM,
+    "quantitative-understanding/time-scale": Origin.PONDER_LLM,
+    "quantitative-understanding/feedforward-feedback-loops": Origin.PONDER_LLM,
+    "applicability": Origin.PONDER_LLM,
+    "applicability/sex": Origin.PONDER_LLM,
+    "applicability/sex/evidence": Origin.PONDER_LLM,
+    "applicability/sex/sex": Origin.PONDER_LLM,
+    "applicability/life-stage": Origin.PONDER_LLM,
+    "applicability/life-stage/evidence": Origin.PONDER_LLM,
+    "applicability/life-stage/life-stage": Origin.PONDER_LLM,
+    "applicability/taxonomy": Origin.AOPWIKI,
+    "applicability/taxonomy/evidence": Origin.AOPWIKI,
+    "references": Origin.AOPWIKI,
+    "source": Origin.AOPWIKI,
+    "source-internal-id": Origin.AOPWIKI,
+    "uri": Origin.AOPWIKI,
+    "creation-timestamp": Origin.AOPWIKI,
+    "last-modification-timestamp": Origin.AOPWIKI,
+}
+from backend.sources.source_ref import SourceRef, source_ref_of
+from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
+from backend.synthesis.source_labels import label_attrs, label_text
 
 log = logging.getLogger(__name__)
 
@@ -33,8 +83,32 @@ def _el(parent: etree._Element, tag: str, text: str | None = None, **attrs) -> e
     return child
 
 
-def build_ker_xml(record: EvaluationRecord) -> etree._Element:
-    """Build a <data> element containing the evaluated KER, XSD-compliant."""
+def _refuse_stub(record) -> SourceRef | None:
+    """Refuse the export when the structure under it was never resolved (NA-20).
+
+    A stub carries no AOP-Wiki structure at all. Exporting one would propose a
+    relationship whose endpoints, detail level and description are placeholders,
+    and the proposal is meant for a human to submit to AOP-Wiki.
+    """
+    ref = (source_ref_of(record) or source_ref_of(getattr(record, "ker_structure", None))
+           or source_ref_of(getattr(record, "structure", None)))
+    if ref is not None:
+        ref.assert_exportable(f"evaluation {getattr(record, 'id', '')}".strip())
+    elif getattr(record, "aop_wiki_snapshot_version", "") == "stub":
+        # Legacy rows carry no ref; the old marker still identifies a stub.
+        SourceRef.stub().assert_exportable(f"evaluation {getattr(record, 'id', '')}".strip())
+    return ref
+
+
+def build_ker_xml(record: EvaluationRecord, origins: OriginMap | None = None) -> etree._Element:
+    """Build a <data> element containing the evaluated KER, XSD-compliant.
+
+    NA-22: the ``vendor-specific`` block says ``status="proposal"`` and carries
+    an origin entry for every field written. ``origins`` is an out-parameter —
+    pass one in to read the same map the XML carries.
+    """
+    origins = origins if origins is not None else OriginMap()
+    _refuse_stub(record)
     root = etree.Element(f"{{{_NS}}}data", nsmap={None: _NS})
     ker_el = etree.SubElement(root, f"{{{_NS}}}key-event-relationship", id=record.ker_structure.id)
 
@@ -119,9 +193,35 @@ def build_ker_xml(record: EvaluationRecord) -> etree._Element:
             "version": "1",
         }
     )
+    _proposal_preamble(vendor_el)
+    from backend.synthesis.export_bundle import provenance_element
+    vendor_el.append(provenance_element(record))
     _build_vendor_specific(vendor_el, record)
 
+    unknown = classify_origins(
+        ker_el, KER_FIELD_ORIGINS, origins=origins,
+        release=record.aop_wiki_snapshot_version or "",
+        detail="read from the AOP-Wiki snapshot")
+    if unknown:
+        log.warning("KER XML: %d field(s) have no origin rule: %s",
+                    len(unknown), ", ".join(unknown))
+        for path in unknown:
+            origins.record(f"key-event-relationship[{ker_el.get('id')}]/{path}",
+                           Origin.PONDER_SYSTEM,
+                           detail="no origin rule; classified as system output")
+    vendor_el.append(origin_map_element(origins))
+
     return root
+
+
+def ker_origin_map(record: EvaluationRecord) -> OriginMap:
+    """The origin map for this relationship's export, for ``origins.csv``."""
+    origins = OriginMap()
+    try:
+        build_ker_xml(record, origins)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("origin map unavailable for %s: %s", record.id, exc)
+    return origins
 
 
 # The XSD <sex> controlled vocabulary + the free-text->enum normaliser live in
@@ -234,7 +334,40 @@ def _build_quantitative_understanding(ker_el: etree._Element, record: Evaluation
         _el(qu_el, "feedforward-feedback-loops", fb)
 
 
+def build_source_ref_element(parent: etree._Element, obj, *, tag: str = "source-ref",
+                             field: str = "") -> etree._Element:
+    """The provenance block, as attributes AND as the rendered label (NA-21).
+
+    Attributes so a machine can read it, text so a person reading the XML sees
+    the same sentence the page and the report show.
+    """
+    ref = source_ref_of(obj)
+    el = etree.SubElement(parent, tag)
+    for key, value in label_attrs(ref).items():
+        if value:
+            el.set(key, str(value))
+    if field:
+        el.set("field", field)
+    note = ref.vendor_note() if ref is not None else ""
+    if note:
+        # NH-11: a forked entity says what it proposes to revise, and from
+        # which snapshot. Without it the export reads as a new entity.
+        el.set("proposed-revision", note)
+    el.text = label_text(ref, field=field)
+    return el
+
+
 def _build_vendor_specific(parent: etree._Element, record: EvaluationRecord) -> None:
+    independence = etree.SubElement(parent, "independence-statement")
+    independence.text = INDEPENDENCE_STATEMENT
+    export_note = etree.SubElement(parent, "export-status")
+    export_note.text = EXPORT_IS_A_PROPOSAL
+    build_source_ref_element(parent, record.source_ref or record.ker_structure,
+                             field="relationship structure")
+    build_source_ref_element(parent, record.upstream_ke, tag="source-ref",
+                             field="upstream key event")
+    build_source_ref_element(parent, record.downstream_ke, tag="source-ref",
+                             field="downstream key event")
     meta = etree.SubElement(parent, "evaluation-metadata")
     meta.set("evaluation-id", record.id)
     meta.set("ker-id", record.ker_id)
@@ -300,6 +433,9 @@ def _build_vendor_specific(parent: etree._Element, record: EvaluationRecord) -> 
                 rows_el = etree.SubElement(t_el, "table-rows")
                 rows_el.text = json.dumps(tr.table_rows)
 
+    # OD-57: the export says, in the open, that no appraisal was performed.
+    from backend.synthesis.policy_text import no_appraisal_statement
+    etree.SubElement(parent, "study-quality-appraisal").text = no_appraisal_statement()
     stmts_el = etree.SubElement(parent, "grounded-statements")
     for s in record.statements:
         s_el = etree.SubElement(stmts_el, "statement")
@@ -307,7 +443,11 @@ def _build_vendor_specific(parent: etree._Element, record: EvaluationRecord) -> 
         s_el.set("consideration", s.consideration_key)
         s_el.set("status", s.status.value)
         s_el.set("supports", str(s.supports).lower())
-        s_el.set("tier", str(s.study_design_tier))
+        # OD-57. The export used to carry tier="3" on every statement. The
+        # number was a constant default, not a measurement: Ponder adopted no
+        # study-quality instrument and computed no grade, so a reader was being
+        # handed a quality tier that nothing stood behind. It is gone, and
+        # ``no_appraisal_statement()`` says in the open that none was performed.
         claim_el = etree.SubElement(s_el, "claim")
         claim_el.text = s.claim
         span_el = etree.SubElement(s_el, "span")

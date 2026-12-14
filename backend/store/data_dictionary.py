@@ -1,0 +1,523 @@
+"""
+NF-07: the data dictionary, generated from the schema.
+
+Every column of every table, with what it holds. Two sources feed it, in this
+order:
+
+1. **The DDL itself.** Most columns carry a trailing ``-- comment`` in the
+   ``CREATE TABLE`` text, written by whoever added the column. Harvesting those
+   means the dictionary is correct by construction for every column documented
+   at its source, and that a new column documented there appears here with no
+   second edit.
+2. **:data:`SUPPLEMENT`**, for columns whose DDL carries no comment. Filling
+   this by hand is the stewardship work NF-07 names; moving an entry from here
+   into the DDL is an improvement and needs no change to this module, because
+   the DDL wins.
+
+The acceptance is a test that FAILS for any column with no entry, which is what
+:func:`missing_entries` returns. A dictionary that silently omits a column is
+worse than none, because a reader believes they have seen the whole schema.
+
+Views are documented separately (:data:`VIEW_NOTES`): a view's columns are
+another table's columns under other names, and repeating the description would
+create two places to correct it.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+STORE_DIR = Path(__file__).resolve().parent
+
+#: ``CREATE TABLE IF NOT EXISTS <name> ( … );`` in any store module.
+_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+)\s*\((.*?)\n\);", re.S)
+
+#: One column line, with its optional trailing comment.
+_COLUMN = re.compile(r"^(\w+)\s+[A-Z][^-]*?(?:--\s*(.*))?$")
+
+#: Line starts that are constraints, not columns.
+_NOT_COLUMNS = frozenset({"PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT"})
+
+#: What each view is, since its columns are documented on the table beneath it.
+VIEW_NOTES: dict[str, str] = {
+    "catalogue_assay": ("EMOD's Assay, as a rename of catalogue_method. A view "
+                        "rather than a table so the two cannot drift (NM-03)."),
+    "catalogue_observation": ("EMOD's Observation, as a rename of method_ke_link "
+                              "(NM-03, NM-04)."),
+}
+
+SUPPLEMENT: dict[str, dict[str, str]] = {
+    "admin_audit": {
+        "action": "What was done, as a verb the audit view prints.",
+        "actor_email": "The administrator's address at the time, kept so the trail reads without a join.",
+        "actor_id": "The administrator who took the action.",
+        "actor_name": "The administrator's display name at the time.",
+        "actor_orcid": "The administrator's ORCID iD at the time, empty when they had none.",
+        "after_value": "The value after the change.",
+        "before_value": "The value before the change, for a reversible record.",
+        "field": "The field that changed, when the action changed one.",
+        "id": "Primary key of one recorded administrative action.",
+        "note": "Free text the administrator gave as a reason.",
+        "occurred_at": "When the action was taken.",
+        "subject_id": "The account or object the action was taken on.",
+    },
+    "aop_evaluations": {
+        "aop_id": "The AOP this assessment is of.",
+        "created_at": "When the assessment row was written.",
+        "id": "Primary key of one AOP-level assessment.",
+        "snapshot_ver": "The AOP-Wiki snapshot release the assessment read.",
+        "version": "Assessment version, incremented per re-run.",
+        "visibility": "Privacy level of this assessment: private, platform or public (NP-01).",
+        "visibility_confirmed_at": "When the level was widened.",
+        "visibility_confirmed_by": "Who widened the level, since widening is never implicit.",
+    },
+    "aop_ker_links": {
+        "aop_eval_id": "The AOP assessment this link belongs to.",
+        "ker_id": "The key event relationship linked into that AOP.",
+        "order_index": "Position of the relationship in the AOP's own order.",
+    },
+    "authored_entities": {
+        "created_at": "When the entity was first written.",
+        "created_by": "Who wrote it.",
+        "current_ver": "The version a read without a version returns.",
+        "deleted_at": "When it was soft-deleted; null while live.",
+        "deleted_by": "Who deleted it.",
+        "derived_from": "The AOP-Wiki entity this was forked from (NH-11, OD-14); null when authored outright.",
+        "id": "The Ponder-minted identifier of an authored key event or relationship (NF-12).",
+        "kind": "ke or ker.",
+    },
+    "authored_entity_versions": {
+        "change_note": "What the author said changed.",
+        "created_at": "When this version was written.",
+        "created_by": "Who wrote it.",
+        "entity_id": "The authored entity this version is of.",
+        "etag": "Concurrency token; an edit without a matching If-Match is refused.",
+        "payload": "The stored structure for this version, as JSON.",
+        "version": "Version number, increasing by one per edit.",
+    },
+    "authored_usage": {
+        "aop_eval_id": "The AOP assessment that uses it.",
+        "entity_id": "The authored entity being used.",
+        "used_ver": "The version that AOP was built against, never upgraded silently (NA-07).",
+    },
+    "catalogue_method": {
+        "authority": "Who stands behind the row: aopwiki_authoritative, ponder_curated, ponder_proposed or ponder_llm_proposed.",
+        "biological_action": "The direction of change the method reads, from EMOD's BiologicalActionEnum.",
+        "classification": "EMOD Assay.classification: how the method is grouped.",
+        "curated_at": "When a curator decided the row's share state.",
+        "curation_note": "What the curator wrote when deciding.",
+        "description": "What the method does, in prose.",
+        "detection_technology": "How the readout is detected; EMOD Assay.detection_technology.",
+        "endpoint_curie": "CURIE of the targeted endpoint, when it resolved to a term.",
+        "endpoint_free_text": "The endpoint as the source wrote it, when no term applies.",
+        "endpoint_iri": "IRI of that endpoint term.",
+        "endpoint_is_free_text": "True when the endpoint is free text and was flagged as such.",
+        "endpoint_label": "Label of that endpoint term.",
+        "external_assay_id": "The method's id in another catalogue, when it has one.",
+        "extracted_at": "When the extraction that produced the row ran.",
+        "instrument": "The measuring device, as the source names it.",
+        "seed_key": "Natural key of a seeded row, which is what makes seeding idempotent.",
+        "source_doi": "DOI of the paper or dataset the method was read from.",
+        "source_pmcid": "Europe PMC id of the paper the method was read from.",
+        "source_pmid": "PubMed id of that paper, when it has one.",
+        "study_type": "Methods2AOP study type: in vitro, in vivo, in chemico or in silico.",
+        "test_guideline": "The published test guideline the method follows, when any.",
+        "title": "The method's name, as a reader would say it.",
+    },
+    "catalogue_method_ref": {
+        "added_at": "When the reference was attached.",
+        "method_id": "The method the reference belongs to.",
+    },
+    "catalogue_provenance": {
+        "id": "Primary key of one provenance event.",
+        "note": "Free text about the event, for a reader.",
+    },
+    "catalogue_test_system": {
+        "cell_curie": "Cell Ontology CURIE of the cell type.",
+        "cell_label": "Label of that cell type.",
+        "cell_line_curie": "Cell Line Ontology CURIE of the cell line.",
+        "cell_line_label": "Label of that cell line.",
+        "culture_mode": "How the cells were cultured, as written.",
+        "exposure_route": "How the stressor reached the system, as written.",
+        "id": "Primary key of one test system.",
+        "label": "How the system is named in a list.",
+        "life_stage_curie": "CURIE of the life stage, when resolved.",
+        "life_stage_iri": "IRI of that life stage term.",
+        "life_stage_label": "Label of that life stage term.",
+        "life_stage_text": "The life stage as the source wrote it.",
+        "method_id": "The method run in this system.",
+        "organ_curie": "UBERON CURIE of the organ or tissue.",
+        "organ_label": "Label of that organ or tissue.",
+        "recorded_at": "When the test system row was written.",
+        "sex_curie": "PATO CURIE of the sex, when resolved.",
+        "sex_iri": "IRI of that sex term.",
+        "sex_label": "Label of that sex term.",
+        "sex_text": "The sex as the source wrote it.",
+        "strain": "Strain or stock, as the source wrote it.",
+        "taxon_curie": "NCBITaxon CURIE of the species, when resolved.",
+        "taxon_iri": "IRI of that species term.",
+        "taxon_label": "Label of that species term.",
+        "taxon_text": "The species as the source wrote it.",
+    },
+    "corpus_manifest": {
+        "doi": "DOI of the candidate.",
+        "evaluation_id": "The assessment whose corpus this row belongs to.",
+        "fetched_at": "When the full text was fetched.",
+        "jats_sha256": "Digest of the JATS body that was chunked.",
+        "paragraph_count": "How many paragraphs the body yielded.",
+        "pmcid": "Europe PMC id of the candidate.",
+        "pmid": "PubMed id of the candidate.",
+    },
+    "entity_aliases": {
+        "created_at": "When the alias was recorded.",
+    },
+    "entity_term": {
+        "entity_id": "The entity the annotation is about.",
+        "iri": "IRI of the term, expanded from the CURIE.",
+        "label": "Label of the term, or the free text when unmapped.",
+        "mapped": "True when the value resolved to a pinned term.",
+        "ontology": "Which ontology the term belongs to.",
+        "recorded_at": "When the annotation was written.",
+    },
+    "entity_xrefs": {
+        "asserted_at": "When the correspondence was recorded.",
+        "left_id": "The identifier on the left of the correspondence.",
+        "note": "Why the correspondence was asserted.",
+        "right_id": "The identifier on the right.",
+    },
+    "evaluation_projects": {
+        "added_at": "When it was placed.",
+        "added_by": "Which user placed it.",
+        "evaluation_id": "The assessment placed in a project.",
+        "project_id": "The project it was placed in.",
+    },
+    "evaluations": {
+        "created_at": "When the assessment row was written.",
+        "id": "Primary key of one KER assessment.",
+        "is_canonical": "True for the version shown by default.",
+        "ker_id": "The key event relationship assessed.",
+        "project_id": "The project the assessment belongs to, when it is in one.",
+        "snapshot_ver": "The AOP-Wiki snapshot release the assessment read.",
+        "version": "Assessment version, incremented per re-run.",
+        "visibility": "Privacy level of this assessment: private, platform or public (NP-01).",
+        "visibility_confirmed_at": "When the level was widened.",
+        "visibility_confirmed_by": "Who widened the level, since widening is never implicit.",
+    },
+    "grounded_statements": {
+        "consideration": "Which rubric consideration the statement speaks to.",
+        "id": "Primary key of one grounded statement.",
+        "payload": "The full statement as JSON, including its spans.",
+        "public_id": "The citable PS\u2026 code of the statement.",
+        "status": "pending, accepted or rejected.",
+    },
+    "ke_component": {
+        "action": "The action term, as the wiki writes it.",
+        "ke_id": "The key event the component belongs to.",
+        "object_curie": "CURIE of the biological object.",
+        "object_iri": "IRI of that object term.",
+        "object_label": "Label of that object term.",
+        "process_curie": "CURIE of the biological process.",
+        "process_iri": "IRI of that process term.",
+        "process_label": "Label of that process term.",
+    },
+    "ke_evaluations": {
+        "complete": "Whether every required field was filled; an export of a partial run is refused.",
+        "created_at": "When the evaluation row was written.",
+        "id": "Primary key of one key-event evaluation (NA-10).",
+        "ke_id": "The key event evaluated.",
+        "snapshot_ver": "The AOP-Wiki snapshot release the evaluation read.",
+        "version": "Evaluation version, incremented per re-run.",
+    },
+    "m2a_field": {
+        "definition": "The term definition as published.",
+        "example_input": "The example value as published.",
+        "field_name": "The field's name in the published table.",
+        "ontology": "The ontology Methods2AOP suggests for it.",
+        "ontology_iri": "The IRI the published table gives.",
+        "source_id": "The source_record row for the published table.",
+    },
+    "membership_requests": {
+        "decided_at": "When it was decided; null while pending.",
+        "decided_by": "Who decided it.",
+        "id": "Primary key of one request to join a project.",
+        "project_id": "The project asked to join.",
+        "reason": "What the requester said, shown to whoever decides.",
+        "requested_at": "When the request was made.",
+        "rights_asked": "The rights requested, so a grant is never wider than the ask.",
+        "status": "pending, granted or refused.",
+        "user_id": "The account asking.",
+    },
+    "method_ke_link": {
+        "authority": "Who stands behind this observation.",
+        "confirmed_at": "When they confirmed it.",
+        "confirmed_by": "The person who confirmed it, when one did.",
+        "direction": "The direction of change, from EMOD's BiologicalActionEnum.",
+        "linked_at": "When the link was written.",
+        "method_id": "The method this observation is about.",
+        "paragraph_id": "Where in the source that span sits.",
+        "polarity": "Whether the reading supports the key event, is null, or contradicts it.",
+        "proxy_for_effect": "True when the method measures a stand-in for the key event.",
+        "quote": "The verbatim span the link rests on.",
+        "relevance": "How relevant the method is to this key event: direct, indirect or unrated.",
+        "source_id": "The source_record row this observation rests on.",
+        "source_pmcid": "The paper the link was read from.",
+        "status": "proposed, confirmed or rejected.",
+    },
+    "ontology_ancestor": {
+        "curie": "The term whose ancestors these are.",
+        "distance": "Steps from the term to the ancestor; 0 is itself.",
+        "release_id": "The release the closure was built in.",
+    },
+    "ontology_release": {
+        "loaded_at": "When the subset was loaded.",
+        "term_count": "How many terms the subset loaded.",
+    },
+    "ontology_term": {
+        "curie": "CURIE of the term, as data writes it.",
+        "iri": "IRI of the term.",
+        "label": "The term's label in this release.",
+        "obsolete": "True when the release marks the term obsolete.",
+        "release_id": "The release this row belongs to.",
+    },
+    "pmcid_cache": {
+        "fetched_at": "When the cached body was fetched.",
+        "pmcid": "The Europe PMC id cached.",
+    },
+    "ponder_snapshots": {
+        "aopwiki_release": "The AOP-Wiki release the frozen assessment read.",
+        "created_at": "When the snapshot was taken.",
+        "rubric_edition": "The rubric edition the ratings were made under; a rubric change re-reads them all.",
+    },
+    "project_items": {
+        "added_at": "When the item was placed in the project.",
+        "added_by": "Who placed it.",
+        "item_id": "The item's own identifier, in its kind's scheme.",
+        "item_kind": "What kind of thing the item is: aop_eval, evaluation, ke, ker.",
+        "project_id": "The project this item belongs to.",
+    },
+    "project_members": {
+        "granted_at": "When membership was granted.",
+        "granted_by": "Who granted it.",
+        "project_id": "The project.",
+        "user_id": "The member.",
+    },
+    "projects": {
+        "created_at": "When the project was created.",
+        "description": "What the project is for.",
+        "id": "Primary key of one project.",
+        "name": "The project's name.",
+        "owner_id": "The user who owns the project.",
+        "public_id": "The citable PJ\u2026 code of the project.",
+        "visibility": "Privacy level of the project, which its contents inherit (NP-01, NP-02).",
+    },
+    "retired_id": {
+        "entity_kind": "What kind of entity it named.",
+        "local_id": "The identifier that is now spent.",
+        "merged_into": "The identifier it was merged into, when it was.",
+        "retired_at": "When it was retired.",
+        "retired_by": "Who retired it.",
+    },
+    "rights_capabilities": {
+        "capability": "The capability granted.",
+        "rights": "The rights level a capability is granted to.",
+        "updated_at": "When the grant last changed.",
+        "updated_by": "Who changed it.",
+    },
+    "rights_matrix_state": {
+        "id": "Single-row key of the saved matrix.",
+        "saved_at": "When the matrix was saved.",
+        "saved_by": "Who saved it.",
+    },
+    "schema_meta": {
+        "applied_at": "When it was applied.",
+        "description": "What that migration did.",
+        "version": "The migration number applied.",
+    },
+    "sessions": {
+        "api_key_ephemeral": "A provider key held for this session only.",
+        "created_at": "When the session started.",
+        "expires_at": "When it expires.",
+        "token": "The session token.",
+        "user_id": "The user the session belongs to.",
+    },
+    "source_record": {
+        "doi": "DOI of the source.",
+        "licence": "The licence, or the literal 'unknown'.",
+        "pmcid": "Europe PMC id, for an article.",
+        "pmid": "PubMed id, for an article.",
+        "registered_at": "When the source was first registered.",
+        "title": "The source's title.",
+        "url": "Where the source was read from.",
+    },
+    "statement_bank": {
+        "claim": "The claim the statement makes.",
+        "consideration": "Which rubric consideration it speaks to.",
+        "created_at": "When the bank row was written.",
+        "downstream_title": "Title of the downstream key event.",
+        "evaluation_id": "The assessment the statement came from.",
+        "ker_id": "The relationship the statement speaks to.",
+        "pmcid": "The paper the statement was extracted from.",
+        "statement_id": "The statement this bank row is about.",
+        "study_type": "The kind of study the passage comes from.",
+        "supports": "Whether the passage supports or counters the claim.",
+        "upstream_title": "Title of the upstream key event.",
+        "validation_status": "Where the statement stands after review.",
+    },
+    "statement_id_seq": {
+        "next_value": "The next number that prefix will hand out.",
+        "prefix": "The identifier prefix being allocated.",
+    },
+    "stream_tickets": {
+        "created_at": "When it was issued.",
+        "expires_at": "When it expires.",
+        "ticket": "The one-time ticket for a stream.",
+        "user_id": "The user it was issued to.",
+    },
+    "stressor_xref": {
+        "cas": "CAS registry number, from a pinned source only.",
+        "chebi_curie": "ChEBI CURIE, when the name resolved.",
+        "chebi_iri": "IRI of that ChEBI term.",
+        "chebi_label": "Label of that ChEBI term.",
+        "display_name": "The stressor name as written.",
+        "dtxsid": "DSSTox identifier, from a pinned source only.",
+        "mapped": "True when the name resolved to a pinned term.",
+        "pubchem_cid": "PubChem compound id, from a pinned source only.",
+        "recorded_at": "When the row was written.",
+        "release_id": "The ChEBI release it resolved in.",
+    },
+    "user_validations": {
+        "evaluation_id": "The assessment the vote is about.",
+        "id": "Primary key of one validation vote.",
+        "rationale": "Why the voter decided as they did.",
+        "statement_id": "The statement voted on.",
+        "timestamp": "When the vote was cast.",
+        "user_session": "The session that cast the vote.",
+    },
+    "users": {
+        "affiliation": "The user's stated affiliation.",
+        "approved_at": "When the account was admitted; null while it is still pending.",
+        "approved_by": "The administrator who admitted the account (NS-04).",
+        "created_at": "When the account was created.",
+        "disabled": "True when the account may not sign in.",
+        "id": "Primary key of one user.",
+        "must_change_password": "True until the user sets their own password.",
+        "name": "The user's display name.",
+        "orcid": "The ORCID iD this account signs in with, empty for a development password account.",
+        "orcid_name": "The name ORCID returned, kept so a record names a person and not an iD.",
+        "password_hash": "Hash of the password; never the password.",
+        "password_salt": "Salt used for that hash.",
+        "preferred_model": "The model this user's runs default to.",
+        "preferred_preset": "The run preset this user defaults to.",
+        "role": "Account tier: what this account may do without asking (NS-01).",
+    },
+    "wiki_span": {
+        "char_end": "One past the last character of the span.",
+        "char_start": "First character of the span in the snapshot text.",
+        "created_at": "When the anchor was written.",
+        "entity_id": "The entity the span is about.",
+        "id": "Primary key of one span anchor.",
+        "quote": "The anchored text, stored for reading, never as the evidence.",
+    },
+}
+
+
+def harvest(directory: Path | None = None) -> dict[str, dict[str, str]]:
+    """Column comments read from the DDL of every store module."""
+    directory = directory or STORE_DIR
+    found: dict[str, dict[str, str]] = {}
+    for path in sorted(directory.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for match in _TABLE.finditer(text):
+            table, body = match.group(1), match.group(2)
+            columns = found.setdefault(table, {})
+            for line in body.splitlines():
+                line = line.strip().rstrip(",")
+                if not line or line.startswith("--"):
+                    continue
+                column = _COLUMN.match(line)
+                if not column or column.group(1).upper() in _NOT_COLUMNS:
+                    continue
+                comment = (column.group(2) or "").strip()
+                if comment:
+                    columns[column.group(1)] = comment
+    return found
+
+
+def entries(directory: Path | None = None) -> dict[str, dict[str, str]]:
+    """The dictionary: the DDL comments, with the supplement filling the gaps."""
+    merged: dict[str, dict[str, str]] = {}
+    for table, columns in SUPPLEMENT.items():
+        merged.setdefault(table, {}).update(columns)
+    for table, columns in harvest(directory).items():
+        merged.setdefault(table, {}).update(columns)
+    return merged
+
+
+def schema_columns(conn) -> dict[str, list[tuple[str, str]]]:
+    """Every base table's columns, read from the open database."""
+    rows = conn.execute(
+        "SELECT t.table_name, c.column_name, c.data_type "
+        "FROM information_schema.tables t "
+        "JOIN information_schema.columns c ON c.table_name = t.table_name "
+        "WHERE t.table_type = 'BASE TABLE' "
+        "ORDER BY t.table_name, c.ordinal_position").fetchall()
+    tables: dict[str, list[tuple[str, str]]] = {}
+    for table, column, data_type in rows:
+        tables.setdefault(table, []).append((column, data_type))
+    return tables
+
+
+def missing_entries(conn, directory: Path | None = None) -> list[str]:
+    """``table.column`` for every column the dictionary does not describe."""
+    known = entries(directory)
+    missing = []
+    for table, columns in schema_columns(conn).items():
+        described = known.get(table, {})
+        for column, _data_type in columns:
+            if not (described.get(column) or "").strip():
+                missing.append(f"{table}.{column}")
+    return sorted(missing)
+
+
+def stale_entries(conn, directory: Path | None = None) -> list[str]:
+    """Entries describing a column that no longer exists.
+
+    A dictionary that still describes a dropped column is a dictionary nobody
+    can trust about the columns that remain.
+    """
+    live = {f"{table}.{column}"
+            for table, columns in schema_columns(conn).items()
+            for column, _ in columns}
+    described = {f"{table}.{column}"
+                 for table, columns in entries(directory).items()
+                 for column in columns}
+    views = set(VIEW_NOTES)
+    return sorted(name for name in described - live
+                  if name.split(".")[0] not in views)
+
+
+def as_markdown(conn, directory: Path | None = None) -> str:
+    """The dictionary, as the document the owner ships."""
+    known = entries(directory)
+    lines = [
+        "# Ponder data dictionary",
+        "",
+        "Generated by `backend/store/data_dictionary.py` (NF-07). Each column's",
+        "description comes from the `CREATE TABLE` comment where there is one, and",
+        "from the module's supplement where there is not.",
+        "",
+    ]
+    for table, columns in sorted(schema_columns(conn).items()):
+        lines += [f"## `{table}`", "", "| column | type | description |", "|---|---|---|"]
+        described = known.get(table, {})
+        for column, data_type in columns:
+            text = (described.get(column) or "").strip() or "**no entry**"
+            lines.append(f"| `{column}` | {data_type} | {text} |")
+        lines.append("")
+    if VIEW_NOTES:
+        lines += ["## Views", "", "| view | what it is |", "|---|---|"]
+        for view, note in sorted(VIEW_NOTES.items()):
+            lines.append(f"| `{view}` | {note} |")
+        lines.append("")
+    return "\n".join(lines)

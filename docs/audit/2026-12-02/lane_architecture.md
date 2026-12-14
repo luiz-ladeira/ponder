@@ -1,4 +1,5 @@
 # Lane: engine and application architecture
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Lane tag:** `CS` · **Report:** `lane_architecture.md` · **Date of evidence:** 2026-12-02
 **Tree state:** `git rev-parse --short HEAD` = `ba415d1`; `git status --porcelain | wc -l` = **233**

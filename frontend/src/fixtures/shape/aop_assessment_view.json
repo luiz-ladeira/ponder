@@ -1,0 +1,1128 @@
+{
+  "aop_eval_id": "aop-eval-1",
+  "aop_id": "42",
+  "title": "CYP17 inhibition leading to impaired fertility",
+  "origin": "aopwiki",
+  "version": 1,
+  "snapshot_version": "",
+  "banner": {
+    "text": "Ponder is an independent research tool. It is not AOP-Wiki, not the OECD, and not affiliated with either; nothing it produces is review, endorsement or approval by any body.",
+    "source": "fallback — NH-22's policy_text is not present in this build, so this wording is Ponder's own and must be replaced by the fixed statement before release"
+  },
+  "source_label": {
+    "label": "",
+    "source": "source_labels (NA-21) not present",
+    "has_source_ref": false
+  },
+  "sections": [
+    {
+      "section": "4A",
+      "label": "Domain of applicability",
+      "topic_key": "aop_domain_of_applicability",
+      "tables": [],
+      "rests_on": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "stale": true,
+          "ratings_stale": false
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "stale": false,
+          "ratings_stale": false
+        }
+      ],
+      "present": false,
+      "rating": null,
+      "narrative": "",
+      "uncertainties": "",
+      "statement_ids": []
+    },
+    {
+      "section": "4B",
+      "label": "Essentiality of the key events",
+      "topic_key": "key_event_essentiality",
+      "tables": [
+        {
+          "id": "table2",
+          "title": "Essentiality of the key events",
+          "anchor": "Annex 1, item 2; §4B and Annex 1 footnote 5 — essentiality, one call for the whole AOP",
+          "rows": [
+            {
+              "aop_id": "42",
+              "scope": "the entire AOP",
+              "call": "Moderate",
+              "rationale": "Knock-down prevents the outcome.",
+              "uncertainties": "One event untested.",
+              "kes_without_data": [],
+              "abstention_kind": "",
+              "evidence": [],
+              "evaluation_id": "",
+              "evaluation_version": 0,
+              "rests_on": "the AOP record itself (§4B is an AOP-level call)"
+            }
+          ]
+        }
+      ],
+      "rests_on": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "stale": true,
+          "ratings_stale": false
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "stale": false,
+          "ratings_stale": false
+        }
+      ],
+      "present": false,
+      "rating": null,
+      "narrative": "",
+      "uncertainties": "",
+      "statement_ids": []
+    },
+    {
+      "section": "4C",
+      "label": "Weight of evidence summary",
+      "topic_key": "aop_weight_of_evidence",
+      "tables": [
+        {
+          "id": "table1",
+          "title": "Biological plausibility of each KER",
+          "anchor": "Annex 1, item 1 (p.45) — biological plausibility of the KER",
+          "rows": [
+            {
+              "ker_id": "1688",
+              "evaluation_id": "e1",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e1)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki",
+              "title": "Inhibition of CYP17 leads to Reduced testosterone synthesis",
+              "upstream": "Inhibition of CYP17",
+              "downstream": "Reduced testosterone synthesis",
+              "call": "High",
+              "rationale": "Established mechanism.",
+              "uncertainties": "None.",
+              "editable": false,
+              "edit_note": "Assessed on the KER page; read-only here."
+            },
+            {
+              "ker_id": "1689",
+              "evaluation_id": "e2",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e2)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki",
+              "title": "Reduced testosterone synthesis leads to Impaired fertility",
+              "upstream": "Reduced testosterone synthesis",
+              "downstream": "Impaired fertility",
+              "call": "Low",
+              "rationale": "Established mechanism.",
+              "uncertainties": "None.",
+              "editable": false,
+              "edit_note": "Assessed on the KER page; read-only here."
+            }
+          ]
+        },
+        {
+          "id": "table3",
+          "title": "Empirical support for each KER",
+          "anchor": "Annex 1, item 3 (p.47) — empirical support for the KER",
+          "rows": [
+            {
+              "ker_id": "1688",
+              "evaluation_id": "e1",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e1)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki",
+              "title": "Inhibition of CYP17 leads to Reduced testosterone synthesis",
+              "upstream": "Inhibition of CYP17",
+              "downstream": "Reduced testosterone synthesis",
+              "call": "Moderate",
+              "rationale": "Concordant in two species.",
+              "uncertainties": "One discordant study.",
+              "editable": false,
+              "edit_note": "Assessed on the KER page; read-only here."
+            },
+            {
+              "ker_id": "1689",
+              "evaluation_id": "e2",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e2)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki",
+              "title": "Reduced testosterone synthesis leads to Impaired fertility",
+              "upstream": "Reduced testosterone synthesis",
+              "downstream": "Impaired fertility",
+              "call": "Low",
+              "rationale": "Concordant in two species.",
+              "uncertainties": "One discordant study.",
+              "editable": false,
+              "edit_note": "Assessed on the KER page; read-only here."
+            }
+          ]
+        },
+        {
+          "id": "table5",
+          "title": "Summary of the weight of evidence",
+          "anchor": "§4C — weight-of-evidence summary (narrative; no AOP-level confidence call)",
+          "rows": [
+            {
+              "ker_id": "1688",
+              "evaluation_id": "e1",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e1)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki",
+              "title": "Inhibition of CYP17 leads to Reduced testosterone synthesis",
+              "biological_plausibility": "High",
+              "empirical_support": "Moderate"
+            },
+            {
+              "ker_id": "1689",
+              "evaluation_id": "e2",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e2)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki",
+              "title": "Reduced testosterone synthesis leads to Impaired fertility",
+              "biological_plausibility": "Low",
+              "empirical_support": "Low"
+            }
+          ],
+          "essentiality_call": "Moderate",
+          "note": "Handbook §4C integrates these calls in narrative. No AOP-wide confidence value is produced, here or anywhere else in Ponder."
+        },
+        {
+          "id": "table6",
+          "title": "Concordance of empirical observations across the pathway",
+          "anchor": "§4C — concordance of empirical observations across the pathway",
+          "key_events": [
+            {
+              "id": "k1",
+              "title": "Inhibition of CYP17",
+              "role": "MIE",
+              "order": 0
+            },
+            {
+              "id": "k2",
+              "title": "Reduced testosterone synthesis",
+              "role": "KE",
+              "order": 1
+            },
+            {
+              "id": "k3",
+              "title": "Impaired fertility",
+              "role": "AO",
+              "order": 2
+            }
+          ],
+          "rows": [
+            {
+              "pmcid": "PMC200",
+              "species": "mouse",
+              "sex": "",
+              "life_stage": "",
+              "stressor": "ketoconazole",
+              "up_arm": "",
+              "dn_arm": "",
+              "n_subjects": "",
+              "same_experiment": true,
+              "domain_scope": "",
+              "cells": {
+                "k2": {
+                  "dose": {
+                    "value": "50 mg/kg",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "50 mg/kg",
+                    "pmcid": "PMC200"
+                  },
+                  "time": {
+                    "value": null,
+                    "reported": false,
+                    "effect": true,
+                    "span_quote": "",
+                    "pmcid": "PMC200"
+                  },
+                  "incidence": {
+                    "value": null,
+                    "reported": false,
+                    "effect": true,
+                    "span_quote": "",
+                    "pmcid": "PMC200"
+                  }
+                },
+                "k3": {
+                  "dose": {
+                    "value": "50 mg/kg",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "50 mg/kg",
+                    "pmcid": "PMC200"
+                  },
+                  "time": {
+                    "value": null,
+                    "reported": false,
+                    "effect": true,
+                    "span_quote": "",
+                    "pmcid": "PMC200"
+                  },
+                  "incidence": {
+                    "value": null,
+                    "reported": false,
+                    "effect": true,
+                    "span_quote": "",
+                    "pmcid": "PMC200"
+                  }
+                }
+              },
+              "rests_on": [
+                {
+                  "ker_id": "1689",
+                  "evaluation_id": "e2",
+                  "evaluation_version": 4,
+                  "assessed": true,
+                  "status_note": "assessed (evaluation e2)",
+                  "adjacency": "adjacent",
+                  "origin": "aopwiki"
+                }
+              ]
+            },
+            {
+              "pmcid": "PMC100",
+              "species": "rat",
+              "sex": "",
+              "life_stage": "",
+              "stressor": "ketoconazole",
+              "up_arm": "10 mg/kg, 28 d",
+              "dn_arm": "10 mg/kg, 28 d",
+              "n_subjects": "",
+              "same_experiment": true,
+              "domain_scope": "",
+              "cells": {
+                "k1": {
+                  "dose": {
+                    "value": "10 mg/kg",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "10 mg/kg",
+                    "pmcid": "PMC100"
+                  },
+                  "time": {
+                    "value": "7 d",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "7 d",
+                    "pmcid": "PMC100"
+                  },
+                  "incidence": {
+                    "value": null,
+                    "reported": false,
+                    "effect": true,
+                    "span_quote": "",
+                    "pmcid": "PMC100"
+                  }
+                },
+                "k2": {
+                  "dose": {
+                    "value": "10 mg/kg",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "10 mg/kg",
+                    "pmcid": "PMC100"
+                  },
+                  "time": {
+                    "value": "14 d",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "14 d",
+                    "pmcid": "PMC100"
+                  },
+                  "incidence": {
+                    "value": null,
+                    "reported": false,
+                    "effect": true,
+                    "span_quote": "",
+                    "pmcid": "PMC100"
+                  }
+                },
+                "k3": {
+                  "dose": {
+                    "value": "30 mg/kg",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "30 mg/kg",
+                    "pmcid": "PMC100"
+                  },
+                  "time": {
+                    "value": null,
+                    "reported": false,
+                    "effect": true,
+                    "span_quote": "",
+                    "pmcid": "PMC100"
+                  },
+                  "incidence": {
+                    "value": "4/10",
+                    "reported": true,
+                    "effect": true,
+                    "span_quote": "4/10",
+                    "pmcid": "PMC100"
+                  }
+                }
+              },
+              "rests_on": [
+                {
+                  "ker_id": "1688",
+                  "evaluation_id": "e1",
+                  "evaluation_version": 4,
+                  "assessed": true,
+                  "status_note": "assessed (evaluation e1)",
+                  "adjacency": "adjacent",
+                  "origin": "aopwiki"
+                },
+                {
+                  "ker_id": "1689",
+                  "evaluation_id": "e2",
+                  "evaluation_version": 4,
+                  "assessed": true,
+                  "status_note": "assessed (evaluation e2)",
+                  "adjacency": "adjacent",
+                  "origin": "aopwiki"
+                }
+              ]
+            }
+          ],
+          "note": "Every value is copied verbatim from a study record field with its own verified span. Ponder does not estimate, convert or interpolate a value for this table; an event with no measurement in a study is shown as not reported."
+        }
+      ],
+      "rests_on": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "stale": true,
+          "ratings_stale": false
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "stale": false,
+          "ratings_stale": false
+        }
+      ],
+      "present": false,
+      "rating": null,
+      "narrative": "",
+      "uncertainties": "",
+      "statement_ids": []
+    },
+    {
+      "section": "4D",
+      "label": "Known modulating factors",
+      "topic_key": "aop_known_modulating_factors",
+      "tables": [
+        {
+          "id": "table7",
+          "title": "Known modulating factors",
+          "anchor": "§4D — known modulating factors",
+          "rows": [
+            {
+              "factor": "Age",
+              "details": [
+                "Juveniles only"
+              ],
+              "effects": [
+                {
+                  "ker_id": "1689",
+                  "effect": "Larger effect"
+                }
+              ],
+              "references": [
+                "Lee 2020"
+              ],
+              "kers": [
+                "1689"
+              ],
+              "rests_on": [
+                {
+                  "ker_id": "1689",
+                  "evaluation_id": "e2",
+                  "evaluation_version": 4,
+                  "assessed": true,
+                  "status_note": "assessed (evaluation e2)",
+                  "adjacency": "adjacent",
+                  "origin": "aopwiki"
+                }
+              ]
+            },
+            {
+              "factor": "Thyroid status",
+              "details": [
+                "Hypothyroid animals"
+              ],
+              "effects": [
+                {
+                  "ker_id": "1688",
+                  "effect": "Steeper response"
+                },
+                {
+                  "ker_id": "1689",
+                  "effect": "Earlier onset"
+                }
+              ],
+              "references": [
+                "Smith 2019",
+                "Jones 2021"
+              ],
+              "kers": [
+                "1688",
+                "1689"
+              ],
+              "rests_on": [
+                {
+                  "ker_id": "1688",
+                  "evaluation_id": "e1",
+                  "evaluation_version": 4,
+                  "assessed": true,
+                  "status_note": "assessed (evaluation e1)",
+                  "adjacency": "adjacent",
+                  "origin": "aopwiki"
+                },
+                {
+                  "ker_id": "1689",
+                  "evaluation_id": "e2",
+                  "evaluation_version": 4,
+                  "assessed": true,
+                  "status_note": "assessed (evaluation e2)",
+                  "adjacency": "adjacent",
+                  "origin": "aopwiki"
+                }
+              ]
+            }
+          ],
+          "note": "A factor reported by more than one relationship is one row naming each of them. Factors are matched on their name; two differently named factors are never merged."
+        }
+      ],
+      "rests_on": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "stale": true,
+          "ratings_stale": false
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "stale": false,
+          "ratings_stale": false
+        }
+      ],
+      "present": false,
+      "rating": null,
+      "narrative": "",
+      "uncertainties": "",
+      "statement_ids": []
+    },
+    {
+      "section": "4E",
+      "label": "Quantitative considerations",
+      "topic_key": "aop_quantitative_considerations",
+      "tables": [],
+      "rests_on": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "stale": true,
+          "ratings_stale": false
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "stale": false,
+          "ratings_stale": false
+        }
+      ],
+      "present": false,
+      "rating": null,
+      "narrative": "",
+      "uncertainties": "",
+      "statement_ids": []
+    },
+    {
+      "section": "4F",
+      "label": "Considerations for potential applications",
+      "topic_key": "potential_applications",
+      "tables": [],
+      "rests_on": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "stale": true,
+          "ratings_stale": false
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "stale": false,
+          "ratings_stale": false
+        }
+      ],
+      "present": false,
+      "rating": null,
+      "narrative": "",
+      "uncertainties": "",
+      "statement_ids": []
+    },
+    {
+      "section": "4G",
+      "label": "References",
+      "topic_key": "",
+      "tables": [],
+      "rests_on": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "stale": true,
+          "ratings_stale": false
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "stale": false,
+          "ratings_stale": false
+        }
+      ],
+      "present": true,
+      "rating": null,
+      "narrative": "",
+      "uncertainties": "",
+      "statement_ids": [],
+      "references": [
+        {
+          "pmcid": "PMC100",
+          "title": "A study",
+          "year": "2019",
+          "cited_by_kers": [
+            "1688",
+            "1689"
+          ]
+        }
+      ]
+    }
+  ],
+  "tables": {
+    "table1": {
+      "id": "table1",
+      "title": "Biological plausibility of each KER",
+      "anchor": "Annex 1, item 1 (p.45) — biological plausibility of the KER",
+      "rows": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "adjacency": "adjacent",
+          "origin": "aopwiki",
+          "title": "Inhibition of CYP17 leads to Reduced testosterone synthesis",
+          "upstream": "Inhibition of CYP17",
+          "downstream": "Reduced testosterone synthesis",
+          "call": "High",
+          "rationale": "Established mechanism.",
+          "uncertainties": "None.",
+          "editable": false,
+          "edit_note": "Assessed on the KER page; read-only here."
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "adjacency": "adjacent",
+          "origin": "aopwiki",
+          "title": "Reduced testosterone synthesis leads to Impaired fertility",
+          "upstream": "Reduced testosterone synthesis",
+          "downstream": "Impaired fertility",
+          "call": "Low",
+          "rationale": "Established mechanism.",
+          "uncertainties": "None.",
+          "editable": false,
+          "edit_note": "Assessed on the KER page; read-only here."
+        }
+      ]
+    },
+    "table2": {
+      "id": "table2",
+      "title": "Essentiality of the key events",
+      "anchor": "Annex 1, item 2; §4B and Annex 1 footnote 5 — essentiality, one call for the whole AOP",
+      "rows": [
+        {
+          "aop_id": "42",
+          "scope": "the entire AOP",
+          "call": "Moderate",
+          "rationale": "Knock-down prevents the outcome.",
+          "uncertainties": "One event untested.",
+          "kes_without_data": [],
+          "abstention_kind": "",
+          "evidence": [],
+          "evaluation_id": "",
+          "evaluation_version": 0,
+          "rests_on": "the AOP record itself (§4B is an AOP-level call)"
+        }
+      ]
+    },
+    "table3": {
+      "id": "table3",
+      "title": "Empirical support for each KER",
+      "anchor": "Annex 1, item 3 (p.47) — empirical support for the KER",
+      "rows": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "adjacency": "adjacent",
+          "origin": "aopwiki",
+          "title": "Inhibition of CYP17 leads to Reduced testosterone synthesis",
+          "upstream": "Inhibition of CYP17",
+          "downstream": "Reduced testosterone synthesis",
+          "call": "Moderate",
+          "rationale": "Concordant in two species.",
+          "uncertainties": "One discordant study.",
+          "editable": false,
+          "edit_note": "Assessed on the KER page; read-only here."
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "adjacency": "adjacent",
+          "origin": "aopwiki",
+          "title": "Reduced testosterone synthesis leads to Impaired fertility",
+          "upstream": "Reduced testosterone synthesis",
+          "downstream": "Impaired fertility",
+          "call": "Low",
+          "rationale": "Concordant in two species.",
+          "uncertainties": "One discordant study.",
+          "editable": false,
+          "edit_note": "Assessed on the KER page; read-only here."
+        }
+      ]
+    },
+    "table5": {
+      "id": "table5",
+      "title": "Summary of the weight of evidence",
+      "anchor": "§4C — weight-of-evidence summary (narrative; no AOP-level confidence call)",
+      "rows": [
+        {
+          "ker_id": "1688",
+          "evaluation_id": "e1",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e1)",
+          "adjacency": "adjacent",
+          "origin": "aopwiki",
+          "title": "Inhibition of CYP17 leads to Reduced testosterone synthesis",
+          "biological_plausibility": "High",
+          "empirical_support": "Moderate"
+        },
+        {
+          "ker_id": "1689",
+          "evaluation_id": "e2",
+          "evaluation_version": 4,
+          "assessed": true,
+          "status_note": "assessed (evaluation e2)",
+          "adjacency": "adjacent",
+          "origin": "aopwiki",
+          "title": "Reduced testosterone synthesis leads to Impaired fertility",
+          "biological_plausibility": "Low",
+          "empirical_support": "Low"
+        }
+      ],
+      "essentiality_call": "Moderate",
+      "note": "Handbook §4C integrates these calls in narrative. No AOP-wide confidence value is produced, here or anywhere else in Ponder."
+    },
+    "table6": {
+      "id": "table6",
+      "title": "Concordance of empirical observations across the pathway",
+      "anchor": "§4C — concordance of empirical observations across the pathway",
+      "key_events": [
+        {
+          "id": "k1",
+          "title": "Inhibition of CYP17",
+          "role": "MIE",
+          "order": 0
+        },
+        {
+          "id": "k2",
+          "title": "Reduced testosterone synthesis",
+          "role": "KE",
+          "order": 1
+        },
+        {
+          "id": "k3",
+          "title": "Impaired fertility",
+          "role": "AO",
+          "order": 2
+        }
+      ],
+      "rows": [
+        {
+          "pmcid": "PMC200",
+          "species": "mouse",
+          "sex": "",
+          "life_stage": "",
+          "stressor": "ketoconazole",
+          "up_arm": "",
+          "dn_arm": "",
+          "n_subjects": "",
+          "same_experiment": true,
+          "domain_scope": "",
+          "cells": {
+            "k2": {
+              "dose": {
+                "value": "50 mg/kg",
+                "reported": true,
+                "effect": true,
+                "span_quote": "50 mg/kg",
+                "pmcid": "PMC200"
+              },
+              "time": {
+                "value": null,
+                "reported": false,
+                "effect": true,
+                "span_quote": "",
+                "pmcid": "PMC200"
+              },
+              "incidence": {
+                "value": null,
+                "reported": false,
+                "effect": true,
+                "span_quote": "",
+                "pmcid": "PMC200"
+              }
+            },
+            "k3": {
+              "dose": {
+                "value": "50 mg/kg",
+                "reported": true,
+                "effect": true,
+                "span_quote": "50 mg/kg",
+                "pmcid": "PMC200"
+              },
+              "time": {
+                "value": null,
+                "reported": false,
+                "effect": true,
+                "span_quote": "",
+                "pmcid": "PMC200"
+              },
+              "incidence": {
+                "value": null,
+                "reported": false,
+                "effect": true,
+                "span_quote": "",
+                "pmcid": "PMC200"
+              }
+            }
+          },
+          "rests_on": [
+            {
+              "ker_id": "1689",
+              "evaluation_id": "e2",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e2)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki"
+            }
+          ]
+        },
+        {
+          "pmcid": "PMC100",
+          "species": "rat",
+          "sex": "",
+          "life_stage": "",
+          "stressor": "ketoconazole",
+          "up_arm": "10 mg/kg, 28 d",
+          "dn_arm": "10 mg/kg, 28 d",
+          "n_subjects": "",
+          "same_experiment": true,
+          "domain_scope": "",
+          "cells": {
+            "k1": {
+              "dose": {
+                "value": "10 mg/kg",
+                "reported": true,
+                "effect": true,
+                "span_quote": "10 mg/kg",
+                "pmcid": "PMC100"
+              },
+              "time": {
+                "value": "7 d",
+                "reported": true,
+                "effect": true,
+                "span_quote": "7 d",
+                "pmcid": "PMC100"
+              },
+              "incidence": {
+                "value": null,
+                "reported": false,
+                "effect": true,
+                "span_quote": "",
+                "pmcid": "PMC100"
+              }
+            },
+            "k2": {
+              "dose": {
+                "value": "10 mg/kg",
+                "reported": true,
+                "effect": true,
+                "span_quote": "10 mg/kg",
+                "pmcid": "PMC100"
+              },
+              "time": {
+                "value": "14 d",
+                "reported": true,
+                "effect": true,
+                "span_quote": "14 d",
+                "pmcid": "PMC100"
+              },
+              "incidence": {
+                "value": null,
+                "reported": false,
+                "effect": true,
+                "span_quote": "",
+                "pmcid": "PMC100"
+              }
+            },
+            "k3": {
+              "dose": {
+                "value": "30 mg/kg",
+                "reported": true,
+                "effect": true,
+                "span_quote": "30 mg/kg",
+                "pmcid": "PMC100"
+              },
+              "time": {
+                "value": null,
+                "reported": false,
+                "effect": true,
+                "span_quote": "",
+                "pmcid": "PMC100"
+              },
+              "incidence": {
+                "value": "4/10",
+                "reported": true,
+                "effect": true,
+                "span_quote": "4/10",
+                "pmcid": "PMC100"
+              }
+            }
+          },
+          "rests_on": [
+            {
+              "ker_id": "1688",
+              "evaluation_id": "e1",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e1)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki"
+            },
+            {
+              "ker_id": "1689",
+              "evaluation_id": "e2",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e2)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki"
+            }
+          ]
+        }
+      ],
+      "note": "Every value is copied verbatim from a study record field with its own verified span. Ponder does not estimate, convert or interpolate a value for this table; an event with no measurement in a study is shown as not reported."
+    },
+    "table7": {
+      "id": "table7",
+      "title": "Known modulating factors",
+      "anchor": "§4D — known modulating factors",
+      "rows": [
+        {
+          "factor": "Age",
+          "details": [
+            "Juveniles only"
+          ],
+          "effects": [
+            {
+              "ker_id": "1689",
+              "effect": "Larger effect"
+            }
+          ],
+          "references": [
+            "Lee 2020"
+          ],
+          "kers": [
+            "1689"
+          ],
+          "rests_on": [
+            {
+              "ker_id": "1689",
+              "evaluation_id": "e2",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e2)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki"
+            }
+          ]
+        },
+        {
+          "factor": "Thyroid status",
+          "details": [
+            "Hypothyroid animals"
+          ],
+          "effects": [
+            {
+              "ker_id": "1688",
+              "effect": "Steeper response"
+            },
+            {
+              "ker_id": "1689",
+              "effect": "Earlier onset"
+            }
+          ],
+          "references": [
+            "Smith 2019",
+            "Jones 2021"
+          ],
+          "kers": [
+            "1688",
+            "1689"
+          ],
+          "rests_on": [
+            {
+              "ker_id": "1688",
+              "evaluation_id": "e1",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e1)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki"
+            },
+            {
+              "ker_id": "1689",
+              "evaluation_id": "e2",
+              "evaluation_version": 4,
+              "assessed": true,
+              "status_note": "assessed (evaluation e2)",
+              "adjacency": "adjacent",
+              "origin": "aopwiki"
+            }
+          ]
+        }
+      ],
+      "note": "A factor reported by more than one relationship is one row naming each of them. Factors are matched on their name; two differently named factors are never merged."
+    }
+  },
+  "rests_on": [
+    {
+      "ker_id": "1688",
+      "evaluation_id": "e1",
+      "evaluation_version": 4,
+      "assessed": true,
+      "status_note": "assessed (evaluation e1)",
+      "stale": true,
+      "ratings_stale": false
+    },
+    {
+      "ker_id": "1689",
+      "evaluation_id": "e2",
+      "evaluation_version": 4,
+      "assessed": true,
+      "status_note": "assessed (evaluation e2)",
+      "stale": false,
+      "ratings_stale": false
+    }
+  ],
+  "stale_kers": [
+    {
+      "ker_id": "1688",
+      "evaluation_id": "e1",
+      "evaluation_version": 4,
+      "assessed": true,
+      "status_note": "assessed (evaluation e1)",
+      "stale": true,
+      "ratings_stale": false
+    }
+  ],
+  "stale_authored": [],
+  "structure": {
+    "valid": true,
+    "violations": [],
+    "n_errors": 0
+  },
+  "ker_calls_editable_here": false,
+  "ker_calls_edit_location": "Each relationship is assessed on its own KER page; the calls shown here are read-only copies of that assessment.",
+  "essentiality_is_the_only_rated_topic": true
+}

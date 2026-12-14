@@ -528,7 +528,13 @@ def priority_rollup(
     if emp is None:
         emp = ratings.get("tbh_empirical_support", ConfidenceLevel.NOT_SPECIFIED)
 
-    # Guardrail 1: BP unassessable → overall unassessable.
+    # Guardrail 1: BP unassessable → overall unassessable. Which of the three
+    # abstention paths fired — an evidence gate, a model abstention, or a reply
+    # that did not parse — is recorded on the axis as ``abstention_kind`` and is
+    # reported beside this result (NL-61). The guardrail treats them alike
+    # because an unassessable mechanism is unassessable either way; a READER
+    # must not, because "no evidence was found" and "the call returned nothing
+    # readable" are different claims about the same output.
     if bp == ConfidenceLevel.NOT_SPECIFIED:
         return ConfidenceLevel.NOT_SPECIFIED
 
@@ -662,14 +668,22 @@ def _resolve_rated_topic(
         )
         return cr, tr
 
-    # Biological plausibility runs k=3 over the SAME selected evidence. It anchors
-    # the integrated indicator, so its variance propagates to the headline number,
-    # and the twenty-run study showed that variance is not uniform across KERs
-    # (KER302 split; KER972 and KER3356 unanimous). One call publishes a point
-    # estimate that hides which of those a reader is looking at. The vote does not
-    # remove the instability — it measures it, and publishes the measurement.
+    # EVERY rated axis runs k over the SAME selected evidence (NL-60). Biological
+    # plausibility was voted first because it anchors the integrated indicator, but
+    # the measurement argument does not stop at that axis: the twenty-run study
+    # found empirical support reproducing its modal level in 18 of 20 runs and
+    # biological plausibility in 17 of 20, so both carry variance a single call
+    # hides, and quantitative understanding read one level in 20 of 20 runs, which
+    # is a claim about discrimination that only a vote can start to test. The vote
+    # does not remove the instability — it measures it, and publishes the
+    # measurement beside the level.
+    #
+    # Vote members read an IDENTICAL evidence set by construction, which is what
+    # makes the within-run spread the only estimate of rating-stage variance with
+    # the evidence held fixed. That is the quantity the 2026-10-23 records cannot
+    # produce, because no two of their replicates share an evidence set.
     _vote = None
-    if axis == "biological_plausibility" and client is not None and _BP_VOTE_K > 1:
+    if client is not None and _RATING_VOTE_K > 1:
         llm, _vote = _vote_topic_verdict(axis, ctx, client, progress_cb, model, record)
     else:
         llm = _llm_topic_verdict(axis, ctx, client, progress_cb, model)
@@ -686,6 +700,26 @@ def _resolve_rated_topic(
     conf = _parse_confidence(None, c["n_sources"])
     _parsed_ok = (isinstance(llm.get("rating"), str)
                   and llm["rating"].strip() in {cl.value for cl in ConfidenceLevel})
+    # NL-61. An unparseable reply is retried once, exactly as a vote member is
+    # (`_vote_topic_verdict`), before it is recorded as an instrument failure. A
+    # reply that still does not parse enters the failure ledger under its own
+    # kind, so the parse-failure rate is a quantity the run summary can report
+    # rather than something a reader reconstructs from narrative text.
+    if not _parsed_ok and not _call_failed and client is not None:
+        llm = _llm_topic_verdict(axis, ctx, client, progress_cb, model)
+        _call_failed = llm.get("__call_failed__")
+        rating = _parse_rating(llm.get("rating"))
+        _parsed_ok = (isinstance(llm.get("rating"), str)
+                      and llm["rating"].strip() in {cl.value for cl in ConfidenceLevel})
+        if not _parsed_ok and not _call_failed:
+            _ledger.record_failure(
+                record, stage="rating", target=axis, kind="unparseable_rating",
+                message=("the verdict reply carried no parseable rating after one "
+                         "retry; recorded as an instrument failure, not as a level"))
+            record.prisma_counts["rating_parse_failures"] = int(
+                record.prisma_counts.get("rating_parse_failures", 0)) + 1
+        record.prisma_counts["rating_parse_retries"] = int(
+            record.prisma_counts.get("rating_parse_retries", 0)) + 1
     if _as_text(llm.get("narrative")):
         narrative = _as_text(llm.get("narrative"))
     elif _parsed_ok:
@@ -719,9 +753,18 @@ def _resolve_rated_topic(
         evidence_confidence=conf,
         narrative=narrative,
         uncertainties=uncertainties,
+        # NL-61. Four outcomes, not three. ``model_abstained`` means the model
+        # answered Not Specified, which is a judgement the Handbook allows and
+        # which the evidence may well support. ``unparseable`` means the reply
+        # carried no rating this code could read, which is an INSTRUMENT FAILURE
+        # and is not a finding about the evidence. Counting the second as the
+        # first mixes a parse failure into an agreement statistic and, through
+        # rollup guardrails 1 and 1b, abstains the whole indicator on a run where
+        # nothing was actually assessed.
         abstention_kind=(
-            None if _parsed_ok
-            else ("call_failed" if _call_failed else "model_abstained")
+            None if (_parsed_ok and rating != ConfidenceLevel.NOT_SPECIFIED)
+            else ("call_failed" if _call_failed
+                  else ("model_abstained" if _parsed_ok else "unparseable"))
         ),
         supporting_statement_ids=supporting_ids,
         counter_statement_ids=counter_ids,
@@ -754,9 +797,19 @@ def _resolve_rated_topic(
             "failures": _vote.failures, "low_agreement": _vote.low_agreement,
             "summary": _vote.summary(),
         }
-        record.prisma_counts["bp_vote_agreement_pct"] = (
+        # The full per-axis vote block already travels on the TopicResult, under
+        # ``extra["vote"]``, which is where a reader and a renderer find it. PRISMA
+        # accounting is a ledger of INTEGER counts (``prisma_counts`` is typed
+        # ``dict[str, int]``), so only scalars go here, one key per axis, and the
+        # existing ``bp_*`` keys are kept so stored records keep resolving.
+        record.prisma_counts[f"vote_agreement_pct_{axis}"] = (
             int(round((_vote.agreement or 0) * 100)))
-        record.prisma_counts["bp_vote_spread_levels"] = int(_vote.spread or 0)
+        record.prisma_counts[f"vote_spread_levels_{axis}"] = int(_vote.spread or 0)
+        record.prisma_counts[f"vote_counted_{axis}"] = int(_vote.counted)
+        if axis == "biological_plausibility":
+            record.prisma_counts["bp_vote_agreement_pct"] = (
+                int(round((_vote.agreement or 0) * 100)))
+            record.prisma_counts["bp_vote_spread_levels"] = int(_vote.spread or 0)
     for k in ("response_response", "time_scale", "feedback_loops"):
         if k in llm:
             extra[k] = _as_text(llm[k])          # free-text → coerce list/obj to str
@@ -1340,9 +1393,17 @@ def _axis_status_block(*axes: tuple[str, ConsiderationResult]) -> str:
     return "\n".join(lines)
 
 
-#: How many times the anchoring axis is rated. 1 disables voting; 3 is the
+#: How many times EVERY rated axis is rated. 1 disables voting; 3 is the
 #: configured default and the k the combination rules are written for.
-_BP_VOTE_K = 3
+#: Cost: three rating calls per axis instead of one, so 9 rating calls per KER
+#: against the previous 5. Against a default-caps run of about 117 calls that is
+#: roughly a 3 per cent increase, and it is the only mechanism in the code that
+#: measures rating variance with the evidence set fixed.
+_RATING_VOTE_K = 3
+
+#: Retained so a caller or test written against the biological-plausibility-only
+#: vote keeps resolving. The vote is no longer specific to that axis.
+_BP_VOTE_K = _RATING_VOTE_K
 
 
 def _vote_topic_verdict(axis: str, ctx: dict, client, progress_cb, model, record):
@@ -1354,17 +1415,22 @@ def _vote_topic_verdict(axis: str, ctx: dict, client, progress_cb, model, record
     the agreement fraction a function of the error rate.
     """
     from .rating_vote import combine
+    import time as _time
 
     levels: list[str | None] = []
     failures = 0
     payloads: list[dict] = []
-    for i in range(_BP_VOTE_K):
+    _calls = 0
+    _t0 = _time.monotonic()
+    for i in range(_RATING_VOTE_K):
         if progress_cb:
-            progress_cb(f"  Rating {axis.replace('_', ' ')} ({i + 1} of {_BP_VOTE_K})\u2026")
+            progress_cb(f"  Rating {axis.replace('_', ' ')} ({i + 1} of {_RATING_VOTE_K})\u2026")
         out = _llm_topic_verdict(axis, ctx, client, progress_cb, model)
+        _calls += 1
         if out.get("__call_failed__"):
             # One retry, then it is not a member. A failed call voted for nothing.
             out = _llm_topic_verdict(axis, ctx, client, progress_cb, model)
+            _calls += 1
             if out.get("__call_failed__"):
                 failures += 1
                 _ledger.record_failure(
@@ -1376,7 +1442,15 @@ def _vote_topic_verdict(axis: str, ctx: dict, client, progress_cb, model, record
         levels.append(raw.strip() if isinstance(raw, str) and raw.strip() in
                       {cl.value for cl in ConfidenceLevel} else None)
 
-    outcome = combine(levels, failures=failures, k=_BP_VOTE_K)
+    outcome = combine(levels, failures=failures, k=_RATING_VOTE_K)
+    # NL-60: what the vote COST, recorded per axis. Extending the vote from one
+    # axis to three is a spend the owner authorises, and a spend nobody records
+    # is a spend nobody can revisit.
+    record.prisma_counts[f"rating_vote_calls_{axis}"] = int(_calls)
+    record.prisma_counts[f"rating_vote_ms_{axis}"] = int(
+        round((_time.monotonic() - _t0) * 1000))
+    record.prisma_counts["rating_vote_calls_total"] = int(
+        record.prisma_counts.get("rating_vote_calls_total", 0)) + _calls
     if progress_cb:
         progress_cb(f"  {outcome.summary()}")
 
@@ -1588,7 +1662,7 @@ def _active_override(record: EvaluationRecord, axis_key: str):
 
 
 def _as_text(value: Any) -> str | None:
-    """Coerce an LLM field that should be prose into a string. Gemini sometimes
+    """Coerce an LLM field that should be prose into a string. A model sometimes
     returns a JSON array or object for a free-text field; join those into one
     string rather than letting a list reach a ``str``-typed pydantic field.
     """

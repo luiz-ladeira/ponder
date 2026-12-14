@@ -74,11 +74,20 @@ const SOURCES = import.meta.glob('../**/*.{ts,tsx}', {
   query: '?raw', import: 'default', eager: true,
 }) as Record<string, string>
 
-/** Paths relative to src/, with the test and fixture trees left out. */
+/**
+ * Paths relative to src/, with the test and fixture trees left out.
+ *
+ * A sibling test file comes back keyed `./name.test.ts` rather than
+ * `../__tests__/name.test.ts`, because the glob is written from inside this
+ * directory. The directory filter alone therefore missed it, and the first
+ * second test file added here turned this suite into a crash on `undefined`.
+ * Suffix and directory are both excluded, so neither form gets through.
+ */
 function sourceFiles(): string[] {
   return Object.keys(SOURCES)
     .map((k) => k.replace(/^\.\.\//, ''))
-    .filter((rel) => !rel.includes('__tests__/') && !rel.startsWith('fixtures/'))
+    .filter((rel) => !rel.includes('__tests__/') && !rel.startsWith('./')
+      && !rel.startsWith('fixtures/') && !/\.test\.tsx?$/.test(rel))
     .sort()
 }
 

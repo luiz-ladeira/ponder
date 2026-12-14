@@ -167,5 +167,19 @@ def test_the_version_ceiling_covers_extension_migrations():
     assert db.code_schema_version() == max(registered)
     for module in db.MIGRATION_MODULES:
         mod = importlib.import_module(module)
-        own = {n + mod._GLOBAL_MIGRATION_BASE for n, _name, _sql in mod.MIGRATIONS}
+        # A module that declares its migrations as a (number, name, sql) table
+        # is checked against that table. A module that calls register_migration
+        # directly (backend.store.entity_ids) has no such table; importing it is
+        # what registers its versions, and the ceiling assertion above covers it.
+        table = getattr(mod, "MIGRATIONS", None)
+        base = getattr(mod, "_GLOBAL_MIGRATION_BASE", None)
+        if table is None or base is None:
+            continue
+        own = {n + base for n, _name, _sql in table}
         assert own <= registered, f"{module} registered {own - registered} nowhere"
+
+    # Migration 27 is RESERVED for NRL-03's build-identity columns (owner
+    # decision D-10): the store lane numbers from 7, and a lane that took 6
+    # would make the two uncombinable.
+    assert 7 in registered, "entity_aliases (NA-04) is migration 7"
+    assert db.code_schema_version() >= 7

@@ -60,10 +60,18 @@ def _sort_key(stmt: Any, ranks: dict[str, int]) -> tuple:
     # A paper absent from the ranked list (a bank-reused statement, say) sorts
     # after every ranked paper rather than first — it was not retrieved for this
     # question, so it should not displace evidence that was.
+    # ``char_start``, not ``start``. PassageSpan has no attribute called ``start``
+    # (models/evaluation.py:32), so the previous spelling resolved to the default
+    # on every statement and the third key was the constant 0: within a paragraph
+    # the order fell through to the statement id, which is a uuid. Selection stayed
+    # deterministic, because the id is a total order, but it was not the reading
+    # order the docstring above describes — and in the 2026-10-23 study 51 of 120
+    # buckets saturated at the cap, so which statements the cut KEPT was decided by
+    # uuid rather than by position in the paper.
     return (
         ranks.get(pmcid, len(ranks)),
         int(getattr(span, "paragraph_index", 0) or 0),
-        int(getattr(span, "start", 0) or 0),
+        int(getattr(span, "char_start", 0) or 0),
         str(getattr(stmt, "id", "")),
     )
 

@@ -1,4 +1,5 @@
 # Audit, Debug & Refinement Roadmap — superseded 2026-10-22
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 > This is the June 2026 audit roadmap. It was superseded by the consolidated
 > roadmap now at `ROADMAP.md`, which reorganised the work around three goals

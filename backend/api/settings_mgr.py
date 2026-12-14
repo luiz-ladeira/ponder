@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+from backend.sources.aopwiki import download as _aopwiki_download
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 log = logging.getLogger(__name__)
@@ -60,7 +62,7 @@ RECOMMENDED_CAPS: dict[str, int] = {
     # Merging after a bank-blind extraction makes the budget what it reads as: how
     # much prior evidence is carried forward beside this run's own.
     "MAX_BANK_REUSE": 40,
-    # Max concurrent Gemini calls admitted by the process-global token-aware
+    # Max concurrent LLM calls admitted by the process-global token-aware
     # limiter (backend/llm_concurrency.py). The limiter also meters input tokens,
     # output tokens and request count per minute across processes; see that module.
     "LLM_MAX_CONCURRENT": 8,
@@ -126,61 +128,25 @@ PRESETS: dict[str, dict[str, int]] = {
     "thorough": {"MAX_FULL_TEXT": 60, "MAX_ITER": 40, "MAX_STMTS_PER_KEY": 15, "GATHER_SHARDS": 6},
 }
 
-# Known AOP-Wiki XML download URLs (tried in order)
-_AOPWIKI_DOWNLOAD_URLS = [
-    "https://aopwiki.org/downloads/aop-wiki-xml.gz",   # current nightly export
-    "https://aopwiki.org/aop-wiki-xml.gz",
-    "https://aopwiki.org/aop-wiki-xml.zip",
-    "https://aopwiki.org/downloads/aop-wiki-xml.zip",
-    "https://aopwiki.org/aops.xml",
-]
+# The source owns its own URLs and its own release discovery (NA-19,
+# backend/sources/aopwiki/download.py). What stays here is the job: where the
+# file lands, what the progress stream says, and the .meta.json beside it.
+_AOPWIKI_DOWNLOAD_URLS = list(_aopwiki_download.DOWNLOAD_URLS)
 _AOPWIKI_SNAPSHOT_PATH = Path(os.getenv("AOPWIKI_DUMP_PATH", "data/aop-wiki-snapshot.xml"))
 _AOPWIKI_META_PATH = Path(str(_AOPWIKI_SNAPSHOT_PATH) + ".meta.json")
-_AOPWIKI_DOWNLOADS_PAGE = "https://aopwiki.org/downloads"
-_AOPWIKI_QUARTERLY_TMPL = "https://aopwiki.org/downloads/aop-wiki-xml-{d}.gz"
-_AOPWIKI_NIGHTLY_URL = "https://aopwiki.org/downloads/aop-wiki-xml.gz"
-_QUARTERLY_RE = re.compile(r"aop-wiki-xml-(\d{4}-\d{2}-\d{2})\.gz")
+_AOPWIKI_DOWNLOADS_PAGE = _aopwiki_download.DOWNLOADS_PAGE
+_AOPWIKI_NIGHTLY_URL = _aopwiki_download.NIGHTLY_URL
+_QUARTERLY_RE = _aopwiki_download.QUARTERLY_RE
 
 # In-process TTL cache so the status page does not hit the downloads page on every poll.
 _latest_cache: dict[str, Any] = {"ts": 0.0, "value": None}
 _LATEST_TTL_S = 3600.0
 
 
-def _default_fetch_html(url: str) -> str:
-    with httpx.Client(timeout=20, follow_redirects=True) as client:
-        r = client.get(url, headers={"Accept": "text/html"})
-        r.raise_for_status()
-        return r.text
-
-
 def discover_latest_quarterly(force: bool = False, fetch_html=None) -> dict[str, Any]:
-    """Scrape the AOP-Wiki downloads page for the newest quarterly XML release.
-
-    Returns {"date": "YYYY-MM-DD" | None, "url": str | None, "error": str | None}.
-    ISO date strings sort chronologically, so the max string is the newest release.
-    HTTP access is injectable via ``fetch_html`` (for tests); the default client
-    result is cached for _LATEST_TTL_S seconds. An injected fetcher bypasses the cache.
-    """
-    now = time.time()
-    use_cache = fetch_html is None
-    cached = _latest_cache["value"]
-    if not force and use_cache and cached is not None and (now - _latest_cache["ts"]) < _LATEST_TTL_S:
-        return cached
-    fetch_html = fetch_html or _default_fetch_html
-    try:
-        html = fetch_html(_AOPWIKI_DOWNLOADS_PAGE)
-        dates = sorted(set(_QUARTERLY_RE.findall(html)))
-        if dates:
-            latest = dates[-1]
-            value = {"date": latest, "url": _AOPWIKI_QUARTERLY_TMPL.format(d=latest), "error": None}
-        else:
-            value = {"date": None, "url": None, "error": "No quarterly releases found on downloads page"}
-    except Exception as exc:  # network/parse failure — report, do not raise
-        value = {"date": None, "url": None, "error": str(exc)}
-    if use_cache:
-        _latest_cache["ts"] = now
-        _latest_cache["value"] = value
-    return value
+    """The newest quarterly release the source publishes. Delegated to the source
+    (NA-19); the name is kept because the settings routes and their tests use it."""
+    return _aopwiki_download.discover_latest_quarterly(force=force, fetch_html=fetch_html)
 
 
 def _read_snapshot_meta() -> dict[str, Any] | None:
@@ -265,24 +231,89 @@ def snapshot_release_label(version: str | None = None) -> str:
     return "release date not recorded"
 
 
-def load_settings() -> dict[str, Any]:
+#: Settings whose value is a credential. Stored encrypted; never copied into
+#: the process environment, because an environment variable is readable by
+#: anything the process spawns and is printed by every crash reporter that
+#: dumps the environment.
+SECRET_SETTINGS = ("ANTHROPIC_API_KEY", "NCBI_API_KEY", "GEMINI_API_KEY",
+                   "OPENAI_API_KEY", "ORCID_CLIENT_SECRET")
+
+_ENC_PREFIX = "enc:"
+
+
+def _write_private(path, text: str) -> None:
+    """Write atomically at mode 0600 (LS-32).
+
+    Atomically because a settings file truncated by a crash mid-write is an
+    installation with no provider key and no record of what it had. 0600
+    because the file holds credentials and lands in the same directory the
+    operator tars up and emails when something goes wrong.
+    """
+    import tempfile as _tempfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = _tempfile.mkstemp(dir=str(path.parent), prefix=".settings-")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        os.chmod(path, 0o600)
+    except OSError as exc:          # noqa: BLE001
+        log.warning("could not set mode 0600 on %s: %s", path, exc)
+
+
+def _decrypt_setting(key: str, value: Any) -> Any:
+    from backend.store import accounts as acc
+    if not isinstance(value, str) or not value.startswith(_ENC_PREFIX):
+        return value
+    try:
+        return acc.decrypt_secret(value[len(_ENC_PREFIX):], aad="setting:" + key)
+    except acc.SecretUnreadable as exc:
+        # Reported with the setting's NAME and never its value. Returning the
+        # ciphertext would send it to the provider as a key; returning "" would
+        # look like a key that was never set.
+        log.error("setting %s cannot be decrypted (%s); treating it as unset",
+                  key, exc)
+        return ""
+
+
+def load_settings(*, raw: bool = False) -> dict[str, Any]:
+    """The saved settings, with secrets decrypted unless ``raw`` is set."""
     if _SETTINGS_PATH.exists():
         try:
-            return json.loads(_SETTINGS_PATH.read_text())
+            data = json.loads(_SETTINGS_PATH.read_text())
         except Exception:
-            pass
+            return {}
+        if raw:
+            return data
+        return {k: _decrypt_setting(k, v) for k, v in data.items()}
     return {}
 
 
 def save_settings(settings: dict[str, Any]) -> None:
-    _SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    # Merge with existing (don't wipe keys the user didn't submit)
-    existing = load_settings()
-    existing.update({k: v for k, v in settings.items() if v not in (None, "")})
-    _SETTINGS_PATH.write_text(json.dumps(existing, indent=2))
-    # Apply to environment immediately so downstream code picks them up
-    for key in ("LLM_PROVIDER", "ANTHROPIC_API_KEY",
-                "ANTHROPIC_MODEL", "EXTRACTION_MODEL", "VERDICT_MODEL", "NCBI_API_KEY"):
+    from backend.store import accounts as acc
+
+    existing = load_settings(raw=True)
+    incoming = {k: v for k, v in settings.items() if v not in (None, "")}
+    for key, value in incoming.items():
+        if key in SECRET_SETTINGS and isinstance(value, str):
+            existing[key] = _ENC_PREFIX + acc.encrypt_secret(
+                value, aad="setting:" + key)
+        else:
+            existing[key] = value
+    _write_private(_SETTINGS_PATH, json.dumps(existing, indent=2))
+    # Apply to environment immediately so downstream code picks them up —
+    # EXCEPT the credentials, which stay out of os.environ. They are resolved
+    # through get_setting(), which decrypts on read.
+    for key in ("LLM_PROVIDER", "ANTHROPIC_MODEL", "EXTRACTION_MODEL",
+                "VERDICT_MODEL"):
         if key in existing and existing[key]:
             os.environ[key] = existing[key]
     for key in RECOMMENDED_CAPS:
@@ -359,6 +390,11 @@ def get_flag(key: str) -> bool:
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:
+    """Environment first, then the saved settings, decrypting a secret on read.
+
+    The environment still wins, so a deployment can supply a key without ever
+    writing it to disk — which is the configuration this module would prefer.
+    """
     val = os.environ.get(key)
     if val:
         return val
@@ -460,6 +496,9 @@ def settings_status() -> dict[str, Any]:
     return {
         "llm_provider": provider,
         "provider_model_choices": PROVIDER_MODEL_CHOICES,
+        # Whether a key is set, never the key. The value is not read here at
+        # all: presence is decided from the stored record, so a decryption
+        # failure cannot put a ciphertext into a status payload.
         "anthropic_api_key_set": bool(s.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")),
         "anthropic_model": s.get("ANTHROPIC_MODEL") or os.environ.get("ANTHROPIC_MODEL") or "claude-sonnet-5-5",
         "extraction_model": s.get("EXTRACTION_MODEL") or os.environ.get("EXTRACTION_MODEL") or "",
@@ -489,10 +528,16 @@ def settings_status() -> dict[str, Any]:
 
 
 def apply_saved_settings() -> None:
-    """Call on startup to push saved keys into os.environ."""
-    s = load_settings()
-    for key in ("LLM_PROVIDER", "ANTHROPIC_API_KEY",
-                "ANTHROPIC_MODEL", "NCBI_API_KEY", "EXTRACTION_MODEL", "VERDICT_MODEL"):
+    """Push the saved NON-secret settings into os.environ at startup.
+
+    The provider keys used to be pushed here too. They are not any more: an
+    environment variable is inherited by every subprocess, is dumped by most
+    crash reporters, and is readable from ``/proc`` by the same user. The keys
+    are resolved on demand by ``get_setting``, which decrypts them.
+    """
+    s = load_settings(raw=True)
+    for key in ("LLM_PROVIDER", "ANTHROPIC_MODEL", "EXTRACTION_MODEL",
+                "VERDICT_MODEL"):
         if key in s and s[key] and not os.environ.get(key):
             os.environ[key] = s[key]
 
@@ -502,15 +547,14 @@ def reset_caps_to_recommended() -> None:
     RECOMMENDED_CAPS. Called at startup; API keys and other settings are preserved.
     An explicit env-var cap (e.g. MAX_ARTICLES) still overrides, by design.
     """
-    s = load_settings()
+    s = load_settings(raw=True)
     removed = [k for k in RECOMMENDED_CAPS if k in s]
     if not removed:
         return
     for k in removed:
         s.pop(k, None)
     try:
-        _SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _SETTINGS_PATH.write_text(json.dumps(s, indent=2))
+        _write_private(_SETTINGS_PATH, json.dumps(s, indent=2))
         log.info("Reset retrieval caps to recommended (cleared: %s).", ", ".join(removed))
     except Exception as exc:
         log.warning("Could not reset caps to recommended: %s", exc)
@@ -539,7 +583,7 @@ def download_aopwiki_snapshot(progress_cb=None, release: str | None = None) -> d
         candidates.append((_AOPWIKI_NIGHTLY_URL, "nightly"))
     else:
         if release:
-            q = {"date": release, "url": _AOPWIKI_QUARTERLY_TMPL.format(d=release), "error": None}
+            q = {"date": release, "url": _aopwiki_download.quarterly_url(release), "error": None}
         else:
             q = discover_latest_quarterly()
         if q["url"]:
@@ -579,7 +623,7 @@ def download_aopwiki_snapshot(progress_cb=None, release: str | None = None) -> d
         "error": (
             (f"{last_error}. " if last_error else "")
             + "Could not download AOP-Wiki snapshot from any known URL. "
-            "Please download it manually from https://aopwiki.org/downloads "
+            f"Please download it manually from {_aopwiki_download.DOWNLOADS_PAGE} "
             f"and place the XML file at {_AOPWIKI_SNAPSHOT_PATH}"
         ),
     }

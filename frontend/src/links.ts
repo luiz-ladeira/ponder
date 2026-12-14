@@ -96,3 +96,32 @@ export const NO_WIKI_PAGE_REASON = {
   key_event: 'Authored here, so it has no AOP-Wiki key event page.',
   relationship: 'Authored here, so it has no AOP-Wiki relationship page.',
 } as const
+
+/**
+ * D-8 — the partner organisations Ponder is developed in, in one place.
+ *
+ * The same three entries were written out in `LandingPage.tsx`, in the archived
+ * landing page and in two generated HTML mocks, which is four places for one
+ * URL to be wrong in. The landing page is the source now; the mocks are
+ * generated artefacts and are not call sites.
+ *
+ * `h` is the rendered logo height in CSS pixels. It differs per logo because
+ * the three marks have different aspect ratios and are matched by optical
+ * weight rather than by a single box.
+ */
+export interface PartnerLink {
+  /** Served from `frontend/public/logos/`. */
+  src: string
+  alt: string
+  href: string
+  h: number
+}
+
+export const PARTNER_LINKS: PartnerLink[] = [
+  { src: '/logos/biomech-ulg.png', alt: 'biomech — University of Liège Research Unit',
+    href: 'http://www.biomech.ulg.ac.be/', h: 76 },
+  { src: '/logos/giga.png', alt: 'GIGA Institute, University of Liège',
+    href: 'https://www.giga.uliege.be/cms/c_4113263/fr/giga', h: 74 },
+  { src: '/logos/uliege.png', alt: 'University of Liège',
+    href: 'https://www.uliege.be/cms/c_8699436/fr/uliege', h: 104 },
+]

@@ -1,0 +1,429 @@
+{
+ "source": {
+  "name": "AOP-Wiki EMOD LinkML schema (aop_emod_linkml.yaml)",
+  "repository": "https://github.com/EHS-Data-Standards/linkml-aop",
+  "path": "src/linkml_aop/schema/aop_emod_linkml.yaml",
+  "commit": "ef5e26dc7a5d97364ab696f315420f48354942f6",
+  "commit_date": "2026-11-30T04:18:11Z",
+  "sha256": "ae65d35069dd0dabf835fb16687ff2398b35512849473ff45263105b1cc80926",
+  "bytes": 63236,
+  "schema_name": "aopwiki-emod",
+  "schema_title": "AOP Wiki Data Model with EMOD",
+  "accessed": "2026-12-11"
+ },
+ "classes": {
+  "Aop": [
+   "abstract",
+   "applicability_of_the_aop",
+   "assays",
+   "assigned_license_id",
+   "authors",
+   "background",
+   "changed_at",
+   "completion_score",
+   "corresponding_author_id",
+   "development_strategy",
+   "events",
+   "graphical_representation_image_uid",
+   "handbook_id",
+   "has_references",
+   "has_structured_methods",
+   "id",
+   "ke_relationships",
+   "key_event_essentiality",
+   "known_modulating_factors",
+   "legacy",
+   "life_stages",
+   "mean_event_score",
+   "mean_ker_score",
+   "oecd_project",
+   "oecd_status_id",
+   "optional_considerations",
+   "overall_assessment",
+   "overall_assessment_file_uid",
+   "project_129",
+   "prototypical_stressors",
+   "quantitative_considerations",
+   "sexes",
+   "short_name",
+   "taxons",
+   "title",
+   "weight_of_evidence_summary"
+  ],
+  "Event": [
+   "aop_oecd_endorsed_count",
+   "aop_oecd_program_count",
+   "aop_open_for_adoption_count",
+   "aops",
+   "assays",
+   "bio_target_families",
+   "biological_organization_id",
+   "cell_term_id",
+   "completion_score",
+   "definition",
+   "event_components",
+   "evidence_for_chemical_initiation",
+   "examples_using_ao",
+   "has_method_text",
+   "how_it_works",
+   "id",
+   "integration_score",
+   "life_stages",
+   "measured_or_detected",
+   "observations",
+   "organ_term_id",
+   "references",
+   "sexes",
+   "short_name",
+   "supporting_tax_evidence",
+   "taxons",
+   "test_guidelines",
+   "title"
+  ],
+  "KeRelationship": [
+   "aops",
+   "assays",
+   "biological_plausibility",
+   "completion_score",
+   "downstream_event_id",
+   "empirical_support",
+   "evidence_collection_strategy",
+   "has_tabulated_evidence",
+   "how_it_works",
+   "id",
+   "known_loops",
+   "life_stages",
+   "modulating_factors",
+   "quantitative_understanding",
+   "references",
+   "response_relationship",
+   "response_relationship_type",
+   "sexes",
+   "taxon_evidence",
+   "taxons",
+   "time_scale",
+   "uncertainties",
+   "upstream_event_id",
+   "weight_of_evidence"
+  ],
+  "Assay": [
+   "aops",
+   "bio_target_families",
+   "biological_action_id",
+   "citations",
+   "classification",
+   "description",
+   "detection_technology",
+   "events",
+   "external_assay_id",
+   "id",
+   "ke_relationships",
+   "objects",
+   "processes",
+   "taxon_terms",
+   "test_guidelines",
+   "title"
+  ],
+  "Observation": [
+   "assay_id",
+   "biological_action_id",
+   "biological_object_id",
+   "biological_object_str",
+   "biological_process_id",
+   "citations",
+   "events",
+   "experiment_setup_id",
+   "id",
+   "phenotype",
+   "stressor_id"
+  ],
+  "EmpiricalEvidence": [
+   "citation_id",
+   "dose_concordance",
+   "downstream_observation_id",
+   "experimental_design",
+   "id",
+   "incidence_concordance",
+   "life_stage_term_id",
+   "notes",
+   "relationship_id",
+   "sex_term_id",
+   "taxon_term_id",
+   "temporal_concordance",
+   "upstream_observation_id"
+  ],
+  "Stressor": [
+   "aops",
+   "id",
+   "name"
+  ],
+  "Citation": [
+   "assays",
+   "authors",
+   "bio_target_families",
+   "doi",
+   "id",
+   "journal",
+   "observations",
+   "publisher",
+   "title",
+   "year"
+  ],
+  "BiologicalAction": [
+   "id",
+   "source",
+   "source_id",
+   "term"
+  ],
+  "EventComponentBiologicalAction": [
+   "id",
+   "source",
+   "source_id",
+   "term"
+  ],
+  "BiologicalObject": [
+   "description",
+   "id",
+   "source",
+   "source_id",
+   "term",
+   "url"
+  ],
+  "BiologicalProcess": [
+   "description",
+   "id",
+   "source",
+   "source_id",
+   "term",
+   "url"
+  ],
+  "LevelOfBiologicalOrganization": [
+   "id",
+   "term"
+  ],
+  "AopToEvent": [
+   "aop_id",
+   "essentiality_id",
+   "event_id",
+   "id",
+   "row_order",
+   "sequence",
+   "type"
+  ],
+  "AopToLifeStage": [
+   "aop_id",
+   "confidence_id",
+   "id",
+   "life_stage_term_id"
+  ],
+  "AopToKeRelationship": [
+   "aop_id",
+   "confidence_id",
+   "directness_id",
+   "id",
+   "quantitative_understanding_id",
+   "relationship_id",
+   "row_order",
+   "type"
+  ],
+  "AopToSex": [
+   "aop_id",
+   "confidence_id",
+   "id",
+   "sex_term_id"
+  ],
+  "AopToPrototypicalStressor": [
+   "aop_id",
+   "confidence_id",
+   "evidence_text",
+   "id",
+   "stressor_id"
+  ],
+  "AopToTaxon": [
+   "aop_id",
+   "confidence_id",
+   "id",
+   "taxon_term_id"
+  ],
+  "AssignedLicense": [
+   "id",
+   "license_id"
+  ],
+  "BioTargetFamily": [
+   "assays",
+   "citations",
+   "events",
+   "id",
+   "name"
+  ],
+  "CellTerm": [
+   "description",
+   "id",
+   "official_name",
+   "source",
+   "source_id",
+   "term",
+   "url"
+  ],
+  "ConfidenceLevel": [
+   "id",
+   "term"
+  ],
+  "Directness": [
+   "description",
+   "id",
+   "term"
+  ],
+  "EventToLifeStage": [
+   "confidence_id",
+   "event_id",
+   "id",
+   "life_stage_term_id"
+  ],
+  "EventToSex": [
+   "confidence_id",
+   "event_id",
+   "id",
+   "sex_term_id"
+  ],
+  "EventToTaxon": [
+   "confidence_id",
+   "event_id",
+   "id",
+   "taxon_term_id"
+  ],
+  "ExperimentSetup": [
+   "assay_id",
+   "causal_agent_id",
+   "cell_terms",
+   "description",
+   "id"
+  ],
+  "ExperimentType": [
+   "exp_type",
+   "id"
+  ],
+  "Handbook": [
+   "active_version",
+   "forum_links",
+   "id",
+   "pdf_copy_uid",
+   "pdf_only",
+   "release_date",
+   "release_notes",
+   "release_notes_doc_uid",
+   "released",
+   "version"
+  ],
+  "HarmonizedAop": [
+   "id",
+   "is_priority",
+   "new_aop_id",
+   "source_aop_id",
+   "tag"
+  ],
+  "HarmonizedEvent": [
+   "harmonized_event_id",
+   "harmonized_label",
+   "harmonized_label_key",
+   "id",
+   "mapping_status",
+   "raw_mapping_value",
+   "source_event_id",
+   "source_event_id_text",
+   "source_event_label"
+  ],
+  "License": [
+   "description",
+   "id",
+   "internal_notes",
+   "label",
+   "logo_uid",
+   "short_code"
+  ],
+  "LifeStageTerm": [
+   "id",
+   "term"
+  ],
+  "OecdStatus": [
+   "description",
+   "id",
+   "name",
+   "sort"
+  ],
+  "OrganTerm": [
+   "description",
+   "id",
+   "official_name",
+   "source",
+   "source_id",
+   "term",
+   "url"
+  ],
+  "KeRelationshipToLifeStage": [
+   "confidence_id",
+   "id",
+   "life_stage_term_id",
+   "relationship_id"
+  ],
+  "KeRelationshipToSex": [
+   "confidence_id",
+   "id",
+   "relationship_id",
+   "sex_term_id"
+  ],
+  "KeRelationshipToTaxon": [
+   "confidence_id",
+   "id",
+   "relationship_id",
+   "taxon_term_id"
+  ],
+  "SexTerm": [
+   "id",
+   "term"
+  ],
+  "EventComponent": [
+   "biological_action_id",
+   "biological_object_id",
+   "biological_process_id",
+   "id"
+  ],
+  "TaxonTerm": [
+   "id",
+   "ncbi_id",
+   "scientific_term",
+   "source",
+   "source_id",
+   "term",
+   "term_class"
+  ],
+  "TestGuideline": [
+   "assays",
+   "citation_id",
+   "events",
+   "full_title",
+   "id",
+   "short_title"
+  ],
+  "User": [
+   "email",
+   "id"
+  ]
+ },
+ "enums": [
+  "BiologicalActionEnum",
+  "BiologicalObjectSourceEnum",
+  "BiologicalOrganizationEnum",
+  "BiologicalProcessSourceEnum",
+  "ConcordanceEnum",
+  "ConfidenceLevelEnum",
+  "DirectnessEnum",
+  "EventComponentBiologicalActionEnum",
+  "KeyEventTypeEnum",
+  "LifeStageTermEnum",
+  "OecdStatusEnum",
+  "ResponseRelationshipTypeEnum",
+  "SexTermEnum",
+  "TaxonTermClassEnum"
+ ]
+}

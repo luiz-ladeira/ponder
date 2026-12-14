@@ -1,0 +1,185 @@
+"""LS-31. A job id is not an authorisation mechanism.
+
+Progress, cancel and stream endpoints are keyed by a UUID, which is where an
+ownership check is most often skipped: the identifier feels unguessable, so it
+gets treated as a capability. It is not one. It is written to the browser's
+network log, to the server's access log, and to any proxy in between, and the
+record it opens holds the caller's provider API key.
+
+Two properties are checked here, and they are independent:
+
+* the record a job route returns carries no credential, whoever asks;
+* a job belongs to the account that started it, and every other account —
+  including one with no membership anywhere, and a pending account — gets the
+  same 404 as for a job that does not exist.
+
+The second is why the refusal is 404 and not 403: a 403 on a job id is a
+confirmation that the id is real, which is the half of the answer an attacker
+walking ids is looking for.
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+CALLER_KEY = "sk-ant-OWNERSHIPtestKEY000000000000"
+
+
+@pytest.fixture()
+def world(monkeypatch):
+    with tempfile.TemporaryDirectory() as tmp:
+        monkeypatch.setenv("DB_PATH", os.path.join(tmp, "t.duckdb"))
+        monkeypatch.setenv("PONDER_DATA_DIR", tmp)
+        monkeypatch.setenv("PONDER_ADMIN_EMAIL", "root@example.test")
+        monkeypatch.setenv("PONDER_ADMIN_PASSWORD", "seededadminpassword")
+        monkeypatch.setenv("PONDER_THROTTLE", "off")
+        import importlib
+
+        import backend.api.app as app_mod
+        importlib.reload(app_mod)
+        with TestClient(app_mod.app) as c:
+            admin = _login(c, "root@example.test", "seededadminpassword")
+            for name, email in (("One", "one@example.test"),
+                                ("Two", "two@example.test")):
+                c.post("/admin/users", headers=admin,
+                       json={"name": name, "email": email,
+                             "password": "memberpassword1", "role": "user"})
+                c.patch("/admin/users/" + _uid(c, admin, email), headers=admin,
+                        json={"password": "memberpassword1"})
+            yield {
+                "app": app_mod, "c": c, "admin": admin,
+                "one": _login(c, "one@example.test", "memberpassword1"),
+                "two": _login(c, "two@example.test", "memberpassword1"),
+                "one_id": _uid(c, admin, "one@example.test"),
+            }
+
+
+def _login(c, email, password, **kw):
+    r = c.post("/auth/login", json={"email": email, "password": password, **kw})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def _uid(c, admin, email):
+    for u in c.get("/admin/overview", headers=admin).json()["users"]:
+        if u["email"] == email:
+            return u["id"]
+    raise AssertionError(email)
+
+
+def _job(world, owner_id):
+    world["app"]._jobs["J1"] = {
+        "status": "running", "progress": ["step one"], "evaluation_id": None,
+        "error": None, "cancelled": False, "owner_id": owner_id,
+        "api_key": CALLER_KEY, "model": "claude-x", "preset": "thorough",
+    }
+    return "J1"
+
+
+# ── CS-04: the projection ────────────────────────────────────────────────────
+
+def test_the_job_record_returned_holds_no_credential(world):
+    jid = _job(world, world["one_id"])
+    r = world["c"].get(f"/jobs/{jid}", headers=world["one"])
+    assert r.status_code == 200, r.text
+    assert CALLER_KEY not in r.text
+    assert "api_key" not in r.json()
+    assert set(r.json()) <= set(world["app"]._JOB_PUBLIC_FIELDS)
+
+
+def test_the_projection_is_an_allowlist_not_a_deletion(world):
+    """A field nobody anticipated must be absent by default.
+
+    The distinction is the whole point: a deny-list has to be edited by
+    whoever adds the next credential to a job record, and they will not.
+    """
+    jid = _job(world, world["one_id"])
+    world["app"]._jobs[jid]["provider_refresh_token"] = "SEEDED-refresh-0001"
+    r = world["c"].get(f"/jobs/{jid}", headers=world["one"])
+    assert "SEEDED-refresh-0001" not in r.text
+    assert "provider_refresh_token" not in r.json()
+
+
+# ── the owner check ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("method,suffix", [
+    ("GET", ""), ("GET", "/stream"), ("POST", "/cancel"),
+])
+def test_another_account_gets_404_on_someone_elses_job(world, method, suffix):
+    jid = _job(world, world["one_id"])
+    r = world["c"].request(method, f"/jobs/{jid}{suffix}", headers=world["two"])
+    assert r.status_code == 404, (method, suffix, r.status_code, r.text)
+
+
+def test_the_refusal_is_the_same_for_a_real_and_an_invented_id(world):
+    jid = _job(world, world["one_id"])
+    mine = world["c"].get(f"/jobs/{jid}", headers=world["two"])
+    invented = world["c"].get("/jobs/does-not-exist", headers=world["two"])
+    assert mine.status_code == invented.status_code == 404
+    assert mine.json() == invented.json()
+
+
+def test_a_job_with_no_owner_is_refused_including_to_an_admin(world):
+    """A missing owner is deny, not 'anybody'.
+
+    A record written outside a request has no owner to compare against. Taking
+    that as permission is how a route that forgot to record one becomes open.
+    """
+    world["app"]._jobs["ORPHAN"] = {"status": "running", "progress": [],
+                                    "owner_id": None}
+    for who in ("one", "two", "admin"):
+        r = world["c"].get("/jobs/ORPHAN", headers=world[who])
+        assert r.status_code == 404, (who, r.status_code)
+
+
+def test_an_unauthenticated_caller_gets_401_not_the_record(world):
+    jid = _job(world, world["one_id"])
+    r = world["c"].get(f"/jobs/{jid}")
+    assert r.status_code == 401
+    assert CALLER_KEY not in r.text
+
+
+def test_the_owner_may_cancel_and_a_stranger_may_not(world):
+    jid = _job(world, world["one_id"])
+    assert world["c"].post(f"/jobs/{jid}/cancel",
+                           headers=world["two"]).status_code == 404
+    assert world["app"]._jobs[jid]["cancelled"] is False
+    assert world["c"].post(f"/jobs/{jid}/cancel",
+                           headers=world["one"]).status_code == 200
+    assert world["app"]._jobs[jid]["cancelled"] is True
+
+
+def test_every_job_creating_route_stamps_an_owner(world):
+    """The stamp is on insertion, so no creation site can forget it.
+
+    Asserted against the registry type rather than against each route, because
+    the five creation sites live in two modules and the sixth will be written
+    by somebody who has not read this file.
+    """
+    from backend.api.caller_key import CURRENT_USER_ID
+    reg = type(world["app"]._jobs)()
+    token = CURRENT_USER_ID.set("u-42")
+    try:
+        reg["x"] = {"status": "queued"}
+    finally:
+        CURRENT_USER_ID.reset(token)
+    assert reg["x"]["owner_id"] == "u-42"
+    reg["y"] = {"status": "queued"}          # outside any request
+    assert reg["y"]["owner_id"] is None
+
+
+def test_the_aop_lane_writes_into_the_same_stamped_registry(world):
+    """The AOP router is handed this mapping, so it inherits the stamp."""
+    assert isinstance(world["app"]._jobs, world["app"]._JobRegistry)
+    assert isinstance(world["app"]._download_jobs, world["app"]._JobRegistry)
+
+
+def test_the_download_stream_is_owner_checked_too(world):
+    world["app"]._download_jobs["D1"] = {
+        "status": "running", "progress": [], "result": None,
+        "owner_id": world["one_id"]}
+    r = world["c"].get("/aopwiki/download/D1/stream", headers=world["two"])
+    assert r.status_code in (403, 404), r.status_code

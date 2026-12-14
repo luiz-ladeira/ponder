@@ -1,0 +1,32 @@
+format-version: 1.2
+data-version: releases/2026-01-15
+ontology: go
+
+[Term]
+id: GO:0008150
+name: biological_process
+
+[Term]
+id: GO:0009987
+name: cellular process
+is_a: GO:0008150 ! biological_process
+
+[Term]
+id: GO:0008283
+name: cell population proliferation
+is_a: GO:0009987 ! cellular process
+
+[Term]
+id: GO:0006120
+name: mitochondrial electron transport, NADH to ubiquinone
+is_a: GO:0009987 ! cellular process
+
+[Term]
+id: GO:0007050
+name: obsolete cell cycle arrest
+is_obsolete: true
+replaced_by: GO:0008283
+
+[Typedef]
+id: part_of
+name: part of

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A snapshot fragment carrying the three document-level component vocabularies
+  that NH-12 validates against: <biological-object>, <biological-process> and
+  <biological-action>, each a biological-term-type with a source and a
+  source-id, plus one key event that references them through
+  <biological-events>/<biological-event>.
+
+  It exists so the component rules can be exercised offline against the
+  element names the XSD defines (schema/aop-wiki.xsd, lines 224-317) rather
+  than against a list written out in Python, which is the thing the rule
+  exists to avoid.
+-->
+<data xmlns="http://www.aopkb.org/aop-xml">
+
+  <key-event-reference aop-wiki-id="100" id="aaaaaaaa-0000-4000-8000-000000000100"/>
+
+  <biological-object id="obj-0000-4000-8000-000000000001">
+    <source>CHEBI</source>
+    <source-id>CHEBI:17347</source-id>
+    <name>testosterone</name>
+  </biological-object>
+
+  <biological-object id="obj-0000-4000-8000-000000000002">
+    <source>PR</source>
+    <source-id>PR:000005307</source-id>
+    <name>cytochrome P450 17A1</name>
+  </biological-object>
+
+  <biological-process id="prc-0000-4000-8000-000000000001">
+    <source>GO</source>
+    <source-id>GO:0061370</source-id>
+    <name>testosterone biosynthetic process</name>
+  </biological-process>
+
+  <biological-process id="prc-0000-4000-8000-000000000002">
+    <source>GO</source>
+    <source-id>GO:0004497</source-id>
+    <name>monooxygenase activity</name>
+  </biological-process>
+
+  <biological-action id="act-0000-4000-8000-000000000001">
+    <source>PATO</source>
+    <source-id>PATO:0000911</source-id>
+    <name>decreased</name>
+  </biological-action>
+
+  <biological-action id="act-0000-4000-8000-000000000002">
+    <source>PATO</source>
+    <source-id>PATO:0000912</source-id>
+    <name>increased</name>
+  </biological-action>
+
+  <key-event id="aaaaaaaa-0000-4000-8000-000000000100">
+    <title>Reduced testosterone synthesis in Leydig cells</title>
+    <short-name>Reduced testosterone synthesis</short-name>
+    <biological-organization-level>Cellular</biological-organization-level>
+    <description>Leydig cells produce less testosterone.</description>
+    <biological-events>
+      <biological-event object-id="obj-0000-4000-8000-000000000001"
+                        process-id="prc-0000-4000-8000-000000000001"
+                        action-id="act-0000-4000-8000-000000000001"/>
+    </biological-events>
+  </key-event>
+
+</data>

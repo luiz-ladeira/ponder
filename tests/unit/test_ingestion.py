@@ -5,8 +5,8 @@ from pathlib import Path
 from lxml import etree
 import tempfile
 
-from backend.ingestion.aopwiki import AopWikiSnapshot, _parse_ker, _parse_ke
-from backend.ingestion import fetch_ker, fetch_ke
+from backend.sources.aopwiki.snapshot import AopWikiSnapshot, _parse_ker, _parse_ke
+from backend.sources.aopwiki import fetch_ker, fetch_ke
 
 NS = "http://www.aopkb.org/aop-xml"
 
@@ -64,7 +64,7 @@ def test_find_ke(tmp_path):
 def test_parse_ker(tmp_path):
     p = _write_snapshot(tmp_path)
     snap = AopWikiSnapshot(p)
-    from backend.ingestion import fetch_ker
+    from backend.sources.aopwiki import fetch_ker
     ker = fetch_ker("ker-500", snap)
     assert ker.id == "ker-500"
     assert ker.upstream_ke_id == "ke-100"
@@ -76,7 +76,7 @@ def test_parse_ker(tmp_path):
 def test_parse_ke(tmp_path):
     p = _write_snapshot(tmp_path)
     snap = AopWikiSnapshot(p)
-    from backend.ingestion import fetch_ke
+    from backend.sources.aopwiki import fetch_ke
     ke = fetch_ke("ke-100", snap)
     assert ke.id == "ke-100"
     assert ke.title == "Inhibition of CYP17"
@@ -91,7 +91,7 @@ def test_find_missing_ker_returns_none(tmp_path):
 
 def test_fetch_ker_returns_stub_when_not_in_snapshot_and_rest_unavailable(tmp_path, monkeypatch):
     """fetch_ker must not raise even when REST is unreachable — returns a stub instead."""
-    import backend.ingestion.aopwiki as aw
+    import backend.sources.aopwiki.snapshot as aw
     def _down(*a, **k):
         raise RuntimeError("REST unavailable")
     monkeypatch.setattr(aw, "_fetch_ker_rest", _down)  # simulate REST down (network-independent)
@@ -105,7 +105,7 @@ def test_fetch_ker_returns_stub_when_not_in_snapshot_and_rest_unavailable(tmp_pa
 
 
 def test_fetch_ke_returns_stub_when_unavailable(tmp_path, monkeypatch):
-    import backend.ingestion.aopwiki as aw
+    import backend.sources.aopwiki.snapshot as aw
     def _down(*a, **k):
         raise RuntimeError("REST unavailable")
     monkeypatch.setattr(aw, "_fetch_ke_rest", _down)

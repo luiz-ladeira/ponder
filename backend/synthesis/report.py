@@ -5,12 +5,17 @@ All citations are APA 7th edition, deterministic from Europe PMC metadata.
 
 from __future__ import annotations
 
+from backend.sources.aopwiki import links as _source_links
+
 
 from backend.models import EvaluationRecord
 from backend.app_info import APP_NAME, APP_VERSIONED, GITHUB_URL
+from backend.version import APP_VERSION as APP_VERSION_FALLBACK
 from backend.assessment.ker_page_order import KER_PAGE_ORDER, TOPIC_LABELS, event_url, aop_url
+from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
+from backend.synthesis.source_labels import block_label_md, label_md
 
-# Use canonical order from ker_page_order module
+# Use the report topic order from the ker_page_order module
 _KER_PAGE_ORDER = KER_PAGE_ORDER
 _TOPIC_LABELS = TOPIC_LABELS
 _NO_EVIDENCE_NOTE = "*No evidence found in the retrieved Open Access literature.*"
@@ -66,6 +71,24 @@ def _character_cell(cr) -> str:
     return character or "not characterised"
 
 
+def _ponder_drafted_ref(record: EvaluationRecord, topic) -> object:
+    """The Ponder-side provenance of one topic block.
+
+    A topic block is mixed by construction: the AOP-Wiki structure names the
+    relationship, and everything Ponder says about it was drafted here from the
+    literature. The second ref is what stops the first label from covering both.
+    """
+    from backend.sources.source_ref import PonderStatus, SourceKind, SourceRef
+
+    return SourceRef(
+        source=SourceKind.PONDER_AUTHORED,
+        platform_version=(getattr(getattr(record, "run_fingerprint", None),
+                                  "code_version", None) or APP_VERSION_FALLBACK),
+        ponder_status=(getattr(topic, "ponder_status", None)
+                       or PonderStatus.drafted(getattr(topic, "narrative", ""))),
+    )
+
+
 def _render_topics_md(record: EvaluationRecord) -> list[str]:
     """Render every selected topic in KER-page order (design §7): heading → rating
     pill (rated) → narrative → table → Methods → Uncertainties."""
@@ -84,6 +107,10 @@ def _render_topics_md(record: EvaluationRecord) -> list[str]:
         if t.rating is not None:
             heading += f" — **{t.rating.value}**"
         lines += [heading, ""]
+        lines += [block_label_md(
+            [record.ker_structure, _ponder_drafted_ref(record, t)],
+            fields=("AOP-Wiki structure in this block",
+                    f"{_TOPIC_LABELS.get(key, key)} narrative and tables")), ""]
         if t.narrative:
             lines += [t.narrative, ""]
         # empirical by-species concordance summary, if present
@@ -118,7 +145,7 @@ def _render_topics_md(record: EvaluationRecord) -> list[str]:
                               "|---|---|---|---|---|"]
                 for row in t.table_rows:
                     aid = row.get("aop_id", "")
-                    url = row.get("url") or f"https://aopwiki.org/aops/{aid}"
+                    url = row.get("url") or _source_links.aop_url(aid)
                     adjacency = row.get("adjacency", "—") or "—"
                     licence = row.get("wiki_license") or row.get("author_status", "—") or "—"
                     oecd_status = row.get("oecd_status", "—") or "—"
@@ -328,7 +355,7 @@ def _completeness_lines(record: EvaluationRecord) -> list[str]:
             out.append(
                 "**This assessment is PARTIAL.** More than "
                 f"{comp.threshold_fraction:.0%} of the papers it queued were not read, so it "
-                "is reported here but is not eligible for export as an AOP-Wiki page. The "
+                "is reported here but is not eligible for export as a submission proposal. The "
                 "ratings below were derived from the statements that were grounded; they are "
                 "not a judgement about the papers listed as unread."
             )
@@ -375,17 +402,22 @@ def render_report(
         f"**Upstream KE [KE {up_label}]:** {record.upstream_ke.title}  ",
         f"**Downstream KE [KE {dn_label}]:** {record.downstream_ke.title}  ",
         f"**AOP-Wiki Snapshot:** {_snapshot_label(record.aop_wiki_snapshot_version)}  ",
+        f"{label_md(record.source_ref or record.ker_structure, field='This record')}  ",
         f"**Evaluation ID:** {record.id}  ",
         f"**Version:** {record.version}  ",
         f"**Generated:** {record.created_at.strftime('%Y-%m-%d %H:%M UTC')}  ",
         "",
         "---",
         "",
+        f"> **Independence.** {INDEPENDENCE_STATEMENT}",
+        "",
+        f"> {EXPORT_IS_A_PROPOSAL}",
+        "",
         "> **Disclaimer.** This assessment was generated automatically by an AI-assisted helper tool",
         "> designed to support — not replace — expert scientific judgment. The content is derived from",
         "> publicly available literature retrieved and interpreted by large language models and may",
         "> contain errors, omissions, or misinterpretations. This document must not be submitted to",
-        "> the AOP-Wiki or any regulatory body as a validated KER assessment, and must not be treated",
+        "> the AOP-Wiki or any regulatory body as an authoritative KER assessment, and must not be treated",
         "> as authoritative scientific evidence, without thorough critical review and endorsement by a",
         "> qualified expert in the relevant field. **This tool is a research aid only.**",
         "",
@@ -463,9 +495,20 @@ def render_report(
         "## KER Relationship Structure",
         "",
         f"**Upstream Event:** [{record.upstream_ke.title}]({event_url(record.upstream_ke.aop_wiki_id, record.upstream_ke.id)})",
+        f"{label_md(record.upstream_ke, field='Upstream event')}",
         f"**Downstream Event:** [{record.downstream_ke.title}]({event_url(record.downstream_ke.aop_wiki_id, record.downstream_ke.id)})",
+        f"{label_md(record.downstream_ke, field='Downstream event')}",
         "",
     ]
+    if record.ker_structure.description:
+        lines += [
+            "**Relationship description, as authored in AOP-Wiki:**",
+            "",
+            record.ker_structure.description,
+            "",
+            label_md(record.ker_structure, field="Relationship description"),
+            "",
+        ]
 
     # Every selected topic in KER-page order (rated inline + prose/applicability).
     lines += _render_topics_md(record)
@@ -658,11 +701,17 @@ def render_report(
             )
         lines.append("")
 
+    # NA-13: the provenance block, on every surface and in the same order.
+    from backend.synthesis.export_bundle import provenance_md
+    lines.append(provenance_md(record))
+
     lines += [
         "",
         "---",
         "",
         f"*Generated by {APP_VERSIONED} · {GITHUB_URL}*",
+        "",
+        f"*{INDEPENDENCE_STATEMENT}*",
     ]
 
     return "\n".join(lines)

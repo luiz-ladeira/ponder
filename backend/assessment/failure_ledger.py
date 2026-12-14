@@ -26,6 +26,21 @@ log = logging.getLogger(__name__)
 _EPMC_ARTICLE_URL = "https://europepmc.org/article/PMC/{pmcid}"
 
 
+def _is_store_error(exc: BaseException) -> bool:
+    """True when ``exc`` came from Ponder's own embedded store.
+
+    By type, not by message: DuckDB's exception hierarchy all descends from
+    ``duckdb.Error``, and matching on wording would miss a release that rewords
+    "connection is busy with another call". The import is local and guarded so
+    that classification never fails because duckdb is absent.
+    """
+    try:
+        import duckdb
+    except Exception:   # noqa: BLE001 — classification must not raise
+        return False
+    return isinstance(exc, duckdb.Error)
+
+
 def classify(exc: BaseException | None, *, status: int | None = None) -> str:
     """Map an exception or HTTP status onto a FAILURE_KINDS value.
 
@@ -47,6 +62,14 @@ def classify(exc: BaseException | None, *, status: int | None = None) -> str:
         return "error"
     name = exc.__class__.__name__
     text = str(exc)
+    # Ponder's own store, checked FIRST and by type. A DuckDB refusal
+    # ("connection is busy with another call") reaching fulltext.py's
+    # ``except Exception`` used to be stored as ("upstream_error", ...), count
+    # toward consecutive_unavailable and tell the user "Europe PMC did not
+    # respond" for a database lock. A defect in Ponder must never be recorded
+    # as a property of the literature.
+    if _is_store_error(exc):
+        return "store_error"
     if "429" in text or "rate limit" in text.lower() or "rate_limit" in text.lower():
         return "rate_limited"
     if name == "LLMCallExhausted":

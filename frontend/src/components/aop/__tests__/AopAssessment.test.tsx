@@ -141,10 +141,10 @@ describe('the derived account says what it is composed from', () => {
     )).toBeTruthy()
   })
 
-  it('shows the indirect-linkage caveat in the per-relationship strip', () => {
+  it('shows the non-adjacency note in the per-relationship strip', () => {
     renderAssessment()
     const strip = screen.getByLabelText('Per-relationship status')
-    expect(strip.textContent).toMatch(/no rating policy for indirect linkage/i)
+    expect(strip.textContent).toMatch(/non-adjacent in this AOP/i)
   })
 
   it('tags every block with its kind and its Handbook section', () => {

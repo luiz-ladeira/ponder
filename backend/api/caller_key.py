@@ -16,11 +16,22 @@ at the moment it is queued and re-sets it inside the worker, explicitly.
 """
 from __future__ import annotations
 
+import logging
 from contextvars import ContextVar
+
+log = logging.getLogger(__name__)
 
 #: The caller's own key for this request, or "" to fall back to the
 #: installation key in data/settings.json.
 CURRENT_API_KEY: ContextVar[str] = ContextVar("ponder_caller_api_key", default="")
+
+
+#: Who the request belongs to. Set by the policy middleware beside the key and
+#: read where a background job is registered: a job is created inside a request
+#: and finishes outside one, so the owner has to be captured while the context
+#: still exists. Without it a job record has no owner, and an owner check that
+#: cannot name an owner is not a check.
+CURRENT_USER_ID: ContextVar[str] = ContextVar("ponder_caller_user_id", default="")
 
 
 #: The model this caller's runs should use, or "" for the installation
@@ -62,17 +73,28 @@ def effective_api_key(store, user_id: str, session_token: str) -> str:
     Then nothing, which means the installation key — the single-user case,
     and the admin's own runs.
     """
+    from backend.store import accounts as acc
+    digest = acc.token_digest(session_token or "")
     try:
         row = store.conn.execute(
             "SELECT api_key_ephemeral FROM sessions WHERE token=?",
-            [session_token or ""]).fetchone()
+            [digest]).fetchone()
         if row and row[0]:
-            return str(row[0])
+            return acc.decrypt_secret(str(row[0]), aad="session:" + digest)
         row = store.conn.execute(
             "SELECT api_key_encrypted FROM users WHERE id=?", [user_id]).fetchone()
         if row and row[0]:
-            from backend.store import accounts as acc
-            return acc.decrypt_key(str(row[0]))
+            return acc.decrypt_key(str(row[0]), aad=user_id)
+    except acc.SecretUnreadable as exc:
+        # Reported, not swallowed. The previous code returned "" here, so a key
+        # that had been corrupted, or wrapped under a key that is now gone, was
+        # indistinguishable from a user who never saved one: the run fell back
+        # to the installation key and the operator paid for it without being
+        # told. The run still proceeds on the fallback, but the reason is in
+        # the log, naming the user and never the value.
+        log.warning("stored provider key for user %s is unreadable (%s); "
+                    "falling back to the installation key", user_id, exc)
+        return ""
     except Exception:       # noqa: BLE001 — a key lookup must never 500 a request
         return ""
     return ""

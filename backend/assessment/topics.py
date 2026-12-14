@@ -7,7 +7,7 @@ the *selected* topics, synthesis topics auto-include their ``depends_on``, and
 the report renders topics in registry (KER-page) order.
 
 Nothing here counts evidence or assigns a number. ``rated`` topics produce a
-qualitative ``ConfidenceLevel`` by Gemini reasoning; ``prose``/``applicability``
+qualitative ``ConfidenceLevel`` by LLM reasoning; ``prose``/``applicability``
 topics produce narrative/table output; ``structural`` topics are fetched from
 AOP-Wiki; ``synthesis`` topics roll up other topics.
 

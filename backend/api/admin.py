@@ -20,9 +20,11 @@ Two rules hold throughout:
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from backend.api import throttle
 from backend.store import accounts as acc
 
 log = logging.getLogger("ponder.admin")
@@ -38,7 +40,7 @@ def make_admin(store, current_caller, require_admin, public_user):
                 for p in store.list_projects(user_id)]
 
     def _user_out(row: dict) -> dict:
-        out = public_user(row)
+        out = public_user(row, for_admin=True)
         out["memberships"] = _memberships(row["id"])
         return out
 
@@ -66,8 +68,16 @@ def make_admin(store, current_caller, require_admin, public_user):
         for p in store.list_projects(None):
             projects.append({**p, "members": store.list_members(p["id"]),
                              "evaluation_count": counts.get(p["id"], 0)})
+        # NS-09. An account created by an ORCID sign-in appears without
+        # anybody being told, so the console says how many are waiting. A
+        # queue nobody is shown is a queue that is never worked.
+        waiting = [u for u in users if u.get("role") == acc.PENDING]
         return {"users": users, "projects": projects,
                 "evaluations": evaluations,
+                "pending_accounts": len(waiting),
+                "pending_notice": (
+                    f"{len(waiting)} account(s) are waiting for approval."
+                    if waiting else ""),
                 "api_keys_shown": False,
                 "note": ("API keys are never shown here, including to an "
                          "administrator. Only whether one is saved.")}
@@ -99,60 +109,336 @@ def make_admin(store, current_caller, require_admin, public_user):
         log.info("admin %s created %s (%s)", caller.email, user["email"], role)
         return _user_out(store.get_user(user["id"]))
 
+    def _audit(caller, action, kind, subject_id, **kw):
+        return acc.record_audit(store.conn, actor=caller, action=action,
+                                subject_kind=kind, subject_id=subject_id, **kw)
+
+    def _revoke_all_memberships(user_id: str, caller, why: str) -> int:
+        """End every project membership an account holds, at once.
+
+        Called on disable, rejection and demotion (NS-05). Leaving the rows in
+        place meant a disabled account that was re-enabled silently regained
+        access it had been removed from, and a rejected account kept whatever
+        it had been granted while it was pending.
+        """
+        rows = store.conn.execute(
+            "SELECT project_id, rights FROM project_members WHERE user_id=?",
+            [user_id]).fetchall()
+        for project_id, rights in rows:
+            _audit(caller, "membership.revoke", "membership",
+                   f"{project_id}:{user_id}", field="rights",
+                   before=rights, after=None, note=why)
+        store.conn.execute("DELETE FROM project_members WHERE user_id=?",
+                           [user_id])
+        return len(rows)
+
     @router.patch("/users/{user_id}")
-    async def update_user(user_id: str, payload: dict,
+    async def update_user(user_id: str, payload: dict, request: Request,
                           caller: acc.Caller = Depends(current_caller)):
+        """Change one account. All of it, or none of it.
+
+        Three properties, each of which the previous version did not have.
+
+        **Transactional.** The old handler ran one UPDATE per field as it went,
+        so a request that set a role and then failed validating an email left
+        the role changed and reported an error. A caller cannot tell which half
+        happened, and neither can the trail.
+
+        **Audited.** Every mutation writes a row naming the field, the value
+        before and the value after. Not the password: the trail says
+        "changed", because an audit trail holding old passwords is a
+        credential store under another name.
+
+        **Guarded against emptying the installation.** The last enabled
+        administrator cannot be demoted, disabled or (below) deleted. The old
+        guard refused only your OWN demotion, which stopped nothing: two
+        administrators could demote each other in either order, and one
+        administrator could disable the only other one and then themselves.
+        """
         user = store.get_user(user_id)
         if not user:
             raise HTTPException(404, "No such user")
         own = user_id == caller.user_id
+        changes: list[tuple[str, str, object, object]] = []
 
+        role = None
         if "role" in payload:
             role = str(payload["role"] or "").strip().lower()
-            if role not in ("user", "admin"):
-                raise HTTPException(400, "role must be 'user' or 'admin'")
-            if own and role != "admin":
+            if role not in acc.ROLES:
                 raise HTTPException(
-                    400, "You cannot remove your own administrator role. Promote "
-                         "another account first, then have them demote this one.")
-            store.conn.execute("UPDATE users SET role=? WHERE id=?", [role, user_id])
+                    400, f"role must be one of {', '.join(acc.ROLES)}")
+            if own and role != acc.ADMIN:
+                raise HTTPException(
+                    400, "You cannot remove your own administrator role. "
+                         "Promote another account first, then have them "
+                         "demote this one.")
+            if (user["role"] == acc.ADMIN and role != acc.ADMIN
+                    and acc.count_admins(store.conn, excluding=user_id) == 0):
+                raise HTTPException(
+                    400, "This is the last enabled administrator. Promote "
+                         "another account before demoting this one, otherwise "
+                         "nobody can approve accounts or change settings.")
 
+        disabled = None
         if "disabled" in payload:
             disabled = bool(payload["disabled"])
             if own and disabled:
                 raise HTTPException(400, "You cannot disable your own account.")
-            store.conn.execute("UPDATE users SET disabled=? WHERE id=?",
-                               [disabled, user_id])
-            if disabled:
-                # Revoke live sessions too. Leaving them open means a disabled
-                # account keeps working until its token happens to expire.
-                store.conn.execute("DELETE FROM sessions WHERE user_id=?", [user_id])
+            if (disabled and user["role"] == acc.ADMIN
+                    and acc.count_admins(store.conn, excluding=user_id) == 0):
+                raise HTTPException(
+                    400, "This is the last enabled administrator. Disabling "
+                         "it would leave the installation with no way in.")
 
-        for field in ("name", "affiliation"):
-            if field in payload:
-                store.conn.execute(f"UPDATE users SET {field}=? WHERE id=?",
-                                   [str(payload[field] or "").strip(), user_id])
-
+        new_email = None
         if "email" in payload:
-            try:
-                store.set_email(user_id, str(payload["email"] or ""))
-            except ValueError as exc:
-                raise HTTPException(400, str(exc)) from exc
+            # Validated BEFORE anything is written, because the change itself
+            # cannot be made inside a transaction (see below) and a refusal
+            # discovered afterwards would be a refusal that had already taken
+            # effect in part.
+            new_email = str(payload["email"] or "").strip().lower()
+            if not new_email or "@" not in new_email:
+                raise HTTPException(400, "That is not an email address.")
+            clash = store.get_user_by_email(new_email)
+            if clash and clash["id"] != user_id:
+                raise HTTPException(
+                    400, "An account with that email already exists")
 
         if payload.get("password"):
+            throttle.guard("admin_password_reset", request=request,
+                           account=user["email"])
             if len(str(payload["password"])) < 10:
                 raise HTTPException(
                     400, "Choose a password of at least 10 characters.")
-            store.set_password(user_id, str(payload["password"]))
-            if not own:
-                # Someone else chose it, so it must not stay.
-                store.conn.execute(
-                    "UPDATE users SET must_change_password=TRUE WHERE id=?",
-                    [user_id])
-                store.conn.execute("DELETE FROM sessions WHERE user_id=?", [user_id])
 
-        log.info("admin %s updated account %s", caller.email, user["email"])
+        # ── one transaction from here ────────────────────────────────────
+        store.conn.begin()
+        try:
+            if role is not None and role != user["role"]:
+                store.conn.execute("UPDATE users SET role=? WHERE id=?",
+                                   [role, user_id])
+                changes.append(("user.role", "role", user["role"], role))
+                if role in (acc.USER, acc.ADMIN) and not acc.is_approved(
+                        user["role"]):
+                    store.conn.execute(
+                        "UPDATE users SET approved_at=?, approved_by=? "
+                        "WHERE id=?",
+                        [datetime.now(timezone.utc), caller.user_id, user_id])
+                    changes.append(("user.approve", "role", user["role"], role))
+                if role == acc.REJECTED:
+                    # A refused account keeps nothing it was granted while it
+                    # was pending, and its live sessions end now.
+                    _revoke_all_memberships(user_id, caller, "account rejected")
+                    store.conn.execute("DELETE FROM sessions WHERE user_id=?",
+                                       [user_id])
+                    changes.append(("user.reject", "role", user["role"], role))
+                if user["role"] == acc.ADMIN and role != acc.ADMIN:
+                    changes.append(("user.role", "admin", True, False))
+
+            if disabled is not None and bool(user.get("disabled")) != disabled:
+                store.conn.execute("UPDATE users SET disabled=? WHERE id=?",
+                                   [disabled, user_id])
+                changes.append(("user.disable" if disabled else "user.enable",
+                                "disabled", bool(user.get("disabled")),
+                                disabled))
+                if disabled:
+                    # Revoke live sessions AND memberships. Leaving either
+                    # means a disabled account keeps working until its token
+                    # expires, and regains its projects when re-enabled.
+                    store.conn.execute("DELETE FROM sessions WHERE user_id=?",
+                                       [user_id])
+                    _revoke_all_memberships(user_id, caller,
+                                            "account disabled")
+
+            for field in ("name", "affiliation"):
+                if field in payload:
+                    value = str(payload[field] or "").strip()
+                    if value != (user.get(field) or ""):
+                        store.conn.execute(
+                            f"UPDATE users SET {field}=? WHERE id=?",
+                            [value, user_id])
+                        changes.append(("user.profile", field,
+                                        user.get(field), value))
+
+            if payload.get("password"):
+                store.set_password(user_id, str(payload["password"]))
+                # The VALUES are never recorded, only that it happened.
+                changes.append(("user.password", "password_hash",
+                                "(not recorded)", "changed"))
+                if not own:
+                    store.conn.execute(
+                        "UPDATE users SET must_change_password=TRUE WHERE id=?",
+                        [user_id])
+                    store.conn.execute(
+                        "DELETE FROM sessions WHERE user_id=?", [user_id])
+
+            for action, field, before, after in changes:
+                _audit(caller, action, "user", user_id, field=field,
+                       before=before, after=after)
+            store.conn.commit()
+        except Exception:
+            # Including the HTTPExceptions raised above: a refused PATCH must
+            # leave the account exactly as it was, not half-applied.
+            store.conn.rollback()
+            raise
+
+        if new_email and new_email != user["email"]:
+            # Deliberately outside the transaction, and last. ``email`` is
+            # UNIQUE and both sessions and project_members reference the user,
+            # and DuckDB validates a foreign key against the state at
+            # TRANSACTION START — so lifting the references and updating the
+            # row in one transaction fails however it is ordered. The store's
+            # set_email therefore needs autocommit, which means this one field
+            # cannot join the transaction above.
+            #
+            # It runs last so that the atomicity that can be had is had: a
+            # refusal anywhere leaves the account untouched, and the only
+            # failure that could now split the change is an infrastructure one,
+            # the address having been checked for a clash before a single write.
+            try:
+                store.set_email(user_id, new_email)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            _audit(caller, "user.email", "user", user_id, field="email",
+                   before=user["email"], after=new_email,
+                   note="applied outside the transaction; see the comment in "
+                        "update_user")
+            changes.append(("user.email", "email", user["email"], new_email))
+
+        log.info("admin %s updated account %s (%d change(s))",
+                 caller.email, user["email"], len(changes))
         return _user_out(store.get_user(user_id))
+
+    @router.post("/users/{user_id}/approve")
+    async def approve_user(user_id: str,
+                           caller: acc.Caller = Depends(current_caller)):
+        """Admit a pending account to the installation (NS-01, NS-04).
+
+        A route of its own rather than a role PATCH, because approval is the
+        act an administrator is asked to perform and the console should not
+        have to know that it is spelled ``role=user``.
+        """
+        return await _set_role(user_id, acc.USER, caller, "user.approve")
+
+    @router.post("/users/{user_id}/reject")
+    async def reject_user(user_id: str,
+                          caller: acc.Caller = Depends(current_caller)):
+        """Refuse a pending account. The row is kept, not deleted.
+
+        Deleting it would let the same person sign in again and arrive as a
+        fresh pending account, which is a refusal that refuses nothing.
+        """
+        return await _set_role(user_id, acc.REJECTED, caller, "user.reject")
+
+    async def _set_role(user_id: str, role: str, caller, action: str):
+        user = store.get_user(user_id)
+        if not user:
+            raise HTTPException(404, "No such user")
+        if user["role"] == role:
+            return _user_out(user)
+        if (user["role"] == acc.ADMIN
+                and acc.count_admins(store.conn, excluding=user_id) == 0):
+            raise HTTPException(
+                400, "This is the last enabled administrator.")
+        store.conn.begin()
+        try:
+            store.conn.execute("UPDATE users SET role=? WHERE id=?",
+                               [role, user_id])
+            if acc.is_approved(role):
+                store.conn.execute(
+                    "UPDATE users SET approved_at=?, approved_by=? WHERE id=?",
+                    [datetime.now(timezone.utc), caller.user_id, user_id])
+            else:
+                _revoke_all_memberships(user_id, caller, f"role set to {role}")
+                store.conn.execute("DELETE FROM sessions WHERE user_id=?",
+                                   [user_id])
+            _audit(caller, action, "user", user_id, field="role",
+                   before=user["role"], after=role)
+            store.conn.commit()
+        except Exception:
+            store.conn.rollback()
+            raise
+        return _user_out(store.get_user(user_id))
+
+    @router.get("/membership-requests")
+    async def list_membership_requests(status: str = "pending"):
+        rows = store.conn.execute(
+            "SELECT r.id, r.project_id, p.name, r.user_id, u.name, u.email, "
+            "r.rights_asked, r.reason, r.status, "
+            "CAST(r.requested_at AS VARCHAR) "
+            "FROM membership_requests r "
+            "LEFT JOIN projects p ON p.id = r.project_id "
+            "LEFT JOIN users u ON u.id = r.user_id "
+            "WHERE r.status = ? ORDER BY r.requested_at DESC", [status]
+        ).fetchall()
+        cols = ("id", "project_id", "project_name", "user_id", "user_name",
+                "user_email", "rights_asked", "reason", "status",
+                "requested_at")
+        return {"requests": [dict(zip(cols, r)) for r in rows]}
+
+    @router.post("/membership-requests/{request_id}")
+    async def decide_membership_request(
+            request_id: str, payload: dict,
+            caller: acc.Caller = Depends(current_caller)):
+        """Grant or refuse one request. The only way a membership is created
+        other than an administrator granting one directly."""
+        row = store.conn.execute(
+            "SELECT project_id, user_id, rights_asked, status "
+            "FROM membership_requests WHERE id=?", [request_id]).fetchone()
+        if not row:
+            raise HTTPException(404, "No such request")
+        project_id, user_id, asked, status = row
+        if status != "pending":
+            raise HTTPException(409, f"That request was already {status}.")
+        grant = bool(payload.get("grant"))
+        rights = str(payload.get("rights") or asked)
+        store.conn.begin()
+        try:
+            if grant:
+                store.set_membership(project_id=project_id, user_id=user_id,
+                                     rights=rights, granted_by=caller.user_id)
+                acc.record_audit(
+                    store.conn, actor=caller, action="membership.grant",
+                    subject_kind="membership",
+                    subject_id=f"{project_id}:{user_id}", field="rights",
+                    before=None, after=rights, note="request " + request_id)
+            store.conn.execute(
+                "UPDATE membership_requests SET status=?, decided_at=?, "
+                "decided_by=? WHERE id=?",
+                ["granted" if grant else "refused",
+                 datetime.now(timezone.utc), caller.user_id, request_id])
+            store.conn.commit()
+        except Exception:
+            store.conn.rollback()
+            raise
+        return {"ok": True, "granted": grant}
+
+    @router.get("/audit")
+    async def read_audit(limit: int = 200, subject_id: str | None = None):
+        """The trail, newest first. Read only — there is no route that writes,
+        updates or deletes a row here from outside this module.
+
+        Paginated by a cap rather than by offset: the console shows the recent
+        end, and an unbounded read of an append-only table grows without limit.
+        """
+        limit = max(1, min(int(limit), 1000))
+        sql = ("SELECT id, CAST(occurred_at AS VARCHAR), actor_id, actor_name, "
+               "actor_email, actor_orcid, action, subject_kind, subject_id, "
+               "field, before_value, after_value, note FROM admin_audit ")
+        params: list = []
+        if subject_id:
+            sql += "WHERE subject_id=? "
+            params.append(subject_id)
+        sql += "ORDER BY occurred_at DESC LIMIT ?"
+        params.append(limit)
+        cols = ("id", "at", "actor_id", "actor_name", "actor_email",
+                "actor_orcid", "action", "subject_kind", "subject_id", "field",
+                "before", "after", "note")
+        rows = [dict(zip(cols, r))
+                for r in store.conn.execute(sql, params).fetchall()]
+        return {"entries": rows, "count": len(rows),
+                "note": ("Append-only. Entries are never edited or removed, "
+                         "including when the account they name is deleted.")}
 
     # ── projects and membership ───────────────────────────────────────────
 
@@ -167,7 +453,11 @@ def make_admin(store, current_caller, require_admin, public_user):
             raise HTTPException(400, "No such owner")
         p = store.create_project(name=name, owner_id=owner,
                                  description=str(payload.get("description") or ""))
-        return {**p, "members": store.list_members(p["id"]), "evaluation_count": 0}
+        acc.record_audit(store.conn, actor=caller, action="project.create",
+                         subject_kind="project", subject_id=p["id"],
+                         field="name", after=name)
+        return {**p, "members": store.list_members(p["id"]),
+                "evaluation_count": 0}
 
     @router.patch("/projects/{project_id}")
     async def update_project(project_id: str, payload: dict):
@@ -190,16 +480,22 @@ def make_admin(store, current_caller, require_admin, public_user):
         user_id = str(payload.get("user_id") or "")
         if not store.get_user(user_id):
             raise HTTPException(404, "No such user")
+        before = store.rights_for(user_id, project_id)
         try:
             store.set_membership(project_id=project_id, user_id=user_id,
                                  rights=str(payload.get("rights") or ""),
                                  granted_by=caller.user_id)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        acc.record_audit(store.conn, actor=caller, action="membership.grant",
+                         subject_kind="membership",
+                         subject_id=f"{project_id}:{user_id}", field="rights",
+                         before=before, after=str(payload.get("rights") or ""))
         return {"members": store.list_members(project_id)}
 
     @router.delete("/projects/{project_id}/members/{user_id}")
-    async def revoke(project_id: str, user_id: str):
+    async def revoke(project_id: str, user_id: str,
+                     caller: acc.Caller = Depends(current_caller)):
         row = store.conn.execute("SELECT owner_id FROM projects WHERE id=?",
                                  [project_id]).fetchone()
         if not row:
@@ -208,7 +504,12 @@ def make_admin(store, current_caller, require_admin, public_user):
             raise HTTPException(
                 400, "The owner's access cannot be revoked. Transfer ownership "
                      "first, otherwise the project has no one responsible for it.")
+        before = store.rights_for(user_id, project_id)
         store.revoke_membership(project_id, user_id)
+        acc.record_audit(store.conn, actor=caller, action="membership.revoke",
+                         subject_kind="membership",
+                         subject_id=f"{project_id}:{user_id}", field="rights",
+                         before=before, after=None)
         return {"members": store.list_members(project_id)}
 
     @router.delete("/users/{user_id}")
@@ -237,6 +538,11 @@ def make_admin(store, current_caller, require_admin, public_user):
             raise HTTPException(
                 400, "You cannot delete your own account. Another "
                      "administrator has to do it.")
+        if (user["role"] == acc.ADMIN
+                and acc.count_admins(store.conn, excluding=user_id) == 0):
+            raise HTTPException(
+                400, "This is the last enabled administrator. Promote another "
+                     "account first.")
         owned = store.conn.execute(
             "SELECT name FROM projects WHERE owner_id=?", [user_id]).fetchall()
         if owned:
@@ -249,6 +555,14 @@ def make_admin(store, current_caller, require_admin, public_user):
         store.conn.execute("DELETE FROM sessions WHERE user_id=?", [user_id])
         store.conn.execute("DELETE FROM project_members WHERE user_id=?", [user_id])
         store.conn.execute("DELETE FROM users WHERE id=?", [user_id])
+        # Written AFTER the row is gone and deliberately not keyed to it: the
+        # trail records the iD and the name (owner decision), so a deleted
+        # account's history of administrative acts survives the account.
+        acc.record_audit(store.conn, actor=caller, action="user.delete",
+                         subject_kind="user", subject_id=user_id,
+                         field="email", before=user["email"], after=None,
+                         note=f"{user['name']} "
+                              f"({user.get('orcid') or 'no ORCID iD'})")
         log.info("admin %s DELETED account %s", caller.email, user["email"])
         return {"ok": True, "deleted": user["email"],
                 "note": ("The account is gone. Its review history on existing "
@@ -465,6 +779,70 @@ def make_admin(store, current_caller, require_admin, public_user):
         return {"ok": True, "statement_id": statement_id,
                 "validation_status": status}
 
+    @router.get("/statements")
+    async def list_whole_bank(status: str | None = None,
+                              search: str | None = None):
+        """The complete statement bank. Administrators only.
+
+        The owner's rule of 2026-12-11 scoped ``GET /statements`` to the
+        caller's project and said the complete bank "stays private to the tool
+        administrators". This is where it stays.
+
+        The unscoped listing moved here rather than growing a widening
+        parameter on the public route, so a client that was not updated gets
+        the scoped answer and fails closed. Rows are returned whole, including
+        validator names: an administrator passes every other privacy surface
+        in this installation (OD-P2-06), and an administrator who cannot see
+        who validated what cannot untie a disagreement under NP-09.
+        """
+        from backend.api import app as app_mod
+
+        rows = store.list_bank_statements(status=status, search=search,
+                                          project_ids=None)
+        return [app_mod._bank_projection(r, member=True) for r in rows]
+
+    @router.post("/statements/{statement_id}/resolve-split")
+    async def resolve_split(statement_id: str, payload: dict,
+                            caller: acc.Caller = Depends(current_caller)):
+        """Settle a statement two readers disagreed about (NP-09).
+
+        Only an administrator, and only explicitly. Both votes stay on the
+        record: untying says which reading the installation will act on, not
+        which reader was wrong, and a route that deleted the losing vote would
+        destroy the only evidence that the question was ever contested.
+        """
+        status = str(payload.get("validation_status") or "").strip().lower()
+        if status not in ("accepted", "rejected"):
+            raise HTTPException(
+                400, "validation_status must be 'accepted' or 'rejected': a "
+                     "split is settled one way or the other.")
+        row = store.conn.execute(
+            "SELECT validation_status FROM statement_bank WHERE statement_id=?",
+            [statement_id]).fetchone()
+        if not row:
+            raise HTTPException(404, "No such statement in the bank")
+        votes = store.conn.execute(
+            "SELECT action, COUNT(*) FROM user_validations "
+            "WHERE statement_id=? GROUP BY action", [statement_id]).fetchall()
+        kinds = {r[0] for r in votes}
+        if not ({"accepted", "rejected"} <= kinds):
+            raise HTTPException(
+                409, "That statement is not split: there are no votes on both "
+                     "sides to settle.")
+        store.conn.execute(
+            "UPDATE statement_bank SET validation_status=? WHERE statement_id=?",
+            [status, statement_id])
+        acc.record_audit(store.conn, actor=caller, action="statement.update",
+                         subject_kind="statement", subject_id=statement_id,
+                         field="validation_status", before="split",
+                         after=status,
+                         note="split untied by an administrator; both votes "
+                              "are kept")
+        return {"ok": True, "statement_id": statement_id,
+                "validation_status": status,
+                "note": ("Both votes remain on the record. This says which "
+                         "reading the installation acts on.")}
+
     @router.get("/rights")
     async def get_rights():
         """The capability matrix, with everything the editor needs to draw it."""
@@ -544,76 +922,89 @@ def make_admin(store, current_caller, require_admin, public_user):
             "is_admin": caller.is_admin,
         }
 
-    @plain.post("/projects")
-    async def create_own_project(payload: dict,
+    @plain.post("/projects/request-membership")
+    async def request_membership(payload: dict,
                                  caller: acc.Caller = Depends(current_caller)):
-        """Any signed-in user may start a project and administers it.
+        """Ask an administrator for access to a project (NS-05, OD-02).
 
-        The creator becomes the owner with full rights — the PROJECT
-        administrator. That is a rights level inside one project and nothing
-        more: it carries no access to other projects, and none at all to user
-        accounts, which remain the system administrator's.
+        What replaced ``grant_on_own_project``. A project creator used to be
+        able to add anyone by email address, which made every project
+        administrator an account-enumeration oracle — "no account with that
+        address" is an answer about the installation, not about the project —
+        and it put the decision to share unpublished assessments with a new
+        person in the hands of whoever created the folder.
+
+        The request is a row. An administrator sees it, grants or refuses it,
+        and either way the trail records who decided.
         """
-        name = str(payload.get("name") or "").strip()
-        if not name:
-            raise HTTPException(400, "A project needs a name.")
-        p = store.create_project(name=name, owner_id=caller.user_id,
-                                 description=str(payload.get("description") or ""))
-        log.info("%s created project %s", caller.email, name)
-        return {**p, "rights": acc.FULL,
-                "members": store.list_members(p["id"]), "evaluation_count": 0}
+        project_id = str(payload.get("project_id") or "").strip()
+        rights = str(payload.get("rights") or acc.READ_ONLY).strip()
+        if rights not in acc.RIGHTS:
+            raise HTTPException(400, f"rights must be one of "
+                                     f"{', '.join(acc.RIGHTS)}")
+        row = store.conn.execute("SELECT name FROM projects WHERE id=?",
+                                 [project_id]).fetchone()
+        if not row:
+            # Same body as a project that exists but is not theirs: asking for
+            # access must not be a way to discover which ids are real.
+            raise HTTPException(404, "Not found")
+        existing = store.conn.execute(
+            "SELECT id FROM membership_requests WHERE project_id=? AND "
+            "user_id=? AND status='pending'", [project_id, caller.user_id]
+        ).fetchone()
+        if existing:
+            return {"ok": True, "status": "pending", "request_id": existing[0],
+                    "note": "You have already asked for access to this project."}
+        req_id = acc.new_id()
+        store.conn.execute(
+            "INSERT INTO membership_requests (id,project_id,user_id,"
+            "rights_asked,reason,status,requested_at) "
+            "VALUES (?,?,?,?,?,'pending',?)",
+            [req_id, project_id, caller.user_id, rights,
+             str(payload.get("reason") or "")[:500],
+             datetime.now(timezone.utc)])
+        acc.record_audit(store.conn, actor=caller, action="membership.request",
+                         subject_kind="membership",
+                         subject_id=f"{project_id}:{caller.user_id}",
+                         field="rights", after=rights)
+        return {"ok": True, "status": "pending", "request_id": req_id,
+                "note": ("An administrator has been asked to grant you access "
+                         "to this project.")}
 
-    @plain.post("/projects/{project_id}/members")
-    async def grant_on_own_project(project_id: str, payload: dict,
-                                   caller: acc.Caller = Depends(current_caller)):
-        """Give someone access to a project you administer.
+    @plain.patch("/projects/{project_id}/visibility")
+    async def set_project_visibility(
+            project_id: str, payload: dict,
+            caller: acc.Caller = Depends(current_caller)):
+        """Set a project's privacy level (NP-01).
 
-        By EMAIL rather than from a list of accounts: a project administrator
-        is an ordinary user and has no business browsing the installation's
-        user register. The middleware has already checked they hold
-        ``administer`` on this project.
-
-        The owner's own rights cannot be changed here — that would let a
-        project administrator demote themselves out of their own project, and
-        only the system administrator could put it back.
+        The control belongs to whoever holds ``administer`` on the project; the
+        policy middleware has already established that. A system administrator
+        passes the same check, which is the override the plan asks for.
         """
-        rights = str(payload.get("rights") or "")
-        email = str(payload.get("email") or "").strip().lower()
-        user = (store.get_user_by_email(email) if email
-                else store.get_user(str(payload.get("user_id") or "")))
-        if not user:
-            raise HTTPException(
-                404, "No account with that address. Accounts are created by "
-                     "the system administrator.")
-        if user.get("disabled"):
-            raise HTTPException(400, "That account is disabled.")
-        owner = store.conn.execute("SELECT owner_id FROM projects WHERE id=?",
-                                   [project_id]).fetchone()
-        if owner and owner[0] == user["id"]:
-            raise HTTPException(
-                400, "The project's owner holds full access on it and that "
-                     "cannot be changed here.")
+        from backend.api import visibility as vis
+        level = str(payload.get("visibility") or "").strip().lower()
+        row = store.conn.execute(
+            "SELECT visibility FROM projects WHERE id=?",
+            [project_id]).fetchone()
+        if not row:
+            raise HTTPException(404, "Not found")
+        before = row[0] or vis.PRIVATE
         try:
-            store.set_membership(project_id=project_id, user_id=user["id"],
-                                 rights=rights, granted_by=caller.user_id)
+            vis.check_change(store.conn, caller=caller,
+                             project_ids=[project_id], new_level=level,
+                             confirmed=True, kind="project")
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"members": store.list_members(project_id)}
-
-    @plain.delete("/projects/{project_id}/members/{user_id}")
-    async def revoke_on_own_project(project_id: str, user_id: str):
-        """Remove someone from a project you administer. Not the owner."""
-        owner = store.conn.execute("SELECT owner_id FROM projects WHERE id=?",
-                                   [project_id]).fetchone()
-        if not owner:
-            raise HTTPException(404, "No such project")
-        if owner[0] == user_id:
-            raise HTTPException(
-                400, "The owner's access cannot be revoked. Transfer "
-                     "ownership first, otherwise the project has no one "
-                     "responsible for it.")
-        store.revoke_membership(project_id, user_id)
-        return {"members": store.list_members(project_id)}
+        store.conn.execute("UPDATE projects SET visibility=? WHERE id=?",
+                           [level, project_id])
+        acc.record_audit(store.conn, actor=caller, action="visibility.change",
+                         subject_kind="project", subject_id=project_id,
+                         field="visibility", before=before, after=level)
+        return {"ok": True, "visibility": level,
+                "label": vis.LEVEL_LABEL[level],
+                "note": ("Statements extracted and validated in this project "
+                         "are shared through the Evidence bank whatever this "
+                         "is set to.")}
 
     @plain.get("/projects/{project_id}/members")
     async def project_members(project_id: str):

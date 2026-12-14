@@ -30,7 +30,7 @@ def client(monkeypatch):
 
 
 def _admin(c):
-    h, _ = _login(c, "lcladeira@uliege.be", "adminponder")
+    h, _ = _login(c, "admin@ponder.test", "ponder-test-admin-pw")
     return h
 
 
@@ -100,7 +100,7 @@ def test_an_admin_may_act_on_a_project_they_do_not_belong_to():
 # ── the API surface ──────────────────────────────────────────────────────────
 
 def test_the_seeded_admin_must_change_its_password(client):
-    _, body = _login(client, "lcladeira@uliege.be", "adminponder")
+    _, body = _login(client, "admin@ponder.test", "ponder-test-admin-pw")
     assert body["user"]["must_change_password"] is True, (
         "a default credential that ships in source is one everybody has")
 
@@ -109,7 +109,7 @@ def test_login_does_not_reveal_whether_an_account_exists(client):
     unknown = client.post("/auth/login",
                           json={"email": "nobody@x.org", "password": "x"})
     wrong = client.post("/auth/login",
-                        json={"email": "lcladeira@uliege.be", "password": "x"})
+                        json={"email": "admin@ponder.test", "password": "x"})
     assert unknown.status_code == wrong.status_code == 401
     assert unknown.json()["detail"] == wrong.json()["detail"]
 
@@ -177,47 +177,91 @@ def test_changing_a_password_invalidates_the_old_one(client):
 
 
 def test_a_stored_key_round_trips_but_is_not_plaintext_in_the_database(monkeypatch):
-    """Its own data directory: the secret lives on disk, so a sibling fixture
-    tearing down a shared one would make this fail for the wrong reason."""
-    with tempfile.TemporaryDirectory() as d:
-        monkeypatch.setenv("PONDER_DATA_DIR", d)
-        blob = acc.encrypt_key("sk-abc123")
-        assert "sk-abc123" not in blob
-        assert acc.decrypt_key(blob) == "sk-abc123"
+    """The replacement for the old keystream test (NS-06).
 
-
-def test_a_secret_whose_edge_bytes_are_whitespace_still_round_trips(monkeypatch):
-    """A regression with a 5% hit rate, which is the worst kind.
-
-    server_secret() used to .strip() the file it read. The call that CREATES
-    the file returns the raw 32 bytes; every later call re-read and stripped
-    them. When the random secret began or ended with one of the six
-    whitespace bytes the two disagreed, and every key stored under the long
-    form decrypted to nothing \u2014 on roughly one installation in twenty, with
-    no error anywhere. Written as a fixed secret so it fails every time
-    rather than one run in twenty.
+    The property that matters is unchanged — the plaintext is not in the blob —
+    but the scheme now authenticates and binds, so the round trip has to name
+    the record the value belongs to.
     """
-    with tempfile.TemporaryDirectory() as d:
-        monkeypatch.setenv("PONDER_DATA_DIR", d)
-        with open(os.path.join(d, "secret.key"), "wb") as fh:
-            fh.write(b"\r" + bytes(range(30)) + b" ")
-        assert acc.decrypt_key(acc.encrypt_key("sk-abc123")) == "sk-abc123"
+    monkeypatch.setenv("PONDER_KEK", "a-long-key-encryption-key-for-tests")
+    blob = acc.encrypt_key("sk-abc123", aad="user-1")
+    assert "sk-abc123" not in blob
+    assert blob.startswith("v2:")
+    assert acc.decrypt_key(blob, aad="user-1") == "sk-abc123"
 
 
-def test_losing_the_server_secret_makes_stored_keys_unreadable_not_wrong(monkeypatch):
+def test_a_modified_ciphertext_is_refused_rather_than_decrypted(monkeypatch):
+    """One flipped byte raises. The old scheme returned a different key.
+
+    Unauthenticated encryption has no way to tell a corrupted value from a
+    valid one, so a mangled key was sent to the provider and the failure
+    surfaced as an authentication error from Anthropic, three layers from the
+    byte that caused it.
+    """
+    monkeypatch.setenv("PONDER_KEK", "a-long-key-encryption-key-for-tests")
+    blob = acc.encrypt_key("sk-abc123", aad="user-1")
+    head, kid, body = blob.split(":", 2)
+    flipped = body[:-2] + ("AA" if body[-2:] != "AA" else "AB")
+    with pytest.raises(acc.SecretUnreadable):
+        acc.decrypt_key(f"{head}:{kid}:{flipped}", aad="user-1")
+
+
+def test_a_ciphertext_moved_to_another_row_fails(monkeypatch):
+    """The binding, which is the half the old scheme did not have at all.
+
+    Without it, copying one user's stored key into another user's row gave the
+    second user the first one's provider account, and every run they started
+    was billed to it.
+    """
+    monkeypatch.setenv("PONDER_KEK", "a-long-key-encryption-key-for-tests")
+    blob = acc.encrypt_key("sk-abc123", aad="user-1")
+    with pytest.raises(acc.SecretUnreadable):
+        acc.decrypt_key(blob, aad="user-2")
+
+
+def test_losing_the_key_encryption_key_raises_rather_than_returning_nothing(monkeypatch):
     """An operational property worth stating rather than discovering.
 
-    The keys are encrypted under a per-installation secret in data/secret.key.
-    Lose that file and every stored key is gone \u2014 decryption returns empty
-    rather than garbage, so the app asks for the key again instead of sending
-    nonsense to the provider. Back up the file or expect users to re-enter.
+    Lose the KEK and every stored provider key is gone. It now says so: the old
+    code returned "" for anything it could not read, which is also what it
+    returned for a user who never saved a key, so a lost key file looked like
+    an empty field and the installation silently fell back to the shared key.
     """
-    with tempfile.TemporaryDirectory() as d:
-        monkeypatch.setenv("PONDER_DATA_DIR", d)
-        blob = acc.encrypt_key("sk-abc123")
-    with tempfile.TemporaryDirectory() as d2:
-        monkeypatch.setenv("PONDER_DATA_DIR", d2)   # a different installation
-        assert acc.decrypt_key(blob) == ""
+    monkeypatch.setenv("PONDER_KEK", "the-first-key-encryption-key-000001")
+    blob = acc.encrypt_key("sk-abc123", aad="user-1")
+    monkeypatch.setenv("PONDER_KEK", "a-different-key-encryption-key-0002")
+    with pytest.raises(acc.SecretUnreadable) as exc:
+        acc.decrypt_key(blob, aad="user-1")
+    assert "rotate_kek" in str(exc.value) or "wrapped under key" in str(exc.value)
+
+
+def test_production_will_not_start_without_a_key_encryption_key(monkeypatch):
+    """NS-06's last clause: the refusal names the variable to set."""
+    monkeypatch.setenv("PONDER_ENV", "production")
+    monkeypatch.delenv("PONDER_KEK", raising=False)
+    monkeypatch.delenv("PONDER_KEK_FILE", raising=False)
+    with pytest.raises(acc.KEKMissing) as exc:
+        acc.require_kek_at_startup()
+    assert "PONDER_KEK" in str(exc.value)
+
+
+def test_the_key_file_may_not_live_inside_the_data_directory(monkeypatch, tmp_path):
+    """LS-32. A key inside the directory that gets backed up is not a key."""
+    monkeypatch.setenv("PONDER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PONDER_KEK_FILE", str(tmp_path / "kek"))
+    with pytest.raises(RuntimeError) as exc:
+        acc.kek_file_path()
+    assert "outside the data directory" in str(exc.value)
+    monkeypatch.setenv("PONDER_KEK_FILE", str(tmp_path.parent / "kek"))
+    assert acc.kek_file_path() == str(tmp_path.parent / "kek")
+
+
+def test_a_session_token_is_stored_only_as_a_digest(monkeypatch):
+    """NS-07. The row holds a hash, so a copied table opens nothing."""
+    token = acc.new_session_token()
+    digest = acc.token_digest(token)
+    assert digest != token and len(digest) == 64
+    assert acc.token_digest(token) == digest, "the digest must be stable"
 
 
 def test_registration_is_closed_to_everyone_but_an_admin():

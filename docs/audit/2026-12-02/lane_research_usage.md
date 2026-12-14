@@ -1,4 +1,5 @@
 # Ponder audit 2026-12-02. Lane report: research usage, scientific fitness and policy
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 Lane tag for new issues: **TX**. Scope: what Ponder claims about itself against what it can
 defensibly support; whether its output is usable by a working toxicologist and acceptable to a

@@ -34,7 +34,7 @@ from backend.benchmark.eligibility import (
     link_is_benchmark_eligible,
     lossy_field_manifest,
 )
-from backend.ingestion import AdjacencyMissing, AopWikiSnapshot
+from backend.sources.aopwiki import AdjacencyMissing, AopWikiSnapshot
 from backend.models.aop import AuthoredOrigin, LinkStatus
 from backend.store.aop_db import AopStore
 from backend.synthesis.aop_page import (

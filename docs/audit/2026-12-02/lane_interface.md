@@ -1,4 +1,5 @@
 # Lane report: interface, Console and export surfaces
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Lane tag for new issues:** `UX` · **Audit date:** 2026-12-02 · **Tree state:** working tree, far ahead
 of git HEAD `ba415d1`; all line numbers are as read on 2026-12-02.

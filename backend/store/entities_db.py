@@ -1,0 +1,233 @@
+"""Schema for things that belong to a project but are not evaluations (NA-05),
+plus the columns the account tiers, ORCID sign-in and privacy levels need.
+
+Why a separate module. ``db.py`` registers migrations 1-3 and ``aop_db.py``
+registers 4-5; a sixth written into either would be edited by two lanes at
+once. ``MIGRATION_MODULES`` imports this one, so the numbering stays in one
+list and the statements stay next to the thing they are about.
+
+The central idea is ``project_items``. An AOP evaluation, a key event
+evaluation and an authored entity each had no project at all: the policy
+middleware can resolve a project from ``eval_id``, ``project_id`` and
+``statement_id``, and an AOP route carries ``aop_eval_id``, which resolved to
+nothing — so the fourteen AOP routes were classified "any signed-in user" and
+every AOP in the installation was readable by everyone in it. A join table
+rather than a column, for the reason ``evaluation_projects`` is one: the same
+AOP is legitimately worked on from several projects, and the alternative is a
+copy per project with its own drifting assessment of the same pathway.
+"""
+from __future__ import annotations
+
+import logging
+
+from backend.store.db import _table_columns, register_migration
+
+log = logging.getLogger(__name__)
+
+#: The kinds of thing that can sit in a project. Named here so the policy
+#: layer and the store cannot disagree about what is scopeable.
+ITEM_KINDS = ("aop_eval", "ke_eval", "authored_ke", "authored_ker",
+              "catalogue_row")
+
+#: ``(number, name, sql)``, in this module's own numbering, the way
+#: ``aop_db`` states its own. Append-only: a number is never reused and a
+#: shipped statement is never edited, because a database that has applied it
+#: will not apply it again.
+MIGRATIONS: tuple[tuple[int, str, str], ...] = (
+    (1, "project_items and membership_requests", """
+CREATE TABLE IF NOT EXISTS project_items (
+    project_id VARCHAR NOT NULL,
+    item_kind  VARCHAR NOT NULL,
+    item_id    VARCHAR NOT NULL,
+    added_at   TIMESTAMPTZ NOT NULL,
+    added_by   VARCHAR,
+    PRIMARY KEY (project_id, item_kind, item_id)
+);
+
+-- A request to join a project, which an administrator approves (OD-02).
+-- Project creators can no longer grant membership themselves, so there has to
+-- be somewhere for the asking to be recorded; a request that lives only in an
+-- email is a request nobody can audit.
+CREATE TABLE IF NOT EXISTS membership_requests (
+    id           VARCHAR PRIMARY KEY,
+    project_id   VARCHAR NOT NULL,
+    user_id      VARCHAR NOT NULL,
+    rights_asked VARCHAR NOT NULL,
+    reason       VARCHAR,
+    status       VARCHAR NOT NULL DEFAULT \'pending\',
+    requested_at TIMESTAMPTZ NOT NULL,
+    decided_at   TIMESTAMPTZ,
+    decided_by   VARCHAR
+);
+"""),
+)
+
+PROJECT_ITEMS_DDL: str = "\n".join(sql for _n, _name, sql in MIGRATIONS)
+
+#: Where this module's migrations sit in the store-wide numbering. 1-3 are
+#: ``db.py``'s and 4-5 are the AOP layer's, so this module's first is 6.
+_GLOBAL_MIGRATION_BASE = 5
+
+
+def _m006_project_items_and_identity(conn) -> None:
+    """``project_items``, the identity columns, and the visibility columns.
+
+    One migration rather than four because they are one change: an AOP cannot
+    be scoped to a project until the join table exists, a component cannot
+    carry a visibility until it can be found through a project, and an account
+    cannot be pending until there is somewhere to record who approved it.
+    """
+    conn.execute(PROJECT_ITEMS_DDL)
+
+    for table, column, coltype in (
+        # ── accounts (NS-01, NS-02, NS-04) ──────────────────────────────
+        # The ORCID iD, stored as the bare 16-digit form with hyphens.
+        # Uniqueness is enforced at link time, where the refusal can say that
+        # the iD is already bound without saying to whom.
+        ("users", "orcid", "VARCHAR"),
+        ("users", "orcid_name", "VARCHAR"),
+        ("users", "approved_at", "TIMESTAMPTZ"),
+        ("users", "approved_by", "VARCHAR"),
+        # ── privacy (NP-01, NP-02) ──────────────────────────────────────
+        # private | platform | public. NULL means private, which is what every
+        # existing project already behaves as, so nothing changes meaning on
+        # the day this ships and there is no backfill to get wrong.
+        ("projects", "visibility", "VARCHAR"),
+        # inherit | private | platform | public, defaulting to inherit.
+        ("evaluations", "visibility", "VARCHAR"),
+        ("aop_evaluations", "visibility", "VARCHAR"),
+        # Who confirmed that a component may be MORE open than its project
+        # (NP-05). On the row, because "they clicked yes" is not a record
+        # anybody can check a year later.
+        ("evaluations", "visibility_confirmed_by", "VARCHAR"),
+        ("evaluations", "visibility_confirmed_at", "TIMESTAMPTZ"),
+        ("aop_evaluations", "visibility_confirmed_by", "VARCHAR"),
+        ("aop_evaluations", "visibility_confirmed_at", "TIMESTAMPTZ"),
+    ):
+        if not _table_columns(conn, table):
+            # The AOP tables are created by migrations 4-5, which run first; a
+            # table that still does not exist is one this installation does not
+            # have, and inventing it here would hide the reason.
+            log.debug("table %s absent; skipping its columns", table)
+            continue
+        conn.execute(
+            f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {coltype}")
+
+    # Password hashes become nullable: an ORCID-only account has no password
+    # and never will (owner decision). Where DuckDB will not drop the
+    # constraint in place, the account layer writes a sentinel that no password
+    # can verify against instead.
+    for column in ("password_hash", "password_salt", "password_params"):
+        try:
+            conn.execute(
+                f"ALTER TABLE users ALTER COLUMN {column} DROP NOT NULL")
+        except Exception as exc:        # noqa: BLE001 — reported, not fatal
+            log.info("users.%s stays NOT NULL on this DuckDB (%s); "
+                     "ORCID-only accounts use the no-password sentinel",
+                     column, exc)
+
+
+def _register_global_migrations() -> None:
+    """Hand this module's DDL and column additions to the store-wide runner.
+
+    The tables go in as a numbered, recorded migration; the ALTERs follow in
+    the same one, because a column on a table that does not exist yet is not a
+    migration anybody can apply out of order.
+    """
+    for number, name, _sql in MIGRATIONS:
+        register_migration(_GLOBAL_MIGRATION_BASE + number,
+                           f"{name} (entities layer)",
+                           _m006_project_items_and_identity)
+
+
+_register_global_migrations()
+
+
+# ── reading and writing the join table ───────────────────────────────────────
+
+def projects_of_item(conn, kind: str, item_id: str) -> list[str]:
+    """Every project an item is available in.
+
+    A list, not a single id, for the same reason ``projects_of_evaluation``
+    returns one: the same AOP is legitimately worked on from several projects,
+    and the caller's rights are decided across all of them together.
+    """
+    if not item_id:
+        return []
+    rows = conn.execute(
+        "SELECT project_id FROM project_items WHERE item_kind=? AND item_id=?",
+        [kind, item_id]).fetchall()
+    return [r[0] for r in rows]
+
+
+def add_item_to_project(conn, *, project_id: str, kind: str, item_id: str,
+                        added_by: str | None = None) -> None:
+    from datetime import datetime, timezone
+    if kind not in ITEM_KINDS:
+        raise ValueError(f"unknown item kind: {kind}")
+    conn.execute(
+        "INSERT OR REPLACE INTO project_items "
+        "(project_id,item_kind,item_id,added_at,added_by) VALUES (?,?,?,?,?)",
+        [project_id, kind, item_id, datetime.now(timezone.utc), added_by])
+
+
+def remove_item_from_project(conn, *, project_id: str, kind: str,
+                             item_id: str) -> None:
+    conn.execute(
+        "DELETE FROM project_items WHERE project_id=? AND item_kind=? "
+        "AND item_id=?", [project_id, kind, item_id])
+
+
+def items_in_projects(conn, kind: str, project_ids: list[str]) -> set[str]:
+    """The ids of one kind visible from any of ``project_ids``.
+
+    Used by the list endpoints, which must filter rather than return
+    everything: a list route that shows every title in the installation leaks
+    the same information as a read route that returns the record, more
+    conveniently.
+    """
+    if not project_ids:
+        return set()
+    marks = ",".join("?" for _ in project_ids)
+    rows = conn.execute(
+        f"SELECT item_id FROM project_items WHERE item_kind=? "
+        f"AND project_id IN ({marks})", [kind, *project_ids]).fetchall()
+    return {r[0] for r in rows}
+
+
+def backfill_unassigned(conn, *, kind: str, table: str, id_column: str = "id",
+                        project_id: str | None = None) -> int:
+    """Put every row of ``table`` that sits in no project into ``project_id``.
+
+    Needed once, when scoping is introduced: an AOP evaluation written before
+    ``project_items`` existed belongs to no project, and a middleware that
+    resolves "no project" to "no rights" would make every existing AOP
+    unreachable by the person who created it. The Legacy project is where
+    everything from before tenancy already lives, so it is where these go.
+
+    Idempotent: a row that already has an entry is skipped, so this runs on
+    every start and does nothing after the first.
+    """
+    from datetime import datetime, timezone
+    if not project_id:
+        row = conn.execute(
+            "SELECT id FROM projects WHERE name='Legacy' LIMIT 1").fetchone()
+        if not row:
+            return 0
+        project_id = row[0]
+    if not _table_columns(conn, table):
+        return 0
+    rows = conn.execute(
+        f"SELECT t.{id_column} FROM {table} t LEFT JOIN project_items pi "
+        f"ON pi.item_kind = ? AND pi.item_id = t.{id_column} "
+        f"WHERE pi.item_id IS NULL", [kind]).fetchall()
+    now = datetime.now(timezone.utc)
+    for (item_id,) in rows:
+        conn.execute(
+            "INSERT OR REPLACE INTO project_items "
+            "(project_id,item_kind,item_id,added_at,added_by) "
+            "VALUES (?,?,?,?,NULL)", [project_id, kind, item_id, now])
+    if rows:
+        log.info("backfilled %d %s row(s) into the Legacy project",
+                 len(rows), kind)
+    return len(rows)

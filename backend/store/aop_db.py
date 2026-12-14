@@ -106,8 +106,19 @@ class AopStore:
 
     def __init__(self, store) -> None:
         self.store = store
-        self.conn = store.conn
         ensure_aop_tables(self.conn)
+
+    @property
+    def conn(self):
+        """The calling thread's cursor, resolved per call (CS-03).
+
+        Binding ``self.conn = store.conn`` once in ``__init__`` would hand every
+        later caller the cursor of whichever thread happened to construct the
+        AopStore, which is the shared-connection defect with an extra step. The
+        property defers to ``CausalityStore.conn``, so an AopStore built on the
+        event loop and used inside ``asyncio.to_thread`` is still correct.
+        """
+        return self.store.conn
 
     # ── versions ──────────────────────────────────────────────────────────────
 
@@ -150,9 +161,30 @@ class AopStore:
                 [record.id, record.aop_id, record.version, record.snapshot_version,
                  record.model_dump_json(), record.created_at])
         self._sync_links(record)
+        self._sync_authored_uses(record)
         log.info("Saved AOP evaluation %s (AOP %s v%s, %d/%d relationships assessed)",
                  record.id, record.aop_id, record.version,
                  record.n_done(), len(record.ker_links))
+
+    def _sync_authored_uses(self, record: AopEvaluationRecord) -> None:
+        """Keep ``authored_usage`` in step with what this AOP uses (NA-07).
+
+        Here rather than in the route, because every writer of an AOP record
+        goes through ``save`` and only some of them go through a route. The
+        import is local: the authored layer reads this module's tables, and an
+        import at module scope would close the loop.
+        """
+        try:
+            from backend.store.authored_db import AuthoredStore
+        except ImportError:                     # pragma: no cover - layer absent
+            return
+        try:
+            AuthoredStore(self.store).sync_uses(record)
+        except Exception as exc:                # noqa: BLE001
+            # A failure to index a use must not lose the AOP that was being
+            # saved; it is reported and the save stands.
+            log.warning("could not sync authored uses for %s: %s",
+                        record.id, exc)
 
     def _sync_links(self, record: AopEvaluationRecord) -> None:
         self.conn.execute("DELETE FROM aop_ker_links WHERE aop_eval_id=?", [record.id])

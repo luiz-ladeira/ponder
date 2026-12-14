@@ -1,5 +1,28 @@
 # Changelog
 
+> Entries in this file are dated records and are never rewritten. Those that name Google
+> Gemini were written when Ponder ran on Google Gemini only; see the revised plan for the
+> current provider set.
+
+## Unreleased
+
+### Changed
+- **Withdrew statements that the system does not support** (revised plan, Phase 4). Exports
+  are presented as submission proposals and the word "replica" is gone from the interface
+  and from export prose (NA-22). The report topic order is described as Ponder's own
+  Handbook-ordered sequence, no longer as a reproduction of an AOP-Wiki page layout
+  (NA-26). `is_canonical` is documented as the Ponder-preferred version of an assessment,
+  a local preference and not an authoritative one. Non-adjacency is described as a fact
+  about where a relationship sits in a pathway, and a non-adjacent relationship is no
+  longer described as unrated or as weaker by construction (NH-01). Comments, docstrings
+  and current-facing documents name the LLM provider that actually runs, and the dated
+  records carry a header saying they were written in the Gemini period (NA-29). The
+  version log no longer claims a 1.0.0 release that was never tagged.
+
+### Added
+- Draft Terms of Service, privacy notice and sub-processor register under `docs/legal/`
+  (NT-01, NT-03, NT-04). Drafts, not in force, pending counsel review.
+
 ## Statement bank — reusable, validation-tagged evidence source
 
 A cross-evaluation **statement bank** (`statement_bank` table in PonderDB) that also feeds new

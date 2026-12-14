@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from backend.ingestion import aopwiki_native as N
-from backend.ingestion.aopwiki import _fetch_ker_rest, _fetch_ke_rest, is_stub, fetch_ker
+from backend.sources.aopwiki import native_json as N
+from backend.sources.aopwiki.snapshot import _fetch_ker_rest, _fetch_ke_rest, is_stub, fetch_ker
 
 
 # ── representative native JSON fixtures ──────────────────────────────────────────
@@ -128,7 +128,7 @@ def test_stub_detection_and_no_network(tmp_path, monkeypatch):
     # No snapshot, native feed unreachable → stub (is_stub True). The JOB raises on
     # this; fetch_ker itself returns the stub for diagnostics.
     # Simulate the native feed being down deterministically (network-independent):
-    import backend.ingestion.aopwiki_native as NN
+    import backend.sources.aopwiki.native_json as NN
     def _down(url: str):
         raise RuntimeError("no network")
     monkeypatch.setattr(NN, "_default_get_json", _down)

@@ -12,6 +12,6 @@ asserts they agree, so the two cannot drift unnoticed.
 
 from __future__ import annotations
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0.dev0"
 
 __all__ = ["APP_VERSION"]

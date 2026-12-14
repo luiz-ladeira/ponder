@@ -1,0 +1,271 @@
+# Sources register (NF-02), seeded from §7 of
+# docs/audit/2026-12-09/PONDER_REVISED_PLAN_2026-12-09.md.
+#
+# One entry per source Ponder reads, cites, vendors or depends on for a rule it
+# applies. Every entry states a version, a licence, an access date, and a
+# checksum where the source is a file Ponder pins. "verified" records whether a
+# reviewer read the source itself; "summary" means a reviewer read a summary of
+# it and the citations drawn from it are unverified.
+#
+# access_date defaults to the plan's own date where §7 states no other.
+meta:
+  seeded_from: docs/audit/2026-12-09/PONDER_REVISED_PLAN_2026-12-09.md
+  seeded_on: "2026-12-09"
+  default_access_date: "2026-12-09"
+
+sources:
+  - name: OECD AOP Developers' Handbook
+    identifier: "v2.8 (PDF supplied by the owner)"
+    version: "2.8"
+    licence: "OECD terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_pending: "the PDF is the owner's copy and is not committed; HB-02 commits a fixture built from it"
+    checksum_applicable: true
+    used_for: "Rubric, Annexes 1-2, sections 1-4, licensing, graphical conventions"
+    verified: full
+
+  - name: OECD GD 184, Revised Guidance on AOPs
+    identifier: "ENV/JM/MONO(2013)6"
+    version: "2nd edition"
+    licence: "OECD terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Weight-of-evidence framework, modularity"
+    verified: full
+
+  - name: OECD No. 344, AOP review guidance
+    identifier: "ENV/CBC/MONO(2021)22"
+    version: "2021"
+    licence: "OECD terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Review and endorsement scope, which is what Ponder does not build"
+    verified: full
+
+  - name: Sustainability Plan for the AOP-KB and AOP-Wiki
+    identifier: "doi:10.5281/zenodo.23232616"
+    version: "v1"
+    licence: "to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Third-party rules, EMOD, 2.x to 3.0"
+    verified: summary
+    note: "The owner holds the Plan; the agents worked from a summary, so section-level citations are unverified."
+
+  - name: "Methods2AOP (Karmaus et al.)"
+    identifier: "doi:10.12688/f1000research.172881.2"
+    version: "F1000Research 14:1375, v2"
+    licence: "CC BY 4.0"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Catalogue fields, tiers, ontologies"
+    verified: summary
+    note: "Owner's copy; the agents did not fetch it."
+
+  - name: Methods2AOP supplementary data
+    identifier: "doi:10.5281/zenodo.18400991"
+    version: "as deposited"
+    licence: "CC BY 4.0"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_pending: "not fetched; NM-05 pins it when the catalogue seed is built"
+    checksum_applicable: true
+    used_for: "Seed for NM-05"
+    verified: none
+
+  - name: "AOPWikiRDF (Martens, Evelo, Willighagen)"
+    identifier: "doi:10.1089/aivt.2021.0010"
+    version: "Appl. In Vitro Toxicol. 8(1):2-13 (2022)"
+    licence: "publisher terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "RDF model, mappings"
+    verified: summary
+
+  - name: AOPWikiRDF dataset
+    identifier: "concept doi:10.5281/zenodo.13353286"
+    version: "GitHub v2.1 / CITATION 2026.05"
+    licence: "CC BY-SA 4.0 (data), MIT (code)"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_pending: "not fetched; NR-01 pins the release it reads"
+    checksum_applicable: true
+    used_for: "NR-01..05"
+    verified: partial
+
+  - name: AOP-Wiki XML schema
+    identifier: "schema/aop-wiki.xsd (in repository)"
+    version: "as vendored"
+    licence: "AOP-Wiki content CC BY-SA 4.0 (Handbook p.9)"
+    access_date: "2026-12-09"
+    checksum: "sha256:28aa842539d34baf992993e276e1cc50736582375bbbb62414868facd3cca535"
+    checksum_applicable: true
+    used_for: "Ingestion and export validation"
+    verified: full
+
+  - name: AOP-Wiki quarterly XML export
+    identifier: "https://aopwiki.org/downloads/aop-wiki-xml-2026-10-01.gz"
+    version: "2026-10-01 quarterly release"
+    licence: "CC BY-SA 4.0"
+    access_date: "2026-10-26"
+    checksum: "sha256:68d69ec06e92b3ca86f5107caed32a318544b4f272de6b9d7a757afaa39a313e"
+    checksum_gz: "sha256:317c591d24427f2772fee434d77f0bfa8f918edf4f69f3e44d5218ab6564c70b"
+    checksum_applicable: true
+    used_for: "The active local snapshot; every SourceRef points at a release in this row"
+    verified: partial
+    note: "Entity counts checked; XSD validation of the whole export pending."
+
+  - name: "MINERVA General Terms of Service (LCSB, University of Luxembourg)"
+    identifier: "https://minerva.pages.uni.lu/tos/"
+    version: "last updated 2019-06-13"
+    licence: "Universite du Luxembourg, all rights reserved; used for structure only, no text reused"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Model for NT-01"
+    verified: full
+
+  - name: "Gawron et al. 2016, MINERVA"
+    identifier: "doi:10.1038/npjsba.2016.20"
+    version: "npj Syst. Biol. Appl. 2:16020"
+    licence: "publisher terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Context for the terms-of-service model"
+    verified: none
+
+  - name: "Ives et al. 2017, key-event ontology annotation"
+    identifier: "doi:10.1089/aivt.2017.0017"
+    version: "2017"
+    licence: "publisher terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Key-event component ontologies"
+    verified: none
+    note: "Not read; cited via Methods2AOP."
+
+  - name: "Meek et al. 2014; Becker et al. 2015"
+    identifier: "as cited in Handbook Annex 1 fn 1 and GD184 para 9"
+    version: "as cited"
+    licence: "publisher terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Attribution of the weight-of-evidence considerations (HB-01)"
+    verified: summary
+
+  - name: "Machado, Oliveira & Oliveira 2009, colour-vision simulation"
+    identifier: "IEEE TVCG 15(6)"
+    version: "2009"
+    licence: "publisher terms; to record"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Colour checks (NV items)"
+    verified: partial
+
+  - name: "WCAG (W3C)"
+    identifier: "https://www.w3.org/TR/WCAG21/"
+    version: "2.1"
+    licence: "W3C Document Licence"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Contrast thresholds"
+    verified: none
+
+  - name: ORCID OAuth / OpenID Connect
+    identifier: "https://orcid.org and https://sandbox.orcid.org"
+    version: "current service"
+    licence: "ORCID terms of use"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "NS-02 sign-in"
+    verified: none
+    note: "Not fetched; verify before implementing."
+
+  - name: "W3C PROV-O, SKOS, SHACL, JSON-LD; RO-Crate"
+    identifier: "W3C Recommendations; RO-Crate specification"
+    version: "current recommendations; RO-Crate 1.1+"
+    licence: "W3C Document Licence / CC0"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_applicable: false
+    used_for: "NF-06, NO-10, NH-25"
+    verified: none
+
+  - name: "OBO ontologies (GO, PATO, CL, UBERON, ChEBI, NCBITaxon, OBI, CLO, UO, PR) and AOPO"
+    identifier: "per-ontology OBO Foundry releases"
+    version: "release pinned per NM-02"
+    licence: "per ontology, mostly CC BY 4.0 or CC0"
+    access_date: "2026-12-09"
+    checksum: null
+    checksum_pending: "release not yet pinned; NM-02 pins each ontology"
+    checksum_applicable: true
+    used_for: "Ontology lookups (NO items)"
+    verified: none
+
+  # ── 7F and 7G additions (data-steward lane, 2026-12-11) ───────────────────
+  # Each of these was FETCHED and read in this lane, not summarised: the
+  # checksum below is of the bytes that were read.
+
+  - name: Methods2AOP Extended Data (Supplementary Table 1)
+    identifier: "doi:10.5281/zenodo.18400991"
+    version: "v2, published 2026-01-28 (concept doi:10.5281/zenodo.17650865)"
+    licence: "CC-BY-4.0"
+    access_date: "2026-12-11"
+    checksum: "sha256:4b0c539fa254058824badf065977d652d50e8eedafed43707e16244fccd25f34"
+    checksum_applicable: true
+    used_for: "NM-05: the catalogue field list and the four worked examples (hCLAT, EpiSensA, rat ECG, ADRA). Converted to TSV under docs/data/methods2aop/ by scripts/convert_methods2aop_seed.py; the upstream .xlsx is not committed."
+    verified: full
+
+  - name: AOP-Wiki EMOD LinkML schema
+    identifier: "github.com/EHS-Data-Standards/linkml-aop, src/linkml_aop/schema/aop_emod_linkml.yaml"
+    version: "commit ef5e26dc7a5d97364ab696f315420f48354942f6 (2026-11-30)"
+    licence: "to record; the repository states none in the file itself"
+    access_date: "2026-12-11"
+    checksum: "sha256:ae65d35069dd0dabf835fb16687ff2398b35512849473ff45263105b1cc80926"
+    checksum_applicable: true
+    used_for: "NM-03: the EMOD class and attribute names the catalogue schema is checked against. Ponder ships the NAME INVENTORY (tests/fixtures/emod/emod_names.json), not the schema file."
+    verified: full
+
+  - name: AOPO, the Adverse Outcome Pathway Ontology
+    identifier: "github.com/DataSciBurgoon/aop-ontology, aopo.owl"
+    version: "commit 6ed751d44f82517c5d79978a61a8c8768566229c (2019-09-20)"
+    licence: "to record"
+    access_date: "2026-12-11"
+    checksum: "sha256:68aa8b06faeadf3febdafc5afd11a540d7325d27d426fdaf12269c19fdfab269"
+    checksum_applicable: true
+    used_for: "NR-03: the AOPO IRIs used in the JSON-LD context. purl.obolibrary.org is not reachable from the sandbox, so the OBO Foundry release was NOT compared; OLS4 indexes four of the terms used, through the ENM ontology, and has no aopo ontology of its own."
+    verified: partial
+
+  - name: AOP-Wiki RDF (AOPWikiRDF)
+    identifier: "concept doi:10.5281/zenodo.13353286; latest version doi:10.5281/zenodo.24734610 at the access date"
+    version: "2026-12 release, VoID pav:version 2026.11.28"
+    licence: "CC-BY-SA-4.0 per the VoID descriptor; the Zenodo record's metadata field says cc-by-4.0 (disagreement recorded, not resolved: OD7G-04)"
+    access_date: "2026-12-11"
+    checksum: null
+    checksum_pending: "NR-01 records the sha256 of the release an instance actually pins; no release is pinned in the repository"
+    checksum_applicable: true
+    used_for: "NR-01, NR-05: chemical and gene cross-references. The VoID descriptor DOES carry pav:createdOn and pav:version, contrary to the plan's known-issue list; what it does not carry is the AOP-Wiki dump it was built from, so the build date is a proxy."
+    verified: full
+
+  - name: AOPWikiRDF SHACL shapes
+    identifier: "github.com/marvinm2/AOPWikiRDF, shapes/*.ttl"
+    version: "read 2026-12-11; digests in tests/fixtures/aopwikirdf/upstream_shapes.json"
+    licence: "code MIT; RDF CC-BY-SA-4.0"
+    access_date: "2026-12-11"
+    checksum: null
+    checksum_pending: "per-file digests are pinned in the fixture; Ponder ships no copy of the files"
+    checksum_applicable: true
+    used_for: "NR-04, NO-10: Ponder's own shapes are adapted from these, keeping the required properties Ponder writes and dropping the ones it does not."
+    verified: full

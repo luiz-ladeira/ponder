@@ -16,6 +16,18 @@ export interface Feature {
   what: string          // what the surface will show
   needs: string         // the backend contract it waits on
   state: FeatureState
+  /**
+   * UX-12 — whether this surface has been exercised against a live backend.
+   *
+   * "Built" and "has spoken to a server" were one claim and should be two.
+   * The three AOP surfaces are written and tested against a committed shape
+   * fixture; none of them has run against a live route. Saying `built` of
+   * them without this field would say more than anybody has checked.
+   *
+   * Absent means the question does not arise: the surface needs no contract,
+   * or the contract is the one the rest of the application already uses.
+   */
+  contractVerified?: boolean
 }
 
 export const FEATURES = {
@@ -61,16 +73,16 @@ export const FEATURES = {
                         needs: 'the AOP routes of the backend contract — GET /aop/{id}/preview, POST /aop/evaluate, '
                           + 'GET /aop/{id}, GET /aops. The screens are built against that contract and render a '
                           + 'committed shape fixture; nothing in them has been run against a live backend yet',
-                        state: 'shell' },
+                        state: 'shell', contractVerified: false },
   aopLevelPlacement:  { item: 'A-01', what: 'Drag-and-drop placement of key events on the biological-level ladder',
                         needs: 'PUT /aop/{id}/levels, which must return the record with level_origin set to '
                           + "'user' for the placements it accepted. The drag, the keyboard path and the PUT body "
                           + 'are built and tested; persistence is unverified until the route exists',
-                        state: 'shell' },
+                        state: 'shell', contractVerified: false },
   aopOverallAssessment: { item: 'A-01 / A-03', what: 'AOP-level assessment: essentiality, weight of evidence, roll-ups and exports',
                         needs: 'POST /aop/{id}/assess, the aop_topic_results registry and the essentiality block, '
                           + 'plus GET /aop/{id}/report and /aop/{id}/aopwiki.zip for the export menu',
-                        state: 'shell' },
+                        state: 'shell', contractVerified: false },
   evidenceConfidence: { item: 'V-03', what: 'Independence-adjusted evidence confidence',
                         needs: 'settled: the count-derived band is withdrawn and the distinct-source count is reported with a reasoned characterisation of the evidence base',
                         state: 'built' },

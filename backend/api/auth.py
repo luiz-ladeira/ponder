@@ -11,6 +11,9 @@ the door.
 from __future__ import annotations
 
 import logging
+import os
+from datetime import datetime, timezone
+
 from fastapi import Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
@@ -18,11 +21,25 @@ from backend.api.caller_key import (
     CURRENT_API_KEY,
     CURRENT_MODEL,
     CURRENT_PRESET,
+    CURRENT_USER_ID,
     effective_api_key,
     effective_model,
     effective_preset,
 )
+from backend.api import throttle, visibility
 from backend.store import accounts as acc
+
+
+def password_signin_refused() -> bool:
+    """True when this installation admits ORCID sign-in only (OD-P2-04).
+
+    The owner's answer has two halves: development keeps the password form, a
+    deployment does not. ``PONDER_ENV`` is the same switch the key-encryption
+    key and the CORS origins already read, so there is one notion of "this is a
+    deployment" and not three.
+    """
+    return (os.getenv("PONDER_ENV") or "development").strip().lower() in (
+        "production", "prod", "deployment", "deploy", "live")
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +68,8 @@ class PasswordChange(BaseModel):
 _MIN_PASSWORD = 8
 
 
-def _public_user(row: dict, *, include_key_flag: bool = True) -> dict:
+def _public_user(row: dict, *, include_key_flag: bool = True,
+                 for_admin: bool = False) -> dict:
     """A user as the API may return them.
 
     Built by naming the fields that may leave the server rather than by deleting
@@ -60,6 +78,23 @@ def _public_user(row: dict, *, include_key_flag: bool = True) -> dict:
     included in any form, for anyone, including an admin — only whether one is
     set.
     """
+    if not for_admin and not acc.is_approved(row.get("role") or ""):
+        # An account awaiting or refused approval sees its own status and its
+        # ORCID iD, and nothing else (owner decision). Not its memberships —
+        # it has none — and not the installation's model list or settings,
+        # which would tell an account that has not been admitted what it has
+        # not been admitted to.
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "role": row["role"],
+            "status": row["role"],
+            "orcid": row.get("orcid") or "",
+            "created_at": row.get("created_at"),
+            "note": ("Your account is waiting for an administrator to "
+                     "approve it." if row["role"] == acc.PENDING else
+                     "This account was not approved for this installation."),
+        }
     out = {
         "id": row["id"],
         "name": row["name"],
@@ -78,6 +113,21 @@ def _public_user(row: dict, *, include_key_flag: bool = True) -> dict:
     if include_key_flag:
         out["has_saved_api_key"] = bool(row.get("api_key_encrypted"))
     return out
+
+
+def _store_session_key(store, token: str, key: str) -> None:
+    """Hold a per-session provider key encrypted, bound to that session.
+
+    It used to be written in the clear: a database file, a backup or a
+    write-ahead log then held every signed-in user's provider key as text. The
+    binding is the session's digest, so a value copied into another session's
+    row fails to authenticate rather than charging that user's runs to this
+    key.
+    """
+    digest = acc.token_digest(token)
+    store.conn.execute(
+        "UPDATE sessions SET api_key_ephemeral=? WHERE token=?",
+        [acc.encrypt_secret(key, aad="session:" + digest), digest])
 
 
 _RANK = {acc.FULL: 3, acc.CURATOR: 2, acc.READ_ONLY: 1}
@@ -112,6 +162,53 @@ def refusal_detail(capability: str, rights: str | None, matrix: dict) -> str:
         need = "no project rights level holds it; only a system administrator can do it."
     return (f"Your access to this project is ‘{level}’, which does not "
             f"permit this action — {need}")
+
+
+#: Path parameter -> the kind of item it names in ``project_items``. The
+#: middleware resolves a project from whichever of these a route carries, so a
+#: new route scoping itself needs a parameter name and nothing else.
+ITEM_PARAMS: dict[str, str] = {
+    "aop_eval_id": "aop_eval",
+    "ke_eval_id": "ke_eval",
+    "authored_id": "authored_ke",
+}
+
+
+#: Which table holds the component a path names, so its own visibility can be
+#: read. Only the kinds that carry a ``visibility`` column appear here.
+_COMPONENT_TABLES = {"eval_id": "evaluations",
+                     "aop_eval_id": "aop_evaluations"}
+
+
+def _component_table(params: dict) -> str | None:
+    for param, table in _COMPONENT_TABLES.items():
+        if param in params:
+            return table
+    return None
+
+
+def _component_id(params: dict) -> str | None:
+    for param in _COMPONENT_TABLES:
+        if param in params:
+            return params[param]
+    return None
+
+
+def _item_projects(store, params: dict) -> list[str] | None:
+    """The projects holding the item this path names, or None if it names none.
+
+    ``None`` and ``[]`` mean different things and the caller depends on the
+    difference: ``None`` is "this route addresses no item", which leaves the
+    project list empty and the capability decided on the caller's own
+    standing; ``[]`` is "this item is in no project", which is a 404.
+    """
+    from backend.store import entities_db
+
+    for param, kind in ITEM_PARAMS.items():
+        if param in params:
+            return entities_db.projects_of_item(store.conn, kind,
+                                                params[param])
+    return None
 
 
 def best_rights(store, caller, project_ids) -> str | None:
@@ -177,6 +274,10 @@ def make_auth(store):
         )
 
     def require_admin(caller: acc.Caller = Depends(current_caller)) -> acc.Caller:
+        if not caller.is_approved:
+            raise HTTPException(
+                403, "Your account is waiting for an administrator to "
+                     "approve it.")
         if not caller.is_admin:
             raise HTTPException(403, "This action is restricted to administrators.")
         return caller
@@ -193,6 +294,8 @@ def make_auth(store):
             project_id: str | None = None,
             caller: acc.Caller = Depends(current_caller),
         ) -> acc.Caller:
+            if not caller.is_approved:
+                raise HTTPException(404, "Evaluation not found")
             pids = [project_id] if project_id else []
             if not pids and eval_id:
                 pids = store.projects_of_evaluation(eval_id)
@@ -256,7 +359,22 @@ def make_auth(store):
                          "local administrator." if not enabled else "")}
 
     @router.post("/login")
-    async def login(req: LoginRequest):
+    async def login(req: LoginRequest, request: Request):
+        # OD-P2-04, the owner's note: a password sign-in stays available in a
+        # development installation, so the owner can sign in with credentials
+        # that are not an ORCID iD. A deployment admits ORCID only, and the
+        # refusal happens here rather than by hiding the form, because a
+        # control in the SPA is a lock on the inside of the door.
+        if password_signin_refused():
+            raise HTTPException(
+                403, "This deployment signs in with ORCID only. "
+                     "Password sign-in is available in a development "
+                     "installation (PONDER_ENV=development).")
+        # Counted before the password is checked, and against the address as
+        # well as the address book entry. Counting only on failure would let an
+        # attacker spend an unlimited number of attempts as long as some of
+        # them succeed, which is exactly the credential-stuffing case.
+        throttle.guard("login", request=request, account=req.email)
         user = store.get_user_by_email(req.email)
         ok = bool(user) and not user.get("disabled") and acc.verify_password(
             req.password or "", user["password_hash"], user["password_salt"],
@@ -268,11 +386,17 @@ def make_auth(store):
         key = (req.api_key or "").strip()
         if key and req.remember_api_key:
             store.conn.execute("UPDATE users SET api_key_encrypted=? WHERE id=?",
-                               [acc.encrypt_key(key), user["id"]])
+                               [acc.encrypt_key(key, aad=user["id"]), user["id"]])
             ephemeral = None
         else:
             ephemeral = key or None
-        token = store.open_session(user["id"], api_key=ephemeral)
+        # The session is opened WITHOUT the key, then the key is written
+        # encrypted and bound to this session. The binding needs the token, and
+        # the token does not exist until the row does; passing the plaintext
+        # into open_session is what put it in the table in the clear.
+        token = store.open_session(user["id"])
+        if ephemeral:
+            _store_session_key(store, token, ephemeral)
         return {"token": token, "user": _public_user(store.get_user(user["id"]))}
 
     @router.post("/logout")
@@ -283,6 +407,28 @@ def make_auth(store):
     @router.get("/me")
     async def me(caller: acc.Caller = Depends(current_caller)):
         return _public_user(store.get_user(caller.user_id))
+
+    @router.get("/pending-status")
+    async def pending_status(caller: acc.Caller = Depends(current_caller)):
+        """Where an account stands, for the screen a pending user sees.
+
+        Separate from ``/auth/me`` so the SPA has one route it can poll while
+        waiting without asking for a profile it is not entitled to, and so the
+        shape of the answer does not change the day the account is approved.
+        """
+        row = store.get_user(caller.user_id) or {}
+        return {
+            "status": row.get("role") or caller.role,
+            "approved": acc.is_approved(row.get("role") or caller.role),
+            "orcid": row.get("orcid") or "",
+            "name": row.get("name") or caller.name,
+            "note": {
+                acc.PENDING: ("An administrator has been asked to approve "
+                              "this account."),
+                acc.REJECTED: ("This account was not approved for this "
+                               "installation."),
+            }.get(row.get("role") or "", ""),
+        }
 
     @router.post("/password")
     async def change_password(
@@ -369,6 +515,159 @@ def make_auth(store):
                          "and a reasoning-tier model costs more without "
                          "reading better.")}
 
+    # ── ORCID sign-in (NS-02) and linking (NS-03) ─────────────────────────
+
+    @router.get("/orcid/start")
+    async def orcid_start(request: Request):
+        """Where to send the browser. A GET that stores state, not a redirect.
+
+        The SPA follows the URL itself, so the flow is visible in the
+        application rather than hidden in a 302 the browser took on its own.
+        """
+        from backend.api import orcid
+        throttle.guard("orcid_start", request=request)
+        if not orcid.is_configured():
+            raise HTTPException(
+                503, "This installation has no ORCID registration configured.")
+        try:
+            return orcid.start()
+        except orcid.OrcidNotConfigured as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    @router.post("/orcid/link")
+    async def orcid_link_start(request: Request,
+                               caller: acc.Caller = Depends(current_caller)):
+        """Begin binding an iD to the account that is signed in now (NS-03).
+
+        Started from the OWNER's session, always. Linking by matching email
+        addresses is how an account takeover happens quietly: an address is a
+        claim the provider makes, not a credential the user proved to Ponder.
+        """
+        from backend.api import orcid
+        throttle.guard("orcid_start", request=request, account=caller.email)
+        if not orcid.is_configured():
+            raise HTTPException(
+                503, "This installation has no ORCID registration configured.")
+        return orcid.start(link_to_user=caller.user_id)
+
+    @router.get("/orcid/callback")
+    async def orcid_callback(request: Request, code: str = "", state: str = ""):
+        """Where ORCID sends the browser back.
+
+        Returns a redirect carrying a ONE-TIME exchange code, never a session
+        token: a token in a ``Location`` header is a token in the browser
+        history, in the next request's referrer, and in every access log on the
+        path, for a credential that lasts a fortnight.
+        """
+        from fastapi.responses import RedirectResponse
+
+        from backend.api import orcid
+        throttle.guard("orcid_exchange", request=request)
+        flow = orcid.FLOWS.take(state)
+        if flow is None:
+            # Missing, unknown, expired or already used: one answer for all
+            # four. Telling a caller which one it was tells them how close
+            # they got.
+            raise HTTPException(400, "That sign-in link is no longer valid. "
+                                     "Start again from the sign-in screen.")
+        if not code:
+            raise HTTPException(400, "That sign-in link is no longer valid. "
+                                     "Start again from the sign-in screen.")
+        try:
+            payload = orcid.exchange_code(code, flow.verifier)
+            claims = orcid.verify_id_token(payload.get("id_token") or "",
+                                           nonce=flow.nonce)
+        except orcid.OrcidRefused as exc:
+            log.warning("ORCID sign-in refused: %s", exc)
+            raise HTTPException(400, "That sign-in could not be completed.") \
+                from exc
+        except Exception as exc:        # noqa: BLE001 — upstream failures
+            log.warning("ORCID token exchange failed: %s", exc)
+            raise HTTPException(502, "ORCID did not answer. Try again.") \
+                from exc
+        # The provider's access and refresh tokens are discarded HERE, by not
+        # being carried past this line. Ponder never calls ORCID on a user's
+        # behalf, so a stored token would be a credential held for no purpose.
+        iid = claims["sub"]
+        name = orcid.display_name(claims)
+
+        if flow.link_to_user:
+            _link_orcid(flow.link_to_user, iid, name, actor=None)
+            token = store.open_session(flow.link_to_user)
+        else:
+            user = _user_for_orcid(iid, name, request)
+            token = store.open_session(user["id"])
+        handoff = orcid.EXCHANGES.issue(token)
+        target = (os.getenv("PONDER_SPA_URL") or "/").rstrip("/") or "/"
+        return RedirectResponse(
+            f"{target}/#/signed-in?handoff={handoff}", status_code=302,
+            headers={"Cache-Control": "no-store"})
+
+    @router.post("/exchange")
+    async def exchange(payload: dict):
+        """Trade a one-time handoff code for the session (NS-02).
+
+        A POST, so the value never lands in a URL, a history entry or a
+        referrer; one use, so a code read out of a shoulder-surfed screen is
+        already spent.
+        """
+        from backend.api import orcid
+        token = orcid.EXCHANGES.take(str(payload.get("handoff") or ""))
+        if not token:
+            raise HTTPException(400, "That sign-in has already been used or "
+                                     "has expired. Sign in again.")
+        sess = store.get_session(token)
+        if not sess:
+            raise HTTPException(400, "That sign-in has already been used or "
+                                     "has expired. Sign in again.")
+        user = store.get_user(sess["user_id"])
+        return {"token": token, "user": _public_user(user)}
+
+    def _user_for_orcid(iid: str, name: str, request) -> dict:
+        """The account this iD belongs to, created as PENDING if it is new.
+
+        Never matched by email (NS-03). The address ORCID reports is a claim
+        about a third party's record, and binding an account to it would mean
+        that anyone who could get that address into an ORCID profile could sign
+        in as the Ponder user who happens to share it.
+        """
+        row = store.conn.execute(
+            "SELECT id FROM users WHERE orcid = ?", [iid]).fetchone()
+        if row:
+            user = store.get_user(row[0])
+            if user and user.get("disabled"):
+                raise HTTPException(403, "This account is no longer active.")
+            return user
+        throttle.guard("pending_create", request=request)
+        user_id = acc.new_id()
+        store.conn.execute(
+            "INSERT INTO users (id,name,email,password_hash,password_salt,"
+            "password_params,affiliation,role,must_change_password,"
+            "api_key_encrypted,created_at,disabled,orcid,orcid_name) "
+            "VALUES (?,?,?,?,?,?,?,?,FALSE,NULL,?,FALSE,?,?)",
+            [user_id, name, f"orcid:{iid}", acc.NO_PASSWORD,
+             acc.NO_PASSWORD, acc.NO_PASSWORD, "", acc.PENDING,
+             datetime.now(timezone.utc), iid, name])
+        log.info("ORCID sign-in created a pending account for %s", iid)
+        return store.get_user(user_id)
+
+    def _link_orcid(user_id: str, iid: str, name: str, actor) -> None:
+        held = store.conn.execute(
+            "SELECT id FROM users WHERE orcid = ?", [iid]).fetchone()
+        if held and held[0] != user_id:
+            # Refused, and without saying whose it is: "already linked to
+            # another account" is enough to act on and tells an attacker
+            # nothing about who holds the iD.
+            raise HTTPException(
+                409, "That ORCID iD is already linked to an account.")
+        store.conn.execute(
+            "UPDATE users SET orcid=?, orcid_name=? WHERE id=?",
+            [iid, name, user_id])
+        acc.record_audit(store.conn, actor=actor or acc.Caller(
+            user_id=user_id, email="", name=name, role="", session_token=""),
+            action="user.link_orcid", subject_kind="user", subject_id=user_id,
+            field="orcid", before=None, after=iid)
+
     @router.post("/api-key")
     async def set_api_key(
         payload: dict,
@@ -382,18 +681,17 @@ def make_auth(store):
                                [caller.user_id])
             store.conn.execute(
                 "UPDATE sessions SET api_key_ephemeral=NULL WHERE token=?",
-                [caller.session_token])
+                [acc.token_digest(caller.session_token)])
             return {"ok": True, "stored": False}
         if remember:
-            store.conn.execute("UPDATE users SET api_key_encrypted=? WHERE id=?",
-                               [acc.encrypt_key(key), caller.user_id])
+            store.conn.execute(
+                "UPDATE users SET api_key_encrypted=? WHERE id=?",
+                [acc.encrypt_key(key, aad=caller.user_id), caller.user_id])
             store.conn.execute(
                 "UPDATE sessions SET api_key_ephemeral=NULL WHERE token=?",
-                [caller.session_token])
+                [acc.token_digest(caller.session_token)])
         else:
-            store.conn.execute(
-                "UPDATE sessions SET api_key_ephemeral=? WHERE token=?",
-                [key, caller.session_token])
+            _store_session_key(store, caller.session_token, key)
         return {"ok": True, "stored": bool(remember)}
 
     return router, current_caller, require_admin, requires, _public_user
@@ -452,7 +750,14 @@ def install_policy_middleware(app, store):
                     role="admin", session_token="")
                 request.state.project_id = None
                 request.state.rights = acc.FULL
-                return await call_next(request)
+                # Jobs are stamped with an owner even here, so the ownership
+                # check has something to compare and the enforced-auth and
+                # disabled-auth paths do not diverge in what they record.
+                uid_token = CURRENT_USER_ID.set("local")
+                try:
+                    return await call_next(request)
+                finally:
+                    CURRENT_USER_ID.reset(uid_token)
             path = request.url.path
             if request.method == "OPTIONS" or is_exempt(path):
                 return await call_next(request)
@@ -494,18 +799,57 @@ def install_policy_middleware(app, store):
                 effective_model(store, caller.user_id))
             preset_token = CURRENT_PRESET.set(
                 effective_preset(store, caller.user_id))
+            user_token = CURRENT_USER_ID.set(caller.user_id)
             request.state.api_key_token = key_token
 
             try:
                 return await self._authorised(request, call_next, caller,
-                                              capability, params)
+                                              capability, params, template)
             finally:
                 CURRENT_API_KEY.reset(key_token)
                 CURRENT_MODEL.reset(model_token)
                 CURRENT_PRESET.reset(preset_token)
+                CURRENT_USER_ID.reset(user_token)
 
-        async def _authorised(self, request, call_next, caller, capability, params):
+        def _not_approved(self, caller, template: str):
+            """The refusal an account that has not been admitted gets.
+
+            404 where the path names a resource, 403 where it does not. The
+            split is not cosmetic: on a route addressing an id, a 403 confirms
+            the id exists, which is the half of the answer somebody walking
+            identifiers is after. On a route addressing no resource there is
+            nothing to confirm, and 403 is the honest answer — it tells the
+            person waiting for approval that they are waiting, rather than
+            that the tool is broken.
+            """
+            from fastapi.responses import JSONResponse as _JSON
+            if "{" in (template or ""):
+                return _JSON(status_code=404, content={"detail": "Not found"})
+            if caller.role == acc.REJECTED:
+                return _JSON(status_code=403, content={"detail":
+                    "This account was not approved for this installation."})
+            return _JSON(status_code=403, content={"detail":
+                "Your account is waiting for an administrator to approve it. "
+                "You will be able to use Ponder once it has been."})
+
+        async def _authorised(self, request, call_next, caller, capability,
+                              params, template=""):
             if capability == "signed_in":
+                # The one tier an unapproved account reaches, and only for the
+                # four routes in PENDING_ALLOWLIST. A rejected account is
+                # refused even here, except for logout: ending a session is
+                # never something to refuse.
+                if (not caller.is_approved and caller.role == acc.REJECTED
+                        and template != "/auth/logout"):
+                    return self._not_approved(caller, template)
+                request.state.caller = caller
+                return await call_next(request)
+            if not caller.is_approved:
+                # Every tier above signed_in requires admission. Checked here,
+                # once, rather than in each branch below: a branch added later
+                # inherits the check instead of needing to remember it.
+                return self._not_approved(caller, template)
+            if capability == "approved":
                 request.state.caller = caller
                 return await call_next(request)
             if capability == "admin":
@@ -536,9 +880,39 @@ def install_policy_middleware(app, store):
                 if not pids:
                     return JSONResponse(status_code=404,
                                         content={"detail": "Statement not found"})
+            else:
+                # NA-05. An AOP evaluation, a key event evaluation and an
+                # authored entity each live in a project too, through
+                # ``project_items``. Before this the middleware could resolve a
+                # project only from an evaluation, a project or a statement, so
+                # the fourteen AOP routes could not be project-scoped at all
+                # and were classified "any signed-in user" — every AOP in the
+                # installation readable by everyone in it.
+                resolved = _item_projects(store, params)
+                if resolved is not None:
+                    pids = resolved
+                    if not pids:
+                        return JSONResponse(status_code=404,
+                                            content={"detail": "Not found"})
             rights = best_rights(store, caller, pids)
             matrix = store.capability_matrix()
             if not caller.may(capability, rights_held(store, caller, pids), matrix):
+                # NP-01, NP-02. Membership is the first question and visibility
+                # is the second, decided HERE and nowhere else: a copy of this
+                # rule in a handler is how the interface and the server come to
+                # disagree about who may read something.
+                if (capability in visibility.READ_CAPABILITIES
+                        and visibility.may_read(
+                            visibility.effective(
+                                store.conn, project_ids=pids,
+                                table=_component_table(params),
+                                item_id=_component_id(params)),
+                            caller)):
+                    request.state.caller = caller
+                    request.state.project_id = pids[0] if pids else None
+                    request.state.rights = rights
+                    request.state.via_visibility = True
+                    return await call_next(request)
                 if rights is None and not caller.is_admin:
                     # Not a member: the resource does not exist as far as they
                     # are concerned.

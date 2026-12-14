@@ -17,8 +17,8 @@ Handbook facts rather than by symmetry with the KER side:
    error this registry exists to prevent.
 
 Every key below either names a §4 subsection or is explicitly flagged
-``non_handbook`` (the two structural topics, which reproduce AOP-Wiki page
-furniture rather than Handbook content). ``xsd_target`` names the
+``non_handbook`` (the two structural topics, which carry structural fields read
+from the pinned AOP-Wiki snapshot rather than Handbook content). ``xsd_target`` names the
 ``aop/overall-assessment`` child the topic produces, so a test can assert that
 every prose child of that element has a producing topic.
 """
@@ -30,7 +30,7 @@ from enum import Enum
 
 
 class AopTopicKind(str, Enum):
-    STRUCTURAL = "structural"   # AOP-Wiki page structure, no model call
+    STRUCTURAL = "structural"   # structural fields from the snapshot, no model call
     PROSE = "prose"             # reasoned narrative over the child KER records
     SYNTHESIS = "synthesis"     # integrates several topics or every KER
     RATED = "rated"             # produces a ConfidenceLevel
@@ -47,7 +47,7 @@ class AopTopic:
     #: The ``aop/overall-assessment`` child this topic fills, or "" when the
     #: topic lands somewhere else in the AOP XML.
     xsd_target: str = ""
-    #: True when the topic reproduces AOP-Wiki page structure rather than a
+    #: True when the topic carries structural snapshot fields rather than a
     #: Handbook section. Flagged rather than silently filed under a section.
     non_handbook: bool = False
     notes: str = ""
@@ -75,7 +75,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         rated=False,
         prompt_id="",
         non_handbook=True,
-        notes=("AOP-Wiki page structure: title, status, the MIE/KE/AO list with "
+        notes=("Structural fields from the snapshot: title, status, the MIE/KE/AO list with "
                "each event's biological level and where that level came from, and "
                "the ordered relationships with their adjacency. No model call."),
     ),
@@ -165,7 +165,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         rated=False,
         prompt_id="",
         non_handbook=True,
-        notes="AOP-Wiki page structure: the declared prototypical stressors.",
+        notes="Structural field from the snapshot: the declared prototypical stressors.",
     ),
 )
 

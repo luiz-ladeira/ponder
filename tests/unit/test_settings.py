@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pytest
 
+# NA-19: the download and the release discovery moved out of the settings
+# manager into the source that owns them.
+from backend.sources.aopwiki import download as _aopwiki_download
+
 from backend.api.settings_mgr import (
     snapshot_release_label,
     apply_saved_settings,
@@ -67,10 +71,29 @@ def test_is_configured_true_after_save():
     assert is_configured()
 
 
-def test_apply_saved_settings_pushes_to_env():
+def test_a_saved_provider_key_is_readable_but_never_enters_the_environment():
+    """NS-07 reverses what this test used to assert, deliberately.
+
+    The key used to be copied into ``os.environ`` on startup so downstream
+    code could read it. An environment variable is inherited by every
+    subprocess, appears in ``/proc`` to anyone running as the same user, and is
+    dumped verbatim by most crash reporters — for a value whose only consumer
+    is one function call away. It is now resolved on read and decrypted there.
+    """
+    import backend.api.settings_mgr as sm
+    os.environ.pop("ANTHROPIC_API_KEY", None)
     save_settings({"ANTHROPIC_API_KEY": "sk-env-test"})
     apply_saved_settings()
-    assert os.environ.get("ANTHROPIC_API_KEY") == "sk-env-test"
+    assert os.environ.get("ANTHROPIC_API_KEY") != "sk-env-test"
+    assert sm.get_setting("ANTHROPIC_API_KEY") == "sk-env-test"
+    assert "sk-env-test" not in sm._SETTINGS_PATH.read_text()
+
+
+def test_a_non_secret_setting_still_reaches_the_environment():
+    """The model picker is not a credential and the pipeline reads it there."""
+    save_settings({"ANTHROPIC_MODEL": "claude-sonnet-5-5"})
+    apply_saved_settings()
+    assert os.environ.get("ANTHROPIC_MODEL") == "claude-sonnet-5-5"
 
 
 def test_settings_status_keys():
@@ -168,8 +191,8 @@ def test_discover_latest_quarterly_network_error_is_reported():
 
 def test_currency_no_snapshot_not_outdated(monkeypatch, tmp_path):
     sm = _patch_meta_path(monkeypatch, tmp_path)
-    monkeypatch.setattr(sm, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
-    monkeypatch.setattr(sm, "_latest_cache", {"ts": 0.0, "value": None})
+    monkeypatch.setattr(_aopwiki_download, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
+    monkeypatch.setattr(_aopwiki_download, "_latest_cache", {"ts": 0.0, "value": None})
     res = sm.snapshot_currency()
     assert res["exists"] is False
     assert res["outdated"] is False
@@ -179,8 +202,8 @@ def test_currency_no_snapshot_not_outdated(monkeypatch, tmp_path):
 def test_currency_unknown_provenance_is_outdated(monkeypatch, tmp_path):
     sm = _patch_meta_path(monkeypatch, tmp_path)
     (tmp_path / "snapshot.xml").write_text("<data/>")  # snapshot exists, no sidecar
-    monkeypatch.setattr(sm, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
-    monkeypatch.setattr(sm, "_latest_cache", {"ts": 0.0, "value": None})
+    monkeypatch.setattr(_aopwiki_download, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
+    monkeypatch.setattr(_aopwiki_download, "_latest_cache", {"ts": 0.0, "value": None})
     res = sm.snapshot_currency()
     assert res["exists"] is True
     assert res["local_release_known"] is False
@@ -191,8 +214,8 @@ def test_currency_pinned_to_latest_not_outdated(monkeypatch, tmp_path):
     sm = _patch_meta_path(monkeypatch, tmp_path)
     (tmp_path / "snapshot.xml").write_text("<data/>")
     sm._write_snapshot_meta("2026-10-01", "https://aopwiki.org/x.gz", "abc")
-    monkeypatch.setattr(sm, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
-    monkeypatch.setattr(sm, "_latest_cache", {"ts": 0.0, "value": None})
+    monkeypatch.setattr(_aopwiki_download, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
+    monkeypatch.setattr(_aopwiki_download, "_latest_cache", {"ts": 0.0, "value": None})
     res = sm.snapshot_currency()
     assert res["local_release"] == "2026-10-01"
     assert res["local_release_known"] is True
@@ -203,8 +226,8 @@ def test_currency_old_quarterly_is_outdated(monkeypatch, tmp_path):
     sm = _patch_meta_path(monkeypatch, tmp_path)
     (tmp_path / "snapshot.xml").write_text("<data/>")
     sm._write_snapshot_meta("2026-07-01", "https://aopwiki.org/old.gz", "abc")
-    monkeypatch.setattr(sm, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
-    monkeypatch.setattr(sm, "_latest_cache", {"ts": 0.0, "value": None})
+    monkeypatch.setattr(_aopwiki_download, "_default_fetch_html", lambda url: _FAKE_DOWNLOADS_HTML)
+    monkeypatch.setattr(_aopwiki_download, "_latest_cache", {"ts": 0.0, "value": None})
     res = sm.snapshot_currency()
     assert res["local_release"] == "2026-07-01"
     assert res["outdated"] is True
@@ -216,8 +239,8 @@ def test_currency_offline_does_not_nag(monkeypatch, tmp_path):
     sm._write_snapshot_meta("2026-07-01", "https://aopwiki.org/old.gz", "abc")
     def boom(url):
         raise RuntimeError("offline")
-    monkeypatch.setattr(sm, "_default_fetch_html", boom)
-    monkeypatch.setattr(sm, "_latest_cache", {"ts": 0.0, "value": None})
+    monkeypatch.setattr(_aopwiki_download, "_default_fetch_html", boom)
+    monkeypatch.setattr(_aopwiki_download, "_latest_cache", {"ts": 0.0, "value": None})
     res = sm.snapshot_currency()
     assert res["latest_quarterly"] is None
     assert res["outdated"] is False      # cannot check → do not nag

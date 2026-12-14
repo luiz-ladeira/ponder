@@ -11,13 +11,13 @@ sys.path.append(os.getcwd())
 import build_donuts as B
 import ponder_mark as M
 
-APP_NAME, APP_VERSION = 'Ponder', '0.2.0'
+APP_NAME, APP_VERSION = 'Ponder', '0.3.0.dev0'
 TAGLINE = 'Causal relationship assessment helper for adverse outcome pathways'
 CONTACT, GITHUB = 'lcladeira@uliege.be', 'https://github.com/luiz-ladeira/BH_agents'
 
 LOGOS = [
     ('logos/biomech-ulg.png', 'biomech — University of Liège Research Unit',
-     'http://www.biomech.ulg.ac.be/news/', 76),
+     'http://www.biomech.ulg.ac.be/', 76),
     ('logos/giga.png', 'GIGA Institute, University of Liège',
      'https://www.giga.uliege.be/cms/c_4113263/fr/giga', 74),
     ('logos/uliege.png', 'University of Liège',

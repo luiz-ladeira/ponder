@@ -43,7 +43,7 @@ def _login(c, email, password):
 
 
 def _admin(c):
-    return _login(c, "lcladeira@uliege.be", "adminponder")
+    return _login(c, "admin@ponder.test", "ponder-test-admin-pw")
 
 
 def _make_user(c, admin, email, name, rights=None, project_id=None):
@@ -309,8 +309,8 @@ def test_the_account_tables_can_be_read_without_pytz(monkeypatch):
             import backend.api.app as app_mod
             importlib.reload(app_mod)
             with TestClient(app_mod.app) as c:
-                r = c.post("/auth/login", json={"email": "lcladeira@uliege.be",
-                                                "password": "adminponder"})
+                r = c.post("/auth/login", json={"email": "admin@ponder.test",
+                                                "password": "ponder-test-admin-pw"})
                 assert r.status_code == 200, r.text
                 h = {"Authorization": f"Bearer {r.json()['token']}"}
                 for path in ("/auth/me", "/projects", "/admin/overview",
@@ -406,7 +406,7 @@ def test_a_member_may_read_the_roster_of_their_own_project_only(client):
 
     ok = client.get(f"/projects/{mine}/members", headers=user)
     assert ok.status_code == 200
-    assert {m["email"] for m in ok.json()["members"]} == {"lcladeira@uliege.be",
+    assert {m["email"] for m in ok.json()["members"]} == {"admin@ponder.test",
                                                           "mem@x.org"}
     assert client.get(f"/projects/{theirs}/members", headers=user).status_code == 404
 
@@ -588,55 +588,99 @@ def test_deleting_a_relationship_removes_every_version_and_keeps_statements(clie
 
 # ── project administrators, and the editable matrix ──────────────────────────
 
-def test_whoever_creates_a_project_administers_it(client):
-    """A rights level inside one project, not a system role."""
+def test_an_ordinary_user_can_no_longer_create_a_project(client):
+    """NS-05, owner decision OD-02. Projects are created by an administrator.
+
+    This reverses what the test here used to assert. The reason is not that
+    creating a folder is dangerous: it is that whoever created one could then
+    add anybody to it by email address, which made every project creator able
+    to share unpublished assessments with a new person, and made the member
+    route an account-enumeration oracle — "no account with that address" is an
+    answer about the installation, not about the project.
+    """
     admin = _admin(client)
     _uid, user = _make_user(client, admin, "founder@x.org", "Founder")
-
     r = client.post("/projects", headers=user, json={"name": "Mine"})
-    assert r.status_code == 200, r.text
-    pid = r.json()["id"]
-    assert r.json()["rights"] == acc.FULL
-
-    # They administer it: they can grant access to someone else, by email.
-    _oid, other = _make_user(client, admin, "guest@x.org", "Guest")
-    g = client.post(f"/projects/{pid}/members", headers=user,
-                    json={"email": "guest@x.org", "rights": acc.CURATOR})
-    assert g.status_code == 200, g.text
-    assert {m["email"] for m in g.json()["members"]} == {"founder@x.org",
-                                                         "guest@x.org"}
-    # And the guest, a curator, may NOT grant access.
-    assert client.post(f"/projects/{pid}/members", headers=other,
-                       json={"email": "founder@x.org",
-                             "rights": acc.FULL}).status_code == 403
+    assert r.status_code in (403, 404, 405), r.status_code
+    # The administrator's route still works.
+    created = client.post("/admin/projects", headers=admin,
+                          json={"name": "Mine", "owner_id": _uid})
+    assert created.status_code == 200, created.text
 
 
-def test_a_project_administrator_is_not_a_system_administrator(client):
-    """They hold full rights on their own project and nothing beyond it."""
+def test_a_member_asks_and_an_administrator_decides(client):
+    """The replacement path, end to end."""
     admin = _admin(client)
-    _uid, user = _make_user(client, admin, "pa@x.org", "PA")
-    pid = client.post("/projects", headers=user,
-                      json={"name": "Theirs"}).json()["id"]
+    uid, user = _make_user(client, admin, "asker@x.org", "Asker")
+    pid = _a_project(client, admin, "Shared")
 
-    # No access to accounts, the console, the matrix, or other projects.
+    asked = client.post("/projects/request-membership", headers=user,
+                        json={"project_id": pid, "rights": acc.CURATOR,
+                              "reason": "reviewing the evidence"})
+    assert asked.status_code == 200, asked.text
+    assert asked.json()["status"] == "pending"
+    # Until it is granted, the project does not exist as far as they know.
+    assert client.get(f"/projects/{pid}/members", headers=user
+                      ).status_code == 404
+
+    pending = client.get("/admin/membership-requests", headers=admin).json()
+    req = [r for r in pending["requests"] if r["user_id"] == uid][0]
+    assert req["rights_asked"] == acc.CURATOR
+    assert client.post(f"/admin/membership-requests/{req['id']}",
+                       headers=admin, json={"grant": True}).status_code == 200
+    assert client.get(f"/projects/{pid}/members", headers=user
+                      ).status_code == 200
+
+
+def test_a_refused_request_grants_nothing(client):
+    admin = _admin(client)
+    uid, user = _make_user(client, admin, "refused@x.org", "Refused")
+    pid = _a_project(client, admin, "Closed")
+    rid = client.post("/projects/request-membership", headers=user,
+                      json={"project_id": pid}).json()["request_id"]
+    assert client.post(f"/admin/membership-requests/{rid}", headers=admin,
+                       json={"grant": False}).status_code == 200
+    assert client.get(f"/projects/{pid}/members", headers=user
+                      ).status_code == 404
+    # And it cannot be decided twice.
+    assert client.post(f"/admin/membership-requests/{rid}", headers=admin,
+                       json={"grant": True}).status_code == 409
+
+
+def test_asking_about_an_invented_project_says_nothing(client):
+    """A request route that distinguishes a real id from an invented one is
+    the same oracle the member route was."""
+    admin = _admin(client)
+    _uid, user = _make_user(client, admin, "prober@x.org", "Prober")
+    pid = _a_project(client, admin, "Real")
+    real = client.post("/projects/request-membership", headers=user,
+                       json={"project_id": pid})
+    # A real project the caller is not in: accepted as a request.
+    assert real.status_code == 200
+    invented = client.post("/projects/request-membership", headers=user,
+                           json={"project_id": "no-such-project"})
+    assert invented.status_code == 404
+    assert invented.json()["detail"] == "Not found"
+
+
+def test_a_member_is_not_a_system_administrator(client):
+    """Holding full rights on a project carries nothing outside it."""
+    admin = _admin(client)
+    uid, user = _make_user(client, admin, "pa@x.org", "PA")
+    pid = _a_project(client, admin, "Theirs")
+    client.post(f"/admin/projects/{pid}/members", headers=admin,
+                json={"user_id": uid, "rights": acc.FULL})
+
     assert client.get("/admin/overview", headers=user).status_code == 403
     assert client.get("/admin/rights", headers=user).status_code == 403
     assert client.post("/admin/users", headers=user, json={
-        "name": "X", "email": "x@x.org", "password": "longenough1"}).status_code == 403
+        "name": "X", "email": "x@x.org", "password": "longenough1"
+    }).status_code == 403
     other = _a_project(client, admin, "Not theirs")
-    assert client.get(f"/projects/{other}/members", headers=user).status_code == 404
-    # Their own project is theirs.
-    assert client.get(f"/projects/{pid}/members", headers=user).status_code == 200
-
-
-def test_a_project_administrator_cannot_demote_the_owner(client):
-    admin = _admin(client)
-    uid, user = _make_user(client, admin, "own@x.org", "Owner")
-    pid = client.post("/projects", headers=user, json={"name": "P"}).json()["id"]
-    r = client.post(f"/projects/{pid}/members", headers=user,
-                    json={"user_id": uid, "rights": acc.READ_ONLY})
-    assert r.status_code == 400
-    assert "owner" in r.json()["detail"].lower()
+    assert client.get(f"/projects/{other}/members", headers=user
+                      ).status_code == 404
+    assert client.get(f"/projects/{pid}/members", headers=user
+                      ).status_code == 200
 
 
 def test_editing_the_matrix_changes_what_the_server_enforces(client):

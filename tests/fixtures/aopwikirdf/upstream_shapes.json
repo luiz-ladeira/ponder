@@ -1,0 +1,145 @@
+{
+ "source": {
+  "repository": "https://github.com/marvinm2/AOPWikiRDF",
+  "path": "shapes/",
+  "licence": "code MIT; RDF CC BY-SA 4.0 (plan \u00a77G)",
+  "accessed": "2026-12-11",
+  "note": "Ponder does not ship these files. Their digests are pinned so the shapes Ponder generates can be compared against the release they were adapted from, and so a change upstream is visible."
+ },
+ "files": {
+  "aop-shape.ttl": {
+   "sha256": "060cd79ded5c2927e65b530227c7a8f4445f7f4a43d7185f8b2949778b0fae96",
+   "shapes": {
+    "shapes:AOPShape": {
+     "targetClass": "aopo:AdverseOutcomePathway",
+     "required_paths": [
+      "dc:identifier",
+      "dc:source",
+      "dc:title",
+      "dcterms:alternative",
+      "dcterms:created",
+      "dcterms:modified",
+      "rdfs:label",
+      "rdfs:seeAlso",
+      "foaf:page"
+     ]
+    }
+   }
+  },
+  "chemical-shape.ttl": {
+   "sha256": "bb2545d2c82e71a622d6db0a5d24312361d69eac9f65ec8ce0091b6f88d77281",
+   "shapes": {
+    "shapes:ChemicalShape": {
+     "targetClass": "cheminf:000000",
+     "required_paths": [
+      "dc:identifier",
+      "dc:source",
+      "dc:title",
+      "dcterms:isPartOf",
+      "cheminf:000446",
+      "cheminf:000568"
+     ]
+    },
+    "shapes:ChemicalXrefShape": {
+     "targetClass": "cheminf:000407",
+     "required_paths": [
+      "dc:identifier",
+      "dc:source",
+      "cheminf:000407"
+     ]
+    }
+   }
+  },
+  "enriched-xref-shape.ttl": {
+   "sha256": "51d2ed5ac65a607e939fed1fb5afc1f72399f8ec52f402150947b3f55fbf5433",
+   "shapes": {
+    "shapes:EnrichedXrefShape": {
+     "targetClass": null,
+     "required_paths": [
+      "owl:sameAs",
+      "skos:exactMatch"
+     ]
+    }
+   }
+  },
+  "gene-association-shape.ttl": {
+   "sha256": "e7636a899be3b2a5d888a450f15351fded7263ad56ab4908e20646b4cdcb28a1",
+   "shapes": {
+    "shapes:GeneAssociationShape": {
+     "targetClass": "edam:data_1025",
+     "required_paths": [
+      "dc:identifier",
+      "dc:source"
+     ]
+    },
+    "shapes:GeneMethodProvenanceShape": {
+     "targetClass": null,
+     "required_paths": []
+    },
+    "shapes:MethodActivityShape": {
+     "targetClass": "prov:Activity",
+     "required_paths": [
+      "rdfs:label",
+      "prov:used",
+      "prov:wasDerivedFrom",
+      ":isFeaturedMethod"
+     ]
+    }
+   }
+  },
+  "ker-shape.ttl": {
+   "sha256": "8bce575eb0d1377065d716271997fbd0ccf099619ee878ae9106fbfd75bd602f",
+   "shapes": {
+    "shapes:KERShape": {
+     "targetClass": "aopo:KeyEventRelationship",
+     "required_paths": [
+      "aopo:has_downstream_key_event",
+      "aopo:has_upstream_key_event",
+      "dc:identifier",
+      "dcterms:created",
+      "dcterms:isPartOf",
+      "dcterms:modified",
+      "rdfs:label",
+      "rdfs:seeAlso",
+      "foaf:page"
+     ]
+    }
+   }
+  },
+  "key-event-shape.ttl": {
+   "sha256": "43bc83af4a512408a85ec73bc1f30cc46189bef10b75b1a18eab9b52550eb8a9",
+   "shapes": {
+    "shapes:KeyEventShape": {
+     "targetClass": "aopo:KeyEvent",
+     "required_paths": [
+      "nci:C25664",
+      "dc:identifier",
+      "dc:source",
+      "dc:title",
+      "dcterms:alternative",
+      "dcterms:isPartOf",
+      "rdfs:label",
+      "rdfs:seeAlso",
+      "foaf:page"
+     ]
+    }
+   }
+  },
+  "stressor-shape.ttl": {
+   "sha256": "3941aaf35c0eb43ea6cfee03270fba78fe99f1ffec7828005a527143d3b6b2fa",
+   "shapes": {
+    "shapes:StressorShape": {
+     "targetClass": "nci:C54571",
+     "required_paths": [
+      "dc:identifier",
+      "dc:title",
+      "dcterms:created",
+      "dcterms:modified",
+      "rdfs:label",
+      "foaf:page"
+     ]
+    }
+   }
+  }
+ }
+}

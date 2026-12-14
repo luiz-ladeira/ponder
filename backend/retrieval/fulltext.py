@@ -3,7 +3,7 @@ Concurrent full-text fetch for the assessment Step-2 loop.
 
 Fetches JATS full texts for a relevance-ranked candidate pool in bounded concurrent
 waves (``asyncio`` + a semaphore; the per-call EPMC fetch is sync/blocking, run via
-``asyncio.to_thread``). This is NOT a Gemini call, so the Item-0 token limiter does
+``asyncio.to_thread``). This is NOT an LLM call, so the Item-0 token limiter does
 not apply.
 
 Semantics are byte-for-byte those of the former serial walk: fetch down the ranked

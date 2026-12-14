@@ -39,12 +39,12 @@ AOP-Wiki structure (snapshot / native JSON, fail-loud on stub)
   → retrieve OA full-text (Europe PMC), 404-backfill
   → JATS chunk (table/figure-aware, section-tagged, provenance-preserving)
   → hybrid BM25 + MiniLM-embedding passage index
-  → evidence-gathering loop              [Gemini function-calling: retrieve_passages + add_grounded_statement]
+  → evidence-gathering loop              [LLM tool-calling: retrieve_passages + add_grounded_statement]
        · verbatim span verification (no-quote-without-span) + fuzzy re-anchoring
        · gather-to-target across many papers; stall guard
   → per-species StudyEvidenceRecord extraction (concordance; each numeric field span-grounded)
   → per-paper structural context (Methods quality, Discussion overstatement — credibility)
-  → per-topic qualitative verdict        [Gemini, temp 0, one call/axis; Handbook descriptors verbatim]
+  → per-topic qualitative verdict        [LLM, one call/axis; Handbook descriptors verbatim]
        · deterministic gates (admissibility, supporting-evidence gate, ordinal cross-check)
        · BP-anchored overall roll-up; sticky human overrides
   → prose / applicability / synthesis topics

@@ -1,4 +1,12 @@
 # Ponder — backend methodology source bundle (for AOP-Wiki/Handbook fidelity audit)
+
+> **Superseded. Do not read this as current code.** This bundle is a verbatim snapshot
+> taken for one read-only audit, and the files it quotes have moved on. The
+> `backend/assessment/prompts.py` section below is a 422-line file; the current file is
+> 1,635 lines and its heading reads "Prompt library", not "Gemini prompt library". The
+> bundle was written when Ponder ran on Google Gemini only; see the revised plan for the
+> current provider set. Regenerating it from the current code is task NF-02.
+
 Generated for a read-only audit. Each section is a repo file verbatim.
 
 

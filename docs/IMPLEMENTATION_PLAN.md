@@ -1,4 +1,5 @@
 # Implementation Plan — Handbook-Aligned KER Reporting
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 Running checklist for the redesign in `KER_handbook_alignment_design.md`. Built in
 the doc's §8 order, one working increment per step. After **every** step the app

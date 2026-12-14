@@ -10,6 +10,10 @@ quietly in production.
 Capabilities come from ``accounts.CAN``:
 
 * ``public``   — no session needed (health, login, the docs page).
+* ``signed_in``— any account with a live session, INCLUDING one still awaiting
+                 approval. Deliberately tiny: see ``PENDING_ALLOWLIST``.
+* ``approved`` — an account an administrator has admitted to the installation.
+                 Almost everything that was ``signed_in`` is now this.
 * ``read``     — any member of the project the resource belongs to.
 * ``validate`` — accept/reject evidence. Curators and above.
 * ``assess``   — run, re-run, override, accept-complete. Full access only,
@@ -28,6 +32,16 @@ from __future__ import annotations
 #: (METHOD, path-template) -> capability. Path templates are the ones FastAPI
 #: registered, so this table is checked against app.routes by a test.
 ROUTE_POLICY: dict[tuple[str, str], str] = {
+    # NM-07, the methods catalogue. Reads are classified with the other reads
+    # of curated content; the one write is the curator's confirmation of a
+    # model-drafted row, which NM-10 requires be attributable to a person.
+    ("GET", "/catalogue/fields"): "approved",
+    ("GET", "/catalogue/sources"): "approved",
+    ("GET", "/catalogue/methods"): "approved",
+    ("GET", "/catalogue/methods/{method_id}"): "approved",
+    ("GET", "/catalogue/key-events/{ke_id}/methods"): "approved",
+    ("GET", "/catalogue/proposals"): "approved",
+    ("POST", "/catalogue/proposals/{method_id}/confirm"): "approved",
     # ── open ──────────────────────────────────────────────────────────────
     ("GET", "/health"): "public",
     ("GET", "/docs-page"): "public",
@@ -35,46 +49,65 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/topics"): "public",                # the topic registry, static
     ("GET", "/auth/mode"): "public",      # says whether a token is needed
     ("POST", "/auth/login"): "public",
-    ("POST", "/auth/logout"): "public",          # guards itself on the token
-    ("GET", "/auth/me"): "public",               # 401s on its own
-    ("POST", "/auth/password"): "public",        # 401s on its own
-    ("POST", "/auth/api-key"): "public",         # 401s on its own
-    ("PATCH", "/auth/profile"): "public",        # 401s on its own
-    ("POST", "/auth/stream-ticket"): "public",   # 401s on its own
-    ("GET", "/auth/models"): "public",           # the model list, no data
-    ("POST", "/auth/register"): "public",        # require_admin on the route
+    # These used to be "public" with a dependency on the route doing the work.
+    # Two mechanisms deciding the same question is one mechanism too many: the
+    # table now says what each needs, and the middleware enforces it before the
+    # handler runs.
+    ("POST", "/auth/logout"): "signed_in",
+    ("GET", "/auth/me"): "signed_in",
+    ("GET", "/auth/pending-status"): "signed_in",
+    ("POST", "/auth/password"): "signed_in",     # a pending account may still
+                                                  # replace a password an admin set
+    ("POST", "/auth/api-key"): "approved",
+    ("PATCH", "/auth/profile"): "approved",
+    ("POST", "/auth/stream-ticket"): "approved",
+    ("GET", "/auth/models"): "approved",         # names the provider in use
+    ("POST", "/auth/register"): "admin",         # invitation only
+    # ── ORCID (NS-02, NS-03) ──────────────────────────────────────────
+    # The first three are reachable without a session, because somebody who
+    # has not signed in yet is exactly who uses them. Each is rate limited
+    # (LS-33) and each refuses in one way, naming nothing.
+    ("GET", "/auth/orcid/start"): "public",
+    ("GET", "/auth/orcid/callback"): "public",
+    ("POST", "/auth/exchange"): "public",
+    # Linking happens from the owner's own session and nowhere else.
+    ("POST", "/auth/orcid/link"): "approved",
 
     # ── signed in, but not project-scoped ─────────────────────────────────
     # Reference lookups against AOP-Wiki and Europe PMC. They expose no
     # assessment, but they do spend an upstream quota, so they need a session.
-    ("GET", "/ker/find"): "signed_in",
-    ("GET", "/ker/{ker_id}"): "signed_in",
-    ("GET", "/ke/search"): "signed_in",
-    ("GET", "/aopwiki/latest"): "signed_in",
-    ("GET", "/prompts"): "signed_in",
-    ("GET", "/prompts/{prompt_id}"): "signed_in",
-    ("GET", "/settings/status"): "signed_in",    # reports whether keys are set
-    ("POST", "/search-strategy"): "signed_in",   # drafts a query, stores nothing
+    ("GET", "/ker/find"): "approved",
+    ("GET", "/ker/{ker_id}"): "approved",
+    ("GET", "/ke/search"): "approved",
+    ("GET", "/aopwiki/latest"): "approved",
+    ("GET", "/prompts"): "approved",
+    ("GET", "/prompts/{prompt_id}"): "approved",
+    ("GET", "/settings/status"): "approved",    # reports whether keys are set
+    ("POST", "/search-strategy"): "approved",   # drafts a query, stores nothing
     # Lists, filtered to the caller's projects inside the handler.
-    ("GET", "/evaluations"): "signed_in",
-    ("GET", "/evaluations/{ker_id}"): "signed_in",
-    ("GET", "/statements"): "signed_in",
-    ("GET", "/statements/stats"): "signed_in",
+    ("GET", "/evaluations"): "approved",
+    ("GET", "/evaluations/{ker_id}"): "approved",
+    ("GET", "/statements"): "approved",
+    ("GET", "/statements/stats"): "approved",
     # Job progress. Scoped by job ownership in the handler, not by project:
     # a job exists before its evaluation does.
-    ("GET", "/jobs/{job_id}"): "signed_in",
-    ("GET", "/jobs/{job_id}/stream"): "signed_in",
-    ("POST", "/jobs/{job_id}/cancel"): "signed_in",
-    ("GET", "/aopwiki/download/{job_id}/stream"): "signed_in",
+    ("GET", "/jobs/{job_id}"): "approved",
+    ("GET", "/jobs/{job_id}/stream"): "approved",
+    ("POST", "/jobs/{job_id}/cancel"): "approved",
+    ("GET", "/aopwiki/download/{job_id}/stream"): "approved",
     # Starting an assessment needs a project, checked in the handler against
     # the project_id in the request body rather than the path.
-    ("POST", "/evaluate"): "signed_in",
+    ("POST", "/evaluate"): "approved",
 
     # ── project-scoped reads ──────────────────────────────────────────────
     # What a curator may see: the assessment itself and the evidence behind it.
     ("GET", "/evaluation/{eval_id}"): "read",
     ("GET", "/evaluation/{eval_id}/anchors"): "read",
     ("GET", "/evaluation/{eval_id}/completeness"): "export",
+    # TX-03. Read-only, and classified with the other export-facing reads: it says
+    # what an export would rest on, and a user who may see the completeness figure
+    # may see the evidence-adequacy figures beside it.
+    ("GET", "/evaluation/{eval_id}/export-fitness"): "export",
     # Reviewing is a read of the assessment, but it reports on how the
     # assessment was produced, so it sits with the audit surfaces.
     ("GET", "/evaluation/{eval_id}/statements"): "read",
@@ -90,6 +123,20 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # after and refuses to store a review that moved anything.
     ("POST", "/evaluations/{eval_id}/review"): "export",
 
+    # ── key events (NA-10, NA-14) ─────────────────────────────────────────
+    # The registry and a structural preview are reads of the source, so they
+    # sit with the other signed-in reads. The field write is authoring: it is
+    # the route that records a human-only judgement, and a curator who could
+    # call it could write the evidence calls they review.
+    ("GET", "/ke/topics"): "approved",
+    ("GET", "/ke/{ke_id}/preview"): "approved",
+    ("GET", "/ke-evals"): "approved",
+    ("GET", "/ke-eval/{eval_id}"): "read",
+    ("GET", "/ke-eval/{eval_id}/report"): "export",
+    ("GET", "/ke-eval/{eval_id}/proposal.zip"): "export",
+    ("GET", "/ke-eval/{eval_id}/prov.jsonld"): "export",
+    ("PUT", "/ke-eval/{eval_id}/field"): "assess",
+
     # ── reviewing evidence ────────────────────────────────────────────────
     ("POST", "/evaluation/{eval_id}/validate"): "validate",
     ("POST", "/statements/{statement_id}/validate"): "validate",
@@ -102,6 +149,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("DELETE", "/evaluation/{eval_id}/override/{consideration_key}"): "assess",
     ("POST", "/evaluation/{eval_id}/accept-complete"): "assess",
     ("POST", "/evaluation/{eval_id}/retry-unread"): "assess",
+    # NP-02. Changing what a component is visible to is an authoring act on
+    # the assessment, so it sits with the others; NP-06's "public only by an
+    # administrator" is checked inside, because it is about the LEVEL and not
+    # about the route.
+    ("PATCH", "/evaluation/{eval_id}/visibility"): "assess",
 
     # ── installation-wide ─────────────────────────────────────────────────
     ("POST", "/settings"): "admin",              # holds the shared API keys
@@ -117,6 +169,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # is that nothing is classified by accident.
     ("GET", "/admin/overview"): "admin",
     ("POST", "/admin/users"): "admin",
+    # What this project holds (NA-16). Scoped the same way and for the same
+    # reason: the list of AOPs in a project names what the project is working
+    # on, which is the thing membership exists to decide.
+    ("GET", "/projects/{project_id}/aops"): "read",
+    ("GET", "/projects/{project_id}/items"): "read",
     ("PATCH", "/admin/users/{user_id}"): "admin",
     ("POST", "/admin/projects"): "admin",
     ("PATCH", "/admin/projects/{project_id}"): "admin",
@@ -126,36 +183,86 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("DELETE", "/admin/evaluations/{eval_id}"): "admin",
     ("DELETE", "/admin/statements/{statement_id}"): "admin",
     ("PATCH", "/admin/statements/{statement_id}"): "admin",
+    # NP-09: an administrator unties a split assessment. Admin-only and
+    # explicit; both votes stay on the record either way.
+    # The complete bank, the only unscoped listing (owner's rule, 2026-12-11).
+    # GET /statements is scoped to the caller's project; this is not.
+    ("GET", "/admin/statements"): "admin",
+    ("POST", "/admin/statements/{statement_id}/resolve-split"): "admin",
     ("DELETE", "/admin/projects/{project_id}"): "admin",
     ("PATCH", "/admin/evaluations/{eval_id}/project"): "admin",
     ("PATCH", "/admin/kers/{ker_id}/projects"): "admin",
     ("DELETE", "/admin/kers/{ker_id}"): "admin",
+    # NS-04: approval, and the trail. The trail is READ-ONLY by design — there
+    # is deliberately no PATCH or DELETE entry here, and a test asserts that
+    # the app registers none, because an audit log an administrator can edit
+    # records only what they were willing to leave behind.
+    ("POST", "/admin/users/{user_id}/approve"): "admin",
+    ("POST", "/admin/users/{user_id}/reject"): "admin",
+    ("GET", "/admin/audit"): "admin",
+    # NS-05: membership is granted by an administrator, from a request.
+    ("GET", "/admin/membership-requests"): "admin",
+    ("POST", "/admin/membership-requests/{request_id}"): "admin",
 
     # Which projects the caller may open. Signed in, not admin: every user
     # needs it to choose where their work goes, and it returns only their own.
-    ("GET", "/projects"): "signed_in",
+    ("GET", "/projects"): "approved",
     # The rule itself, so the interface offers only what the server allows.
-    ("GET", "/capabilities"): "signed_in",
+    ("GET", "/capabilities"): "approved",
     ("GET", "/admin/rights"): "admin",
     ("PUT", "/admin/rights"): "admin",
     # Who shares this project. Any member may see it; the middleware resolves
     # the project from the path, so a non-member gets 404.
     ("GET", "/projects/{project_id}/members"): "read",
-    # Starting a project needs no project: any signed-in user may, and
-    # becomes its project administrator.
-    ("POST", "/projects"): "signed_in",
-    # Managing membership of a project you administer. `administer` is
-    # held by full access, so a project administrator reaches these
-    # without being a system administrator.
-    ("POST", "/projects/{project_id}/members"): "administer",
-    ("DELETE", "/projects/{project_id}/members/{user_id}"): "administer",
+    # NP-01. The control belongs to the holder of ``administer`` on the
+    # project; a system administrator passes the same check, which is the
+    # override the task asks for.
+    ("PATCH", "/projects/{project_id}/visibility"): "administer",
+    # NS-05 (owner decision OD-02). Creating a project and granting access to
+    # one are both administrator acts now. ``POST /projects`` and the two
+    # member routes under ``/projects`` are gone; what is left is the request
+    # an ordinary user makes, which an administrator decides.
+    ("POST", "/projects/request-membership"): "approved",
 }
+
+#: The ONLY routes an account awaiting approval may reach (NS-01).
+#:
+#: Stated as a set rather than inferred from the capability, so the two cannot
+#: drift: ``test_route_policy`` asserts that the routes classified
+#: ``signed_in`` are exactly these, which means a new route written as
+#: ``signed_in`` because it "just needs a session" fails a test instead of
+#: quietly admitting an unapproved account.
+#:
+#: What a pending account sees is its own status and nothing else (owner
+#: decision). It cannot read the model list, cannot hold a provider key, and
+#: cannot reach the reference lookups, which spend an upstream quota that the
+#: installation pays for.
+PENDING_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({
+    ("GET", "/auth/me"),
+    ("GET", "/auth/pending-status"),
+    ("POST", "/auth/logout"),
+    ("POST", "/auth/password"),
+})
+
+#: Capabilities that are about the account's standing in the installation
+#: rather than about one project. Ordered weakest first.
+TIER_CAPABILITIES = ("public", "signed_in", "approved", "admin")
+
+
+def is_tier(capability: str) -> bool:
+    return capability in TIER_CAPABILITIES
+
 
 # The AOP layer's routes, kept in their own module so this file and that one are
 # edited independently. Merged here, so default-deny still covers them.
 from backend.api.aop_policy import AOP_ROUTE_POLICY
 
 ROUTE_POLICY.update(AOP_ROUTE_POLICY)
+
+# The authored key event and relationship routes (NA-06), same arrangement.
+from backend.api.authored_policy import AUTHORED_ROUTE_POLICY
+
+ROUTE_POLICY.update(AUTHORED_ROUTE_POLICY)
 
 #: Paths the middleware ignores entirely: FastAPI's own docs and the SPA.
 #: Matched EXACTLY or as a directory prefix, never as a bare string prefix —
@@ -214,11 +321,15 @@ def resolve_route(app, scope):
     """
     from starlette.routing import Match
 
-    best = None
     for _m, path, route in iter_routes(app):
         match, child = route.matches(scope)
         if match == Match.FULL:
             return path, (child or {}).get("path_params", {})
-        if match == Match.PARTIAL and best is None:
-            best = (path, (child or {}).get("path_params", {}))
-    return best if best else (None, {})
+    # A PARTIAL match means the path exists but not for this method. It used to
+    # be returned as if it were the route, which made the policy lookup fail —
+    # and a failed lookup is a 500 saying the route is unclassified. So the day
+    # POST /projects was removed, a POST to it reported a server-side
+    # classification bug instead of "method not allowed". Nothing can reach a
+    # handler without a FULL match, so there is nothing for the policy to
+    # protect here: let the router answer 404 or 405 itself.
+    return (None, {})

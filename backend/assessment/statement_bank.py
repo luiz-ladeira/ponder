@@ -168,6 +168,7 @@ def _build_seed(cand: dict, record, similarity: float) -> GroundedStatement | No
         "origin": "bank",
         "reused_from_evaluation_id": cand["evaluation_id"],
         "reused_from_ker_id": cand["ker_id"],
+        "reused_from_statement_id": cand.get("statement_id"),
         "bank_validation_status": cand["validation_status"],
         "mechanism_similarity": round(similarity, 3),
     })

@@ -1,4 +1,5 @@
 # Ponder: legal and regulatory position for European and United States deployment
+> Written when Ponder ran on Google Gemini only; see the revised plan for the current provider set.
 
 **Audit lane:** LS (legal, security and deployment readiness)
 **Date of reading:** 2026-12-02

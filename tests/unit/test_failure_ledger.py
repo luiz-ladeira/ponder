@@ -136,11 +136,11 @@ def test_accept_as_complete_survives_a_recount():
     rec = _Rec(pmcids_retrieved=[f"PMC{i}" for i in range(50)])
     compute_completeness(rec, queued=60, threshold_fraction=0.05)
     assert rec.completeness.partial is True
-    rec.completeness.accepted_as_complete_by = "lcladeira@uliege.be"
+    rec.completeness.accepted_as_complete_by = "admin@ponder.test"
     rec.completeness.accepted_as_complete_at = datetime.now(timezone.utc)
     comp = compute_completeness(rec, queued=60, threshold_fraction=0.05)
     assert comp.partial is False
-    assert comp.accepted_as_complete_by == "lcladeira@uliege.be"
+    assert comp.accepted_as_complete_by == "admin@ponder.test"
     assert comp.unread == 10              # the papers are still counted, just not blocking
 
 

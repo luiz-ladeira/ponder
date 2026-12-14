@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data xmlns="http://www.aopkb.org/aop-xml">
+  <key-event id="ke-guid-1">
+    <title>Thyroperoxidase, Inhibition</title>
+    <short-name>TPO inhibition</short-name>
+    <description>Inhibition of thyroperoxidase.</description>
+    <measurement-methodology>Guaiac assay in thyroid microsomes.</measurement-methodology>
+    <associated-tests>OECD TG 456 steroidogenesis assay.</associated-tests>
+    <biological-events>
+      <biological-event action-id="act-1" object-id="obj-1" process-id="proc-1"/>
+      <biological-event action-id="act-2" process-id="proc-2"/>
+    </biological-events>
+    <references>Smith et al. 2019; Jones et al. 2021.</references>
+  </key-event>
+
+  <aop id="aop-guid-1">
+    <title>A pathway</title>
+    <short-name>A pathway</short-name>
+    <point-of-contact>A. Curator</point-of-contact>
+    <authors>B. Author; C. Author</authors>
+    <coaches>
+      <coach>D. Coach</coach>
+      <coach>E. Coach</coach>
+    </coaches>
+    <development-strategy>Built from the published literature on this axis.</development-strategy>
+    <adverse-outcome key-event-id="ke-guid-9">
+      <examples>Thyroid follicular cell hypertrophy in the rat.</examples>
+      <regulatory-relevance>Used in the OECD thyroid screening battery.</regulatory-relevance>
+    </adverse-outcome>
+    <adverse-outcome key-event-id="ke-guid-10">
+      <examples>A second outcome's example.</examples>
+    </adverse-outcome>
+  </aop>
+
+  <key-event-relationship id="ker-guid-1">
+    <title>TPO inhibition leads to decreased T4</title>
+    <evidence-collection-strategy>Systematic search of Europe PMC.</evidence-collection-strategy>
+    <references>Thomas et al. 2020.</references>
+  </key-event-relationship>
+</data>

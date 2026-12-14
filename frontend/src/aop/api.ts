@@ -57,7 +57,16 @@ function normaliseLinks(raw: unknown): AopKerLink[] {
     ker_id: String(l.ker_id ?? ''),
     evaluation_id: l.evaluation_id ?? null,
     order_index: typeof l.order_index === 'number' ? l.order_index : i,
+    // NU-07 asked for this default to be confirmed before the pathway made
+    // the dash pattern mean adjacency and nothing else, so: a link that
+    // arrives without an `adjacency` field is drawn as ADJACENT, which is a
+    // claim the record did not make. Every link authored in Ponder states it
+    // (the author screen refuses to add one until it does), so the default
+    // only applies to backend data that omits the field. It is left as it
+    // was and raised as a decision, rather than changed underneath a lane
+    // that does not own the type.
     adjacency: l.adjacency ?? 'adjacent',
+    feedback_loop: l.feedback_loop === true,
     // A word this frontend does not know is reported as unrecognised, never
     // folded into 'pending': a cancelled or finished relationship shown as
     // 'not assessed' is a false statement about the run.

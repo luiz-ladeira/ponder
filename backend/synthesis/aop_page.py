@@ -25,6 +25,8 @@ because the alternative would misinform a reader:
 
 from __future__ import annotations
 
+from backend.sources.aopwiki import links as _source_links
+
 import io
 import logging
 import uuid
@@ -37,6 +39,8 @@ from lxml import etree
 
 # The KER page's rendering primitives, reused so an AOP page and a KER page look
 # like pages of the same wiki. aopwiki_page is NOT modified.
+from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
+from backend.synthesis.source_labels import block_label_md, label_attrs, label_md
 from backend.synthesis.aopwiki_page import (
     _EXTRA_CSS,
     _badge,
@@ -48,6 +52,7 @@ from backend.synthesis.aopwiki_page import (
     _table,
     esc,
 )
+from backend.synthesis.aopwiki_page import _ponder_ref, _source_label_html
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +62,7 @@ _SCHEMA_PATH = Path(__file__).parent.parent.parent / "schema" / "aop-wiki.xsd"
 #: Namespace for deriving a stable GUID when AOP-Wiki's own is unknown (the
 #: native-JSON path does not expose GUIDs). Derived, never random: the same
 #: entity must export under the same id every time.
-_GUID_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://aopwiki.org/")
+_GUID_NS = uuid.uuid5(uuid.NAMESPACE_URL, _source_links.GUID_NAMESPACE_URL)
 
 NOT_SPECIFIED = "Not Specified"
 
@@ -81,17 +86,15 @@ _TOC = [
 
 # ── small helpers ─────────────────────────────────────────────────────────────
 
-def _guid(kind: str, identifier: str, known: str = "") -> str:
-    if known and _is_guid(known):
-        return known
-    return str(uuid.uuid5(_GUID_NS, f"{kind}/{identifier}"))
-
-
-def _is_guid(value: str) -> bool:
-    parts = str(value or "").split("-")
-    return (len(parts) == 5
-            and [len(p) for p in parts] == [8, 4, 4, 4, 12]
-            and all(all(c in "0123456789abcdefABCDEF" for c in p) for p in parts))
+# NA-12: one definition of the GUID rule, in the document builder, so an id
+# written by this module and an id written there can never diverge.
+from backend.synthesis.aopwiki_xml import (  # noqa: E402
+    _guid,
+    _proposal_preamble,
+    build_ker_element_from_link,
+    build_key_event_element,
+    is_guid as _is_guid,
+)
 
 
 def _el(parent, tag: str, text: str | None = None, **attrs):
@@ -154,13 +157,35 @@ def _rating_for_export(link, key: str) -> str:
 
 # ── AOP-Wiki XML ──────────────────────────────────────────────────────────────
 
-def build_aop_xml(record) -> etree._Element:
+def build_aop_xml(record, children: dict | None = None,
+                  origins=None) -> etree._Element:
     """A ``<data>`` element carrying this AOP, valid against ``schema/aop-wiki.xsd``.
 
     AOP-Wiki's own ratings are never re-exported: the three mandatory values on
     each ``relationship`` are Ponder's assessment of it, or "Not Specified" where
     Ponder has not assessed it.
+
+    NA-12: the document is self-contained. Every ``key-event-id`` the ``<aop>``
+    element references is also DEFINED in the same document, as a top-level
+    ``<key-event>``, and every relationship it lists is defined as a top-level
+    ``<key-event-relationship>``. ``children`` maps ``ker_id`` to the stored
+    :class:`EvaluationRecord` for that relationship; supplying it puts the three
+    rated axes into ``weight-of-evidence/*``, and leaving it out exports the
+    relationship's structure alone.
+
+    NA-22: the single ``<vendor-specific>`` block carries ``status="proposal"``
+    and an origin entry for every field written.
     """
+    from backend.synthesis.aopwiki_xml import (
+        AOP_FIELD_ORIGINS, Origin, OriginMap, classify_origins,
+    )
+
+    origins = origins if origins is not None else OriginMap()
+    from backend.synthesis.xml_builder import _refuse_stub
+
+    _refuse_stub(record)
+    for ke in record.key_events:
+        _refuse_stub(ke.structure)
     root = etree.Element(f"{{{_NS}}}data", nsmap={None: _NS})
     aop_el = etree.SubElement(
         root, f"{{{_NS}}}aop",
@@ -240,11 +265,54 @@ def build_aop_xml(record) -> etree._Element:
     _el(aop_el, "creation-timestamp", record.created_at.isoformat())
     _el(aop_el, "last-modification-timestamp", record.last_recomputed_at.isoformat())
 
+    # ── the entities the AOP element points at (NA-12) ────────────────────
+    # Built after the <aop> element and inserted BEFORE it, because the XSD
+    # sequence is key-event, key-event-relationship, aop, vendor-specific.
+    holder = etree.Element(f"{{{_NS}}}holder")
+    ke_guids: dict[str, str] = {}
+    for ke in record.key_events:
+        guid = _guid("events", ke.id, ke.structure.id)
+        ke_guids[ke.id] = guid
+        ke_guids[ke.structure.id] = guid
+        build_key_event_element(holder, ke.structure, guid=guid, origins=origins)
+    n_kes = len(holder)
+    for link in record.ker_links:
+        child = (children or {}).get(link.ker_id)
+        build_ker_element_from_link(
+            holder, link, child,
+            upstream_guid=ke_guids.get(link.upstream_ke_id, ""),
+            downstream_guid=ke_guids.get(link.downstream_ke_id, ""),
+            origins=origins)
+    for el in list(holder):
+        aop_el.addprevious(el)
+
+    unknown = classify_origins(
+        aop_el, AOP_FIELD_ORIGINS, origins=origins,
+        release=record.snapshot_version or "",
+        detail="read from the AOP-Wiki snapshot"
+        if not _is_user_authored(record) else "authored in Ponder")
+    if unknown:
+        # A field with no origin would be a value a reader cannot place. It is
+        # reported, not swallowed: the origin table is the contract NA-22 names.
+        log.warning("AOP XML: %d field(s) have no origin rule and are exported "
+                    "unclassified: %s", len(unknown), ", ".join(unknown))
+        for path in unknown:
+            origins.record(f"aop[{aop_el.get('id')}]/{path}",
+                           Origin.PONDER_SYSTEM,
+                           detail="no origin rule; classified as system output")
+
     vendor_el = etree.SubElement(
         root, f"{{{_NS}}}vendor-specific",
         attrib={"id": _guid("ponder-aop", record.id), "name": "ponder-aop-assessment",
                 "version": "1"})
+    _proposal_preamble(vendor_el)
+    from backend.synthesis.export_bundle import provenance_element
+    vendor_el.append(provenance_element(record))
     _build_vendor_specific(vendor_el, record)
+    from backend.synthesis.aopwiki_xml import origin_map_element  # noqa: PLC0415
+    vendor_el.append(origin_map_element(origins))
+    log.debug("AOP XML: %d key events and %d relationships defined in-document",
+              n_kes, len(record.ker_links))
     return root
 
 
@@ -292,6 +360,20 @@ def _essentiality_summary_text(record) -> str:
 
 
 def _build_vendor_specific(parent, record) -> None:
+    from backend.synthesis.xml_builder import build_source_ref_element
+
+    independence = etree.SubElement(parent, "independence-statement")
+    independence.text = INDEPENDENCE_STATEMENT
+    export_note = etree.SubElement(parent, "export-status")
+    export_note.text = EXPORT_IS_A_PROPOSAL
+    build_source_ref_element(parent, record.source_ref or record, field="AOP structure")
+    for ke in record.key_events:
+        el = build_source_ref_element(parent, ke.structure,
+                                      field=f"key event {ke.id}")
+        # NA-12: the document is self-contained, so a cross-reference out of
+        # the vendor block points at the GUID the document defines, not at the
+        # AOP-Wiki number. The number stays readable in ``field`` above.
+        el.set("key-event-id", _guid("events", ke.id, ke.structure.id))
     meta = etree.SubElement(parent, "aop-evaluation-metadata")
     meta.set("aop-evaluation-id", record.id)
     meta.set("aop-id", record.aop_id)
@@ -569,7 +651,7 @@ def _topic_section(record, key: str, title: str, hid: str, level: int = 4) -> st
     tr = _topic(record, key)
     if tr is None:
         return _section(title, '<p class="text-muted">Not derived yet.</p>',
-                        level=level, hid=hid)
+                        level=level, hid=hid, source=record)
     inner = _paras(tr.narrative)
     if tr.uncertainties:
         inner += f"<p><strong>Uncertainties:</strong> {esc(tr.uncertainties)}</p>"
@@ -583,7 +665,8 @@ def _topic_section(record, key: str, title: str, hid: str, level: int = 4) -> st
     if prov:
         inner += f'<p class="text-muted"><small><strong>Provenance:</strong> {esc(prov)}</small></p>'
     badge = tr.rating.value if tr.rating else None
-    return _section(title, inner, level=level, hid=hid, badge=badge)
+    return _section(title, inner, level=level, hid=hid, badge=badge,
+                    source=[record, _ponder_ref(record)])
 
 
 def _methods_inner(record) -> str:
@@ -634,7 +717,10 @@ def _article_html(record) -> str:
         'the accountable assessor. '
         f'AOP-Wiki snapshot: {esc(record.snapshot_version or "unknown")}. '
         f'AOP evaluation {esc(record.id)} (v{esc(record.version)}), '
-        f'last recomputed {esc(gen)}.</div>')
+        f'last recomputed {esc(gen)}.'
+        f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)} '
+        f'{esc(EXPORT_IS_A_PROPOSAL)}</div></div>'
+        + _source_label_html(record.source_ref or record))
 
     overall_inner = (
         _topic_section(record, "aop_overall_description",
@@ -643,7 +729,8 @@ def _article_html(record) -> str:
                          "Domain of Applicability", "aop_doa", level=5)
         + _section("Essentiality of the Key Events", essentiality_table_html(record),
                    level=5, hid="aop_essentiality",
-                   badge=record.essentiality.confidence.value)
+                   badge=record.essentiality.confidence.value,
+                   source=[record, _ponder_ref(record)])
         + _topic_section(record, "aop_weight_of_evidence",
                          "Weight of Evidence Summary", "aop_woe", level=5)
         + _topic_section(record, "aop_known_modulating_factors",
@@ -652,20 +739,27 @@ def _article_html(record) -> str:
                          "Quantitative Considerations", "aop_quantitative", level=5)
     )
 
+    from backend.synthesis.export_bundle import provenance_html
     body = (
         note
+        + provenance_html(record)
         + f"<h6>AOP: {esc(record.aop_id)}</h6>"
-        + _section("Title", f'<h1 class="title">{esc(record.title)}</h1>', hid="aop_title")
-        + _section("Overview", _events_table(record), hid="aop_overview")
+        + _section("Title", f'<h1 class="title">{esc(record.title)}</h1>', hid="aop_title",
+                   source=record)
+        + _section("Overview", _events_table(record), hid="aop_overview", source=record)
         + _section("Stressors",
-                   _paras(_topic_text(record, "aop_stressors")), hid="aop_stressors")
-        + _section("Abstract", _paras(record.abstract), hid="aop_abstract")
-        + _section("Background", _paras(record.background), hid="aop_background")
-        + _section("Overall Assessment of the AOP", overall_inner, hid="aop_overall")
+                   _paras(_topic_text(record, "aop_stressors")), hid="aop_stressors",
+                   source=[record, _ponder_ref(record)])
+        + _section("Abstract", _paras(record.abstract), hid="aop_abstract", source=record)
+        + _section("Background", _paras(record.background), hid="aop_background", source=record)
+        + _section("Overall Assessment of the AOP", overall_inner, hid="aop_overall",
+                   source=[record, _ponder_ref(record)])
         + _topic_section(record, "potential_applications",
                          "Considerations for Potential Applications",
                          "aop_applications", level=2)
-        + _section("How this page was produced", _methods_inner(record), hid="aop_methods")
+        + _section("How this page was produced", _methods_inner(record), hid="aop_methods",
+                   source=_ponder_ref(record))
+        + __import__("backend.synthesis.pdf", fromlist=["x"]).print_footer_html(record)
     )
     return f'<div class="doc-container"><article>{body}</article></div>'
 
@@ -682,31 +776,56 @@ def _doc(record, head: str, logo_src: str) -> str:
 
 
 def build_aop_page_html(record) -> str:
+    from backend.synthesis.pdf import print_footer_css
+
     css = (_read_asset("bootstrap.min.css") + "\n" + _read_asset("application.css")
-           + "\n" + _EXTRA_CSS)
+           + "\n" + _EXTRA_CSS + "\n" + print_footer_css(record))
     return _doc(record, f"<style>{css}</style>", _logo_data_uri())
 
 
-def build_aop_page_bundle(record) -> dict[str, Any]:
+def build_aop_page_bundle(record, children: dict | None = None) -> dict[str, Any]:
+    """The proposal bundle for one AOP.
+
+    NA-13 and NA-22: every bundle carries ``README.md``, ``PROVENANCE.txt``,
+    ``origins.csv`` and the PROV-O sidecar beside the rendered content. The
+    origin map is the one the XML was built with, so the CSV and the XML's
+    ``field-origins`` block are the same object rendered twice.
+    """
+    from backend.synthesis.aopwiki_page import _ASSETS
+    from backend.synthesis.aopwiki_xml import OriginMap
+    from backend.synthesis.export_bundle import attach_bundle_files
+
     head = ('<link rel="stylesheet" href="./AOP-Wiki_files/bootstrap.min.css">'
             '<link rel="stylesheet" href="./AOP-Wiki_files/application.css">'
             f'<style>{_EXTRA_CSS}</style>')
-    from backend.synthesis.aopwiki_page import _ASSETS
-    xml = etree.tostring(build_aop_xml(record), encoding="unicode", pretty_print=True)
-    return {
-        "AOP-Wiki.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
+    origins = OriginMap()
+    xml = etree.tostring(build_aop_xml(record, children, origins=origins),
+                         encoding="unicode", pretty_print=True)
+    stem = f"aop_{record.aop_id}_v{record.version}"
+    bundle: dict[str, Any] = {
+        "proposal.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
         "AOP-Wiki_files/bootstrap.min.css": _read_asset("bootstrap.min.css"),
         "AOP-Wiki_files/application.css": _read_asset("application.css"),
         "AOP-Wiki_files/logo.png": (_ASSETS / "logo.png").read_bytes(),
-        f"aop_{record.aop_id}_v{record.version}.xml": xml,
-        f"aop_{record.aop_id}_v{record.version}_report.md": render_aop_report(record),
+        f"{stem}.xml": xml,
+        f"{stem}_report.md": render_aop_report(record),
     }
+    # The old entry name, kept for one MINOR release beside the new one, so a
+    # script that reads AOP-Wiki.htm out of the ZIP keeps working.
+    bundle["AOP-Wiki.htm"] = bundle["proposal.htm"]
+    return attach_bundle_files(
+        bundle, record, origins_csv=origins.csv(), xml_name=f"{stem}.xml",
+        descriptions={
+            "proposal.htm": "The assessment, laid out for reading and printing.",
+            "AOP-Wiki.htm": "The same page under its previous file name.",
+            f"{stem}_report.md": "The same assessment as Markdown.",
+        })
 
 
-def build_aop_page_zip(record) -> bytes:
+def build_aop_page_zip(record, children: dict | None = None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, content in build_aop_page_bundle(record).items():
+        for path, content in build_aop_page_bundle(record, children).items():
             z.writestr(path, content)
     return buf.getvalue()
 
@@ -731,7 +850,15 @@ def render_aop_report(record) -> str:
         "",
         provenance_note(record),
         "",
+        label_md(record.source_ref or record, field="This AOP record"),
+        "",
+        f"> **Independence.** {INDEPENDENCE_STATEMENT}",
+        "",
+        f"> {EXPORT_IS_A_PROPOSAL}",
+        "",
         "## Key events",
+        "",
+        label_md(record.source_ref or record, field="Key events read from AOP-Wiki"),
         "",
         "| Type | Event | Source | Biological level | Where the level came from |",
         "|---|---|---|---|---|",
@@ -744,6 +871,9 @@ def render_aop_report(record) -> str:
             out += ["", f"**{ke.title} — AOP-Wiki reconciliation declined.** "
                     f"{offer.summary()}"]
     out += ["", "## Key event relationships", "",
+            block_label_md([record, _ponder_ref(record)],
+                           fields=("Relationship structure",
+                                   "KER confidence summary column")), "",
             ("| KER | Relationship | Source | Adjacency | Crosses levels | "
             "KER confidence summary | Status |"), "|---|---|---|---|---|---|---|"]
     for link in record.ker_links:
@@ -771,7 +901,10 @@ def render_aop_report(record) -> str:
         if link.caveat:
             out += ["", f"**KER {link.ker_id} — non-adjacent.** {link.caveat}"]
 
-    out += ["", "## Overall Assessment of the AOP", ""]
+    out += ["", "## Overall Assessment of the AOP", "",
+            block_label_md([record, _ponder_ref(record)],
+                           fields=("AOP structure and authored §4 prose",
+                                   "every narrative and rating below")), ""]
     for key in ("aop_overall_description", "aop_domain_of_applicability"):
         spec = AOP_TOPIC_REGISTRY[key]
         tr = _topic(record, key)
@@ -832,13 +965,18 @@ def render_aop_report(record) -> str:
                      f"{len(record.ker_links)} relationship(s) could be compared "
                      f"against an AOP-Wiki reference rating.")]
 
+    from backend.synthesis.export_bundle import provenance_md
+    out += [provenance_md(record)]
+
     out += ["", "## How this report was produced", "",
             ("Each relationship was assessed on its own against the Handbook §3 "
             "rubrics; the sections above integrate those stored assessments and "
             "retrieved nothing and re-rated nothing. No aggregate High/Moderate/Low "
             "is produced for the AOP: §4 integrates the component assessments "
             "rather than reproducing them."), "",
-            f"Essentiality rubric provenance: {ESSENTIALITY_RUBRIC_PROVENANCE}", ""]
+            f"Essentiality rubric provenance: {ESSENTIALITY_RUBRIC_PROVENANCE}", "",
+            label_md(_ponder_ref(record), field="This report"), "",
+            f"*{INDEPENDENCE_STATEMENT}*", ""]
     if record.degradations:
         out += ["What this derivation had to do differently:", ""]
         out += [f"- {d}" for d in record.degradations]

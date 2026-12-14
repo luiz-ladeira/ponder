@@ -1,11 +1,14 @@
 """
-Canonical KER-page topic order aligned to AOP-Wiki layout (OECD Handbook §3).
+Ponder's KER report topic order, following the OECD Handbook §3 section sequence.
 This is the single source of truth; all renderers import from here.
+
+The order is Ponder's own. It is not a reproduction of any AOP-Wiki page layout,
+and a report rendered in this order is a Ponder document, not a wiki page.
 """
 
-# Canonical order: matches AOP-Wiki KER page layout
+# Report order, Handbook §3 section sequence
 # Items 1-3 are rendered as special header sections (KER title + upstream/downstream events)
-# Items 4-14 are the standard topic results in KER-page order
+# Items 4-14 are the standard topic results in report order
 KER_PAGE_ORDER = [
     "aops_referencing",
     "taxonomic_applicability",
@@ -45,13 +48,14 @@ TOPIC_LABELS = {
 
 
 def event_url(aop_wiki_id: str | None, fallback_id: str = "") -> str:
-    """Build https://aopwiki.org/events/{id} URL from AOP-Wiki event ID."""
-    id_val = aop_wiki_id or fallback_id
-    if not id_val:
-        return ""
-    return f"https://aopwiki.org/events/{id_val}"
+    """The source's page for one key event. Delegated: NA-19 made the source
+    the single owner of its own URLs, and this module keeps the name its
+    callers already use."""
+    from backend.sources.aopwiki import links
+    return links.event_url(aop_wiki_id, fallback_id)
 
 
 def aop_url(aop_id: str) -> str:
-    """Build https://aopwiki.org/aops/{id} URL from AOP ID."""
-    return f"https://aopwiki.org/aops/{aop_id}"
+    """The source's page for one AOP. Delegated, as ``event_url`` is."""
+    from backend.sources.aopwiki import links
+    return links.aop_url(aop_id)

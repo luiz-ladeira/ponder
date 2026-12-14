@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -40,9 +42,16 @@ CREATE TABLE IF NOT EXISTS evaluations (
     UNIQUE (ker_id, version)
 );
 
+-- NA-09: a statement is about a SUBJECT, which is a relationship or a key
+-- event. The foreign key to evaluations is gone: it made "about a KER" the only
+-- thing a statement could be, and a key-event statement had nowhere to go.
+-- evaluation_id stays, and stays populated for every KER statement, because
+-- every query and every export reads it.
 CREATE TABLE IF NOT EXISTS grounded_statements (
     id              VARCHAR PRIMARY KEY,
-    evaluation_id   VARCHAR NOT NULL REFERENCES evaluations(id),
+    evaluation_id   VARCHAR,               -- the KER assessment, when there is one
+    subject_kind    VARCHAR NOT NULL DEFAULT 'ker',   -- 'ker' | 'ke'
+    subject_id      VARCHAR NOT NULL DEFAULT '',      -- the KER id or the KE id
     consideration   VARCHAR NOT NULL,
     status          VARCHAR NOT NULL DEFAULT 'pending',
     payload         JSON NOT NULL,         -- full GroundedStatement JSON
@@ -157,7 +166,23 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 #: Modules that register further migrations at import time. Imported once, in
 #: order, before the pending migrations are applied.
 MIGRATION_MODULES: tuple[str, ...] = (
-    "backend.store.aop_db",   # migrations 4-5: aop_evaluations, aop_ker_links
+    "backend.store.aop_db",        # migrations 4-5: aop_evaluations, aop_ker_links
+    "backend.store.entities_db",   # migration 6: project_items, membership (NA-05)
+    "backend.store.entity_ids",    # migration 7: entity_aliases (NA-04)
+    "backend.store.ontology_db",   # migrations 8-9: ontology tables, ke_component
+    "backend.store.catalogue_db",  # migrations 10-11: methods catalogue (NM-11..14)
+    "backend.store.entity_xrefs",  # migration 12: cross-source crosswalk (NA-24)
+    "backend.store.polymorphic_statements",  # migration 13: KE statements (NA-09)
+    "backend.store.authored_db",   # migration 14: authored KEs and KERs (NA-06)
+    "backend.store.ke_db",         # migration 15: ke_evaluations (NA-10)
+    "backend.store.ponder_snapshots",  # migration 16: ponder_snapshots (NH-09)
+    "backend.store.methods_db",    # migrations 17-23: KE-to-methods catalogue (NM-03)
+    "backend.store.annotations_db",  # migrations 24-26: terms, stressors, retired ids (7G)
+    # 27 is RESERVED for NRL-03's build-identity columns (owner decision D-10).
+    # It was 6 until the merge: the owner's resolution gives 6 to the entities
+    # layer, so the reservation moved to the end of the numbering rather than
+    # leaving a gap two lanes would race for. It is not registered here; the
+    # runner applies what it is given and a reserved number is simply unused.
 )
 
 
@@ -396,14 +421,44 @@ def _assert_prisma_flow(record) -> None:
 
 
 class CausalityStore:
+    """The DuckDB store, with one cursor per calling thread (CS-03).
+
+    ``self._conn`` is the single owning connection to the database file.
+    ``self.conn`` is a **property** handing the calling thread its own
+    ``_conn.cursor()``, created on first use and kept in thread-local storage.
+    Every caller — the event loop, the background job's ``asyncio.to_thread``
+    stages, the eight-wide full-text wave and the four nested thread pools in
+    the assessor — therefore reaches the database through a cursor it does not
+    share, which is DuckDB's documented remedy for a connection that is not
+    thread-safe.
+
+    It is a property rather than a renamed attribute so that the ~140
+    ``store.conn.execute(...)`` call sites inside and outside this package move
+    to per-thread cursors without being edited; a call site that is added later
+    is correct by default. Code that genuinely needs the owning connection (the
+    file-level operations: close, backup, a pre-migration copy) uses
+    ``_conn`` explicitly.
+
+    What this does NOT change: one process still holds the write lock on the
+    file, so ``--workers 2`` and reading the live file from a second process
+    both still fail. Cursors remove the in-process races, not the single-writer
+    property of an embedded engine.
+    """
+
     def __init__(self, db_path: str | None = None) -> None:
         path = db_path or os.getenv("DB_PATH", "data/causality.duckdb")
+        #: The database file, kept so the pre-migration copy knows what to copy.
+        self._path = path
         Path(path).parent.mkdir(parents=True, exist_ok=True)
+        # Set before the first ``self.conn`` access below: the property reads them.
+        self._local = threading.local()
+        self._cursors: weakref.WeakSet = weakref.WeakSet()
+        self._cursor_lock = threading.Lock()
         import time
         last_exc = None
         for attempt in range(5):
             try:
-                self.conn = duckdb.connect(path)
+                self._conn = duckdb.connect(path)
                 break
             except Exception as exc:
                 last_exc = exc
@@ -434,12 +489,35 @@ class CausalityStore:
         except Exception:
             # Do not hold the file open behind a refused or failed open — the
             # next process would then fail for a second, unrelated reason.
+            # Close the OWNING connection, not this thread's cursor: closing a
+            # cursor would leave the file lock held.
             try:
-                self.conn.close()
+                self._conn.close()
             except Exception as close_exc:   # noqa: BLE001 — the open error is the one to report
                 log.debug("closing the connection after a failed open: %s", close_exc)
             raise
         log.info("CausalityStore opened at %s", path)
+
+    @property
+    def conn(self):
+        """This thread's cursor onto the store (CS-03).
+
+        Created on first use per thread and kept in thread-local storage, so a
+        thread that makes many calls pays for one cursor. The cursor dies with
+        the thread; ``close()`` closes the owning connection, which invalidates
+        every cursor taken from it.
+        """
+        cur = getattr(self._local, "cursor", None)
+        if cur is None:
+            with self._cursor_lock:
+                cur = self._conn.cursor()
+            self._local.cursor = cur
+            self._cursors.add(cur)
+        return cur
+
+    def open_cursor_count(self) -> int:
+        """How many per-thread cursors are currently alive. Diagnostics only."""
+        return len(self._cursors)
 
     def _migrate(self) -> None:
         """Apply every registered schema migration this database has not recorded.
@@ -447,12 +525,64 @@ class CausalityStore:
         A no-op on a database already at the code's version. A failure raises:
         the previous mechanism logged it at debug, so a column that never
         arrived looked exactly like one that had.
+
+        Before anything is applied, a copy of the file is taken (NA-28's second
+        safety net, after the deploy script's own backup). The numbered
+        migrations are forward-only, so a migration that half-applies leaves a
+        database no earlier image can open; the copy is what makes that
+        recoverable on a host where the deploy script was not the thing that
+        started the container.
         """
         load_migration_modules()
+        pending = self._pending_versions()
+        if pending:
+            self._pre_migration_copy(pending)
         applied = run_migrations(self.conn)
         if applied:
             log.info("Applied schema migration(s): %s",
                      ", ".join(str(v) for v in applied))
+
+    def _pending_versions(self) -> list[int]:
+        """Migration versions this database has not recorded."""
+        recorded = {int(r[0]) for r in
+                    self.conn.execute("SELECT version FROM schema_meta").fetchall()}
+        return sorted(m.version for m in _MIGRATIONS if m.version not in recorded)
+
+    def _pre_migration_copy(self, pending: list[int]) -> Path | None:
+        """Copy the database file before migrating it. Never blocks the open.
+
+        The copy sits beside the database, named for the schema version it was
+        taken at, so a restore is a rename and not a guess. An in-memory
+        database has no file and is skipped. A failure to copy is logged and
+        the migration proceeds: refusing to start because a backup could not be
+        written would make a full disk an outage rather than a warning, and the
+        deploy script has already taken its own backup by this point.
+        """
+        import shutil
+
+        path = Path(self._path)
+        if not path.exists() or str(path) == ":memory:":
+            return None
+        current = schema_version(self.conn)
+        target = path.with_name(
+            f"{path.name}.pre-migration-v{current}-"
+            f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}")
+        try:
+            shutil.copy2(path, target)
+            # DuckDB's write-ahead log holds writes not yet checkpointed into
+            # the file; a copy without it can be missing the most recent ones.
+            wal = path.with_name(path.name + ".wal")
+            if wal.exists():
+                shutil.copy2(wal, target.with_name(target.name + ".wal"))
+        except Exception as exc:   # noqa: BLE001 — a backup failure is not an outage
+            log.warning(
+                "Could not copy %s before applying migration(s) %s: %s. "
+                "Proceeding; the deploy script's own backup is the first net.",
+                path, pending, exc)
+            return None
+        log.info("Copied %s to %s before applying migration(s) %s",
+                 path, target.name, pending)
+        return target
 
     def _seed_admin(self) -> None:
         """Create the admin account and adopt every pre-existing evaluation.
@@ -473,15 +603,29 @@ class CausalityStore:
         from backend.store import accounts as _acc
 
         now = datetime.now(timezone.utc)
-        email = os.getenv("PONDER_ADMIN_EMAIL", "lcladeira@uliege.be").strip().lower()
+        email = (os.getenv("PONDER_ADMIN_EMAIL") or "").strip().lower()
         row = self.conn.execute(
             "SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone()
         if row:
             admin_id = row[0]
         else:
             admin_id = _acc.new_id()
-            h, s, prm = _acc.hash_password(
-                os.getenv("PONDER_ADMIN_PASSWORD", "adminponder"))
+            if not email:
+                raise RuntimeError(
+                    "PONDER_ADMIN_EMAIL is not set. The first administrator's "
+                    "address has to be chosen by whoever runs this "
+                    "installation; it used to default to one person's "
+                    "university address, which every copy of this source then "
+                    "carried as the account to attack.")
+            # A password nobody chose, printed once and never again. The
+            # previous default shipped in source, which means it was not a
+            # password: every copy of the repository knew it, and an
+            # installation that was reachable before its first sign-in was
+            # reachable by anyone who had read this file.
+            chosen = os.getenv("PONDER_ADMIN_PASSWORD")
+            generated = chosen is None
+            password = chosen if chosen is not None else _acc.new_admin_password()
+            h, s, prm = _acc.hash_password(password)
             self.conn.execute(
                 "INSERT INTO users (id,name,email,password_hash,password_salt,"
                 "password_params,affiliation,role,must_change_password,"
@@ -489,8 +633,24 @@ class CausalityStore:
                 "VALUES (?,?,?,?,?,?,?,'admin',TRUE,NULL,?,FALSE)",
                 [admin_id, "Administrator", email, h, s, prm, "", now],
             )
-            log.info("Seeded the admin account (%s); password change is required "
-                     "at first login.", email)
+            if generated:
+                # Printed to the console, not logged: a log file is read later,
+                # by more people, and archived. stdout at first start is read
+                # by the one person standing there.
+                import sys
+                print(
+                    "\n" + "=" * 68
+                    + f"\n  Ponder created the first administrator account."
+                      f"\n  Address:  {email}"
+                      f"\n  Password: {password}"
+                      "\n\n  This is the only time it is shown. It must be "
+                      "changed at first sign-in."
+                    + "\n" + "=" * 68 + "\n",
+                    file=sys.stderr, flush=True)
+            log.info("Seeded the admin account (%s); password change is "
+                     "required at first login. The password was %s.", email,
+                     "generated and printed once" if generated
+                     else "taken from PONDER_ADMIN_PASSWORD")
 
         legacy = self.conn.execute(
             "SELECT id FROM projects WHERE name='Legacy' LIMIT 1").fetchone()
@@ -658,12 +818,23 @@ class CausalityStore:
 
         from backend.store import accounts as _acc
         token = _acc.new_session_token()
+        # The DIGEST is stored, never the token. A session token is a bearer
+        # credential: whoever reads the row can use it, so a leaked database
+        # file, backup or write-ahead log used to be a set of live sessions.
+        # The lookup hashes the presented token, which costs one SHA-256 per
+        # request and makes the table useless to anyone who copies it.
         self.conn.execute(
             "INSERT INTO sessions (token,user_id,created_at,expires_at,"
             "api_key_ephemeral) VALUES (?,?,?,?,?)",
-            [token, user_id, datetime.now(timezone.utc), _acc.session_expiry(),
-             api_key or None],
+            [_acc.token_digest(token), user_id, datetime.now(timezone.utc),
+             _acc.session_expiry(), None],
         )
+        if api_key:
+            self.conn.execute(
+                "UPDATE sessions SET api_key_ephemeral=? WHERE token=?",
+                [_acc.encrypt_secret(
+                    api_key, aad="session:" + _acc.token_digest(token)),
+                 _acc.token_digest(token)])
         return token
 
     def get_session(self, token: str) -> dict | None:
@@ -676,11 +847,13 @@ class CausalityStore:
         # Python would mean fetching a TIMESTAMPTZ, which needs pytz — absent
         # from the read-only production venv. The timestamps come back as
         # text for display only.
+        from backend.store import accounts as _acc
+        digest = _acc.token_digest(token or "")
         row = self.conn.execute(
             "SELECT token,user_id,CAST(created_at AS VARCHAR),"
             "CAST(expires_at AS VARCHAR),api_key_ephemeral,"
             "(expires_at IS NOT NULL AND expires_at < now()) AS expired "
-            "FROM sessions WHERE token=?", [token or ""]).fetchone()
+            "FROM sessions WHERE token=?", [digest]).fetchone()
         if not row:
             return None
         if row[5]:
@@ -688,6 +861,9 @@ class CausalityStore:
             # not accumulate credentials that are still readable.
             self.close_session(token)
             return None
+        # ``token`` is the digest, deliberately: nothing downstream needs the
+        # bearer value back, and returning it would put it in every caller's
+        # locals again.
         return {"token": row[0], "user_id": row[1], "created_at": row[2],
                 "expires_at": row[3], "api_key_ephemeral": row[4]}
 
@@ -697,10 +873,12 @@ class CausalityStore:
 
         from backend.store import accounts as _acc
         ticket = _acc.new_stream_ticket()
+        # Digest, for the same reason as a session token: a ticket in a table
+        # is a credential someone can present.
         self.conn.execute(
             "INSERT INTO stream_tickets (ticket,user_id,created_at,expires_at) "
             "VALUES (?,?,?,?)",
-            [ticket, user_id, datetime.now(timezone.utc),
+            [_acc.token_digest(ticket), user_id, datetime.now(timezone.utc),
              _acc.stream_ticket_expiry()])
         # Opportunistic cleanup: expired tickets are useless and should not
         # accumulate as a table of once-valid credentials.
@@ -714,13 +892,17 @@ class CausalityStore:
         TIMESTAMPTZ materialised into Python needs pytz, which the production
         venv does not have.
         """
+        from backend.store import accounts as _acc
         row = self.conn.execute(
             "SELECT user_id FROM stream_tickets "
-            "WHERE ticket=? AND expires_at > now()", [ticket or ""]).fetchone()
+            "WHERE ticket=? AND expires_at > now()",
+            [_acc.token_digest(ticket or "")]).fetchone()
         return row[0] if row else None
 
     def close_session(self, token: str) -> None:
-        self.conn.execute("DELETE FROM sessions WHERE token=?", [token or ""])
+        from backend.store import accounts as _acc
+        self.conn.execute("DELETE FROM sessions WHERE token=?",
+                          [_acc.token_digest(token or "")])
 
     # ── projects and membership ───────────────────────────────────────────────
 
@@ -1002,8 +1184,15 @@ class CausalityStore:
                 project_id,
             ],
         )
+        # NA-09: the subject comes from the RECORD, not from the statement — a
+        # statement does not know what it was gathered for, and reading it off
+        # the parent is what lets a key-event statement be stored beside a
+        # relationship one without a second table.
+        from backend.store.polymorphic_statements import subject_of
+        subject_kind, subject_id = subject_of(record)
         for stmt in record.statements:
-            self._upsert_statement(stmt)
+            self._upsert_statement(stmt, subject_kind=subject_kind,
+                                   subject_id=subject_id)
             # Bank only ORIGINALLY-grounded statements; reused copies (origin='bank')
             # already have their original in the bank, so re-banking would duplicate.
             if getattr(stmt, "origin", "epmc") != "bank":
@@ -1179,18 +1368,29 @@ class CausalityStore:
         )
         stmt.public_id = self._next_public_id(prefix)
 
-    def _upsert_statement(self, stmt: GroundedStatement) -> None:
+    def _upsert_statement(self, stmt: GroundedStatement, *,
+                          subject_kind: str = "", subject_id: str = "") -> None:
         self._ensure_public_id(stmt)
+        # The caller's subject wins; a statement carrying its own (a future
+        # model field) is honoured next; 'ker' is the backfill default, which is
+        # what every row written before NA-09 is.
+        subject_kind = (subject_kind or getattr(stmt, "subject_kind", None)
+                        or "ker")
+        subject_id = (subject_id or getattr(stmt, "subject_id", None) or "")
         self.conn.execute(
             """INSERT INTO grounded_statements
-                   (id, evaluation_id, consideration, status, payload, public_id)
-               VALUES (?,?,?,?,?,?)
+                   (id, evaluation_id, subject_kind, subject_id, consideration,
+                    status, payload, public_id)
+               VALUES (?,?,?,?,?,?,?,?)
                ON CONFLICT(id) DO UPDATE SET
+                   subject_kind=excluded.subject_kind,
+                   subject_id=excluded.subject_id,
                    status=excluded.status,
                    payload=excluded.payload,
                    public_id=COALESCE(grounded_statements.public_id, excluded.public_id)""",
-            [stmt.id, stmt.evaluation_id, stmt.consideration_key,
-             stmt.status.value, stmt.model_dump_json(), stmt.public_id],
+            [stmt.id, stmt.evaluation_id, subject_kind, str(subject_id),
+             stmt.consideration_key, stmt.status.value, stmt.model_dump_json(),
+             stmt.public_id],
         )
 
     def kers_for_public_ids(self, public_ids: list[str]) -> dict[str, list[dict]]:
@@ -1424,9 +1624,37 @@ class CausalityStore:
         ]
         return [dict(zip(cols, r)) for r in rows]
 
+    def bank_ids_reused_into(self, project_ids: list[str] | None) -> set[str]:
+        """Bank statement ids that were REUSED into any of these projects.
+
+        The other half of the bank's visibility rule. A project sees what it
+        generated and what it carried in; this answers the second half.
+
+        ``reused_from_statement_id`` lives inside the stored payload rather
+        than in a column, so this reads the JSON. Copies written before that
+        field existed carry no link and are therefore not matched, which keeps
+        the rule fail-closed on historical data: an unlinked copy leaves the
+        bank row visible only inside the project that generated it.
+
+        ``None`` (an administrator) returns an empty set: an admin reaches the
+        whole bank through its own route, not by widening this one.
+        """
+        if not project_ids:
+            return set()
+        marks = ",".join("?" * len(project_ids))
+        rows = self.conn.execute(
+            "SELECT DISTINCT json_extract_string(s.payload, "
+            "'$.reused_from_statement_id') "
+            "FROM grounded_statements s "
+            "WHERE s.evaluation_id IN (SELECT evaluation_id FROM "
+            f"evaluation_projects WHERE project_id IN ({marks}))",
+            list(project_ids)).fetchall()
+        return {r[0] for r in rows if r[0]}
+
     def list_bank_statements(
         self, *, status: str | None = None, search: str | None = None,
         limit: int = 500, project_ids: list[str] | None = None,
+        also_statement_ids: set[str] | None = None,
     ) -> list[dict]:
         """Summary listing for the bank UI panel.
 
@@ -1443,13 +1671,26 @@ class CausalityStore:
         clauses: list[str] = []
         params: list = []
         if project_ids is not None:
-            if not project_ids:
+            marks = ",".join("?" * len(project_ids)) if project_ids else ""
+            owned = (("evaluation_id IN (SELECT evaluation_id FROM "
+                      f"evaluation_projects WHERE project_id IN ({marks}))")
+                     if project_ids else "")
+            carried = ""
+            if also_statement_ids:
+                ids = sorted(also_statement_ids)
+                carried = ("statement_id IN ("
+                           + ",".join("?" * len(ids)) + ")")
+            if not owned and not carried:
                 return []
-            marks = ",".join("?" * len(project_ids))
-            clauses.append(
-                "evaluation_id IN (SELECT evaluation_id FROM "
-                f"evaluation_projects WHERE project_id IN ({marks}))")
-            params.extend(project_ids)
+            # Generated here OR carried in by reuse. One clause, because the
+            # two are the same question from a reader's side: is this row part
+            # of my project's evidence.
+            both = " OR ".join(c for c in (owned, carried) if c)
+            clauses.append(f"({both})")
+            if project_ids:
+                params.extend(project_ids)
+            if carried:
+                params.extend(sorted(also_statement_ids))
         if status in ("pending", "accepted", "rejected"):
             clauses.append("validation_status = ?")
             params.append(status)
@@ -1668,4 +1909,11 @@ class CausalityStore:
         return [dict(zip(self.MANIFEST_COLUMNS, r)) for r in rows]
 
     def close(self) -> None:
-        self.conn.close()
+        """Close the owning connection, releasing the file lock.
+
+        Closing the OWNING connection is what matters: every per-thread cursor
+        taken from it becomes unusable, and the thread-locals holding them die
+        with their threads. Closing ``self.conn`` here would close only the
+        calling thread's cursor and leave the file locked.
+        """
+        self._conn.close()
