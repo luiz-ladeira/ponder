@@ -305,7 +305,6 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
   onOpenProject: (id: string) => void
   onOpenEvaluation: (id: string) => void
 }) {
-  const [draft, setDraft] = useState({ name: '', description: '' })
   // Collapsed by default past a handful: a console with twenty projects is a
   // list to scan, not twenty member tables to scroll past. The one project a
   // person has is open, because collapsing a list of one helps nobody.
@@ -322,9 +321,7 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                sub="Open one to work in it. Everything you run is stored in the project it was started from." />
 
       {projects.length === 0 && (
-        <Empty text={isAdmin
-          ? 'No projects yet. Create one below.'
-          : 'You are not a member of any project yet. An administrator has to grant you access before you can open or run an assessment.'} />
+        <Empty text="No projects yet. Start one below." />
       )}
 
       {projects.map((p) => {
@@ -470,50 +467,25 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
         )
       })}
 
-      {/* Phase 2 removed `POST /projects`. Creating a project is an
-          administrator's act; a user who needs one asks for it. Both halves
-          are shown here, each to the person who can act on it. */}
-      {isAdmin ? (
-        <div style={{ marginTop: 20 }}>
-          <SubHeading text="New project" />
-          <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 10px',
-                      lineHeight: 1.55 }}>
-            A project holds assessments and the people who may see them. You
-            decide who is in it; a rights level inside a project gives no
-            access to anything else.
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <label style={{ ...srOnlyLabel }} htmlFor="new-project-name">Project name</label>
-            <input id="new-project-name" style={{ ...field, width: 230 }} placeholder="Name"
-                   value={draft.name}
-                   onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <label style={{ ...srOnlyLabel }} htmlFor="new-project-desc">
-              Project description, optional
-            </label>
-            <input id="new-project-desc" style={{ ...field, width: 340 }}
-                   placeholder="Description (optional)"
-                   value={draft.description}
-                   onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-            <button style={primaryBtn} disabled={busy || !draft.name.trim()}
-              onClick={() => act(async () => {
-                await axios.post('/api/admin/projects', draft)
-                setDraft({ name: '', description: '' })
-              })}>Create</button>
-          </div>
-          {/* NP-04. Beside the decision, not in a document somebody reads
-              afterwards: whoever creates the project is choosing on behalf of
-              everyone who will work in it. */}
-          <div style={{ marginTop: 12 }}>
-            <EvidenceBankNotice />
-          </div>
+      {/* Any approved user starts a project and owns it; the form is its own
+          page. Access to somebody else's project is still asked for. */}
+      <div style={{ marginTop: 20 }}>
+        <SubHeading text="New project" />
+        <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 10px', lineHeight: 1.55 }}>
+          A project holds assessments and the people who may see them. You own
+          the projects you start and decide who is in them.
+        </p>
+        <button style={primaryBtn} onClick={() => navigate('project', ['new'])}>
+          New project
+        </button>
+        <div style={{ marginTop: 12 }}>
+          <EvidenceBankNotice />
         </div>
-      ) : (
+      </div>
+      {!isAdmin && (
         <div style={{ marginTop: 20 }}>
           <SubHeading text="Access to another project" />
           <RequestMembershipRow busy={busy} act={act} />
-          <div style={{ marginTop: 12 }}>
-            <EvidenceBankNotice />
-          </div>
         </div>
       )}
     </>

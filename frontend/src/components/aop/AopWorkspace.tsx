@@ -14,7 +14,7 @@ import EvaluationPanel, { SECTIONS, type Section } from '../EvaluationPanel'
 import EvidencePanel, { AnchorsProvider, useAnchors } from '../EvidencePanel'
 import NetworkGraph from '../NetworkGraph'
 import JobProgress from '../JobProgress'
-import { apiError, type Capability, type Rights } from '../../session'
+import { apiError, getActiveProject, type Capability, type Rights } from '../../session'
 import { evaluateKer, fetchAopRecord } from '../../aop/api'
 import { type AopEvaluationRecord } from '../../aop/types'
 import { aopWikiAopUrl } from '../../links'
@@ -24,7 +24,9 @@ import AopPathway from './AopPathway'
 import AopAssessment from './AopAssessment'
 import AopRail, { type AopScreen } from './AopRail'
 
-const OPEN_KEY = 'ponder.aopEvalId'
+/** The open AOP is remembered per project, so two projects never share one. */
+export const aopOpenKey = (projectId: string = getActiveProject()) =>
+  `ponder.aopEvalId.${projectId}`
 
 export default function AopWorkspace({ rights, may, onLeave, navWidth }: {
   rights: Rights | null
@@ -34,7 +36,7 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth }: {
   navWidth: number
 }) {
   const [aopEvalId, setAopEvalId] = useState<string | null>(
-    () => localStorage.getItem(OPEN_KEY) || null,
+    () => localStorage.getItem(aopOpenKey()) || null,
   )
   const [record, setRecord] = useState<AopEvaluationRecord | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -59,7 +61,7 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth }: {
 
   useEffect(() => {
     if (!aopEvalId) { setRecord(null); return }
-    localStorage.setItem(OPEN_KEY, aopEvalId)
+    localStorage.setItem(aopOpenKey(), aopEvalId)
     void reload(aopEvalId)
   }, [aopEvalId, reload])
 
@@ -74,7 +76,7 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth }: {
   const openAop = (id: string) => { setAopEvalId(id); setSelectedKerId(null); setScreen('pathway') }
 
   const newAop = () => {
-    localStorage.removeItem(OPEN_KEY)
+    localStorage.removeItem(aopOpenKey())
     setAopEvalId(null); setRecord(null); setSelectedKerId(null); setJobId(null)
   }
 

@@ -153,8 +153,10 @@ describe('NP-04, what is never private', () => {
   })
 })
 
-describe('the routes Phase 2 removed', () => {
-  it('offers a non-admin the request route and no creation form', async () => {
+// Any approved user now starts a project (owner decision, reverses OD-02), so
+// the creation entry is offered to everyone and the request route to non-admins.
+describe('starting and joining projects', () => {
+  it('offers a non-admin the request route and the New project button', async () => {
     get.mockImplementation((url: string) => {
       if (url === '/api/projects') return Promise.resolve({ data: { projects: [] } })
       if (url === '/api/evaluations') return Promise.resolve({ data: [] })
@@ -162,12 +164,12 @@ describe('the routes Phase 2 removed', () => {
     })
     renderConsole(MEMBER)
     expect(await screen.findByRole('button', { name: 'Request access' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Create' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'New project' })).toBeDefined()
   })
 
-  it('offers an administrator the creation form', async () => {
+  it('offers an administrator New project and no request route', async () => {
     renderConsole()
-    expect(await screen.findByRole('button', { name: 'Create' })).toBeDefined()
+    expect(await screen.findByRole('button', { name: 'New project' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
   })
 })

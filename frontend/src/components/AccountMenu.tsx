@@ -9,6 +9,7 @@
 import axios from 'axios'
 import { useState } from 'react'
 import { apiError, type SessionState } from '../session'
+import { navigate } from '../useHashRoute'
 
 const RIGHTS_LABEL: Record<string, string> = {
   full: 'Full access — run, re-run, override, export',
@@ -102,13 +103,13 @@ export default function AccountMenu({ session, onAdmin }: {
             {projects.length === 0 ? (
               <div style={{ fontSize: 12.5, color: '#2b3136', background: '#f8eabe',
                             borderRadius: 7, padding: '7px 9px', marginTop: 5, lineHeight: 1.5 }}>
-                You are not a member of any project yet. An administrator has to
-                grant you access before you can open or run an assessment.
+                You are not a member of any project yet. Start one from Projects,
+                or ask its owner to add you.
               </div>
             ) : (
               <>
                 <select value={activeProject?.id || ''} style={{ ...field, marginTop: 5 }}
-                        onChange={(e) => session.setProject(e.target.value)}>
+                        onChange={(e) => { session.setProject(e.target.value); navigate('project', [e.target.value]) }}>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}

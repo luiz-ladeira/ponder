@@ -30,8 +30,9 @@ import StatementsDatabasePanel from './components/StatementsDatabasePanel'
 import Footer from './components/Footer'
 import Console from './components/Console'
 import ProjectConsole from './components/ProjectConsole'
+import ProjectSettings from './components/ProjectSettings'
 import JobProgress from './components/JobProgress'
-import AopWorkspace from './components/aop/AopWorkspace'
+import AopWorkspace, { aopOpenKey } from './components/aop/AopWorkspace'
 import AccountMenu from './components/AccountMenu'
 import { useSession } from './session'
 import { APP_NAME, APP_TAGLINE } from './appInfo'
@@ -42,7 +43,7 @@ import styles from './app.module.css'
 // assessment app proper only opens once a project has been chosen, which is
 // why 'landing' is gone: the console IS the landing place for a signed-in
 // user, and the public page is a separate screen entirely.
-type View = 'loading' | 'setup' | 'console' | 'projectConsole' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
+type View = 'loading' | 'setup' | 'console' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
 
 interface SettingsStatus {
   llm_provider?: 'anthropic'
@@ -204,14 +205,38 @@ export default function App() {
     navigate('ker')
   }
 
-  // #/project/<id> opens that project's console (a deep link or the header link).
-  if (route === 'project' || view === 'projectConsole') {
-    const pid = route === 'project' ? routeParams[0] : session.activeProject?.id
+  // #/project/<id> is that project's console, #/project/<id>/settings its
+  // settings and #/project/new the new-project form.
+  if (route === 'project') {
+    const pid = routeParams[0]
+    if (pid === 'new' || routeParams[1] === 'settings') {
+      return (
+        <ProjectSettings
+          projectId={pid === 'new' ? undefined : pid}
+          isAdmin={isAdmin}
+          onDone={(id) => { void session.refresh(); navigate('project', [id]) }}
+          onCancel={() => (pid === 'new' ? navigate('console') : navigate('project', [pid]))}
+        />
+      )
+    }
     return (
       <ProjectConsole
         projectId={pid}
-        projectName={session.activeProject?.id === pid ? session.activeProject?.name : undefined}
+        session={session}
         onBack={() => { setView('console'); navigate('console') }}
+        onSettings={(id) => navigate('project', [id, 'settings'])}
+        onNewKer={startNewKer}
+        onAssembleAop={() => { setView('entry'); navigate('aop') }}
+        onOpenAop={(id) => {
+          localStorage.setItem(aopOpenKey(pid), id)
+          setView('entry'); navigate('aop')
+        }}
+        onOpenEvaluation={(eid) => {
+          setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker')
+        }}
+        onJob={(jid) => {
+          setJobId(jid); setJobRequest(null); setJobAttempt(1); setView('job'); navigate('ker')
+        }}
       />
     )
   }
@@ -227,8 +252,7 @@ export default function App() {
           onOpenProject={(pid) => {
             session.setProject(pid)
             setEvalId(null)
-            setView('entry')
-            navigate('ker')
+            navigate('project', [pid])
           }}
           onOpenEvaluation={(eid) => {
             setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker')
@@ -254,7 +278,6 @@ export default function App() {
           </button>
           {session.activeProject && (
             <a href={`#/project/${encodeURIComponent(session.activeProject.id)}`}
-              onClick={() => setView('projectConsole')}
               title="The project this work belongs to. Open its console."
               style={{ textDecoration: 'none', fontSize: 12, color: '#9aa0a6', padding: '4px 10px',
                        borderRadius: 6, border: '1px solid #3f464c' }}>
