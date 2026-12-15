@@ -184,7 +184,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
         display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0,
       }}>
         <strong style={{ fontSize: 16, letterSpacing: '-0.01em' }}>{APP_NAME}</strong>
-        <span style={{ fontSize: 12.5, color: '#9aa0a6' }}>Console</span>
+        <span style={{ fontSize: 12.5, color: '#9aa0a6' }}>Projects</span>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ fontSize: 12.5, color: '#c9ccc6' }}>
             {session.user ? `${session.user.name}${isAdmin ? ' · administrator' : ''}`
@@ -219,7 +219,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
               marginTop: 'auto', fontSize: 11.5, color: MUTED, lineHeight: 1.5,
               padding: '10px 12px', borderTop: '1px solid #f6f7f4',
             }}>
-              API keys are never shown anywhere in this console — only whether
+              API keys are never shown anywhere in this app — only whether
               one is saved.
             </div>
           )}

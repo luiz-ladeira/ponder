@@ -29,6 +29,7 @@ import DatabasePanel from './components/DatabasePanel'
 import StatementsDatabasePanel from './components/StatementsDatabasePanel'
 import Footer from './components/Footer'
 import Console from './components/Console'
+import ProjectConsole from './components/ProjectConsole'
 import JobProgress from './components/JobProgress'
 import AopWorkspace from './components/aop/AopWorkspace'
 import AccountMenu from './components/AccountMenu'
@@ -41,7 +42,7 @@ import styles from './app.module.css'
 // assessment app proper only opens once a project has been chosen, which is
 // why 'landing' is gone: the console IS the landing place for a signed-in
 // user, and the public page is a separate screen entirely.
-type View = 'loading' | 'setup' | 'console' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
+type View = 'loading' | 'setup' | 'console' | 'projectConsole' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
 
 interface SettingsStatus {
   llm_provider?: 'anthropic'
@@ -68,7 +69,7 @@ interface SettingsStatus {
 export default function App() {
   const session = useSession()
   const [view, setView] = useState<View>('loading')
-  const [route, navigate] = useHashRoute()
+  const [route, navigate, routeParams] = useHashRoute()
   const [settingsStatus, setSettingsStatus] = useState<SettingsStatus | null>(null)
   // Left-panel width: user-adjustable, remembered across sessions.
   // The evidence panel's own width, persisted separately from the left nav so
@@ -203,6 +204,18 @@ export default function App() {
     navigate('ker')
   }
 
+  // #/project/<id> opens that project's console (a deep link or the header link).
+  if (route === 'project' || view === 'projectConsole') {
+    const pid = route === 'project' ? routeParams[0] : session.activeProject?.id
+    return (
+      <ProjectConsole
+        projectId={pid}
+        projectName={session.activeProject?.id === pid ? session.activeProject?.name : undefined}
+        onBack={() => { setView('console'); navigate('console') }}
+      />
+    )
+  }
+
   // The console is its own shell — its own left bar, no KER navigation — so
   // it is returned here rather than inside the app layout below.
   if (view === 'console') {
@@ -231,20 +244,22 @@ export default function App() {
       {showPlatform && isAdmin && <PlatformPanel onClose={() => setShowPlatform(false)} />}
       <header className={styles.header}>
         <h1 onClick={() => setView('console')}
-            style={{ cursor: 'pointer' }} title="Back to the console">{APP_NAME}</h1>
+            style={{ cursor: 'pointer' }} title="Back to your projects">{APP_NAME}</h1>
         <span className={styles.subtitle}>{APP_TAGLINE}</span>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button onClick={() => setView('console')}
-            title="Projects, account and administration"
+          <button onClick={() => { setView('console'); navigate('console') }}
+            title="Your projects"
             style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
-            ← Console
+            ← Projects
           </button>
           {session.activeProject && (
-            <span title="The project this work belongs to. Change it in your account menu."
-              style={{ fontSize: 12, color: '#9aa0a6', padding: '4px 10px',
+            <a href={`#/project/${encodeURIComponent(session.activeProject.id)}`}
+              onClick={() => setView('projectConsole')}
+              title="The project this work belongs to. Open its console."
+              style={{ textDecoration: 'none', fontSize: 12, color: '#9aa0a6', padding: '4px 10px',
                        borderRadius: 6, border: '1px solid #3f464c' }}>
               Project: {session.activeProject.name}
-            </span>
+            </a>
           )}
           <AccountMenu session={session} onAdmin={() => setView('console')} />
           {isAdmin && (

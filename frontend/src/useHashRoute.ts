@@ -10,9 +10,9 @@ import { useEffect, useState } from 'react'
  * 'aop' is the AOP workspace: the same application, with a pathway of
  * relationships above the single relationship the rest of the app assesses.
  */
-export type Route = 'landing' | 'ker' | 'explorer' | 'aop' | 'console'
+export type Route = 'landing' | 'ker' | 'explorer' | 'aop' | 'console' | 'project'
 
-const ROUTES: Route[] = ['landing', 'ker', 'explorer', 'aop', 'console']
+const ROUTES: Route[] = ['landing', 'ker', 'explorer', 'aop', 'console', 'project']
 
 /**
  * NU-03 — a route is a known first segment plus the segments after it.
