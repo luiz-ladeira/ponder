@@ -891,11 +891,19 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
     # A manually entered relationship has no AOP-Wiki identifier; derive the one
     # it will be stored under so re-running the same pair versions it rather than
     # creating a parallel entry.
-    if req.custom_ker is not None and not req.ker_id:
-        given = _given_custom_ker_id(req.custom_ker)
-        if given:
-            req = req.model_copy(update={"ker_id": given})
-    existing = _store.list_evaluations_for_ker(req.ker_id) if req.ker_id else []
+    caller = getattr(request.state, "caller", None)
+    # Work is placed first: a missing or foreign project header is refused
+    # before an id is minted or anything is looked up.
+    project_id = _project_for_new_work(request)
+    mine = _store.visible_project_ids(caller) if caller is not None else None
+    if req.custom_ker is not None:
+        _require_own_authored(req.custom_ker, mine)
+        if not req.ker_id:
+            given = _given_custom_ker_id(req.custom_ker)
+            if given:
+                req = req.model_copy(update={"ker_id": given})
+    existing = (_store.list_evaluations_for_ker(req.ker_id, mine)
+                if req.ker_id else [])
     if existing and not req.force_new:
         return {
             "status": "existing",
@@ -922,7 +930,7 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
     _jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
     _jobs[job_id]["model"] = CURRENT_MODEL.get()
     _jobs[job_id]["preset"] = CURRENT_PRESET.get()
-    _jobs[job_id]["project_id"] = _project_for_new_work(request)
+    _jobs[job_id]["project_id"] = project_id
     bg.add_task(_run_evaluation_job, job_id, req)
     return {"job_id": job_id, "status": "queued"}
 
@@ -930,21 +938,35 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
 def _project_for_new_work(request) -> str | None:
     """The project a newly started assessment belongs to.
 
-    The active project the caller sent, checked against their memberships so
-    a header cannot place work in someone else's project. Falls back to their
-    first project, and to None when authentication is off — the store then
-    uses the Legacy project, which is where every pre-accounts assessment is.
+    The header or the caller's only project, else 400 (``project_for_new_item``);
+    None when authentication is off, where the store uses the Legacy project.
     """
-    caller = getattr(request.state, "caller", None)
-    if caller is None:
+    if getattr(request.state, "caller", None) is None:
         return None
-    asked = (request.headers.get("x-ponder-project") or "").strip()
-    mine = _store.list_projects(None if getattr(caller, "is_admin", False)
-                                else caller.user_id)
-    ids = {p["id"] for p in mine}
-    if asked and asked in ids:
-        return asked
-    return mine[0]["id"] if mine else None
+    from backend.api.placement import project_for_new_item
+    return project_for_new_item(_store, request)
+
+
+def _require_own_authored(spec: "CustomKerSpec", mine: list[str] | None) -> None:
+    """404 unless every authored id the caller names sits in one of their projects.
+
+    ``mine`` is the caller's project list (None: unrestricted). Without this a
+    member of any project could name another project's relationship or key
+    event id and read or extend its assessments.
+    """
+    if mine is None:
+        return
+    from backend.store import entities_db
+    from backend.store.entity_ids import legacy_kind, resolve_entity_id
+    for kind, given in (("authored_ker", spec.authored_ker_id),
+                        ("authored_ke", spec.upstream.authored_id),
+                        ("authored_ke", spec.downstream.authored_id)):
+        given = (given or "").strip()
+        if not given or legacy_kind(given):
+            continue
+        canonical = resolve_entity_id(_store.conn, given) or given
+        if not set(entities_db.projects_of_item(_store.conn, kind, canonical)) & set(mine):
+            raise HTTPException(404, f"{given!r} was not found in your projects.")
 
 
 def _given_custom_ker_id(spec: "CustomKerSpec") -> str | None:

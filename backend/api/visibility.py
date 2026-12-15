@@ -209,7 +209,7 @@ def change_component(conn, *, table: str, subject_kind: str, item_id: str,
 
 _PERSON_KEY = re.compile(
     r"(email|orcid|user|reviewer|validator|owner|member|session|author_id|"
-    r"author_name|authored_by|(^|_)by$)", re.I)
+    r"creator|curator|annotator|contributor|owner_name|author_name|authored_by|(^|_)by$)", re.I)
 REDACTED = "[removed]"
 
 

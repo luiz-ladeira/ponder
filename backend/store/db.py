@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import threading
+import uuid
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -1521,8 +1522,8 @@ class CausalityStore:
         the rows are put back in the ``finally`` whatever happens.
         """
         c = self.conn
-        c.execute("DROP TABLE IF EXISTS _owner_swap")
-        c.execute("CREATE TEMP TABLE _owner_swap AS "
+        swap = f"_owner_swap_{uuid.uuid4().hex}"
+        c.execute(f"CREATE TEMP TABLE {swap} AS "
                   "SELECT * FROM project_members WHERE project_id=?",
                   [project_id])
         try:
@@ -1531,8 +1532,8 @@ class CausalityStore:
             c.execute("UPDATE projects SET owner_id=? WHERE id=?",
                       [owner_id, project_id])
         finally:
-            c.execute("INSERT INTO project_members SELECT * FROM _owner_swap")
-            c.execute("DROP TABLE _owner_swap")
+            c.execute(f"INSERT INTO project_members SELECT * FROM {swap}")
+            c.execute(f"DROP TABLE {swap}")
 
     def list_projects(self, user_id: str | None = None) -> list[dict]:
         """Projects a user belongs to; every project when ``user_id`` is None."""

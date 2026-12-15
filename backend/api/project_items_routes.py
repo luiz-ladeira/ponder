@@ -100,6 +100,12 @@ def _aop_progress(data: dict):
     return links, done, readiness_from_payload(data)
 
 
+def _is_member(request: Request) -> bool:
+    """True for a member or an admin; a non-member reads only what is not private."""
+    return bool(getattr(request.state, "rights", None)
+                or request.state.caller.is_admin)
+
+
 def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
     router = APIRouter()
 
@@ -125,13 +131,17 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
         rows = store.conn.execute(
             "SELECT a.id, a.aop_id, a.version, a.payload, "
             "CAST(a.created_at AS VARCHAR), CAST(pi.added_at AS VARCHAR), "
-            "pi.added_by "
+            "pi.added_by, a.visibility "
             "FROM project_items pi JOIN aop_evaluations a "
             "ON a.id = pi.item_id "
             "WHERE pi.project_id = ? AND pi.item_kind = 'aop_eval' "
             "ORDER BY a.created_at DESC", [project_id]).fetchall()
+        member = _is_member(request)
         out = []
-        for eval_id, aop_id, version, payload, created_at, added_at, added_by in rows:
+        for (eval_id, aop_id, version, payload, created_at, added_at, added_by,
+             own) in rows:
+            if own == "private" and not member:
+                continue
             data = _json(payload) or {}
             links, done, readiness = _aop_progress(data)
             out.append({
@@ -174,6 +184,18 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
             "SELECT item_kind, item_id, CAST(added_at AS VARCHAR), added_by "
             "FROM project_items WHERE project_id=? ORDER BY added_at DESC",
             [project_id]).fetchall()
+        if not _is_member(request) and rows:
+            # A reader outside the project does not see what is private to it.
+            ids = [r[1] for r in rows]
+            marks = ",".join("?" for _ in ids)
+            hidden = {r[0] for r in store.conn.execute(
+                " UNION ALL ".join(
+                    f"SELECT id FROM {t} WHERE visibility='private' "
+                    f"AND id IN ({marks})"
+                    for t in ("aop_evaluations", "ke_evaluations",
+                              "authored_entities")),
+                ids * 3).fetchall()}
+            rows = [r for r in rows if r[1] not in hidden]
         by_kind: dict[str, list[dict]] = {}
         for kind, item_id, added_at, added_by in rows:
             by_kind.setdefault(kind, []).append(
@@ -241,6 +263,9 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
         caller = request.state.caller
         rights = getattr(request.state, "rights", None)
         member = bool(rights) or caller.is_admin
+        # A non-member reads a platform or public project: its private items
+        # are left out entirely, titles included.
+        skip = (lambda own: own == "private") if not member else (lambda own: False)
         if member:
             matrix = store.capability_matrix()
             caps = {cap for cap, _ in acc.CAPABILITIES
@@ -270,6 +295,8 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                 "aop_evaluations a ON a.id = pi.item_id WHERE pi.project_id=? "
                 "AND pi.item_kind='aop_eval' ORDER BY a.created_at DESC",
                 [project_id]).fetchall():
+            if skip(own):
+                continue
             data = _json(payload) or {}
             links, done, ready = _aop_progress(data)
             top = (data.get("aop_topic_results") or {}).get("overall") or {}
@@ -302,6 +329,8 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                 "QUALIFY ROW_NUMBER() OVER (PARTITION BY e.ker_id "
                 "ORDER BY e.is_canonical DESC, e.version DESC) = 1 "
                 "ORDER BY e.created_at DESC", [project_id]).fetchall():
+            if skip(own):
+                continue
             blockers = []
             if not woe:
                 blockers.append("Not rated yet.")
@@ -326,6 +355,8 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                 "WHERE pi.project_id=? AND pi.item_kind='ke_eval' "
                 "QUALIFY ROW_NUMBER() OVER (PARTITION BY k.ke_id "
                 "ORDER BY k.version DESC) = 1", [project_id]).fetchall():
+            if skip(own):
+                continue
             kes[ke_id] = row("ke", eid, ke_id, title, own, last_run=created,
                              blockers=[] if complete else ["Not complete."],
                              assessed=True, exportable=True)
@@ -339,6 +370,8 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                 "WHERE pi.project_id=? AND pi.item_kind IN "
                 "('authored_ke','authored_ker') AND ae.deleted_at IS NULL",
                 [project_id]).fetchall():
+            if skip(own):
+                continue
             data = _json(p) or {}
             if kind == "ker":
                 if eid in kers:          # assessed: the assessment row wins

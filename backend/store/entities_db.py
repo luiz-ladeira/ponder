@@ -167,9 +167,9 @@ def _m029_project_start_mode(conn) -> None:
     conn.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS start_mode VARCHAR")
 
 
-#: Number 29 = highest used in either tree (26) plus a gap of 2; renumber at
-#: rebase onto the database split, with ``dbs=("users",)``.
-register_migration(29, "projects.start_mode (project console)",
+#: Number 40: block 40-43 is reserved for the console, above both trees (the split uses up to 29);
+#: The split tree uses 28 and 29. At rebase add ``dbs=("users",)``.
+register_migration(40, "projects.start_mode (project console)",
                    _m029_project_start_mode)
 
 def _m031_component_visibility(conn) -> None:
@@ -191,9 +191,9 @@ def _m031_component_visibility(conn) -> None:
                 f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {coltype}")
 
 
-#: Number 31 = highest used in either tree (29) plus a gap of 2; renumber at
-#: rebase onto the database split, with ``dbs=("assessments",)``.
-register_migration(31, "ke_evaluations and authored_entities visibility "
+#: Number 41 (console block 40-43, above the split tree).  At rebase add
+#: ``dbs=("assessments",)``.
+register_migration(41, "ke_evaluations and authored_entities visibility "
                    "(project console)", _m031_component_visibility)
 
 #: The values ``projects.start_mode`` may hold. NULL means not said.

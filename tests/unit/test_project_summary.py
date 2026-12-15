@@ -181,3 +181,50 @@ def test_the_query_count_does_not_grow_with_the_items(world):
         _ker(world, n)
         _create_authored_ke(world)
     assert _statements(world) == few
+
+
+def test_private_items_are_hidden_from_a_non_member_reader(world):
+    ke_id = _create_authored_ke(world)          # private by default
+    world["store"].conn.execute(
+        "UPDATE projects SET visibility='platform' WHERE id=?", [world["pid"]])
+    pid = world["pid"]
+    out = world["c"].get(f"/projects/{pid}/summary", headers=world["outsider"])
+    assert ke_id not in out.text
+    assert ke_id in _summary(world, "owner").text
+    items = world["c"].get(f"/projects/{pid}/items", headers=world["outsider"])
+    assert ke_id not in items.text
+    items = world["c"].get(f"/projects/{pid}/items", headers=world["owner"])
+    assert ke_id in items.text
+
+
+def test_member_list_is_for_members_only(world):
+    pid = world["pid"]
+    world["store"].conn.execute(
+        "UPDATE projects SET visibility='platform' WHERE id=?", [pid])
+    assert world["c"].get(f"/projects/{pid}/members",
+                          headers=world["outsider"]).status_code == 404
+    assert world["c"].get(f"/projects/{pid}/members",
+                          headers=world["reader"]).status_code == 200
+
+
+def test_evaluate_needs_a_project_and_own_authored_ids(world):
+    c, admin = world["c"], world["admin"]
+    owner_id = next(u["id"] for u in c.get("/admin/overview", headers=admin)
+                    .json()["users"] if u["email"] == "owner@example.test")
+    other = c.post("/admin/projects", headers=admin,
+                   json={"name": "Second", "owner_id": owner_id}).json()["id"]
+    # In two projects with no header: refused before anything is minted.
+    spec = {"custom_ker": {"upstream": {"origin": "custom"},
+                           "downstream": {"origin": "custom"}}}
+    r = c.post("/evaluate", headers=world["owner"], json=spec)
+    assert r.status_code == 400 and "project" in r.text.lower()
+    # A member of another project cannot name this project's authored KE.
+    ke_id = _create_authored_ke(world)
+    _, stranger = _member(c, admin, "stranger@example.test")
+    sid = next(u["id"] for u in c.get("/admin/overview", headers=admin)
+               .json()["users"] if u["email"] == "stranger@example.test")
+    c.post(f"/admin/projects/{other}/members", headers=admin,
+           json={"user_id": sid, "rights": acc.FULL})
+    spec["custom_ker"]["upstream"]["authored_id"] = ke_id
+    r = c.post("/evaluate", json=spec, headers=stranger)
+    assert r.status_code == 404 and "your projects" in r.text, r.text

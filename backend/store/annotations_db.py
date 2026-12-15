@@ -267,8 +267,9 @@ def register_store_migrations() -> None:
     # 34 and 35: highest used in either tree (31) plus a gap of 2; renumber at
     # rebase onto the database split, both with dbs=("assessments",).
     register_migration(34, "item_notes: project-private notes on items (console)",
-                       _apply_migration_34)
-    register_migration(35, "entity_term.annotated_by (console)", _apply_migration_35)
+                       _apply_migration_34, dbs=("assessments",))
+    register_migration(43, "entity_term.annotated_by (console)", _apply_migration_35,
+                       dbs=("assessments",))
 
 
 register_store_migrations()
