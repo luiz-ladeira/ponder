@@ -103,7 +103,7 @@ def test_actions_follow_the_rights_matrix(world):
     _ker(world, 1)
     acts = {who: set(_summary(world, who).json()["kers"][0]["actions"])
             for who in ("owner", "curator", "reader")}
-    assert {"reassess", "review", "annotate", "visualise", "export",
+    assert {"reassess", "review", "annotate", "override", "visualise", "export",
             "share"} <= acts["owner"]
     assert acts["curator"] == {"review", "annotate", "visualise", "export"}
     assert acts["reader"] == {"visualise", "export"}

@@ -68,6 +68,7 @@ from backend.api.admin import make_admin
 from backend.api.aop_routes import make_aop_router
 from backend.api.authored_routes import make_authored_router
 from backend.api.project_items_routes import make_project_items_router
+from backend.api.annotation_routes import make_annotation_router
 from backend.api.auth import install_policy_middleware, make_auth
 
 app = FastAPI(title="Ponder — AOP Causality Assessment API", version=APP_VERSION)
@@ -322,6 +323,7 @@ app.include_router(make_aop_router(lambda: _store, lambda: _snapshot, _jobs,
 # file carries one line per layer instead of the layer's handlers.
 app.include_router(make_authored_router(lambda: _store, lambda: _snapshot))
 app.include_router(make_project_items_router(lambda: _store))
+app.include_router(make_annotation_router(lambda: _store))
 
 # NA-10 / NA-14: the key-event routes. Mounted beside the AOP router and before
 # the policy middleware, for the same reason: the middleware resolves its
@@ -3680,7 +3682,11 @@ def _lookup_apa7(doi: str | None = None, pmid: str | None = None,
 
 @app.post("/evaluation/{eval_id}/override")
 async def set_override(eval_id: str, req: OverrideRequest, request: Request):
-    """Record a sticky human override of a rating. Survives re-assessment."""
+    """Record a sticky human override of a rating. Survives re-assessment.
+
+    Project-scoped by the policy middleware (``eval_id`` resolves to the
+    projects holding the assessment); the author is the authenticated caller.
+    """
     reviewer = _reviewer_id(request)
     from backend.models import RatingOverride, ConfidenceLevel
     record = _store.get_evaluation(eval_id)
@@ -3784,6 +3790,15 @@ async def _run_reassess_job(job_id: str, eval_id: str) -> None:
         if record is None:
             raise RuntimeError("Evaluation not found")
         record.statements = _store.get_statements(eval_id)
+        # The team's notes, term annotations and overrides, as one delimited
+        # block of untrusted context (annotators.context); only the projects
+        # this assessment belongs to are read.
+        from backend.annotators.context import build as build_annotations
+        record.annotation_context, considered = build_annotations(
+            _store.conn, record, _store.projects_of_evaluation(eval_id))
+        record.annotations_considered = (
+            considered if (considered["n_notes"] or considered["n_terms"]
+                           or considered["n_overrides"]) else None)
         step("load", "done")
         step("ratings")
         progress("Re-deriving qualitative ratings over admissible evidence\u2026")

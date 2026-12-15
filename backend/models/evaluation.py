@@ -975,6 +975,13 @@ class EvaluationRecord(BaseModel):
     topic_queries: dict[str, str] = Field(default_factory=dict)
     rating_overrides: list[RatingOverride] = Field(default_factory=list)
     ratings_stale: bool = False
+    #: What the last reassessment read from the team's annotations: counts and
+    #: ids of notes, term annotations and overrides, never their text. ``None``
+    #: when the evaluation has not been reassessed since annotations existed.
+    annotations_considered: dict | None = None
+    #: The rendered annotation block for the prompt of the CURRENT run only
+    #: (user text); excluded from storage and from every payload.
+    annotation_context: str = Field(default="", exclude=True)
     # Provenance of the run (models, caps, preset, code version). Absent on legacy rows.
     run_fingerprint: RunFingerprint | None = None
     # Every retrieval query issued during the assessment, with the declared intent

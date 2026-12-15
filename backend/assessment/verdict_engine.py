@@ -394,6 +394,7 @@ def build_evidence_context(record: EvaluationRecord) -> dict:
         "considerations": considerations,
         "cite_map": cite_map,
         "ker_id": record.ker_structure.aop_wiki_id or record.ker_id,
+        "annotation_context": record.annotation_context,
         "upstream": record.upstream_ke.title,
         "downstream": record.downstream_ke.title,
     }
@@ -1054,6 +1055,7 @@ def _build_topic_prompt(axis: str, ctx: dict) -> tuple[str, dict[str, str]]:
     up, dn, ker_id = ctx["upstream"], ctx["downstream"], ctx["ker_id"]
     c = ctx["considerations"][axis]
     evidence, refs = _format_evidence(c)
+    evidence += ctx.get("annotation_context") or ""
     if axis == "biological_plausibility":
         # The documentation-extent counts, from the same function that supplies the
         # appraisal. One source of truth: a rating and an appraisal reasoning from

@@ -185,6 +185,19 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/projects/{project_id}/items"): "read",
     # The project console: metadata, caller rights and the three sections.
     ("GET", "/projects/{project_id}/summary"): "read",
+    # Step 5. Notes and ontology-term annotations on an item. Reading is a
+    # ``read`` here and the handler narrows it to members (a platform or public
+    # reader gets 404); writing is the console's ``annotate`` = ``validate``.
+    ("GET", "/projects/{project_id}/items/{kind}/{item_id}/notes"): "read",
+    ("POST", "/projects/{project_id}/items/{kind}/{item_id}/notes"): "validate",
+    ("PUT", "/projects/{project_id}/items/{kind}/{item_id}/notes/{note_id}"): "validate",
+    ("DELETE", "/projects/{project_id}/items/{kind}/{item_id}/notes/{note_id}"): "validate",
+    ("GET", "/projects/{project_id}/items/{kind}/{item_id}/terms"): "read",
+    ("POST", "/projects/{project_id}/items/{kind}/{item_id}/terms"): "validate",
+    ("DELETE", "/projects/{project_id}/items/{kind}/{item_id}/terms/{curie}"): "validate",
+    # The fixed ontology list and the local suggester: reference data only.
+    ("GET", "/annotate/ontologies"): "approved",
+    ("GET", "/annotate/suggest"): "approved",
     ("PATCH", "/admin/users/{user_id}"): "admin",
     ("POST", "/admin/projects"): "admin",
     ("PATCH", "/admin/projects/{project_id}"): "admin",

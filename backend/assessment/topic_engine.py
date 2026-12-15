@@ -350,14 +350,15 @@ def _evidence_pool(record: EvaluationRecord, topic_key: str | None = None) -> st
         return short_citation(meta.get(pmcid), pmcid)
 
     if not admissible:
-        return "(no grounded evidence retrieved for this KER)"
+        return ("(no grounded evidence retrieved for this KER)"
+                + record.annotation_context)
     lines = []
     for s in admissible:
         pmcid = s.span.pmcid
         lines.append(_render_statement_line(
             cite=_cite(pmcid), pmcid=pmcid, claim=s.claim,
             quote=s.span.verbatim_quote, mark="-"))
-    return "\n".join(lines)
+    return "\n".join(lines) + record.annotation_context
 
 
 def _methods_line(record: EvaluationRecord, methods_meta: dict | None) -> str:

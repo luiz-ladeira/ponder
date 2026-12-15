@@ -40,7 +40,7 @@ QUERY_BUDGET = {"aops": 2, "items": 4, "summary": 7}
 #: holds the capability; nothing here restates a rule about rights levels.
 ACTION_CAPABILITY = {
     "run": "assess", "reassess": "assess", "review": "validate",
-    "annotate": "validate", "visualise": "read", "edit": "assess",
+    "annotate": "validate", "override": "assess", "visualise": "read", "edit": "assess",
     "export": "export", "share": "administer",
 }
 
@@ -82,7 +82,7 @@ def _actions(caps: set[str], *, kind: str, origin: str, assessed: bool,
     if kind != "ke":                  # a KE is read through its KER assessments
         want.append("reassess" if assessed else "run")
     if assessed:
-        want += ["review", "annotate"]
+        want += ["review", "annotate", "override"]
     want.append("visualise")
     if origin == "ponder":
         want.append("edit")
