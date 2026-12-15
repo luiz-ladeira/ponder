@@ -24,7 +24,9 @@ ever discovered from the wrong side.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 
 log = logging.getLogger(__name__)
 
@@ -149,3 +151,113 @@ def check_change(conn, *, caller, project_ids: list[str], new_level: str,
             f"than the project it sits in ({LEVEL_LABEL[parent]}). That is "
             f"allowed, and it is recorded against your name. Send "
             f"confirm_more_open=true to proceed.")
+
+
+#: The tables a component's own level lives in. A whitelist, because the name
+#: goes into SQL.
+COMPONENT_TABLES = ("evaluations", "aop_evaluations", "ke_evaluations",
+                    "authored_entities")
+
+
+def mark_private(conn, table: str, item_id: str) -> None:
+    """Create-time default for a custom item: private, explicitly (not inherit)."""
+    if table not in COMPONENT_TABLES:
+        raise ValueError(f"not a component table: {table}")
+    conn.execute(f"UPDATE {table} SET visibility=? WHERE id=?",
+                 [PRIVATE, item_id])
+
+
+def change_component(conn, *, table: str, subject_kind: str, item_id: str,
+                     caller, project_ids: list[str], level: str,
+                     confirmed: bool) -> dict:
+    """Validate, write and audit one component's level (NP-02, NP-05, NP-06).
+
+    The single implementation behind every ``PATCH .../visibility`` route.
+    Raises ``ValueError`` with the sentence to hand back to the caller.
+    """
+    from datetime import datetime, timezone
+
+    from backend.store import accounts as acc
+    if table not in COMPONENT_TABLES:
+        raise ValueError(f"not a component table: {table}")
+    before = component_visibility(conn, table, item_id)
+    check_change(conn, caller=caller, project_ids=project_ids,
+                 new_level=level, confirmed=confirmed, kind="component")
+    parent = effective(conn, project_ids=project_ids)
+    widened = is_more_open(level, parent)
+    conn.execute(
+        f"UPDATE {table} SET visibility=?, visibility_confirmed_by=?, "
+        "visibility_confirmed_at=? WHERE id=?",
+        [level, caller.user_id if widened else None,
+         datetime.now(timezone.utc) if widened else None, item_id])
+    acc.record_audit(conn, actor=caller, action="visibility.change",
+                     subject_kind=subject_kind, subject_id=item_id,
+                     field="visibility", before=before, after=level,
+                     note=("set more open than the project, confirmed"
+                           if widened else None))
+    return {"ok": True, "visibility": level, "project_level": parent,
+            "more_open_than_project": widened, "label": LEVEL_LABEL[level]}
+
+
+# ── the public demo: what a reader without membership may be shown ───────────
+#
+# A public project is a read-only demo. Whoever reads it is not a member, so
+# nothing that names a person may travel with it. Two layers, because the way
+# an identity leaks is a field somebody forgot: field names that carry a person
+# are dropped, and every value that equals a known user's name, e-mail, ORCID
+# iD or id is replaced wherever it appears, whatever the field is called.
+
+_PERSON_KEY = re.compile(
+    r"(email|orcid|user|reviewer|validator|owner|member|session|author_id|"
+    r"author_name|authored_by|(^|_)by$)", re.I)
+REDACTED = "[removed]"
+
+
+def _known_people(conn) -> list[str]:
+    try:
+        rows = conn.execute(
+            "SELECT id, name, email, orcid, orcid_name FROM users").fetchall()
+    except Exception:           # noqa: BLE001 — no users table, nothing to hide
+        return []
+    found = {str(v).strip() for row in rows for v in row if v}
+    # Longest first, so "Jane Q. Roe" goes before "Jane".
+    return sorted((v for v in found if len(v) >= 3), key=len, reverse=True)
+
+
+def scrub_text(text: str, people: list[str]) -> str:
+    for value in people:
+        text = re.sub(re.escape(value), REDACTED, text, flags=re.I)
+    return text
+
+
+def anonymise(payload, conn):
+    """A copy of ``payload`` with user data removed. The one public-read filter."""
+    people = _known_people(conn)
+
+    def walk(node):
+        if isinstance(node, dict):
+            return {k: walk(v) for k, v in node.items()
+                    if not _PERSON_KEY.search(str(k))}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        if isinstance(node, str):
+            return scrub_text(node, people)
+        return node
+
+    return walk(payload)
+
+
+def anonymise_body(body: bytes, content_type: str, conn) -> bytes | None:
+    """The same filter over a response body, or None when it cannot be applied.
+
+    JSON and text bodies are filtered; anything binary (a zip, a PDF) cannot be
+    scanned and so is not served on the public path.
+    """
+    ctype = (content_type or "").lower()
+    if "json" in ctype:
+        return json.dumps(anonymise(json.loads(body), conn),
+                          default=str).encode()
+    if ctype.startswith("text/") and "event-stream" not in ctype or "xml" in ctype:
+        return scrub_text(body.decode("utf-8", "replace"),
+                          _known_people(conn)).encode()
+    return None

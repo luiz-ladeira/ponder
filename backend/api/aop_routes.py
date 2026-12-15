@@ -189,6 +189,11 @@ def make_aop_router(get_store: Callable[[], object],
                 store.conn, project_id=project_id, kind="aop_eval",
                 item_id=record.id,
                 added_by=getattr(caller, "user_id", None))
+        # A custom AOP is private from its first row, explicitly.
+        from backend.store.entity_ids import entity_origin
+        if entity_origin(record.aop_id) != "aopwiki":
+            from backend.api import visibility
+            visibility.mark_private(store.conn, "aop_evaluations", record.id)
 
     @router.post("/aop/evaluate")
     async def create_aop_evaluation(req: AopEvaluateRequest, request: Request):

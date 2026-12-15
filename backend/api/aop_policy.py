@@ -64,4 +64,7 @@ AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("PUT", "/aop/{aop_eval_id}/structure"): "assess",
     ("DELETE", "/aop/{aop_eval_id}/ker/{ker_id}"): "assess",
     ("DELETE", "/aop/{aop_eval_id}/ke/{ke_id}"): "assess",
+
+    # ── privacy: full access only, like the project's own toggle ─────────
+    ("PATCH", "/aop/{aop_eval_id}/visibility"): "administer",
 }

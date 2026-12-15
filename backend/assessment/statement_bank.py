@@ -60,6 +60,8 @@ def gather_bank_evidence(
             exclude_evaluation_id=record.id,
             include_unvalidated=include_unvalidated,
             limit=2000,
+            # Custom and private rows are candidates only for their own project.
+            for_project_ids=store.projects_of_evaluation(record.id),
         )
     except Exception as exc:  # noqa: BLE001 — bank reuse is best-effort
         log.warning("statement-bank query failed (non-fatal): %s", exc)

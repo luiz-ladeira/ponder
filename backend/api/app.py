@@ -3321,39 +3321,83 @@ async def set_evaluation_visibility(eval_id: str, payload: dict,
     confirmation that is recorded against the person who gave it — which is
     the owner's decision, and the reverse of what the plan originally said.
     """
-    from datetime import datetime as _dt
-    from datetime import timezone as _tz
-
-    from backend.api import visibility as vis
-    caller = request.state.caller
-    level = str(payload.get("visibility") or "").strip().lower()
     pids = _store.projects_of_evaluation(eval_id)
     if not pids:
         raise HTTPException(404, "Evaluation not found")
-    before = vis.component_visibility(_store.conn, "evaluations", eval_id)
+    return _change_visibility(request, payload, table="evaluations",
+                              subject_kind="evaluation", item_id=eval_id,
+                              pids=pids)
+
+
+def _change_visibility(request: Request, payload: dict, *, table: str,
+                       subject_kind: str, item_id: str, pids: list[str],
+                       entity_kind: str | None = None) -> dict:
+    """The one body behind every PATCH .../visibility route.
+
+    The policy middleware has already established that the caller holds
+    administer on a project holding the item; this checks the level
+    (public is a tool administrator's), writes it and audits it.
+    """
+    from backend.api import visibility as vis
+    sql = f"SELECT 1 FROM {table} WHERE id=?"
+    args = [item_id]
+    if entity_kind:
+        sql += " AND kind=?"
+        args.append(entity_kind)
+    if not pids or not _store.conn.execute(sql, args).fetchone():
+        raise HTTPException(404, "Not found")
+    level = str(payload.get("visibility") or "").strip().lower()
     try:
-        vis.check_change(_store.conn, caller=caller, project_ids=pids,
-                         new_level=level,
-                         confirmed=bool(payload.get("confirm_more_open")),
-                         kind="component")
+        return vis.change_component(
+            _store.conn, table=table, subject_kind=subject_kind,
+            item_id=item_id, caller=request.state.caller, project_ids=pids,
+            level=level, confirmed=bool(payload.get("confirm_more_open")))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    parent = vis.effective(_store.conn, project_ids=pids)
-    widened = vis.is_more_open(level, parent)
-    _store.conn.execute(
-        "UPDATE evaluations SET visibility=?, visibility_confirmed_by=?, "
-        "visibility_confirmed_at=? WHERE id=?",
-        [level, caller.user_id if widened else None,
-         _dt.now(_tz.utc) if widened else None, eval_id])
-    from backend.store import accounts as _acc
-    _acc.record_audit(_store.conn, actor=caller, action="visibility.change",
-                      subject_kind="evaluation", subject_id=eval_id,
-                      field="visibility", before=before, after=level,
-                      note=("set more open than the project, confirmed"
-                            if widened else None))
-    return {"ok": True, "visibility": level, "project_level": parent,
-            "more_open_than_project": widened,
-            "label": vis.LEVEL_LABEL[level]}
+
+
+@app.patch("/aop/{aop_eval_id}/visibility")
+async def set_aop_visibility(aop_eval_id: str, payload: dict, request: Request):
+    from backend.store import entities_db
+    from backend.store.aop_db import AopStore
+    row_id = AopStore(_store).resolve_eval_id(aop_eval_id)
+    return _change_visibility(
+        request, payload, table="aop_evaluations", subject_kind="aop",
+        item_id=row_id,
+        pids=entities_db.projects_of_item(_store.conn, "aop_eval", row_id))
+
+
+@app.patch("/ke-eval/{ke_eval_id}/visibility")
+async def set_ke_eval_visibility(ke_eval_id: str, payload: dict,
+                                 request: Request):
+    from backend.store import entities_db
+    return _change_visibility(
+        request, payload, table="ke_evaluations", subject_kind="ke_evaluation",
+        item_id=ke_eval_id,
+        pids=entities_db.projects_of_item(_store.conn, "ke_eval", ke_eval_id))
+
+
+@app.patch("/authored/ke/{authored_id}/visibility")
+async def set_authored_ke_visibility(authored_id: str, payload: dict,
+                                     request: Request):
+    from backend.store import entities_db
+    return _change_visibility(
+        request, payload, table="authored_entities", subject_kind="authored_ke",
+        item_id=authored_id, entity_kind="ke",
+        pids=entities_db.projects_of_item(_store.conn, "authored_ke",
+                                          authored_id))
+
+
+@app.patch("/authored/ker/{authored_ker_id}/visibility")
+async def set_authored_ker_visibility(authored_ker_id: str, payload: dict,
+                                      request: Request):
+    from backend.store import entities_db
+    return _change_visibility(
+        request, payload, table="authored_entities",
+        subject_kind="authored_ker", item_id=authored_ker_id,
+        entity_kind="ker",
+        pids=entities_db.projects_of_item(_store.conn, "authored_ker",
+                                          authored_ker_id))
 
 
 @app.get("/statements")
@@ -3399,8 +3443,12 @@ async def list_bank_statements(request: Request, status: str | None = None,
 
 
 @app.get("/statements/stats")
-async def bank_stats():
-    return _store.bank_stats()
+async def bank_stats(request: Request):
+    """Counts over the same rows ``GET /statements`` returns for this caller."""
+    mine = _store.visible_project_ids(request.state.caller)
+    if mine is None:
+        mine = [p["id"] for p in _store.list_projects(request.state.caller.user_id)]
+    return _store.bank_stats(mine, _store.bank_ids_reused_into(mine))
 
 
 @app.post("/statements/{statement_id}/validate")

@@ -179,21 +179,48 @@ ITEM_PARAMS: dict[str, str] = {
 #: Which table holds the component a path names, so its own visibility can be
 #: read. Only the kinds that carry a ``visibility`` column appear here.
 _COMPONENT_TABLES = {"eval_id": "evaluations",
-                     "aop_eval_id": "aop_evaluations"}
+                     "aop_eval_id": "aop_evaluations",
+                     "ke_eval_id": "ke_evaluations",
+                     "authored_id": "authored_entities",
+                     "authored_ker_id": "authored_entities"}
 
 
-def _component_table(params: dict) -> str | None:
+def _component(store, params: dict) -> tuple[str | None, str | None]:
+    """The (table, row id) of the component a path names, or (None, None).
+
+    An AOP is addressed by its PA code as often as by its row id; the level is
+    stored on the row, so the code is resolved first.
+    """
     for param, table in _COMPONENT_TABLES.items():
         if param in params:
-            return table
-    return None
+            item = params[param]
+            if table == "aop_evaluations":
+                from backend.store.aop_db import AopStore
+                item = AopStore(store).resolve_eval_id(item)
+            return table, item
+    return None, None
 
 
-def _component_id(params: dict) -> str | None:
-    for param in _COMPONENT_TABLES:
-        if param in params:
-            return params[param]
-    return None
+async def _public_response(response, store):
+    """What a reader without membership gets of a PUBLIC project.
+
+    The one place the public read path is filtered: user data is removed from
+    JSON and text bodies, and a body that cannot be scanned (a zip, a PDF, a
+    stream) is not served.
+    """
+    from fastapi.responses import JSONResponse, Response
+    ctype = response.headers.get("content-type", "")
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    clean = visibility.anonymise_body(body, ctype, store.conn)
+    if clean is None:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "This format is not available on the public "
+                               "demo project."})
+    headers = {k: v for k, v in response.headers.items()
+               if k.lower() not in ("content-length", "content-encoding")}
+    return Response(content=clean, status_code=response.status_code,
+                    headers=headers)
 
 
 def _item_projects(store, params: dict) -> list[str] | None:
@@ -921,18 +948,22 @@ def install_policy_middleware(app, store):
                 # is the second, decided HERE and nowhere else: a copy of this
                 # rule in a handler is how the interface and the server come to
                 # disagree about who may read something.
+                # Reading only: a public project is a read-only demo, so
+                # nothing but GET/HEAD gets in by visibility.
+                table, item = _component(store, params)
+                level = visibility.effective(
+                    store.conn, project_ids=pids, table=table, item_id=item)
                 if (capability in visibility.READ_CAPABILITIES
-                        and visibility.may_read(
-                            visibility.effective(
-                                store.conn, project_ids=pids,
-                                table=_component_table(params),
-                                item_id=_component_id(params)),
-                            caller)):
+                        and request.method in ("GET", "HEAD")
+                        and visibility.may_read(level, caller)):
                     request.state.caller = caller
                     request.state.project_id = pids[0] if pids else None
                     request.state.rights = rights
                     request.state.via_visibility = True
-                    return await call_next(request)
+                    response = await call_next(request)
+                    if level == visibility.PUBLIC:
+                        response = await _public_response(response, store)
+                    return response
                 if rights is None and not caller.is_admin:
                     # Not a member: the resource does not exist as far as they
                     # are concerned.

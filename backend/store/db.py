@@ -1705,7 +1705,8 @@ class CausalityStore:
         return row[0] if row else None
 
     def set_evaluation_projects(self, eval_id: str, project_ids: list[str],
-                                *, added_by: str | None = None) -> None:
+                                *, added_by: str | None = None,
+                                allow_share: bool = False) -> None:
         """Replace the set of projects an assessment is available in.
 
         Refuses an empty set: an assessment in no project is visible to
@@ -1717,6 +1718,14 @@ class CausalityStore:
         if not wanted:
             raise ValueError(
                 "An assessment must be available in at least one project.")
+        from backend.store.entity_ids import entity_origin
+        row = self.conn.execute(
+            "SELECT ker_id FROM evaluations WHERE id=?", [eval_id]).fetchone()
+        if (len(wanted) > 1 and not allow_share and row
+                and entity_origin(row[0]) != "aopwiki"):
+            raise ValueError(
+                "This assessment is of a custom relationship and is private "
+                "to its project; sharing it needs allow_share.")
         now = datetime.now(timezone.utc)
         # Rollout step 4: add first, remove last. The old order deleted every
         # link and then inserted the new ones, so a crash in between left the
@@ -1841,6 +1850,12 @@ class CausalityStore:
                 project_id,
             ],
         )
+        from backend.store.entity_ids import entity_origin
+        if entity_origin(record.ker_id) != "aopwiki":
+            # A custom relationship is private from the first row, explicitly.
+            self.conn.execute(
+                "UPDATE evaluations SET visibility='private' WHERE id=?",
+                [record.id])
         return project_id
 
     def _write_statements(self, record: EvaluationRecord, *,
@@ -2289,17 +2304,47 @@ class CausalityStore:
             ],
         )
 
+    #: A bank row may leave its own project only if its relationship is
+    #: AOP-Wiki's (a bare number) and its assessment was not set private.
+    #: Custom (Ponder-minted) relationships and anything explicitly private
+    #: never travel by reuse; the project they were made in still sees them.
+    _BANK_SHAREABLE = (
+        "(regexp_full_match(COALESCE(ker_id, ''), '[0-9]+') "
+        "AND evaluation_id NOT IN (SELECT id FROM evaluations "
+        "WHERE visibility = 'private'))")
+
+    def _bank_scope(self, project_ids: list[str] | None,
+                    also_statement_ids: set[str] | None):
+        """(clause, params) for "generated here or carried in", or None for
+        nothing. Carried-in rows must also be shareable."""
+        marks = ",".join("?" * len(project_ids or []))
+        parts: list[str] = []
+        params: list = []
+        if project_ids:
+            parts.append("evaluation_id IN (SELECT evaluation_id FROM "
+                         f"evaluation_projects WHERE project_id IN ({marks}))")
+            params.extend(project_ids)
+        if also_statement_ids:
+            ids = sorted(also_statement_ids)
+            parts.append("(statement_id IN (" + ",".join("?" * len(ids))
+                         + f") AND {self._BANK_SHAREABLE})")
+            params.extend(ids)
+        return ("(" + " OR ".join(parts) + ")", params) if parts else None
+
     def query_bank_candidates(
         self,
         *,
         exclude_evaluation_id: str | None = None,
         include_unvalidated: bool = True,
         limit: int = 2000,
+        for_project_ids: list[str] | None = None,
     ) -> list[dict]:
         """Return reusable bank rows (never 'rejected'). Ranking by mechanism
         similarity happens in ``assessment.statement_bank`` (this stays dumb SQL).
         ``include_unvalidated`` keeps pending (non-validated) statements as flagged
-        candidates; set False for validated-only reuse."""
+        candidates; set False for validated-only reuse. Rows that are custom or
+        private are candidates only for the projects that own them
+        (``for_project_ids``); with none given they are never candidates."""
         statuses = ["accepted"] + (["pending"] if include_unvalidated else [])
         placeholders = ",".join("?" for _ in statuses)
         params: list = list(statuses)
@@ -2309,6 +2354,11 @@ class CausalityStore:
             "validation_status, payload FROM statement_bank "
             f"WHERE validation_status IN ({placeholders})"
         )
+        own = ("evaluation_id IN (SELECT evaluation_id FROM evaluation_projects "
+               f"WHERE project_id IN ({','.join('?' * len(for_project_ids))}))"
+               if for_project_ids else "FALSE")
+        sql += f" AND ({self._BANK_SHAREABLE} OR {own})"
+        params.extend(for_project_ids or [])
         if exclude_evaluation_id:
             sql += " AND evaluation_id != ?"
             params.append(exclude_evaluation_id)
@@ -2371,26 +2421,14 @@ class CausalityStore:
         clauses: list[str] = []
         params: list = []
         if project_ids is not None:
-            marks = ",".join("?" * len(project_ids)) if project_ids else ""
-            owned = (("evaluation_id IN (SELECT evaluation_id FROM "
-                      f"evaluation_projects WHERE project_id IN ({marks}))")
-                     if project_ids else "")
-            carried = ""
-            if also_statement_ids:
-                ids = sorted(also_statement_ids)
-                carried = ("statement_id IN ("
-                           + ",".join("?" * len(ids)) + ")")
-            if not owned and not carried:
+            # Generated here OR carried in by reuse (and shareable): one
+            # clause, because the two are the same question from a reader's
+            # side: is this row part of my project's evidence.
+            scope = self._bank_scope(project_ids, also_statement_ids)
+            if scope is None:
                 return []
-            # Generated here OR carried in by reuse. One clause, because the
-            # two are the same question from a reader's side: is this row part
-            # of my project's evidence.
-            both = " OR ".join(c for c in (owned, carried) if c)
-            clauses.append(f"({both})")
-            if project_ids:
-                params.extend(project_ids)
-            if carried:
-                params.extend(sorted(also_statement_ids))
+            clauses.append(scope[0])
+            params.extend(scope[1])
         if status in ("pending", "accepted", "rejected"):
             clauses.append("validation_status = ?")
             params.append(status)
@@ -2451,13 +2489,23 @@ class CausalityStore:
             ]
         return out
 
-    def bank_stats(self) -> dict:
+    def bank_stats(self, project_ids: list[str] | None = None,
+                   also_statement_ids: set[str] | None = None) -> dict:
+        """Bank counts. ``project_ids=None`` is the whole bank (admin only);
+        otherwise the same rows ``list_bank_statements`` would return."""
+        where, params = "", []
+        if project_ids is not None:
+            scope = self._bank_scope(project_ids, also_statement_ids)
+            if scope is None:
+                return {"total": 0, "validated": 0, "unvalidated": 0,
+                        "rejected": 0, "distinct_kers": 0}
+            where, params = " WHERE " + scope[0], scope[1]
         row = self.conn.execute(
             "SELECT COUNT(*), "
             "COUNT(*) FILTER (WHERE validation_status='accepted'), "
             "COUNT(*) FILTER (WHERE validation_status='pending'), "
             "COUNT(*) FILTER (WHERE validation_status='rejected'), "
-            "COUNT(DISTINCT ker_id) FROM statement_bank"
+            "COUNT(DISTINCT ker_id) FROM statement_bank" + where, params
         ).fetchone()
         total, accepted, pending, rejected, kers = row if row else (0, 0, 0, 0, 0)
         return {

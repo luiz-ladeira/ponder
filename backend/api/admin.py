@@ -644,7 +644,12 @@ def make_admin(store, current_caller, require_admin, public_user):
         if not store.conn.execute("SELECT 1 FROM evaluations WHERE id=?",
                                   [eval_id]).fetchone():
             raise HTTPException(404, "No such assessment")
-        store.set_evaluation_projects(eval_id, wanted, added_by=caller.user_id)
+        try:
+            store.set_evaluation_projects(
+                eval_id, wanted, added_by=caller.user_id,
+                allow_share=bool(payload.get("allow_share")))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "project_ids": wanted}
 
     @router.patch("/kers/{ker_id}/projects")
@@ -662,7 +667,12 @@ def make_admin(store, current_caller, require_admin, public_user):
         if not rows:
             raise HTTPException(404, "No assessments for that relationship")
         for (eid,) in rows:
-            store.set_evaluation_projects(eid, wanted, added_by=caller.user_id)
+            try:
+                store.set_evaluation_projects(
+                    eid, wanted, added_by=caller.user_id,
+                    allow_share=bool(payload.get("allow_share")))
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "ker_id": ker_id, "versions": len(rows),
                 "project_ids": wanted}
 

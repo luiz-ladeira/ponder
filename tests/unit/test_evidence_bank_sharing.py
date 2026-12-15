@@ -199,6 +199,12 @@ def test_a_custom_relationship_withholds_its_id_and_its_titles(world):
 
     The id IS the titles. Returning it through a projection built to omit the
     titles would hand them over in the one field nobody inspects.
+
+    Project console, step 3 (owner decision, reverses NP-07 for custom
+    entities): a custom relationship's statements no longer travel by reuse at
+    all, so the outsider's list does not contain the row. The projection's
+    withholding stays as the second line of defence, and the originating
+    project still sees its own row.
     """
     custom = "custom:ke25--unpublished-podocyte-effacement-marker"
     _seed_statement(world, ker_id=custom, statement_id="S2",
@@ -209,9 +215,10 @@ def test_a_custom_relationship_withholds_its_id_and_its_titles(world):
     assert custom not in body
     assert "unpublished-podocyte" not in body
     assert PRIVATE_KE_TITLE not in body
-    row = [s for s in json.loads(body) if s["statement_id"] == "S2"][0]
-    assert row["terms_source"] == "withheld"
-    assert "ker_id" not in row
+    assert [s for s in json.loads(body) if s["statement_id"] == "S2"] == []
+    mine = world["c"].get("/statements", headers=world["owner"]).json()
+    assert [s for s in mine if s["statement_id"] == "S2"], (
+        "the project that made it must still see it")
 
 
 def test_a_member_still_sees_the_origin(world):

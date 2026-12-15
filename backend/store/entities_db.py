@@ -172,6 +172,30 @@ def _m029_project_start_mode(conn) -> None:
 register_migration(29, "projects.start_mode (project console)",
                    _m029_project_start_mode)
 
+def _m031_component_visibility(conn) -> None:
+    """visibility on key event assessments and authored entities.
+
+    Same three columns the AOP and KER assessments already carry (see
+    ``_m006``): NULL means ``inherit``, and the confirmation columns record who
+    opened a component wider than its project. Owning file: assessments
+    (both tables live there).
+    """
+    for table in ("ke_evaluations", "authored_entities"):
+        if not _table_columns(conn, table):
+            log.debug("table %s absent; skipping its visibility columns", table)
+            continue
+        for column, coltype in (("visibility", "VARCHAR"),
+                                ("visibility_confirmed_by", "VARCHAR"),
+                                ("visibility_confirmed_at", "TIMESTAMPTZ")):
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {coltype}")
+
+
+#: Number 31 = highest used in either tree (29) plus a gap of 2; renumber at
+#: rebase onto the database split, with ``dbs=("assessments",)``.
+register_migration(31, "ke_evaluations and authored_entities visibility "
+                   "(project console)", _m031_component_visibility)
+
 #: The values ``projects.start_mode`` may hold. NULL means not said.
 PROJECT_START_MODES = ("aop", "ker")
 
@@ -193,11 +217,43 @@ def projects_of_item(conn, kind: str, item_id: str) -> list[str]:
     return [r[0] for r in rows]
 
 
+#: Where each item kind keeps the id that says whether it is Ponder's or the
+#: AOP-Wiki's. Authored entities are always Ponder's, so they have no column.
+_ORIGIN_COLUMN = {"aop_eval": ("aop_evaluations", "aop_id"),
+                  "ke_eval": ("ke_evaluations", "ke_id")}
+
+
+def is_custom_item(conn, kind: str, item_id: str) -> bool:
+    """True when the item is not AOP-Wiki's: custom origin, private by default."""
+    from backend.store.entity_ids import entity_origin
+    if kind in ("authored_ke", "authored_ker"):
+        return True
+    table, column = _ORIGIN_COLUMN.get(kind, (None, None))
+    if not table:
+        return False
+    row = conn.execute(f"SELECT {column} FROM {table} WHERE id=?",
+                       [item_id]).fetchone()
+    return bool(row) and entity_origin(row[0]) != "aopwiki"
+
+
 def add_item_to_project(conn, *, project_id: str, kind: str, item_id: str,
-                        added_by: str | None = None) -> None:
+                        added_by: str | None = None,
+                        allow_share: bool = False) -> None:
+    """Place an item in a project.
+
+    A custom item belongs to the one project it was made in. Putting it into a
+    second needs ``allow_share=True``, which only an explicit owner action
+    passes (project console privacy rule).
+    """
     from datetime import datetime, timezone
     if kind not in ITEM_KINDS:
         raise ValueError(f"unknown item kind: {kind}")
+    if (not allow_share and is_custom_item(conn, kind, item_id)
+            and any(p != project_id
+                    for p in projects_of_item(conn, kind, item_id))):
+        raise ValueError(
+            "This is a custom item and is private to its project; it cannot "
+            "be added to another project unless its owner shares it.")
     conn.execute(
         "INSERT OR REPLACE INTO project_items "
         "(project_id,item_kind,item_id,added_at,added_by) VALUES (?,?,?,?,?)",

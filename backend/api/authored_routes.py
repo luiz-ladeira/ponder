@@ -142,6 +142,9 @@ def make_authored_router(get_store: Callable[[], object],
         entities_db.add_item_to_project(
             store.conn, project_id=project_id, kind=ITEM_KIND[kind],
             item_id=entity_id, added_by=getattr(caller, "user_id", None))
+        # Authored entities are always custom: private from the first row.
+        from backend.api import visibility
+        visibility.mark_private(store.conn, "authored_entities", entity_id)
 
     def _require_project(request: Request) -> None:
         """Refuse before anything is minted if the project is ambiguous.

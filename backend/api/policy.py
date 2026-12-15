@@ -151,11 +151,12 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("DELETE", "/evaluation/{eval_id}/override/{consideration_key}"): "assess",
     ("POST", "/evaluation/{eval_id}/accept-complete"): "assess",
     ("POST", "/evaluation/{eval_id}/retry-unread"): "assess",
-    # NP-02. Changing what a component is visible to is an authoring act on
-    # the assessment, so it sits with the others; NP-06's "public only by an
+    # NP-02. Changing what a component is visible to is the project's
+    # administer (full access); NP-06's "public only by a tool
     # administrator" is checked inside, because it is about the LEVEL and not
     # about the route.
-    ("PATCH", "/evaluation/{eval_id}/visibility"): "assess",
+    ("PATCH", "/evaluation/{eval_id}/visibility"): "administer",
+    ("PATCH", "/ke-eval/{ke_eval_id}/visibility"): "administer",
 
     # ── installation-wide ─────────────────────────────────────────────────
     ("POST", "/settings"): "admin",              # holds the shared API keys

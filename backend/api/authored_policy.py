@@ -55,4 +55,8 @@ AUTHORED_ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("DELETE", "/authored/ker/{authored_ker_id}"): "assess",
     ("POST", "/authored/ke/{authored_id}/fork"): "assess",
     ("POST", "/authored/ker/{authored_ker_id}/fork"): "assess",
+
+    # ── privacy: full access only ────────────────────────────────────────
+    ("PATCH", "/authored/ke/{authored_id}/visibility"): "administer",
+    ("PATCH", "/authored/ker/{authored_ker_id}/visibility"): "administer",
 }

@@ -88,6 +88,9 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "derived_from": "The AOP-Wiki entity this was forked from (NH-11, OD-14); null when authored outright.",
         "id": "The Ponder-minted identifier of an authored key event or relationship (NF-12).",
         "kind": "ke or ker.",
+        "visibility": "Privacy level of this item: private, platform or public; null inherits the project's (NP-01, project console).",
+        "visibility_confirmed_at": "When the level was widened.",
+        "visibility_confirmed_by": "Who widened the level, since widening is never implicit.",
     },
     "authored_entity_versions": {
         "change_note": "What the author said changed.",
@@ -239,6 +242,9 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "ke_id": "The key event evaluated.",
         "snapshot_ver": "The AOP-Wiki snapshot release the evaluation read.",
         "version": "Evaluation version, incremented per re-run.",
+        "visibility": "Privacy level of this item: private, platform or public; null inherits the project's (NP-01, project console).",
+        "visibility_confirmed_at": "When the level was widened.",
+        "visibility_confirmed_by": "Who widened the level, since widening is never implicit.",
     },
     "m2a_field": {
         "definition": "The term definition as published.",
