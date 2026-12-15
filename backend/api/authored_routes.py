@@ -133,16 +133,26 @@ def make_authored_router(get_store: Callable[[], object],
             return
         caller = getattr(request.state, "caller", None)
         store = _store()
-        asked = (request.headers.get("x-ponder-project") or "").strip()
-        mine = store.list_projects(
-            None if getattr(caller, "is_admin", False) else
-            getattr(caller, "user_id", None))
-        ids = {p["id"] for p in mine}
-        project_id = asked if asked in ids else (mine[0]["id"] if mine else None)
-        if project_id:
-            entities_db.add_item_to_project(
-                store.conn, project_id=project_id, kind=ITEM_KIND[kind],
-                item_id=entity_id, added_by=getattr(caller, "user_id", None))
+        from backend.api.placement import project_for_new_item
+        project_id = project_for_new_item(store, request)
+        if not project_id:
+            raise HTTPException(
+                400, "Create or join a project first: a custom entity must "
+                     "belong to one.")
+        entities_db.add_item_to_project(
+            store.conn, project_id=project_id, kind=ITEM_KIND[kind],
+            item_id=entity_id, added_by=getattr(caller, "user_id", None))
+
+    def _require_project(request: Request) -> None:
+        """Refuse before anything is minted if the project is ambiguous.
+
+        Checked first so a refused request leaves no orphan entity behind.
+        """
+        from backend.api.placement import project_for_new_item
+        if not project_for_new_item(_store(), request):
+            raise HTTPException(
+                400, "Create or join a project first: a custom entity must "
+                     "belong to one.")
 
     def _refuse(exc: Exception) -> HTTPException:
         if isinstance(exc, NotFound):
@@ -162,6 +172,7 @@ def make_authored_router(get_store: Callable[[], object],
     @router.post("/authored/ke")
     async def create_ke(body: AuthoredKeIn, request: Request,
                         response: Response):
+        _require_project(request)
         store = _authored()
         from backend.store.authored_db import mint_id
 
@@ -179,6 +190,7 @@ def make_authored_router(get_store: Callable[[], object],
     @router.post("/authored/ker")
     async def create_ker(body: AuthoredKerIn, request: Request,
                          response: Response):
+        _require_project(request)
         store = _authored()
         from backend.store.authored_db import mint_id
 
@@ -307,6 +319,7 @@ def make_authored_router(get_store: Callable[[], object],
 
     @router.post("/authored/ke/{authored_id}/fork")
     async def fork_ke(authored_id: str, request: Request, response: Response):
+        _require_project(request)
         try:
             record = _authored().fork(authored_id, by=_who(request))
         except NotFound as exc:
@@ -317,6 +330,7 @@ def make_authored_router(get_store: Callable[[], object],
     @router.post("/authored/ker/{authored_ker_id}/fork")
     async def fork_ker(authored_ker_id: str, request: Request,
                        response: Response):
+        _require_project(request)
         try:
             record = _authored().fork(authored_ker_id, by=_who(request))
         except NotFound as exc:
@@ -341,6 +355,7 @@ def make_authored_router(get_store: Callable[[], object],
         """
         from backend.sources.aopwiki import fetch_ke, fetch_ker
 
+        _require_project(request)
         snapshot = get_snapshot() if get_snapshot else None
         structure = (fetch_ke(wiki_id, snapshot) if kind == "ke"
                      else fetch_ker(wiki_id, snapshot))

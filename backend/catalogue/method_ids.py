@@ -18,7 +18,7 @@ discovered to disagree:
 
   C1. A public identifier is ALLOCATED from a per-prefix sequence, not derived
       from content. Ponder already does this for statements (``PS…``), projects
-      (``PJ…``) and, since NA-04, authored entities (``PKU…``/``PRU…``).
+      (``PJ…``) and, since NA-04, authored entities (``PK…``/``PR…``/``PA…``).
   C2. ``statement_id_seq`` is the single allocator table for every such
       sequence, keyed by prefix. A new identifier kind takes a new prefix and
       needs no new table.

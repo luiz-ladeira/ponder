@@ -48,7 +48,7 @@ def wiki_number(value: str | int) -> str | None:
     text = str(value or "").strip()
     if not text:
         return None
-    # Ponder's own codes (PK0042, PKU00031, uke:<uuid>, custom-ke:…) are not
+    # Ponder's own codes (PK0042, PR0007, uke:<uuid>, custom-ke:…) are not
     # wiki numbers, even though some contain digits.
     if text.upper().startswith(("PK", "PR", "PS", "PE", "PJ", "PA", "PM")) or ":" in text[:12]:
         if not text.lower().startswith(("ke:", "ker:", "aop:", "stressor:")):

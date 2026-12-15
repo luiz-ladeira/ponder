@@ -6,36 +6,19 @@ no two of them can ever be confused:
 
     AOP-Wiki key event           ``1496``              bare, exactly as the wiki writes it
     AOP-Wiki relationship        ``2039``              bare
-    Ponder-authored key event    ``uke:<uuid4>``       internal; public ``PKU00031``
-    Ponder-authored relationship ``uker:<uuid4>``      internal; public ``PRU00007``
+    Ponder-minted key event      ``PK0042``            canonical (NF-12); alias ``uke:<uuid4>``
+    Ponder-minted relationship   ``PR0007``            canonical; alias ``uker:<uuid4>``
+    Ponder-minted AOP            ``PA0003``            canonical; alias ``user:<hex>``
 
-What this replaces. An authored key event was identified by a slug of its own
-title (``app.py:710``: ``custom-ke:{short.lower().replace(' ', '-')[:50]}``),
-and an authored relationship by a key built from its endpoints
-(``custom:ke25--x-slug``). Both are derived from mutable text, so two users
-entering "Thyroid hormone synthesis, decreased" got **one** id and silently
-shared an entity, and renaming an event changed its id and orphaned every
-reference to it. Neither property is repairable by validation: the id has to
-stop being a function of the title.
+The canonical codes are allocated by ``backend.sources.identifiers`` (retired
+ids are skipped, see ``persistence.allocate_checked``). An id is never a
+function of a title: two users who author the same title get two entities.
+The ``uke:``/``uker:`` forms and the legacy ``custom-ke:``/``custom:`` forms
+stay readable through ``entity_aliases``.
 
-So an authored entity's id is a uuid4, minted once at creation and never
-recomputed. The title is free to change. Two users authoring the same title get
-two entities, which is the honest answer — whether they describe the same
-biology is a curation question, answered by the crosswalk (NA-24), never by a
-collision in a slug.
-
-The public id is the readable half, allocated in sequence from the same
-``statement_id_seq`` allocator the projects and statements use:
-
-    PKU 00031            PRU 00007
-    │   └── allocation order, five digits (widens past 99999)
-    └────── Ponder Key event, User-authored  /  Ponder Relationship, User-authored
-
-``PKU``/``PRU`` is deliberately letter-led and fixed-width, so an authored code
-can never be read as an AOP-Wiki number: the wiki's ids are bare integers, and
-no bare integer matches these patterns. A reader who sees ``1496`` knows the
-entity is the wiki's; a reader who sees ``PKU00031`` knows it is Ponder's, and
-that Ponder is accountable for it.
+``entity_origin`` is the one place that says where an id comes from:
+``aopwiki`` (bare number), ``ponder`` (PK/PR/PA or uke:/uker:) or
+``legacy-custom`` (an id derived from a title, written before NA-04).
 
 Legacy ids stay readable through ``entity_aliases`` (migration 7). Every
 ``custom-ke:…`` and ``custom:…`` id already written into a stored payload keeps
@@ -52,20 +35,10 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from backend.store.catalogue_map import allocator_table
 
 #: Internal prefixes. Lower case, colon-separated, never shown to a reader.
 KE_PREFIX = "uke:"
 KER_PREFIX = "uker:"
-
-#: Public prefixes. Upper case, shown everywhere a person reads an id.
-KE_PUBLIC_PREFIX = "PKU"
-KER_PUBLIC_PREFIX = "PRU"
-
-#: Sequence names in ``statement_id_seq``. They are the public prefixes, so the
-#: allocator table reads the same way the codes do.
-KE_SEQ_PREFIX = KE_PUBLIC_PREFIX
-KER_SEQ_PREFIX = KER_PUBLIC_PREFIX
 
 #: Legacy forms this module continues to resolve.
 LEGACY_KE_PREFIX = "custom-ke:"
@@ -76,8 +49,6 @@ LEGACY_KER_PREFIX = "custom:"
 LEGACY_NAMESPACE = uuid.UUID("6f1f5a1e-4c1e-5d2b-9f6c-0b2a7d3e8c41")
 
 _BARE_WIKI = re.compile(r"^\d+$")
-_PUBLIC_KE = re.compile(rf"^{KE_PUBLIC_PREFIX}(\d{{5,}})$")
-_PUBLIC_KER = re.compile(rf"^{KER_PUBLIC_PREFIX}(\d{{5,}})$")
 
 ENTITY_KINDS: tuple[str, ...] = ("ke", "ker")
 
@@ -115,7 +86,9 @@ def mint_canonical_id(conn, kind: str) -> str:
                    else ids.EntityKind.RELATIONSHIP)
     if kind not in ENTITY_KINDS:
         raise ValueError(f"unknown entity kind {kind!r}; expected one of {ENTITY_KINDS}")
-    canonical = ids.next_local_id(conn, entity_kind)
+    from backend.sources.persistence import allocate_checked
+
+    canonical = allocate_checked(conn, entity_kind)
     try:
         ensure_entity_alias_table(conn)
         register_alias(conn, new_entity_id(kind), canonical,
@@ -190,67 +163,21 @@ def entity_kind(value: str | None) -> str | None:
     return legacy_kind(text)
 
 
-def format_public_id(kind: str, number: int) -> str:
-    """``('ke', 31) -> 'PKU00031'``. Five digits, widening rather than wrapping."""
-    if kind == "ke":
-        return f"{KE_PUBLIC_PREFIX}{int(number):05d}"
-    if kind == "ker":
-        return f"{KER_PUBLIC_PREFIX}{int(number):05d}"
-    raise ValueError(f"unknown entity kind {kind!r}; expected one of {ENTITY_KINDS}")
+def entity_origin(value: str | None) -> str:
+    """``'aopwiki'``, ``'ponder'`` or ``'legacy-custom'`` for an entity id.
 
-
-def parse_public_id(public_id: str | None) -> dict | None:
-    """Explain an authored public id, for display. ``None`` if it is not one of ours."""
-    text = (public_id or "").strip().upper()
-    match = _PUBLIC_KE.fullmatch(text)
-    if match:
-        return {"public_id": text, "kind": "ke", "number": int(match.group(1)),
-                "source": "ponder"}
-    match = _PUBLIC_KER.fullmatch(text)
-    if match:
-        return {"public_id": text, "kind": "ker", "number": int(match.group(1)),
-                "source": "ponder"}
-    return None
-
-
-def looks_like_wiki_number(public_id: str | None) -> bool:
-    """Guard: an authored public id must never be readable as a wiki number.
-
-    Asserted by the tests rather than trusted: a future prefix change that made
-    ``PKU`` numeric would silently create ids that resolve against the wrong
-    source.
+    The one origin tag used by the interface and by exports. Anything that is
+    neither a bare wiki number nor a Ponder-minted id is treated as
+    ``legacy-custom`` (a title-derived id from before NA-04).
     """
-    return bool(_BARE_WIKI.fullmatch((public_id or "").strip()))
+    from backend.sources.identifiers import is_ponder_minted
 
-
-# ── allocation ────────────────────────────────────────────────────────────────
-
-def next_public_id(conn, kind: str) -> str:
-    """Allocate the next authored public id, atomically within this connection.
-
-    One statement reads and writes the allocator, as ``project_ids`` does, so
-    two concurrent creates cannot be handed the same number; ``RETURNING`` gives
-    back what was stored rather than what a prior ``SELECT`` expected.
-    """
-    prefix = KE_SEQ_PREFIX if kind == "ke" else KER_SEQ_PREFIX
-    if kind not in ENTITY_KINDS:
-        raise ValueError(f"unknown entity kind {kind!r}; expected one of {ENTITY_KINDS}")
-    row = conn.execute(
-        f"INSERT INTO {allocator_table('assessment')} (prefix, next_value) VALUES (?, 2) "
-        "ON CONFLICT (prefix) DO UPDATE SET next_value = next_value + 1 "
-        "RETURNING next_value", [prefix]).fetchone()
-    # On the first insert the stored next_value is 2 and the number just
-    # allocated is 1; afterwards the returned value IS the number allocated.
-    allocated = 1 if row[0] == 2 and _is_first(conn, prefix) else row[0] - 1
-    return format_public_id(kind, allocated)
-
-
-def _is_first(conn, prefix: str) -> bool:
-    """True when this prefix had no row before the allocating statement ran."""
-    row = conn.execute(
-        f"SELECT next_value FROM {allocator_table('assessment')} WHERE prefix=?",
-        [prefix]).fetchone()
-    return bool(row and row[0] == 2)
+    text = (value or "").strip()
+    if is_wiki_id(text):
+        return "aopwiki"
+    if is_authored_id(text) or is_ponder_minted(text):
+        return "ponder"
+    return "legacy-custom"
 
 
 # ── the alias table ───────────────────────────────────────────────────────────
@@ -316,11 +243,13 @@ def resolve_entity_id(conn, value: str | None) -> str | None:
     text = (value or "").strip()
     if not text:
         return None
-    if is_wiki_id(text) or is_authored_id(text):
+    if is_wiki_id(text):
         return text
     row = conn.execute(
         "SELECT entity_id FROM entity_aliases WHERE alias=?", [text]).fetchone()
-    return row[0] if row else None
+    if row:
+        return row[0]
+    return text if is_authored_id(text) else None
 
 
 def aliases_of(conn, entity_id: str) -> list[str]:

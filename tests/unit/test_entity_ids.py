@@ -21,16 +21,14 @@ from backend.store.entity_ids import (
     aliases_of,
     ensure_entity_alias_table,
     entity_kind,
-    format_public_id,
+    entity_origin,
     is_authored_id,
     is_wiki_id,
     legacy_entity_id,
     legacy_kind,
-    looks_like_wiki_number,
+    mint_canonical_id,
     new_ke_id,
     new_ker_id,
-    next_public_id,
-    parse_public_id,
     register_alias,
     resolve_entity_id,
     scan_legacy_ids,
@@ -181,32 +179,53 @@ def test_migration_6_is_the_entities_layer_and_27_is_left_free_for_nrl_03(store)
 
 # ── the shapes themselves ─────────────────────────────────────────────────────
 
-def test_public_ids_are_never_shaped_like_a_wiki_number():
-    for n in (1, 7, 31, 99999, 123456):
-        for kind in ("ke", "ker"):
-            pid = format_public_id(kind, n)
-            assert not looks_like_wiki_number(pid)
-            assert not is_wiki_id(pid)
-            assert parse_public_id(pid)["kind"] == kind
-            assert parse_public_id(pid)["number"] == n
+def test_minted_ids_are_never_shaped_like_a_wiki_number(store):
+    for kind in ("ke", "ker"):
+        pid = mint_canonical_id(store.conn, kind)
+        assert not is_wiki_id(pid)
+        assert entity_origin(pid) == "ponder"
 
 
-def test_public_ids_are_allocated_in_sequence_per_kind(store):
-    assert next_public_id(store.conn, "ke") == "PKU00001"
-    assert next_public_id(store.conn, "ke") == "PKU00002"
-    assert next_public_id(store.conn, "ker") == "PRU00001"
-    assert next_public_id(store.conn, "ke") == "PKU00003"
-    assert next_public_id(store.conn, "ker") == "PRU00002"
+def test_minted_ids_are_allocated_in_sequence_per_kind(store):
+    assert mint_canonical_id(store.conn, "ke") == "PK0001"
+    assert mint_canonical_id(store.conn, "ke") == "PK0002"
+    assert mint_canonical_id(store.conn, "ker") == "PR0001"
+    assert mint_canonical_id(store.conn, "ke") == "PK0003"
+
+
+def test_minting_skips_a_retired_id(store):
+    from backend.sources.persistence import ensure_annotation_tables
+    ensure_annotation_tables(store.conn)
+    store.conn.execute(
+        "INSERT INTO retired_id (local_id, entity_kind, reason, retired_by, "
+        "retired_at) VALUES ('PK0001', 'ke', 'test', 'test', now())")
+    assert mint_canonical_id(store.conn, "ke") == "PK0002"
+
+
+def test_the_uke_form_resolves_to_the_canonical_id(store):
+    pid = mint_canonical_id(store.conn, "ke")
+    uke = [a for a in aliases_of(store.conn, pid) if a.startswith("uke:")][0]
+    assert resolve_entity_id(store.conn, uke) == pid
+
+
+def test_entity_origin_tags():
+    assert entity_origin("1496") == "aopwiki"
+    assert entity_origin("PK0042") == "ponder"
+    assert entity_origin("PA0003") == "ponder"
+    assert entity_origin(new_ke_id()) == "ponder"
+    assert entity_origin("custom-ke:thyroid-down") == "legacy-custom"
+    assert entity_origin("custom:ke25--x-foo") == "legacy-custom"
+    assert entity_origin("user:ab12cd34") == "legacy-custom"
 
 
 def test_wiki_ids_stay_bare():
     assert is_wiki_id("1496")
     assert not is_wiki_id("KE:1496")
-    assert not is_wiki_id("PKU00001")
+    assert not is_wiki_id("PK0001")
     assert not is_authored_id("1496")
     assert is_authored_id(new_ke_id())
 
 
-def test_unknown_kind_is_refused():
+def test_unknown_kind_is_refused(store):
     with pytest.raises(ValueError, match="unknown entity kind"):
-        format_public_id("aop", 1)
+        mint_canonical_id(store.conn, "aop")

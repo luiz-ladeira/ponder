@@ -172,6 +172,7 @@ ITEM_PARAMS: dict[str, str] = {
     "aop_eval_id": "aop_eval",
     "ke_eval_id": "ke_eval",
     "authored_id": "authored_ke",
+    "authored_ker_id": "authored_ker",
 }
 
 

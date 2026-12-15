@@ -177,12 +177,8 @@ def make_aop_router(get_store: Callable[[], object],
         from backend.store import entities_db
         caller = getattr(request.state, "caller", None)
         store = _store()
-        asked = (request.headers.get("x-ponder-project") or "").strip()
-        mine = store.list_projects(
-            None if getattr(caller, "is_admin", False) else
-            getattr(caller, "user_id", None))
-        ids = {p["id"] for p in mine}
-        project_id = asked if asked in ids else (mine[0]["id"] if mine else None)
+        from backend.api.placement import project_for_new_item
+        project_id = project_for_new_item(store, request)
         if project_id is None:
             row = store.conn.execute(
                 "SELECT id FROM projects WHERE name='Legacy' LIMIT 1"

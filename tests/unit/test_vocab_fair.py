@@ -370,11 +370,11 @@ def test_a_wiki_entity_exports_under_an_identifiers_org_iri():
 
 
 def test_a_ponder_minted_entity_gets_no_identifiers_org_iri():
-    assert idorg.iri_for("key_event", "PKU00031") is None
+    assert idorg.iri_for("key_event", "PK0031") is None
     with pytest.raises(idorg.NotAWikiEntity):
-        idorg.iri_or_urn("key_event", "PKU00031")
-    assert idorg.iri_or_urn("key_event", "PKU00031",
-                            urn="urn:ponder:ke:PKU00031").startswith("urn:")
+        idorg.iri_or_urn("key_event", "PK0031")
+    assert idorg.iri_or_urn("key_event", "PK0031",
+                            urn="urn:ponder:ke:PK0031").startswith("urn:")
 
 
 def test_the_context_uses_aopo_iris_from_the_verified_list():
