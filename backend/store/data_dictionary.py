@@ -180,8 +180,20 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
     "entity_aliases": {
         "created_at": "When the alias was recorded.",
     },
+    "item_notes": {
+        "author_id": "The signed-in user who wrote the note, never taken from the request body.",
+        "created_at": "When the note was first written.",
+        "deleted_at": "Soft delete; a deleted note is hidden but a reassessment that read it stays accountable.",
+        "id": "Primary key of the note.",
+        "item_id": "Ponder id of the item the note is about.",
+        "item_kind": "aop, ker or ke.",
+        "project_id": "The project the note belongs to; only its members can read it.",
+        "text": "The note, free text, treated as data and never as instructions.",
+        "updated_at": "When the note was last edited.",
+        "version": "How many times the note has been edited, starting at 1.",
+    },
     "entity_term": {
-        "entity_id": "The entity the annotation is about.",
+        "annotated_by": "The user who made a person's term annotation; NULL for script-made terms.",        "entity_id": "The entity the annotation is about.",
         "iri": "IRI of the term, expanded from the CURIE.",
         "label": "Label of the term, or the free text when unmapped.",
         "mapped": "True when the value resolved to a pinned term.",

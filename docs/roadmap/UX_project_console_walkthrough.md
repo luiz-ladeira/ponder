@@ -5,26 +5,27 @@ Plan: [PLAN_project_console.md](PLAN_project_console.md). Roadmap entry: fourth 
 
 ## Today (what the code does now)
 
+Steps 1 to 7 of the plan are built on the `project-console` branch. What a user sees:
+
 1. **Sign in.** The public landing page offers sign-in and a link to the public AOP-Wiki explorer.
-2. **Console.** After sign-in the user sees the Console: a dark top bar with the app name, the grey word
-   "Console", the user's name and Sign out. The left bar has Projects and Account (administrators also see
-   Users, Rights, Assessments, AOPs, Statements).
-3. **Projects tab.** One card per project: name, code (PJ0001), your rights (Full access, Curator, Read only),
-   number of assessments. Expanding a card shows members and KER assessments. It does not show AOPs or KEs.
-   Only administrators can create a project (a name and a description in one line, no settings page). Other
-   users can only request access to an existing project by its code.
-4. **Open project.** The button sets the active project and drops the user on the KER entry form, whatever
-   the project contains. The header shows "← Console", "Project: name" (plain text) and the account menu,
-   where the project can be switched.
-5. **KER route.** Enter a KER (or build a custom one), watch progress, then the evaluation page: re-evaluate
-   topics, run review, accept or reject statements, export.
-6. **AOP route.** "Assemble an AOP" from the side menu: load an AOP-Wiki AOP or author a new one, view the
-   pathway, assess each KER, assess the whole AOP, export.
-7. **Sharing.** There is no private/shared switch on assessments in the interface. Project privacy exists in
-   the backend; the control is written but not shown anywhere.
-8. **Not there:** project settings page, "start as AOP or KER" question, owner editing, a page listing a
-   project's contents, notes on items, a KE page or KE editor, ponder ids on custom items (custom ids come from
-   titles and can collide).
+2. **Projects.** After sign-in the top bar shows the app name, "Projects", the user's name and Sign out. The
+   header link "Project: name" opens that project's page. "Console" no longer appears in labels.
+3. **New project.** Any approved user can create a project (name, description, optional "Start as a KER
+   project" or "Start as an AOP project") and becomes its owner. The owner, or an administrator, edits it on
+   a settings page and can transfer ownership. Roles are per project.
+4. **Project page.** Header with name, code, owner and your role. Three tables: AOPs, KERs, KEs, each with
+   Ponder id, AOP-Wiki or Ponder origin, title, rating, last run and a Private or Shared badge. KE rows come
+   from KER assessments.
+5. **Row actions** (greyed out with the missing right named): run, reassess, review, visualise, edit, export,
+   share, annotate. The KE table has no run or reassess of its own yet.
+6. **Annotate** opens a drawer with ontology terms (suggestions from a fixed ontology list), rating override
+   (KER rows only) and free-text notes. Reassessment reads all three. Notes and terms are for members only.
+7. **Sharing.** Custom KEs, KERs and AOPs are private by default and cannot reach the Evidence bank or a
+   second project unless a full-access member shares them. Projects and items toggle Private or Shared. Public
+   is a read-only anonymised demo set by an administrator; reading it needs sign-in.
+8. **Ids.** Custom items get Ponder ids (PK, PR, PA), not title-derived ones. Old ids still resolve.
+9. **Still not there:** anonymous reading of the public demo, a dedicated KE editor, rating override on AOP
+   and KE rows, a project switcher dropdown in the header, more than one term suggester.
 
 ## Target (after the fourth-week work)
 

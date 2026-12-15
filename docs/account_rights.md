@@ -68,12 +68,12 @@ Their **email address** is not in that list: it is the login handle, so only a s
 |---|---:|---|
 | `public` | 9 | `GET /auth/mode`, `GET /auth/orcid/callback` … |
 | `signed_in` | 4 | `GET /auth/me`, `GET /auth/pending-status` … |
-| `read` | 14 | `GET /aop/{aop_eval_id}`, `GET /authored/ke/{authored_id}` … |
+| `read` | 17 | `GET /aop/{aop_eval_id}`, `GET /authored/ke/{authored_id}` … |
 | `export` | 16 | `GET /aop/{aop_eval_id}/aopwiki.zip`, `GET /aop/{aop_eval_id}/report` … |
-| `validate` | 2 | `POST /evaluation/{eval_id}/validate`, `POST /statements/{statement_id}/validate` |
-| `assess` | 19 | `DELETE /aop/{aop_eval_id}/ke/{ke_id}`, `DELETE /aop/{aop_eval_id}/ker/{ker_id}` … |
-| `administer` | 3 | `PATCH /projects/{project_id}`, `PATCH /projects/{project_id}/visibility` … |
+| `validate` | 7 | `DELETE /projects/{project_id}/items/{kind}/{item_id}/notes/{note_id}`, `DELETE /projects/{project_id}/items/{kind}/{item_id}/terms/{curie}` … |
+| `assess` | 18 | `DELETE /aop/{aop_eval_id}/ke/{ke_id}`, `DELETE /aop/{aop_eval_id}/ker/{ker_id}` … |
+| `administer` | 8 | `PATCH /aop/{aop_eval_id}/visibility`, `PATCH /authored/ke/{authored_id}/visibility` … |
 | `admin` | 30 | `DELETE /admin/evaluations/{eval_id}`, `DELETE /admin/kers/{ker_id}` … |
-| `approved` | 48 | `GET /aop/ke/reconcile`, `GET /aop/{aop_eval_id}/assessment` … |
+| `approved` | 50 | `GET /annotate/ontologies`, `GET /annotate/suggest` … |
 
-Total classified: **145 routes**. A route absent from the table is refused with a 500 naming itself, so a new endpoint cannot be served unclassified.
+Total classified: **159 routes**. A route absent from the table is refused with a 500 naming itself, so a new endpoint cannot be served unclassified.

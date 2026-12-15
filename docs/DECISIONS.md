@@ -490,3 +490,35 @@ class names differ from the ones pinned at
 test compares against, and a Core release is the event that should change it.
 
 ---
+
+---
+
+## D-27 — Any approved user creates projects; custom items are private by default
+*2026-12-15 · project console plan, steps 1 to 7*
+
+**Decision.**
+
+1. **Reverses OD-02.** Any approved user may create a project and becomes its owner. Roles stay per project
+   (full access, curator, read only). The owner, or a tool administrator, edits the project and may transfer
+   ownership; both are audited.
+2. **Supersedes NP-07 and OD-P2-05 for custom entities.** A custom KE, KER or AOP, and the statements
+   extracted for it, are private to their project by default. They never enter the Evidence bank and are never
+   placed in a second project unless a member with full access explicitly shares them. Evidence mined for
+   AOP-Wiki entities keeps the NP-07 rule. Custom items get Ponder ids (PK, PR, PA), never ids derived from
+   titles; older stored ids stay valid through `entity_aliases`.
+3. **Sharing vocabulary.** A project, assessment or custom item is `private` (project members only) or
+   `platform` (every approved user, read only). Only full-access members change it, and moving to a wider
+   level is never implicit. `public` is a read-only, anonymised demo project and only a tool administrator can
+   set it. Anonymous (no sign-in) reading of a public project is not enabled; signed-in non-members can read it.
+4. **Annotations** means three things, all read by the next reassessment: ontology-term annotations (suggested
+   by a script, chosen from a fixed ontology list, stored with who made them), rating overrides, and free-text
+   notes. Notes and terms are visible to project members only. Note text reaches a prompt only as quoted data,
+   never as instructions.
+
+**Why a decision.** Who may create projects, and what leaves a project, change what a reader may assume about
+an assessment's provenance and about where their own work can end up.
+
+**Revisit if.** Project creation needs to be limited again, or a project has to publish custom items to the
+Evidence bank (it would then need its own explicit, audited step).
+
+---
