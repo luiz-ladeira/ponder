@@ -31,6 +31,11 @@ CUSTOM_LETTER = "C"
 _DIGITS = re.compile(r"\d+")
 
 
+def is_custom_ker_id(key: str) -> bool:
+    from backend.store.entity_ids import is_custom_ker_id as _is_custom
+    return _is_custom(key)
+
+
 def _relationship_digits(ker_id: str, aop_wiki_id: str | None) -> tuple[str, str]:
     """``(source letter, five digits)`` for a relationship.
 
@@ -41,7 +46,15 @@ def _relationship_digits(ker_id: str, aop_wiki_id: str | None) -> tuple[str, str
     """
     key = (ker_id or "").strip()
     wiki = (aop_wiki_id or "").strip()
-    is_custom = key.lower().startswith("custom:") or (not wiki and not key)
+    from backend.sources.identifiers import is_ponder_minted
+    if is_ponder_minted(key):
+        # A Ponder-minted relationship (PR0007): its own number, but a custom
+        # letter, so it is never read as AOP-Wiki relationship 7.
+        number = int(_DIGITS.search(key).group())
+        if number < 100000:
+            return CUSTOM_LETTER, f"{number:05d}"
+    is_custom = (key.lower().startswith("custom:") or is_custom_ker_id(key)
+                 or (not wiki and not key))
     if not is_custom:
         source = wiki or key
         match = _DIGITS.search(source)

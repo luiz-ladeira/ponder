@@ -208,8 +208,13 @@ def _item_projects(store, params: dict) -> list[str] | None:
 
     for param, kind in ITEM_PARAMS.items():
         if param in params:
-            return entities_db.projects_of_item(store.conn, kind,
-                                                params[param])
+            item = params[param]
+            if kind == "aop_eval":
+                # A PA code, or its legacy ``user:`` form, names the AOP; scope
+                # it through the row id of its latest assembly.
+                from backend.store.aop_db import AopStore
+                item = AopStore(store).resolve_eval_id(item)
+            return entities_db.projects_of_item(store.conn, kind, item)
     return None
 
 

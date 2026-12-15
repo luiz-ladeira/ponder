@@ -248,7 +248,8 @@ def _aops_referencing_topic(record: EvaluationRecord, log_cb) -> TopicResult:
     _custom_ends = [side for side, ke in (("upstream", record.upstream_ke),
                                          ("downstream", record.downstream_ke))
                     if getattr(ke, "origin", "aop-wiki") == "custom"]
-    if _custom_ends or str(ker_id).startswith("custom:"):
+    from backend.store.entity_ids import is_custom_ker_id
+    if _custom_ends or is_custom_ker_id(str(ker_id)):
         _which = " and ".join(_custom_ends) or "the relationship itself"
         return TopicResult(
             topic_key="aops_referencing", kind=TopicKind.STRUCTURAL.value, rating=None,

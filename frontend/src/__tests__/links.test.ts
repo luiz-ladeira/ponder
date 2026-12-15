@@ -34,6 +34,13 @@ describe('isUserAuthoredAopId', () => {
     expect(isUserAuthoredAopId('17')).toBe(false)
     expect(isUserAuthoredAopId(null)).toBe(false)
   })
+
+  it('recognises the PA code a new authored AOP is given', () => {
+    expect(isUserAuthoredAopId('PA0003')).toBe(true)
+    expect(isUserAuthoredAopId('pa0003')).toBe(true)
+    expect(isUserAuthoredAopId('PA')).toBe(false)
+    expect(aopWikiAopUrl('PA0003')).toBe('')
+  })
 })
 
 describe('aopWikiKeUrl', () => {

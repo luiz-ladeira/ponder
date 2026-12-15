@@ -85,8 +85,10 @@ def test_authoring_creates_a_user_origin_record(store):
     record = orch.author_aop("A pathway I am drafting", store=store,
                              authored_by="L. Ladeira")
     assert record.origin is AuthoredOrigin.USER
-    assert record.aop_id.startswith("user:")
-    assert not record.aop_id.lstrip("user:").isdigit()
+    # A PA code, no longer ``user:<hex>``; the old form is an alias that
+    # resolves to it (see tests/unit/test_custom_identity.py).
+    assert record.aop_id.startswith("PA")
+    assert not record.aop_id.isdigit()
     assert record.authored_by == "L. Ladeira"
     assert record.key_events == [] and record.ker_links == []
     # It is persisted and reloadable, like any other assembly.
@@ -108,14 +110,20 @@ def test_a_two_ke_one_ker_aop_is_authored_end_to_end(store, snapshot):
         [_user_ker("ke-a", "ke-b")],
         store=store, snapshot=snapshot, edited_by="L. Ladeira")
 
-    assert [ke.id for ke in record.key_events] == ["ke-a", "ke-b"]
+    # The client's placeholders are replaced by minted ids; they still find
+    # the event through ``client_ref``.
+    assert [ke.client_ref for ke in record.key_events] == ["ke-a", "ke-b"]
+    assert all(ke.id.startswith("PK") for ke in record.key_events)
+    assert record.ke("ke-a") is record.key_events[0]
     assert [ke.role.value for ke in record.key_events] == ["MIE", "AO"]
     assert all(ke.origin is AuthoredOrigin.USER for ke in record.key_events)
     assert all(ke.aopwiki_ke_id is None for ke in record.key_events)
 
     link = record.ker_links[0]
     assert link.origin is AuthoredOrigin.USER
-    assert link.ker_id.startswith("custom:")
+    assert link.ker_id.startswith("PR")
+    assert (link.upstream_ke_id, link.downstream_ke_id) == (
+        record.key_events[0].id, record.key_events[1].id)
     assert link.adjacency.value == "adjacent"
     assert link.level_span == 4 and link.crosses_levels is True
     # The levels the author placed are theirs, and are attributed as such.
@@ -123,20 +131,25 @@ def test_a_two_ke_one_ker_aop_is_authored_end_to_end(store, snapshot):
     assert "placed by" in record.key_events[0].level_annotation()
 
 
-def test_the_authored_ker_id_matches_the_one_the_ker_route_would_use(store, snapshot):
-    """One id rule, so the AOP stores the relationship where the KER page finds it."""
-    from backend.store.evaluation_ids import custom_ke_token, custom_ker_id
-
+def test_the_authored_ker_id_is_minted_not_derived_from_the_titles(store, snapshot):
+    """The title-derived ``custom:`` id is gone for new relationships (owner decision)."""
     record = orch.author_aop("Identity check", store=store)
     record = orch.apply_structure(
         record,
         [_user_ke("ke-a", "Upstream event"), _user_ke("ke-b", "Downstream event")],
         [_user_ker("ke-a", "ke-b")],
         store=store, snapshot=snapshot)
-    expected = custom_ker_id(
-        custom_ke_token(None, "Upstream event"[:30], "Upstream event"),
-        custom_ke_token(None, "Downstream event"[:30], "Downstream event"))
-    assert record.ker_links[0].ker_id == expected
+    ker_id = record.ker_links[0].ker_id
+    assert ker_id.startswith("PR") and "upstream" not in ker_id.lower()
+    # Re-saving the same pair keeps the id instead of minting a duplicate.
+    again = orch.apply_structure(
+        record,
+        [_user_ke("ke-a", "Upstream event"), _user_ke("ke-b", "Downstream event")],
+        [_user_ker("ke-a", "ke-b")],
+        store=store, snapshot=snapshot)
+    assert [link.ker_id for link in again.ker_links] == [ker_id]
+    assert [ke.id for ke in again.key_events] == [
+        ke.id for ke in record.key_events]
 
 
 # ── 3b. adjacency is authored, never defaulted (A-09) ────────────────────────
@@ -473,6 +486,7 @@ def test_removing_a_relationship_and_then_its_key_event(store, snapshot):
         [_user_ker("ke-a", "ke-b")],
         store=store, snapshot=snapshot)
     ker_id = record.ker_links[0].ker_id
+    kept_id = record.ke("ke-b").id
 
     # A key event a relationship still uses is refused, not cascaded.
     with pytest.raises(ValueError, match="still used by relationship"):
@@ -481,8 +495,8 @@ def test_removing_a_relationship_and_then_its_key_event(store, snapshot):
     record = orch.remove_ker(record, ker_id, store=store)
     assert record.ker_links == []
     record = orch.remove_ke(record, "ke-a", store=store)
-    assert [ke.id for ke in record.key_events] == ["ke-b"]
-    assert AopStore(store).get(record.id).key_events[0].id == "ke-b"
+    assert [ke.id for ke in record.key_events] == [kept_id]
+    assert AopStore(store).get(record.id).key_events[0].id == kept_id
 
     with pytest.raises(LookupError):
         orch.remove_ker(record, "no-such-ker", store=store)

@@ -50,7 +50,17 @@ from backend.models.aop import (
 from backend.models.evaluation import EvaluationRecord, TopicResult
 from backend.models.xsd_types import KeyEventStructure
 from backend.store.aop_db import AopStore
-from backend.store.evaluation_ids import custom_ke_token, custom_ker_id
+from backend.store.entity_ids import (
+    LEGACY_AOP_PREFIX,
+    equivalent_ids,
+    is_authored_id,
+    mint_aop_id,
+    mint_canonical_id,
+    new_ke_id,
+    new_ker_id,
+    resolve_entity_id,
+)
+from backend.sources.identifiers import is_ponder_minted
 
 log = logging.getLogger(__name__)
 
@@ -588,9 +598,12 @@ def level_ladder_payload() -> list[str]:
 # user-authored one has no snapshot entry and is assessed through the custom-KER
 # pipeline. One AOP may hold both.
 
-#: ``user:<short-uuid>``. Deliberately not a number: an AOP id that looks like an
-#: AOP-Wiki id would be read as one everywhere it is printed.
-USER_AOP_PREFIX = "user:"
+#: The legacy ``user:<short-uuid>`` form. New AOPs get a ``PA`` code from
+#: ``allocate_checked`` and keep this form as an alias in ``entity_aliases``;
+#: stored ``user:`` ids keep resolving. Deliberately not a number either way: an
+#: AOP id that looks like an AOP-Wiki id would be read as one everywhere it is
+#: printed.
+USER_AOP_PREFIX = LEGACY_AOP_PREFIX
 
 
 def author_aop(
@@ -614,7 +627,7 @@ def author_aop(
         raise ValueError("A new AOP needs a title.")
     record = AopEvaluationRecord(
         id=str(uuid.uuid4()),
-        aop_id=f"{USER_AOP_PREFIX}{uuid.uuid4().hex[:8]}",
+        aop_id=mint_aop_id(store.conn),
         origin=AuthoredOrigin.USER,
         authored_by=authored_by or "an unidentified user",
         title=clean,
@@ -663,8 +676,33 @@ def ke_match_candidates(title: str, snapshot, *, limit: int = 5
     ]
 
 
+def _is_authored_ref(value: str) -> bool:
+    """True for an id Ponder minted (PK/PR/PA, uke:/uker:), as opposed to a
+    client-chosen placeholder such as ``user:ke-1-thyroid``."""
+    return is_authored_id(value) or is_ponder_minted(value)
+
+
+def _stored_forms(store, value: str) -> list[str]:
+    """Every spelling of ``value`` that may already be stored for this entity."""
+    if store is None:
+        return [value] if value else []
+    try:
+        return equivalent_ids(store.conn, value)
+    except Exception:                       # noqa: BLE001
+        return [value] if value else []
+
+
+def _mint(store, kind: str) -> str:
+    """A fresh authored id. With no store to allocate against, an unallocated
+    ``uke:``/``uker:`` uuid: still independent of any title."""
+    if store is not None:
+        return mint_canonical_id(store.conn, kind)
+    return new_ke_id() if kind == "ke" else new_ker_id()
+
+
 def _authored_key_event(item: dict, *, snapshot, existing: AopKeyEvent | None,
-                        order_index: int, edited_by: str) -> AopKeyEvent:
+                        order_index: int, edited_by: str,
+                        store=None) -> AopKeyEvent:
     """One submitted key event, reconciled.
 
     An event marked ``aopwiki`` must carry its AOP-Wiki id and is replaced by the
@@ -701,8 +739,21 @@ def _authored_key_event(item: dict, *, snapshot, existing: AopKeyEvent | None,
                 f"that already exists creates a second entity whose relationship "
                 f"can never be compared with the authored page.")
         short = str(item.get("short_name") or "").strip() or title[:60]
-        local_id = str(item.get("id") or "").strip() or (
-            f"custom-ke:{short.lower().replace(' ', '-')[:50]}")
+        # An id is never a function of a title. A key event already in this AOP
+        # keeps its id (stored legacy ids included); an id Ponder minted (an
+        # authored key event the client created first) is kept as its canonical
+        # form; anything else is a client placeholder and is replaced by a
+        # freshly minted id. ``apply_structure`` remaps relationship endpoints.
+        supplied = str(item.get("id") or "").strip()
+        if existing is not None:
+            local_id = existing.id
+        elif supplied and store is not None and _is_authored_ref(
+                resolve_entity_id(store.conn, supplied) or ""):
+            local_id = resolve_entity_id(store.conn, supplied)
+        elif supplied and _is_authored_ref(supplied):
+            local_id = supplied
+        else:
+            local_id = _mint(store, "ke")
         structure = KeyEventStructure(
             id=local_id,
             aop_wiki_id=None,
@@ -764,7 +815,8 @@ def _authored_key_event(item: dict, *, snapshot, existing: AopKeyEvent | None,
 
 def _authored_link(item: dict, *, record: AopEvaluationRecord,
                    by_id: dict[str, AopKeyEvent], order_index: int,
-                   existing: dict[str, AopKerLink]) -> AopKerLink:
+                   existing: dict[str, AopKerLink], store=None,
+                   taken: set[str] | None = None) -> AopKerLink:
     """One submitted relationship, with its adjacency stated rather than assumed."""
     origin = AuthoredOrigin(str(item.get("origin") or "user"))
     up_id = str(item.get("upstream_ke_id") or "").strip()
@@ -801,10 +853,9 @@ def _authored_link(item: dict, *, record: AopEvaluationRecord,
                 f"The user-authored relationship {up.title!r} → {dn.title!r} needs a "
                 f"short statement of why an existing AOP-Wiki relationship was not "
                 f"used.")
-        ker_id = str(item.get("ker_id") or "").strip() or custom_ker_id(
-            custom_ke_token(up.aopwiki_ke_id, up.short_name, up.title),
-            custom_ke_token(dn.aopwiki_ke_id, dn.short_name, dn.title),
-        )
+        ker_id = _authored_ker_id(
+            str(item.get("ker_id") or "").strip(), up, dn, existing=existing,
+            store=store, taken=taken or set())
 
     link = AopKerLink(
         ker_id=ker_id, order_index=order_index, adjacency=adjacency,
@@ -829,6 +880,33 @@ def _authored_link(item: dict, *, record: AopEvaluationRecord,
     return link
 
 
+def _authored_ker_id(supplied: str, up: AopKeyEvent, dn: AopKeyEvent, *,
+                     existing: dict[str, AopKerLink], store,
+                     taken: set[str]) -> str:
+    """The id of a user-authored relationship. Never derived from titles.
+
+    In order: the id of a relationship already in this AOP (a stored ``custom:``
+    id keeps working, as does one named by an alias); an id Ponder minted, which
+    is the authored relationship the client created first; the relationship
+    already joining these two endpoints; otherwise a freshly minted ``PR`` code.
+    """
+    if supplied:
+        for form in _stored_forms(store, supplied):
+            if form in existing:
+                return form
+        canonical = (resolve_entity_id(store.conn, supplied)
+                     if store is not None else supplied) or supplied
+        if _is_authored_ref(canonical) and canonical not in taken:
+            return canonical
+    for prior in existing.values():
+        if (prior.origin is AuthoredOrigin.USER
+                and prior.upstream_ke_id == up.id
+                and prior.downstream_ke_id == dn.id
+                and prior.ker_id not in taken):
+            return prior.ker_id
+    return _mint(store, "ker")
+
+
 def apply_structure(
     record: AopEvaluationRecord,
     key_events: list[dict],
@@ -850,12 +928,37 @@ def apply_structure(
     prior_kes = {ke.id: ke for ke in record.key_events}
     prior_links = {link.ker_id: link for link in record.ker_links}
 
+    def _prior_ke(supplied: str) -> AopKeyEvent | None:
+        for form in _stored_forms(store, supplied):
+            if form in prior_kes:
+                return prior_kes[form]
+        for prior in record.key_events:
+            if supplied and prior.client_ref == supplied:
+                return prior
+        return None
+
+    submitted: set[str] = set()
+    for item in key_events or []:
+        ref = str(item.get("id") or "").strip()
+        if ref and ref in submitted:
+            raise ValueError(f"Key event {ref!r} is listed twice in this AOP.")
+        submitted.add(ref)
+
     new_kes: list[AopKeyEvent] = []
+    id_map: dict[str, str] = {}      # a client placeholder -> the id it was given
     for i, item in enumerate(key_events or []):
-        new_kes.append(_authored_key_event(
-            item, snapshot=snapshot,
-            existing=prior_kes.get(str(item.get("id") or "").strip()),
-            order_index=i, edited_by=edited_by))
+        supplied = str(item.get("id") or "").strip()
+        ke = _authored_key_event(
+            item, snapshot=snapshot, existing=_prior_ke(supplied),
+            order_index=i, edited_by=edited_by, store=store)
+        if supplied and ke.origin is AuthoredOrigin.USER and supplied != ke.id:
+            id_map[supplied] = ke.id
+            ke.client_ref = supplied
+        prior_ke = _prior_ke(supplied)
+        if prior_ke is not None and prior_ke.client_ref and not ke.client_ref:
+            ke.client_ref = prior_ke.client_ref
+            id_map.setdefault(prior_ke.client_ref, ke.id)
+        new_kes.append(ke)
     seen: set[str] = set()
     for ke in new_kes:
         if ke.id in seen:
@@ -865,8 +968,14 @@ def apply_structure(
     by_id = {ke.id: ke for ke in new_kes}
     new_links: list[AopKerLink] = []
     for i, item in enumerate(ker_links or []):
+        item = dict(item)
+        for end in ("upstream_ke_id", "downstream_ke_id"):
+            ref = str(item.get(end) or "").strip()
+            item[end] = id_map.get(ref, ref)
         new_links.append(_authored_link(
-            item, record=record, by_id=by_id, order_index=i, existing=prior_links))
+            item, record=record, by_id=by_id, order_index=i,
+            existing=prior_links, store=store,
+            taken={lk.ker_id for lk in new_links}))
     link_ids: set[str] = set()
     for link in new_links:
         if link.ker_id in link_ids:
@@ -960,6 +1069,7 @@ def custom_ker_spec(record: AopEvaluationRecord, link: AopKerLink) -> dict:
                 "short_name": ke.short_name,
                 "description": ke.structure.description,
                 "origin": "custom",
+                "authored_id": ke.id,
                 "custom_justification": (ke.custom_justification
                                          or ke.structure.custom_justification
                                          or "Entered as part of a user-authored AOP.")}
@@ -969,6 +1079,9 @@ def custom_ker_spec(record: AopEvaluationRecord, link: AopKerLink) -> dict:
         "downstream": endpoint(dn),
         "relationship_title": link.title or f"{up.title} leads to {dn.title}",
         "description": link.custom_justification,
+        # The id this relationship is stored under, so the assessment lands on
+        # the AOP's own link instead of deriving a second id from the titles.
+        "authored_ker_id": link.ker_id,
     }
 
 

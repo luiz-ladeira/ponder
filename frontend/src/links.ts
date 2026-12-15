@@ -50,11 +50,13 @@ export type WikiOrigin = 'aopwiki' | 'user'
 /**
  * True for an AOP authored in Ponder rather than read from the wiki.
  *
- * `POST /aop/author` mints `user:<short-uuid>`; the prefix is the contract, so
- * it is tested here rather than re-derived at each call site.
+ * `POST /aop/author` mints a `PA` code (and keeps the old `user:<short-uuid>`
+ * form as an alias that still resolves), so both forms are recognised here
+ * rather than re-derived at each call site.
  */
 export function isUserAuthoredAopId(aopId?: string | null): boolean {
-  return (aopId || '').trim().toLowerCase().startsWith('user:')
+  const id = (aopId || '').trim()
+  return id.toLowerCase().startsWith('user:') || /^PA\d+$/i.test(id)
 }
 
 /** An AOP-Wiki numeric identifier, or '' when the value is not one. */

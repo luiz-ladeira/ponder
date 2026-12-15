@@ -453,12 +453,19 @@ class KeSpec(BaseModel):
     description: str = ""
     origin: str = "aop-wiki"
     custom_justification: str | None = None
+    # The id of the authored key event this endpoint IS (PK…, or a stored
+    # legacy id). Absent for a new event, which then gets a freshly minted id.
+    authored_id: str | None = None
 
 
 class CustomKerSpec(BaseModel):
     """A relationship assembled by the user from two reconciled endpoints."""
     upstream: KeSpec
     downstream: KeSpec
+    # The id of the authored relationship this assessment belongs to (PR…, its
+    # uker: alias, or a stored legacy ``custom:`` id). Absent for a new one,
+    # which then gets a freshly minted id: the id is never built from titles.
+    authored_ker_id: str | None = None
     relationship_title: str = ""
     description: str = ""
 
@@ -883,8 +890,10 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
     # it will be stored under so re-running the same pair versions it rather than
     # creating a parallel entry.
     if req.custom_ker is not None and not req.ker_id:
-        req = req.model_copy(update={"ker_id": _custom_ker_id(req.custom_ker)})
-    existing = _store.list_evaluations_for_ker(req.ker_id)
+        given = _given_custom_ker_id(req.custom_ker)
+        if given:
+            req = req.model_copy(update={"ker_id": given})
+    existing = _store.list_evaluations_for_ker(req.ker_id) if req.ker_id else []
     if existing and not req.force_new:
         return {
             "status": "existing",
@@ -896,6 +905,11 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
             "message": "Evaluations exist. Set force_new=true to run a new one.",
         }
     _require_segmenter()
+    if req.custom_ker is not None and not req.ker_id:
+        # A new custom relationship: its id is minted once, here, so the job and
+        # every later request quote the same one.
+        req = req.model_copy(update={"ker_id": _custom_ker_id(req.custom_ker,
+                                                              mint=True)})
     job_id = str(uuid.uuid4())
     _jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None, "error": None, "cancelled": False}
     # The key and the project are read HERE, while the request context still
@@ -931,23 +945,49 @@ def _project_for_new_work(request) -> str | None:
     return mine[0]["id"] if mine else None
 
 
-def _custom_ker_id(spec: "CustomKerSpec") -> str:
+def _given_custom_ker_id(spec: "CustomKerSpec") -> str | None:
+    """The authored id the caller named for this relationship, canonicalised.
+
+    A stored legacy ``custom:`` id is returned as written (its evaluations are
+    stored under it); an alias (``uker:…``) resolves to the ``PR`` code. Anything
+    that is not an id Ponder issued is refused: it would be a client-chosen
+    storage key.
     """
-    A stable identifier for a user-assembled relationship.
+    from backend.store.entity_ids import (
+        is_authored_id, legacy_kind, resolve_entity_id)
+    from backend.sources.identifiers import is_ponder_minted
 
-    AOP lane, round 2: the rule moved to ``backend.store.evaluation_ids`` so the
-    AOP authoring route derives the SAME identifier for the same pair of
-    endpoints. Two implementations of it would have let an authored relationship
-    be stored under one id and looked up under another.
+    given = (spec.authored_ker_id or "").strip()
+    if not given:
+        return None
+    if legacy_kind(given):
+        return given
+    canonical = resolve_entity_id(_store.conn, given) or given
+    if not (is_authored_id(canonical) or is_ponder_minted(canonical)):
+        raise HTTPException(
+            400, f"{given!r} is not a relationship id Ponder issued. Create the "
+                 f"relationship first, or leave the id out to have one minted.")
+    return canonical
+
+
+def _custom_ker_id(spec: "CustomKerSpec", *, mint: bool = False) -> str:
+    """The identifier of a user-assembled relationship.
+
+    Never derived from the endpoint titles: two users who typed the same pair
+    got the same id, which put their private work under one key. The caller's
+    ``authored_ker_id`` wins; otherwise a ``PR`` code is allocated when ``mint``
+    is set, and a throwaway ``uker:`` uuid (nothing allocated, nothing stored)
+    when it is not, which is all a strategy preview needs.
     """
-    from backend.store.evaluation_ids import custom_ke_token, custom_ker_id
+    given = _given_custom_ker_id(spec)
+    if given:
+        return given
+    from backend.store.entity_ids import mint_canonical_id, new_ker_id
+    return mint_canonical_id(_store.conn, "ker") if mint else new_ker_id()
 
-    def token(ke: "KeSpec") -> str:
-        return custom_ke_token(ke.aop_wiki_id, ke.short_name, ke.title)
-    return custom_ker_id(token(spec.upstream), token(spec.downstream))
 
-
-def _resolve_custom_endpoint(ke: "KeSpec", snapshot) -> KeyEventStructure:
+def _resolve_custom_endpoint(ke: "KeSpec", snapshot, *,
+                             mint: bool = False) -> KeyEventStructure:
     """Resolve one endpoint: an AOP-Wiki event is fetched, a custom one is built."""
     if ke.origin == "aop-wiki" or ke.aop_wiki_id:
         if not ke.aop_wiki_id:
@@ -982,9 +1022,16 @@ def _resolve_custom_endpoint(ke: "KeSpec", snapshot) -> KeyEventStructure:
     # every surface that shows an id (the privacy exposure behind OD-P2-05).
     # It is now allocated. The owner's resolution makes NF-12 canonical, and
     # ``mint_canonical_id`` writes the NA-04 form beside it as an alias.
-    from backend.store.entity_ids import mint_canonical_id
+    from backend.store.entity_ids import (
+        legacy_kind, mint_canonical_id, new_ke_id, resolve_entity_id)
+    given = (ke.authored_id or "").strip()
+    if given:
+        ke_id = given if legacy_kind(given) else (
+            resolve_entity_id(_store.conn, given) or given)
+    else:
+        ke_id = mint_canonical_id(_store.conn, "ke") if mint else new_ke_id()
     return KeyEventStructure(
-        id=mint_canonical_id(_store.conn, "ke"),
+        id=ke_id,
         aop_wiki_id=None,
         title=title,
         short_name=short,
@@ -994,7 +1041,7 @@ def _resolve_custom_endpoint(ke: "KeSpec", snapshot) -> KeyEventStructure:
     )
 
 
-def _resolve_ker_inputs(req: "KerRequest"):
+def _resolve_ker_inputs(req: "KerRequest", *, mint: bool = False):
     """
     The relationship and its two endpoints for this request.
 
@@ -1004,8 +1051,8 @@ def _resolve_ker_inputs(req: "KerRequest"):
     """
     if req.custom_ker is not None:
         spec = req.custom_ker
-        up_ke = _resolve_custom_endpoint(spec.upstream, _snapshot)
-        dn_ke = _resolve_custom_endpoint(spec.downstream, _snapshot)
+        up_ke = _resolve_custom_endpoint(spec.upstream, _snapshot, mint=mint)
+        dn_ke = _resolve_custom_endpoint(spec.downstream, _snapshot, mint=mint)
         if up_ke.origin == "aop-wiki" and dn_ke.origin == "aop-wiki":
             # Both endpoints exist in the wiki. That is a legitimate custom
             # relationship (the wiki may simply not link them), but if the wiki
@@ -1014,7 +1061,9 @@ def _resolve_ker_inputs(req: "KerRequest"):
                 "Custom relationship between two AOP-Wiki key events (%s → %s)",
                 up_ke.aop_wiki_id, dn_ke.aop_wiki_id,
             )
-        ker_id = _custom_ker_id(spec)
+        from backend.store.entity_ids import is_custom_ker_id
+        ker_id = (req.ker_id if is_custom_ker_id(req.ker_id)
+                  else _custom_ker_id(spec, mint=mint))
         ker = KERStructure(
             id=ker_id,
             aop_wiki_id=None,
@@ -3148,8 +3197,9 @@ def _ker_id_is_from_aop_wiki(ker_id: str) -> bool:
     deriving ids from titles at all; until that lands this function is what
     stands between the bank and the titles.
     """
+    from backend.store.entity_ids import is_custom_ker_id
     rid = str(ker_id or "")
-    return bool(rid) and not rid.lower().startswith("custom:")
+    return bool(rid) and not is_custom_ker_id(rid)
 
 
 def _provenance_token(evaluation_id: str) -> str:
@@ -3781,7 +3831,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             progress("Assembling the manually entered relationship…")
         else:
             progress(f"Fetching KER {req.ker_id} structure…")
-        ker, up_ke, dn_ke, ker_id = _resolve_ker_inputs(req)
+        ker, up_ke, dn_ke, ker_id = _resolve_ker_inputs(req, mint=True)
         step("fetch", "done")
         progress(f"KER: {up_ke.title} → {dn_ke.title}")
         for _side, _ke in (("upstream", up_ke), ("downstream", dn_ke)):

@@ -228,4 +228,4 @@ def test_wiki_ids_stay_bare():
 
 def test_unknown_kind_is_refused(store):
     with pytest.raises(ValueError, match="unknown entity kind"):
-        mint_canonical_id(store.conn, "aop")
+        mint_canonical_id(store.conn, "zzz")

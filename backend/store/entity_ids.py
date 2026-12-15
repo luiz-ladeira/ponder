@@ -44,13 +44,17 @@ KER_PREFIX = "uker:"
 LEGACY_KE_PREFIX = "custom-ke:"
 LEGACY_KER_PREFIX = "custom:"
 
+#: The pre-NA-04 form of an authored AOP id, ``user:<8 hex>``. New AOPs get a
+#: ``PA`` code and keep this form as an alias.
+LEGACY_AOP_PREFIX = "user:"
+
 #: Namespace for the migration's deterministic minting. Fixed forever: changing
 #: it would mint a second id for every legacy entity on the next migration run.
 LEGACY_NAMESPACE = uuid.UUID("6f1f5a1e-4c1e-5d2b-9f6c-0b2a7d3e8c41")
 
 _BARE_WIKI = re.compile(r"^\d+$")
 
-ENTITY_KINDS: tuple[str, ...] = ("ke", "ker")
+ENTITY_KINDS: tuple[str, ...] = ("ke", "ker", "aop")
 
 
 # ── minting ───────────────────────────────────────────────────────────────────
@@ -82,10 +86,12 @@ def mint_canonical_id(conn, kind: str) -> str:
     """
     from backend.sources import identifiers as ids
 
-    entity_kind = (ids.EntityKind.KEY_EVENT if kind == "ke"
-                   else ids.EntityKind.RELATIONSHIP)
+    if kind == "aop":
+        return mint_aop_id(conn)
     if kind not in ENTITY_KINDS:
         raise ValueError(f"unknown entity kind {kind!r}; expected one of {ENTITY_KINDS}")
+    entity_kind = (ids.EntityKind.KEY_EVENT if kind == "ke"
+                   else ids.EntityKind.RELATIONSHIP)
     from backend.sources.persistence import allocate_checked
 
     canonical = allocate_checked(conn, entity_kind)
@@ -98,6 +104,36 @@ def mint_canonical_id(conn, kind: str) -> str:
         # write one must not stop an entity being created.
         logging.getLogger(__name__).debug(
             "could not register the NA-04 alias for %s", canonical, exc_info=True)
+    return canonical
+
+
+def new_aop_alias() -> str:
+    """A fresh ``user:<hex>`` alias for a newly minted AOP (never a canonical id)."""
+    return f"{LEGACY_AOP_PREFIX}{uuid.uuid4().hex[:8]}"
+
+
+def mint_aop_id(conn) -> str:
+    """The identifier a newly authored AOP gets: a ``PA`` code.
+
+    The old ``user:<hex>`` form is minted alongside and written into
+    ``entity_aliases``, so a client that still quotes it resolves to the same AOP.
+    """
+    from backend.sources import identifiers as ids
+    from backend.sources.persistence import allocate_checked
+
+    canonical = allocate_checked(conn, ids.EntityKind.AOP)
+    try:
+        ensure_entity_alias_table(conn)
+        for _ in range(5):
+            try:
+                register_alias(conn, new_aop_alias(), canonical,
+                               kind="aop", source="legacy-user-form")
+                break
+            except ValueError:      # an 8-hex collision: draw another
+                continue
+    except Exception:                      # noqa: BLE001
+        logging.getLogger(__name__).debug(
+            "could not register the user: alias for %s", canonical, exc_info=True)
     return canonical
 
 
@@ -161,6 +197,20 @@ def entity_kind(value: str | None) -> str | None:
     if text.startswith(KER_PREFIX):
         return "ker"
     return legacy_kind(text)
+
+
+def is_custom_ker_id(value: str | None) -> bool:
+    """True for a relationship id that AOP-Wiki does not hold.
+
+    The one test behind "is this relationship the wiki's?": a legacy
+    ``custom:`` id, an ``uker:`` id or a ``PR`` code is Ponder's, anything else
+    is read as a wiki id exactly as before.
+    """
+    from backend.sources.identifiers import is_ponder_minted
+
+    text = (value or "").strip()
+    return bool(text) and (legacy_kind(text) is not None
+                           or is_authored_id(text) or is_ponder_minted(text))
 
 
 def entity_origin(value: str | None) -> str:
@@ -249,7 +299,36 @@ def resolve_entity_id(conn, value: str | None) -> str | None:
         "SELECT entity_id FROM entity_aliases WHERE alias=?", [text]).fetchone()
     if row:
         return row[0]
-    return text if is_authored_id(text) else None
+    from backend.sources.identifiers import is_ponder_minted
+    return text if (is_authored_id(text) or is_ponder_minted(text)) else None
+
+
+def equivalent_ids(conn, value: str | None) -> list[str]:
+    """Every stored form of one entity id: the value, its current id, its aliases.
+
+    What a lookup by id should match, so ``user:ab12cd34`` and ``PA0003`` find the
+    same AOP and ``uker:<uuid>`` finds ``PR0007``. A value this store has never
+    heard of comes back alone, so a legacy id with no alias row still matches
+    exactly what it matched before.
+    """
+    text = (value or "").strip()
+    if not text:
+        return []
+    out = [text]
+    try:
+        # Read only: a lookup must not create a table (it may run against a
+        # file that is not the one that owns the alias table).
+        row = conn.execute(
+            "SELECT entity_id FROM entity_aliases WHERE alias=?", [text]).fetchone()
+        current = row[0] if row else text
+        if current not in out:
+            out.append(current)
+        for alias in aliases_of(conn, current):
+            if alias not in out:
+                out.append(alias)
+    except Exception:                      # noqa: BLE001 — a store without the table
+        pass
+    return out
 
 
 def aliases_of(conn, entity_id: str) -> list[str]:

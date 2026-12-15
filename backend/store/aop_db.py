@@ -122,12 +122,22 @@ class AopStore:
         """
         return self.store.conn
 
+    def _forms(self, entity_id: str) -> list[str]:
+        """Every stored spelling of an id (``PA0003``, its ``user:`` alias, ...)."""
+        from backend.store.entity_ids import equivalent_ids
+        return equivalent_ids(self.conn, str(entity_id)) or [str(entity_id)]
+
+    def _in(self, entity_id: str) -> tuple[str, list[str]]:
+        forms = self._forms(entity_id)
+        return ",".join("?" * len(forms)), forms
+
     # ── versions ──────────────────────────────────────────────────────────────
 
     def next_version(self, aop_id: str) -> int:
+        marks, forms = self._in(aop_id)
         row = self.conn.execute(
-            "SELECT COALESCE(MAX(version), 0) FROM aop_evaluations WHERE aop_id=?",
-            [str(aop_id)]).fetchone()
+            f"SELECT COALESCE(MAX(version), 0) FROM aop_evaluations "
+            f"WHERE aop_id IN ({marks})", forms).fetchone()
         return int(row[0] or 0) + 1
 
     # ── write ─────────────────────────────────────────────────────────────────
@@ -199,15 +209,34 @@ class AopStore:
 
     # ── read ──────────────────────────────────────────────────────────────────
 
+    def resolve_eval_id(self, value: str) -> str:
+        """The evaluation row id for ``value``, which may be an AOP id instead.
+
+        A row id is returned as is. A ``PA`` code or its ``user:`` alias names
+        the AOP, not one assembly of it, so it resolves to the latest version.
+        An unknown value comes back unchanged and finds nothing downstream.
+        """
+        text = str(value or "")
+        if self.conn.execute("SELECT 1 FROM aop_evaluations WHERE id=?",
+                             [text]).fetchone():
+            return text
+        marks, forms = self._in(text)
+        row = self.conn.execute(
+            f"SELECT id FROM aop_evaluations WHERE aop_id IN ({marks}) "
+            f"ORDER BY version DESC LIMIT 1", forms).fetchone()
+        return row[0] if row else text
+
     def get(self, aop_eval_id: str) -> AopEvaluationRecord | None:
+        aop_eval_id = self.resolve_eval_id(aop_eval_id)
         row = self.conn.execute(
             "SELECT payload FROM aop_evaluations WHERE id=?", [aop_eval_id]).fetchone()
         return AopEvaluationRecord.model_validate_json(row[0]) if row else None
 
     def list_for_aop(self, aop_id: str) -> list[AopEvaluationRecord]:
+        marks, forms = self._in(aop_id)
         rows = self.conn.execute(
-            "SELECT payload FROM aop_evaluations WHERE aop_id=? ORDER BY version",
-            [str(aop_id)]).fetchall()
+            f"SELECT payload FROM aop_evaluations WHERE aop_id IN ({marks}) "
+            f"ORDER BY version", forms).fetchall()
         return [AopEvaluationRecord.model_validate_json(r[0]) for r in rows]
 
     def list_all(self) -> list[dict]:
@@ -249,10 +278,11 @@ class AopStore:
         non-adjacent in AOP 42": adjacency is a property of the membership, so
         it can only be answered from here.
         """
+        marks, forms = self._in(ker_id)
         rows = self.conn.execute(
             "SELECT l.aop_eval_id, e.aop_id, l.adjacency, l.evaluation_id "
             "FROM aop_ker_links l JOIN aop_evaluations e ON e.id = l.aop_eval_id "
-            "WHERE l.ker_id=?", [str(ker_id)]).fetchall()
+            f"WHERE l.ker_id IN ({marks})", forms).fetchall()
         return [{"aop_eval_id": r[0], "aop_id": r[1], "adjacency": r[2],
                  "evaluation_id": r[3]} for r in rows]
 

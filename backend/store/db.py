@@ -1953,26 +1953,37 @@ class CausalityStore:
     def list_evaluations_for_ker(self, ker_id: str,
                                  project_ids: list[str] | None = None,
                                  ) -> list[EvaluationRecord]:
-        """Versions of one KER. ``project_ids`` restricts; empty returns none."""
+        """Versions of one KER. ``project_ids`` restricts; empty returns none.
+
+        ``ker_id`` may be any form of the relationship's id (``PR0007``, its
+        ``uker:`` alias): every stored spelling is matched.
+        """
+        from backend.store.entity_ids import equivalent_ids
+        forms = equivalent_ids(self.conn, ker_id) or [ker_id]
+        kmarks = ",".join("?" * len(forms))
         if project_ids is None:
             rows = self.conn.execute(
-                "SELECT payload FROM evaluations WHERE ker_id=? ORDER BY version",
-                [ker_id]).fetchall()
+                f"SELECT payload FROM evaluations WHERE ker_id IN ({kmarks}) "
+                "ORDER BY version", forms).fetchall()
         elif not project_ids:
             rows = []
         else:
             marks = ",".join("?" * len(project_ids))
             rows = self.conn.execute(
-                "SELECT payload FROM evaluations WHERE ker_id=? AND id IN "
+                f"SELECT payload FROM evaluations WHERE ker_id IN ({kmarks}) "
+                "AND id IN "
                 "(SELECT evaluation_id FROM evaluation_projects WHERE "
                 f"project_id IN ({marks})) ORDER BY version",
-                [ker_id, *project_ids]).fetchall()
+                [*forms, *project_ids]).fetchall()
         return [EvaluationRecord.model_validate_json(r[0]) for r in rows]
 
     def next_version(self, ker_id: str) -> int:
+        from backend.store.entity_ids import equivalent_ids
+        forms = equivalent_ids(self.conn, ker_id) or [ker_id]
         row = self.conn.execute(
-            "SELECT COALESCE(MAX(version),0)+1 FROM evaluations WHERE ker_id=?",
-            [ker_id],
+            "SELECT COALESCE(MAX(version),0)+1 FROM evaluations WHERE ker_id IN "
+            f"({','.join('?' * len(forms))})",
+            forms,
         ).fetchone()
         return row[0]
 

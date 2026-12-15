@@ -179,6 +179,12 @@ class AopKeyEvent(BaseModel):
     #: payload written before authored entities existed still loads.
     authored_id: str = ""
     authored_version: int = 0
+    #: The placeholder id the client used for this event when it was entered
+    #: (``user:ke-1-x``). The server mints the real id; a client that keeps
+    #: resending its own placeholder is matched back to the same event through
+    #: this field, so a re-save neither duplicates the event nor orphans the
+    #: assessments of its relationships. Empty for a stored event that predates it.
+    client_ref: str = ""
     level_origin: LevelOrigin = LevelOrigin.AOPWIKI
     #: Who placed the level, when ``level_origin`` is ``user``. Carried into the
     #: report and the exports: a placement is attributable or it is not a placement.
@@ -436,6 +442,12 @@ class AopEvaluationRecord(BaseModel):
         for k in self.key_events:
             if k.id == ke_id or k.structure.id == ke_id:
                 return k
+        # The placeholder the client entered the event under: the server has
+        # since minted its real id, and the client may still be quoting this.
+        if ke_id:
+            for k in self.key_events:
+                if k.client_ref == ke_id:
+                    return k
         return None
 
     def link(self, ker_id: str) -> AopKerLink | None:

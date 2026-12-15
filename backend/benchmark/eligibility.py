@@ -46,7 +46,8 @@ def ker_id_is_benchmark_eligible(ker_id: str) -> bool:
     at hand (a standalone custom relationship, assessed from the KER page).
     """
     text = str(ker_id or "").strip()
-    return bool(text) and not text.startswith(CUSTOM_KER_PREFIX)
+    from backend.store.entity_ids import is_custom_ker_id
+    return bool(text) and not is_custom_ker_id(text)
 
 
 def link_ineligibility_reasons(record: AopEvaluationRecord,

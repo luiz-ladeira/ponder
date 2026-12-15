@@ -27,6 +27,7 @@ from collections.abc import Callable
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.assessment.aop_export_readiness import readiness_from_payload
+from backend.store.entity_ids import entity_origin, equivalent_ids
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +84,11 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
             out.append({
                 "id": eval_id,
                 "aop_id": aop_id,
+                # Where the id comes from (aopwiki | ponder | legacy-custom) and
+                # every other form that resolves to it, e.g. the old user: id.
+                "id_origin": entity_origin(aop_id),
+                "aliases": [a for a in equivalent_ids(store.conn, aop_id)
+                            if a != aop_id],
                 "origin": data.get("origin", "aopwiki"),
                 "title": data.get("title", ""),
                 "version": int(version),
