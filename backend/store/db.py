@@ -1489,7 +1489,8 @@ class CausalityStore:
     # ── projects and membership ───────────────────────────────────────────────
 
     def create_project(self, *, name: str, owner_id: str,
-                       description: str = "") -> dict:
+                       description: str = "",
+                       start_mode: str | None = None) -> dict:
         from datetime import datetime, timezone
 
         from backend.store import accounts as _acc
@@ -1499,34 +1500,60 @@ class CausalityStore:
         public_id = next_project_id(self.conn)
         self.conn.execute(
             "INSERT INTO projects (id,public_id,name,description,owner_id,"
-            "created_at) VALUES (?,?,?,?,?,?)",
-            [pid, public_id, name.strip(), description, owner_id, now])
+            "created_at,start_mode) VALUES (?,?,?,?,?,?,?)",
+            [pid, public_id, name.strip(), description, owner_id, now,
+             start_mode])
         # The owner is a member with full rights, written explicitly so every
         # permission check reads one table instead of also special-casing owner.
         self.conn.execute("INSERT INTO project_members VALUES (?,?,?,?,?)",
                           [pid, owner_id, _acc.FULL, now, owner_id])
         return {"id": pid, "public_id": public_id, "name": name.strip(),
                 "description": description, "owner_id": owner_id,
-                "created_at": now}
+                "start_mode": start_mode, "created_at": now}
+
+    def set_project_owner(self, project_id: str, owner_id: str) -> None:
+        """Change ``projects.owner_id``.
+
+        DuckDB rewrites an updated foreign-key column as delete + insert, which
+        it refuses while ``project_members`` rows reference the project; so the
+        member rows are set aside and restored. Not one transaction: DuckDB
+        also refuses a delete and the update that depends on it inside one, so
+        the rows are put back in the ``finally`` whatever happens.
+        """
+        c = self.conn
+        c.execute("DROP TABLE IF EXISTS _owner_swap")
+        c.execute("CREATE TEMP TABLE _owner_swap AS "
+                  "SELECT * FROM project_members WHERE project_id=?",
+                  [project_id])
+        try:
+            c.execute("DELETE FROM project_members WHERE project_id=?",
+                      [project_id])
+            c.execute("UPDATE projects SET owner_id=? WHERE id=?",
+                      [owner_id, project_id])
+        finally:
+            c.execute("INSERT INTO project_members SELECT * FROM _owner_swap")
+            c.execute("DROP TABLE _owner_swap")
 
     def list_projects(self, user_id: str | None = None) -> list[dict]:
         """Projects a user belongs to; every project when ``user_id`` is None."""
         if user_id is None:
             rows = self.conn.execute(
                 "SELECT id,name,description,owner_id,"
-                "CAST(created_at AS VARCHAR),public_id FROM projects "
+                "CAST(created_at AS VARCHAR),public_id,start_mode FROM projects "
                 "ORDER BY created_at").fetchall()
             return [{"id": r[0], "name": r[1], "description": r[2],
                      "owner_id": r[3], "created_at": r[4], "rights": "full",
-                     "public_id": r[5] or ""}
+                     "public_id": r[5] or "", "start_mode": r[6],
+                     "is_owner": False}   # the route sets it for its caller
                     for r in rows]
         rows = self.conn.execute(
             "SELECT p.id,p.name,p.description,p.owner_id,"
-            "CAST(p.created_at AS VARCHAR),m.rights,p.public_id "
+            "CAST(p.created_at AS VARCHAR),m.rights,p.public_id,p.start_mode "
             "FROM projects p JOIN project_members m ON m.project_id=p.id "
             "WHERE m.user_id=? ORDER BY p.created_at", [user_id]).fetchall()
         return [{"id": r[0], "name": r[1], "description": r[2], "owner_id": r[3],
-                 "created_at": r[4], "rights": r[5], "public_id": r[6] or ""}
+                 "created_at": r[4], "rights": r[5], "public_id": r[6] or "",
+                 "start_mode": r[7], "is_owner": r[3] == user_id}
                 for r in rows]
 
     def rights_for(self, user_id: str, project_id: str | None) -> str | None:

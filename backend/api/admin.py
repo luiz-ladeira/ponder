@@ -439,6 +439,16 @@ def make_admin(store, current_caller, require_admin, public_user):
 
     # ── projects and membership ───────────────────────────────────────────
 
+    def _start_mode(payload: dict) -> str | None:
+        from backend.store.entities_db import PROJECT_START_MODES
+        mode = payload.get("start_mode")
+        if mode in (None, ""):
+            return None
+        if mode not in PROJECT_START_MODES:
+            raise HTTPException(
+                400, f"start_mode must be one of {list(PROJECT_START_MODES)}")
+        return mode
+
     @router.post("/projects")
     async def create_project(payload: dict,
                              caller: acc.Caller = Depends(current_caller)):
@@ -448,7 +458,8 @@ def make_admin(store, current_caller, require_admin, public_user):
         owner = str(payload.get("owner_id") or caller.user_id)
         if not store.get_user(owner):
             raise HTTPException(400, "No such owner")
-        p = store.create_project(name=name, owner_id=owner,
+        start_mode = _start_mode(payload)
+        p = store.create_project(name=name, owner_id=owner, start_mode=start_mode,
                                  description=str(payload.get("description") or ""))
         acc.record_audit(store.conn, actor=caller, action="project.create",
                          subject_kind="project", subject_id=p["id"],
@@ -912,7 +923,74 @@ def make_admin(store, current_caller, require_admin, public_user):
         """
         rows = (store.list_projects(None) if caller.is_admin
                 else store.list_projects(caller.user_id))
+        for r in rows:
+            r["is_owner"] = r["owner_id"] == caller.user_id
         return {"projects": rows, "is_admin": caller.is_admin}
+
+    @plain.post("/projects")
+    async def create_own_project(payload: dict,
+                                 caller: acc.Caller = Depends(current_caller)):
+        """Any approved user starts a project and owns it (full member)."""
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise HTTPException(400, "A project needs a name.")
+        p = store.create_project(
+            name=name, owner_id=caller.user_id, start_mode=_start_mode(payload),
+            description=str(payload.get("description") or "").strip())
+        acc.record_audit(store.conn, actor=caller, action="project.create",
+                         subject_kind="project", subject_id=p["id"],
+                         field="name", after=name)
+        return {**p, "rights": acc.FULL, "is_owner": True}
+
+    def _owned(project_id: str, caller: acc.Caller) -> str:
+        """The project's owner id; 404 if absent, 403 unless caller owns it
+        or is a tool admin. Policy has already refused non-members."""
+        row = store.conn.execute("SELECT owner_id FROM projects WHERE id=?",
+                                 [project_id]).fetchone()
+        if not row:
+            raise HTTPException(404, "Not found")
+        if row[0] != caller.user_id and not caller.is_admin:
+            raise HTTPException(403, "Only the project owner may do this.")
+        return row[0]
+
+    @plain.patch("/projects/{project_id}")
+    async def edit_own_project(project_id: str, payload: dict,
+                               caller: acc.Caller = Depends(current_caller)):
+        """Rename, describe or re-label a project: owner or tool admin."""
+        _owned(project_id, caller)
+        changes: dict[str, str | None] = {}
+        if "name" in payload:
+            changes["name"] = str(payload["name"] or "").strip()
+            if not changes["name"]:
+                raise HTTPException(400, "A project needs a name.")
+        if "description" in payload:
+            changes["description"] = str(payload["description"] or "").strip()
+        if "start_mode" in payload:
+            changes["start_mode"] = _start_mode(payload)
+        for field, value in changes.items():      # field names are fixed above
+            before = store.conn.execute(
+                f"SELECT {field} FROM projects WHERE id=?", [project_id]).fetchone()[0]
+            store.conn.execute(f"UPDATE projects SET {field}=? WHERE id=?",
+                               [value, project_id])
+            acc.record_audit(store.conn, actor=caller, action="project.update",
+                             subject_kind="project", subject_id=project_id,
+                             field=field, before=before, after=value)
+        return {"ok": True}
+
+    @plain.post("/projects/{project_id}/transfer-owner")
+    async def transfer_owner(project_id: str, payload: dict,
+                             caller: acc.Caller = Depends(current_caller)):
+        """Hand the project to an existing full member."""
+        old = _owned(project_id, caller)
+        target = str(payload.get("user_id") or "")
+        if store.rights_for(target, project_id) != acc.FULL:
+            raise HTTPException(
+                400, "The new owner must already be a full-access member.")
+        store.set_project_owner(project_id, target)
+        acc.record_audit(store.conn, actor=caller, action="project.transfer",
+                         subject_kind="project", subject_id=project_id,
+                         field="owner_id", before=old, after=target)
+        return {"ok": True, "owner_id": target}
 
     @plain.get("/capabilities")
     async def capabilities(caller: acc.Caller = Depends(current_caller)):

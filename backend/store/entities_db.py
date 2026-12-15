@@ -157,6 +157,25 @@ register_migration(28, "users.deleted_at (tombstone)", _m028_users_deleted_at,
 _register_global_migrations()
 
 
+def _m029_project_start_mode(conn) -> None:
+    """projects.start_mode: how the project was started (aop | ker), or NULL.
+
+    Informational only, so nothing depends on it; the values are checked by the
+    API (``PROJECT_START_MODES``) because DuckDB cannot add a CHECK to a column
+    after the table exists. Owning file: users (where ``projects`` lives).
+    """
+    conn.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS start_mode VARCHAR")
+
+
+#: Number 29 = highest used in either tree (26) plus a gap of 2; renumber at
+#: rebase onto the database split, with ``dbs=("users",)``.
+register_migration(29, "projects.start_mode (project console)",
+                   _m029_project_start_mode)
+
+#: The values ``projects.start_mode`` may hold. NULL means not said.
+PROJECT_START_MODES = ("aop", "ker")
+
+
 # ── reading and writing the join table ───────────────────────────────────────
 
 def projects_of_item(conn, kind: str, item_id: str) -> list[str]:

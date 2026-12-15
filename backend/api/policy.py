@@ -231,10 +231,15 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # project; a system administrator passes the same check, which is the
     # override the task asks for.
     ("PATCH", "/projects/{project_id}/visibility"): "administer",
-    # NS-05 (owner decision OD-02). Creating a project and granting access to
-    # one are both administrator acts now. ``POST /projects`` and the two
-    # member routes under ``/projects`` are gone; what is left is the request
-    # an ordinary user makes, which an administrator decides.
+    # NS-05. OD-02 is reversed: any approved user creates a project and owns
+    # it. Granting access to someone else's project stays an administrator act
+    # (the two member routes under ``/projects`` do not exist); a user asks and
+    # an administrator decides. Editing and handing over are ``administer``
+    # (full members; non-members get 404) and the handler then requires the
+    # owner or a tool administrator.
+    ("POST", "/projects"): "approved",
+    ("PATCH", "/projects/{project_id}"): "administer",
+    ("POST", "/projects/{project_id}/transfer-owner"): "administer",
     ("POST", "/projects/request-membership"): "approved",
 }
 

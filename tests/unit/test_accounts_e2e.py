@@ -590,24 +590,88 @@ def test_deleting_a_relationship_removes_every_version_and_keeps_statements(clie
 
 # ── project administrators, and the editable matrix ──────────────────────────
 
-def test_an_ordinary_user_can_no_longer_create_a_project(client):
-    """NS-05, owner decision OD-02. Projects are created by an administrator.
+def test_an_approved_user_creates_and_owns_a_project(client):
+    """NS-05. OD-02 is reversed: any approved user creates a project.
 
-    This reverses what the test here used to assert. The reason is not that
-    creating a folder is dangerous: it is that whoever created one could then
-    add anybody to it by email address, which made every project creator able
-    to share unpublished assessments with a new person, and made the member
-    route an account-enumeration oracle — "no account with that address" is an
-    answer about the installation, not about the project.
+    The creator is its owner and a full member. Joining someone else's project
+    is still a request an administrator decides (next test), so creating does
+    not let anyone add strangers by email address.
     """
     admin = _admin(client)
-    _uid, user = _make_user(client, admin, "founder@x.org", "Founder")
-    r = client.post("/projects", headers=user, json={"name": "Mine"})
-    assert r.status_code in (403, 404, 405), r.status_code
-    # The administrator's route still works.
+    uid, user = _make_user(client, admin, "founder@x.org", "Founder")
+    assert client.post("/projects", headers=user, json={}).status_code == 400
+    assert client.post("/projects", headers=user, json={
+        "name": "Mine", "start_mode": "nope"}).status_code == 400
+    r = client.post("/projects", headers=user, json={
+        "name": " Mine ", "description": "d", "start_mode": "ker"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["owner_id"] == uid and body["name"] == "Mine"
+    assert body["start_mode"] == "ker" and body["is_owner"] is True
+    mine = {p["id"]: p for p in client.get(
+        "/projects", headers=user).json()["projects"]}[body["id"]]
+    assert mine["rights"] == acc.FULL and mine["is_owner"] is True
+    assert mine["start_mode"] == "ker" and mine["owner_id"] == uid
+    audit = client.get("/admin/audit", headers=admin).json()["entries"]
+    assert any(e["action"] == "project.create" and e["subject_id"] == body["id"]
+               for e in audit)
+    # The administrator's route still works, with start_mode too.
     created = client.post("/admin/projects", headers=admin,
-                          json={"name": "Mine", "owner_id": _uid})
+                          json={"name": "Mine", "owner_id": uid,
+                                "start_mode": "aop"})
     assert created.status_code == 200, created.text
+    assert created.json()["start_mode"] == "aop"
+
+
+def test_only_the_owner_edits_or_transfers_a_project(client):
+    admin = _admin(client)
+    owner_id, owner = _make_user(client, admin, "own@x.org", "Owner")
+    pid = client.post("/projects", headers=owner,
+                      json={"name": "P"}).json()["id"]
+    full_id, full = _make_user(client, admin, "full@x.org", "Full", acc.FULL, pid)
+    _ro_id, ro = _make_user(client, admin, "ro@x.org", "RO", acc.READ_ONLY, pid)
+    _sid, stranger = _make_user(client, admin, "str@x.org", "Stranger")
+
+    # A full member who is not the owner, a read-only member: refused. A
+    # non-member: the project does not exist for them.
+    for who, code in ((full, 403), (ro, 403), (stranger, 404)):
+        assert client.patch(f"/projects/{pid}", headers=who,
+                            json={"name": "X"}).status_code == code
+        assert client.post(f"/projects/{pid}/transfer-owner", headers=who,
+                           json={"user_id": full_id}).status_code == code
+
+    r = client.patch(f"/projects/{pid}", headers=owner, json={
+        "name": "Renamed", "description": "new", "start_mode": "aop"})
+    assert r.status_code == 200, r.text
+    row = client.get("/projects", headers=owner).json()["projects"][0]
+    assert (row["name"], row["description"], row["start_mode"]) == (
+        "Renamed", "new", "aop")
+    assert client.patch(f"/projects/{pid}", headers=owner,
+                        json={"name": " "}).status_code == 400
+    assert client.patch(f"/projects/{pid}", headers=owner,
+                        json={"start_mode": "x"}).status_code == 400
+
+    # The target must be an existing FULL member.
+    for target in (_ro_id, _sid, "nobody"):
+        assert client.post(f"/projects/{pid}/transfer-owner", headers=owner,
+                           json={"user_id": target}).status_code == 400
+    ok = client.post(f"/projects/{pid}/transfer-owner", headers=owner,
+                     json={"user_id": full_id})
+    assert ok.status_code == 200, ok.text
+    # Roles are per project: the old owner stays a full member but can no
+    # longer edit; the new owner can, and is flagged as owner.
+    assert client.patch(f"/projects/{pid}", headers=owner,
+                        json={"name": "Back"}).status_code == 403
+    assert client.patch(f"/projects/{pid}", headers=full,
+                        json={"name": "Theirs"}).status_code == 200
+    assert client.get("/projects", headers=full).json()["projects"][0]["is_owner"]
+    assert not client.get("/projects", headers=owner).json()["projects"][0]["is_owner"]
+    # A tool administrator may edit any project.
+    assert client.patch(f"/projects/{pid}", headers=admin,
+                        json={"name": "Admin"}).status_code == 200
+    actions = [e["action"] for e in
+               client.get("/admin/audit", headers=admin).json()["entries"]]
+    assert "project.update" in actions and "project.transfer" in actions
 
 
 def test_a_member_asks_and_an_administrator_decides(client):

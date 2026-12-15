@@ -58,6 +58,9 @@ RIGHTS = (FULL, CURATOR, READ_ONLY)
 #: to be classified rather than silently defaulting to permitted.
 #: The DEFAULT matrix. Cumulative: every member reads and exports, a curator
 #: adds validation, full access adds authoring and project administration.
+#: Any approved user may create a project and becomes its owner; the owner
+#: (``projects.owner_id``) is always a full member and alone renames the
+#: project or hands it on. Rights are per project, never per account.
 #:
 #: These are defaults, not the rule in force. An administrator can change the
 #: matrix in the console and what is stored there wins — see
@@ -836,7 +839,7 @@ AUDIT_ACTIONS = (
     "user.create", "user.approve", "user.reject", "user.role",
     "user.disable", "user.enable", "user.password", "user.email",
     "user.profile", "user.delete", "user.link_orcid",
-    "project.create", "project.update", "project.delete",
+    "project.create", "project.update", "project.delete", "project.transfer",
     "membership.grant", "membership.revoke", "membership.request",
     "statement.update", "statement.delete", "visibility.change",
     "rights_matrix.change", "reconcile.repair",
@@ -902,7 +905,8 @@ def count_admins(conn, *, excluding: str | None = None) -> int:
 # member with no standing at all.
 #
 # The tier that was missing is the one between "has a session" and "is a user
-# of this installation". Membership is requested and approved (OD-02), so an
+# of this installation". Any approved user creates projects, but membership of
+# someone else's project is requested and approved (NS-05), so an
 # account exists before anyone has agreed that it should. Until then it must be
 # able to see its own status and nothing else — not the model list, not the
 # reference lookups that spend an upstream quota, and not the project picker.

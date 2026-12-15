@@ -44,17 +44,21 @@ def build() -> str:
       "level inside one project (`full`) | A rights level inside one project |")
     w("| Scope | The whole installation | That project only | That project only |")
     w("| Who gets it | Granted by another system administrator | **Whoever "
-      "creates the project**, automatically | Granted by the project's "
-      "administrator or a system administrator |")
+      "creates the project**, automatically | Granted by a "
+      "system administrator, on request |")
     w("| Governed by the rights matrix | **No** — holds every capability on "
       "every project | Yes | Yes |")
     w("| Other users' accounts | Creates, edits, disables, deletes | **No access** "
       "| **No access** |")
     w("| Other projects | Every one | None | None |")
     w("| The rights matrix | Edits it | Cannot see it | Cannot see it |\n")
-    w("A project administrator is an ordinary user. They grant access to their "
-      "own project **by email address** rather than choosing from a list, "
-      "because the installation's user register is not theirs to browse.\n")
+    w("Any approved user may create a project and becomes its **owner** and a "
+      "full member. Rights are per project: the same person may be full on one "
+      "project and read-only on another. Only the owner (or a system "
+      "administrator) renames a project or transfers ownership, and the new "
+      "owner must already be a full member. Other people join a project when "
+      "they ask and a system administrator grants it; the user register is "
+      "not theirs to browse.\n")
 
     w("## What each rights level may do, by default\n")
     w("Cumulative: every member reads and exports, a curator adds validation, "
@@ -103,7 +107,7 @@ def build() -> str:
                  "Which Claude model their runs use", "Their password",
                  "Their name and affiliation"):
         w(f"| {item} | Console → Account |")
-    w("| Creating a project (and administering it) | Console → Projects |\n")
+    w("| Creating a project (as its owner) | Console → Projects |\n")
     w("Their **email address** is not in that list: it is the login handle, so "
       "only a system administrator changes it — a mistyped address would "
       "otherwise lock someone out with nobody able to help. A stored API key "

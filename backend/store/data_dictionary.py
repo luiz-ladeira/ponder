@@ -316,6 +316,7 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "name": "The project's name.",
         "owner_id": "The user who owns the project.",
         "public_id": "The citable PJ\u2026 code of the project.",
+        "start_mode": "How the project was started, aop or ker; informational, NULL when not said.",
         "visibility": "Privacy level of the project, which its contents inherit (NP-01, NP-02).",
     },
     "retired_id": {
