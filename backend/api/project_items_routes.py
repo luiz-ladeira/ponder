@@ -27,13 +27,22 @@ from collections.abc import Callable
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.assessment.aop_export_readiness import readiness_from_payload
+from backend.store import accounts as acc
 from backend.store.entity_ids import entity_origin, equivalent_ids
 
 log = logging.getLogger(__name__)
 
 #: Statements each route issues, whatever the number of items. Named so the
 #: test asserts a number somebody chose rather than whatever it does today.
-QUERY_BUDGET = {"aops": 2, "items": 4}
+QUERY_BUDGET = {"aops": 2, "items": 4, "summary": 7}
+
+#: The capability each console action needs. The matrix in force decides who
+#: holds the capability; nothing here restates a rule about rights levels.
+ACTION_CAPABILITY = {
+    "run": "assess", "reassess": "assess", "review": "validate",
+    "annotate": "validate", "visualise": "read", "edit": "assess",
+    "export": "export", "share": "administer",
+}
 
 #: The ``project_items`` kinds this route reports, with the table each resolves
 #: against. ``aop_eval`` is handled on its own because it carries counts.
@@ -42,6 +51,53 @@ _ITEM_TABLES = {
     "authored_ke": ("authored_entities", "id"),
     "authored_ker": ("authored_entities", "id"),
 }
+
+
+def _json(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return None
+    return value
+
+
+def _rating(derived, overrides) -> str | None:
+    """The rating shown: a live overall override wins over the derived one."""
+    for o in _json(overrides) or []:
+        if o.get("consideration_key") == "overall" and not o.get("released"):
+            return o.get("rating")
+    return derived
+
+
+def _level(own, project_level: str) -> str:
+    """The level in force here: the item's own, else the project's."""
+    return own if own in ("private", "platform", "public") else project_level
+
+
+def _actions(caps: set[str], *, kind: str, origin: str, assessed: bool,
+             exportable: bool) -> list[str]:
+    """Allowed action names, in the order the console lists them."""
+    want = []
+    if kind != "ke":                  # a KE is read through its KER assessments
+        want.append("reassess" if assessed else "run")
+    if assessed:
+        want += ["review", "annotate"]
+    want.append("visualise")
+    if origin == "ponder":
+        want.append("edit")
+    if exportable:
+        want.append("export")
+    want.append("share")
+    return [a for a in want if ACTION_CAPABILITY[a] in caps]
+
+
+def _aop_progress(data: dict):
+    """``(links, done_links, readiness)`` of a stored AOP payload."""
+    links = data.get("ker_links", []) or []
+    done = [link for link in links
+            if link.get("status") == "done" and link.get("evaluation_id")]
+    return links, done, readiness_from_payload(data)
 
 
 def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
@@ -76,11 +132,8 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
             "ORDER BY a.created_at DESC", [project_id]).fetchall()
         out = []
         for eval_id, aop_id, version, payload, created_at, added_at, added_by in rows:
-            data = json.loads(payload) if isinstance(payload, str) else (payload or {})
-            links = data.get("ker_links", []) or []
-            done = [link for link in links
-                    if link.get("status") == "done" and link.get("evaluation_id")]
-            readiness = readiness_from_payload(data)
+            data = _json(payload) or {}
+            links, done, readiness = _aop_progress(data)
             out.append({
                 "id": eval_id,
                 "aop_id": aop_id,
@@ -153,5 +206,179 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                 "items": by_kind,
                 "counts": {k: len(v) for k, v in by_kind.items()},
                 "total": len(rows)}
+
+    @router.get("/projects/{project_id}/summary")
+    async def project_summary(project_id: str, request: Request):
+        """The project console in one request: metadata, rights, three sections.
+
+        ``aops``, ``kers`` and ``kes`` each hold one row per item with
+        ``id``, ``ponder_id``, ``origin`` (``aopwiki`` | ``ponder``), ``title``,
+        ``visibility`` (the level in force here) and ``own_visibility``,
+        ``rating``, ``last_run``, ``blockers`` and ``actions``. ``actions`` is
+        what THIS caller may do, from the live rights matrix; a non-member
+        reading a platform or public project gets read and export only.
+
+        **KE content is read through KER assessments.** A key event has no run
+        of its own here: its row is built from the KER assessments in this
+        project that name it as upstream or downstream (``from_kers``), plus
+        any authored KE or KE assessment placed in the project. KER
+        assessments are placed through ``evaluation_projects`` (not
+        ``project_items``); AOPs, KE assessments and authored items through
+        ``project_items``.
+
+        Five statements besides the matrix lookup, whatever the project holds.
+        Membership is the middleware's; a public project's body passes through
+        the anonymising filter there, and ``owner_id`` is withheld from
+        non-members regardless.
+        """
+        store = _store()
+        c = store.conn
+        project = c.execute(
+            "SELECT public_id, name, description, start_mode, owner_id, "
+            "visibility FROM projects WHERE id=?", [project_id]).fetchone()
+        if not project:
+            raise HTTPException(404, "Not found")
+        caller = request.state.caller
+        rights = getattr(request.state, "rights", None)
+        member = bool(rights) or caller.is_admin
+        if member:
+            matrix = store.capability_matrix()
+            caps = {cap for cap, _ in acc.CAPABILITIES
+                    if caller.may(cap, [rights] if rights else [], matrix)}
+        else:
+            caps = {"read", "export"}      # visibility never grants writing
+        plevel = project[5] if project[5] in ("private", "platform",
+                                              "public") else "private"
+
+        def row(kind, item_id, ponder_id, title, own, *, rating=None,
+                last_run=None, blockers=(), assessed=False, exportable=False,
+                **extra):
+            origin = entity_origin(ponder_id)
+            origin = "aopwiki" if origin == "aopwiki" else "ponder"
+            return {"id": item_id, "ponder_id": ponder_id, "origin": origin,
+                    "title": title or "", "visibility": _level(own, plevel),
+                    "own_visibility": own or "inherit", "rating": rating,
+                    "last_run": last_run, "blockers": list(blockers),
+                    "actions": _actions(caps, kind=kind, origin=origin,
+                                        assessed=assessed,
+                                        exportable=exportable), **extra}
+
+        aops = []
+        for eid, aop_id, payload, created, own in c.execute(
+                "SELECT a.id, a.aop_id, a.payload, CAST(a.created_at AS "
+                "VARCHAR), a.visibility FROM project_items pi JOIN "
+                "aop_evaluations a ON a.id = pi.item_id WHERE pi.project_id=? "
+                "AND pi.item_kind='aop_eval' ORDER BY a.created_at DESC",
+                [project_id]).fetchall():
+            data = _json(payload) or {}
+            links, done, ready = _aop_progress(data)
+            top = (data.get("aop_topic_results") or {}).get("overall") or {}
+            aops.append(row(
+                "aop", eid, aop_id, data.get("title"), own,
+                rating=_rating(top.get("rating"), data.get("rating_overrides")),
+                last_run=created, blockers=ready["blockers"],
+                assessed=bool(done), exportable=ready["ready"],
+                n_kers=len(links), n_done=len(done)))
+
+        # KERs: the newest assessment of each, then authored ones not yet run.
+        kers: dict[str, dict] = {}
+        ke_titles: dict[str, str] = {}
+        from_kers: dict[str, list[dict]] = {}
+        for (eid, ker_id, created, own, up_id, up_t, dn_id, dn_t, woe,
+             overrides, stale) in c.execute(
+                "SELECT e.id, e.ker_id, CAST(e.created_at AS VARCHAR), "
+                "e.visibility, "
+                "COALESCE(json_extract_string(e.payload,'$.upstream_ke.aop_wiki_id'),"
+                "json_extract_string(e.payload,'$.upstream_ke.id')), "
+                "json_extract_string(e.payload,'$.upstream_ke.title'), "
+                "COALESCE(json_extract_string(e.payload,'$.downstream_ke.aop_wiki_id'),"
+                "json_extract_string(e.payload,'$.downstream_ke.id')), "
+                "json_extract_string(e.payload,'$.downstream_ke.title'), "
+                "json_extract_string(e.payload,'$.tailored_bh.overall_ker_woe'), "
+                "CAST(json_extract(e.payload,'$.rating_overrides') AS VARCHAR), "
+                "json_extract_string(e.payload,'$.ratings_stale') "
+                "FROM evaluations e JOIN evaluation_projects ep "
+                "ON ep.evaluation_id = e.id WHERE ep.project_id=? "
+                "QUALIFY ROW_NUMBER() OVER (PARTITION BY e.ker_id "
+                "ORDER BY e.is_canonical DESC, e.version DESC) = 1 "
+                "ORDER BY e.created_at DESC", [project_id]).fetchall():
+            blockers = []
+            if not woe:
+                blockers.append("Not rated yet.")
+            if stale == "true":
+                blockers.append("Ratings are stale: reassess.")
+            kers[ker_id] = row(
+                "ker", eid, ker_id, f"{up_t} \u2192 {dn_t}", own,
+                rating=_rating(woe, overrides), last_run=created,
+                blockers=blockers, assessed=True, exportable=True,
+                upstream_ke=up_id, downstream_ke=dn_id)
+            for ke_id, ke_title in ((up_id, up_t), (dn_id, dn_t)):
+                ke_titles.setdefault(ke_id, ke_title or "")
+                from_kers.setdefault(ke_id, []).append(
+                    {"evaluation_id": eid, "ker_id": ker_id})
+
+        kes: dict[str, dict] = {}
+        for eid, ke_id, created, own, title, complete in c.execute(
+                "SELECT k.id, k.ke_id, CAST(k.created_at AS VARCHAR), "
+                "k.visibility, json_extract_string(k.payload,"
+                "'$.structure.title'), k.complete FROM project_items pi "
+                "JOIN ke_evaluations k ON k.id = pi.item_id "
+                "WHERE pi.project_id=? AND pi.item_kind='ke_eval' "
+                "QUALIFY ROW_NUMBER() OVER (PARTITION BY k.ke_id "
+                "ORDER BY k.version DESC) = 1", [project_id]).fetchall():
+            kes[ke_id] = row("ke", eid, ke_id, title, own, last_run=created,
+                             blockers=[] if complete else ["Not complete."],
+                             assessed=True, exportable=True)
+
+        for eid, kind, own, p in c.execute(
+                "SELECT ae.id, ae.kind, ae.visibility, v.payload "
+                "FROM project_items pi "
+                "JOIN authored_entities ae ON ae.id = pi.item_id "
+                "JOIN authored_entity_versions v ON v.entity_id = ae.id "
+                "AND v.version = ae.current_ver "
+                "WHERE pi.project_id=? AND pi.item_kind IN "
+                "('authored_ke','authored_ker') AND ae.deleted_at IS NULL",
+                [project_id]).fetchall():
+            data = _json(p) or {}
+            if kind == "ker":
+                if eid in kers:          # assessed: the assessment row wins
+                    kers[eid]["origin"] = "ponder"
+                    kers[eid]["own_visibility"] = own or "inherit"
+                    kers[eid]["visibility"] = _level(own, plevel)
+                    continue
+                s = data.get("structure") or {}
+                kers[eid] = row(
+                    "ker", eid, eid, data.get("title"), own,
+                    blockers=["Not assessed yet."], last_run=None,
+                    upstream_ke=s.get("upstream_ke_id"),
+                    downstream_ke=s.get("downstream_ke_id"))
+            elif eid not in kes:
+                kes[eid] = row("ke", eid, eid,
+                               (data.get("structure") or {}).get("title"),
+                               own)
+
+        # KEs that only appear as the ends of KER assessments.
+        for ke_id, links in from_kers.items():
+            kes.setdefault(ke_id, row("ke", ke_id, ke_id, ke_titles[ke_id],
+                                      None, assessed=True, exportable=True))
+        for ke_id, r in kes.items():
+            r["from_kers"] = from_kers.get(ke_id, [])
+            if not r["from_kers"] and not r["last_run"]:
+                r["blockers"] = ["No KER assessment in this project uses it."]
+            if r["from_kers"] and not r["last_run"]:
+                r["last_run"] = max(
+                    kers[k["ker_id"]]["last_run"] for k in r["from_kers"])
+
+        return {
+            "project": {"id": project_id, "public_id": project[0] or "",
+                        "name": project[1], "description": project[2] or "",
+                        "start_mode": project[3], "visibility": plevel,
+                        "owner_id": project[4] if member else None},
+            "rights": rights if member else None,
+            "is_owner": member and project[4] == caller.user_id,
+            "capabilities": sorted(caps),
+            "aops": aops, "kers": list(kers.values()),
+            "kes": list(kes.values()),
+        }
 
     return router

@@ -306,7 +306,7 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "added_at": "When the item was placed in the project.",
         "added_by": "Who placed it.",
         "item_id": "The item's own identifier, in its kind's scheme.",
-        "item_kind": "What kind of thing the item is: aop_eval, evaluation, ke, ker.",
+        "item_kind": "What kind of thing the item is: aop_eval, ke_eval, authored_ke, authored_ker, catalogue_row. KER assessments are not listed here: evaluation_projects places them.",
         "project_id": "The project this item belongs to.",
     },
     "project_members": {

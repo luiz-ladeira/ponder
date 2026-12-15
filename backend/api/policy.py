@@ -183,6 +183,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # on, which is the thing membership exists to decide.
     ("GET", "/projects/{project_id}/aops"): "read",
     ("GET", "/projects/{project_id}/items"): "read",
+    # The project console: metadata, caller rights and the three sections.
+    ("GET", "/projects/{project_id}/summary"): "read",
     ("PATCH", "/admin/users/{user_id}"): "admin",
     ("POST", "/admin/projects"): "admin",
     ("PATCH", "/admin/projects/{project_id}"): "admin",
