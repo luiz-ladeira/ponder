@@ -247,7 +247,8 @@ def structural_topics(record: AopEvaluationRecord,
         "aop_overview": TopicResult(
             topic_key="aop_overview", kind=overview.kind.value,
             narrative=(f"AOP {record.aop_id}: {record.title}. "
-                       f"AOP-Wiki development status — {status_bits}. "
+                       f"The AOP-Wiki version of this AOP has the status {status_bits}; "
+                       f"this Ponder assessment is a research draft and has no OECD status. "
                        f"{len(record.key_events)} key events and "
                        f"{len(record.ker_links)} relationships, of which "
                        f"{len(record.non_adjacent_links())} non-adjacent.\n\n"

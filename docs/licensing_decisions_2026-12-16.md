@@ -2693,3 +2693,25 @@ of them presumes a licence outcome, and all fifteen can be done this week.
 *Prepared 2026-12-10 against Ponder commit `c74c6b7`. Measurements in §2 were run on that copy.
 Technical entries: data-steward. Plain-language entries: scicomm-storyteller. For discussion with
 institutional counsel, the technology transfer office and the Data Protection Officer.*
+
+---
+
+## 9. Quotation questions for counsel (added 2026-12-16)
+
+Ponder stores short quotations from articles as evidence, and shows them to project members in full. Outside
+the project (exports and release files) a quotation is cut at 240 characters unless the article is CC0,
+public domain or CC BY. Short quotation with attribution is recognised in UK fair dealing (CDPA s.30) and
+in EU law (InfoSoc Directive, Art. 5(3)(d)). Three points are for counsel to answer:
+
+| # | Question | Why it matters to Ponder |
+|---|---|---|
+| Q1 | Does a quotation that is stored and served again by a platform count as quotation under those provisions? | The quote is kept in the database and re-served on each request, and the text is not written fresh for each reader. |
+| Q2 | Is 240 characters "no more than required" for the purpose? | The cap is a design choice; a lower or higher figure changes how much evidence a reviewer can read without opening the article. |
+| Q3 | Does a platform open to all approved users count as "public"? | It decides whether a public or platform project needs the cut quote for every reader outside the owning project. |
+
+Related, already listed above: B4-iii (whether quoting and chunking an article under a no-derivatives licence
+is a derivative) and C4 (share-alike). The owner has set the rule that nothing reaches a non-member of a
+project while the public option is switched off (decision QL-1, 2026-12-16).
+
+*The PDF of this document, `licensing_decisions_2026-12-10.pdf`, was built from the earlier text and does not
+contain this section; rebuild it before the next meeting.*

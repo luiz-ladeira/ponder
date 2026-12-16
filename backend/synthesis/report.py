@@ -139,10 +139,10 @@ def _render_topics_md(record: EvaluationRecord) -> list[str]:
                 # is not present in the export (see aopwiki.aops_referencing_ker).
                 _has_poc = any((r.get("point_of_contact") or "—") != "—" for r in t.table_rows)
                 if _has_poc:
-                    lines += ["| AOP | Title | Adjacency | Point of Contact | Licence | OECD Status |",
+                    lines += ["| AOP | Title | Adjacency | Point of Contact | Licence | OECD status (AOP-Wiki version) |",
                               "|---|---|---|---|---|---|"]
                 else:
-                    lines += ["| AOP | Title | Adjacency | Licence | OECD Status |",
+                    lines += ["| AOP | Title | Adjacency | Licence | OECD status (AOP-Wiki version) |",
                               "|---|---|---|---|---|"]
                 for row in t.table_rows:
                     aid = row.get("aop_id", "")

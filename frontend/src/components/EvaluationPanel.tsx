@@ -1383,7 +1383,7 @@ function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
                     <th style={{ padding: '4px 8px', textAlign: 'left' }}>Title</th>
                     <th style={{ padding: '4px 8px', textAlign: 'left' }}>Adjacency</th>
                     <th style={{ padding: '4px 8px', textAlign: 'left' }}>Author Status</th>
-                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>OECD Status</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>OECD status of the AOP-Wiki version</th>
                   </tr></thead>
                   <tbody>
                     {t.table_rows.map((r, i) => (

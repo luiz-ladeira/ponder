@@ -266,7 +266,7 @@ as the most restrictive tier in every release surface.
 
 | # | Decision | Default in this plan |
 |---|---|---|
-| D1 | Which licences count as known open | Owner answer 2026-12-15: no commercial Ponder instance is planned, so non-commercial licences are acceptable for caching. May be cached: CC0, PD, CC BY, CC BY-SA, CC BY-NC, CC BY-NC-SA. May be released as a full quote: CC0, PD, CC BY. Quotes from BY-SA and the NC licences are cut at the cap in exports, because a deposit can be reused commercially by others and a BY-SA quote may bring share-alike. The no-derivatives licences (CC BY-ND, CC BY-NC-ND) stay held until counsel answers whether quoting and chunking is a derivative. The architect would allow CC BY-ND for caching. Run the census first. This settles `docs/licensing_decisions_2026-12-10.md` B4 as B4-i plus B4-iv. |
+| D1 | Which licences count as known open | Owner answer 2026-12-15: no commercial Ponder instance is planned, so non-commercial licences are acceptable for caching. May be cached: CC0, PD, CC BY, CC BY-SA, CC BY-NC, CC BY-NC-SA. May be released as a full quote: CC0, PD, CC BY. Quotes from BY-SA and the NC licences are cut at the cap in exports, because a deposit can be reused commercially by others and a BY-SA quote may bring share-alike. The no-derivatives licences (CC BY-ND, CC BY-NC-ND) stay held until counsel answers whether quoting and chunking is a derivative. The architect would allow CC BY-ND for caching. Run the census first. This settles `docs/licensing_decisions_2026-12-16.md` B4 as B4-i plus B4-iv. |
 | D2 | An article flagged open access whose licence cannot be read | Treated as not open and not downloaded. A per-run opt-in to read such articles in memory is rejected, because it downloads text not shown to be open. |
 | D3 | Stored quotes | Kept as grounded. `quote_for_release` applies on every release surface. Members of the owning project see the stored quote with a licence badge in working views. |
 | D4 | Idle limit | 60 minutes of no access, with an 8-hour absolute maximum. Session length stays at 14 days. |
@@ -288,7 +288,7 @@ heartbeat, caps and eviction, closed-workspace refusal, no file written, rebuilt
 
 - The reassess route does not copy the user's API key into the job as `/evaluate` does, so it may fall back
   to the installation key. This is a separate defect found during the survey.
-- Counsel's answers on quotation and share-alike (`docs/licensing_decisions_2026-12-10.md` B4-iii and C4).
+- Counsel's answers on quotation and share-alike (`docs/licensing_decisions_2026-12-16.md` B4-iii and C4).
 - Europe PMC behaviour and licence vocabularies that need a live check: the `license` field values, whether
   `LICENSE:` works as a search clause, what `fullTextXML` returns for a non-open record, and Europe PMC's
   terms for metadata and abstracts.

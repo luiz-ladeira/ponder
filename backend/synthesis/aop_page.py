@@ -215,9 +215,9 @@ def build_aop_xml(record, children: dict | None = None,
     # 528 of the pinned snapshot's AOPs are BY-SA and 41 are open for adoption.
     # The ingested value is used; backend/export/licence.py owns the answer.
     _el(status_el, "wiki-license", for_record(record).xml_value)
-    oecd = (record.status or {}).get("oecd_status", "")
-    if oecd in ("WPHA/WNT Endorsed", "ESCA Approved", "Under Review", "Under Development"):
-        _el(status_el, "oecd-status", oecd)
+    # OECD status belongs to the versions deposited on AOP-Wiki. A Ponder
+    # assessment is a research draft and never carries it, whatever the
+    # AOP-Wiki version of the same AOP holds.
     _el(aop_el, "oecd-project", record.oecd_project or "Not stated")
     _el(aop_el, "handbook-version", "OECD AOP Developers' Handbook")
     _el(aop_el, "abstract", record.abstract or "Not stated")

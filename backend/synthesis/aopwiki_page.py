@@ -336,7 +336,7 @@ def _overview_inner(record) -> str:
         # "Licence", not "Author Status": the value is the XML <wiki-license>.
         # The real page's Author Status ("Open for citation & comment") is absent
         # from both the snapshot export and the live JSON feed.
-        sub = _table(["AOP Name", "Adjacency", "Licence", "OECD Status"], rows)
+        sub = _table(["AOP Name", "Adjacency", "Licence", "OECD status of the AOP-Wiki version"], rows)
     if aops is not None and getattr(aops, "methods", ""):
         sub += f'<p class="text-muted"><small><strong>Methods:</strong> {esc(aops.methods)}</small></p>'
     parts.append(_section("AOPs Referencing Relationship", sub, level=4, hid="aops_referencing",

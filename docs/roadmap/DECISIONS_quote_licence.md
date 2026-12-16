@@ -76,4 +76,4 @@ Old rows (817 statements for AOP189, all UNKNOWN, so cut in exports):
 ## Also open
 
 - One test fails in the latest full run: `test_aop_cancellation.py::test_run_ker_assessment_stops_between_full_text_fetches` (`backend/agent/orchestrator.py:144`, AttributeError). 2283 other tests pass. It looks like a 7c regression in a test fake, and I will fix it with whichever option you pick.
-- Counsel list: add the three quotation questions in D1 to `docs/licensing_decisions_2026-12-10.md`.
+- Counsel list: add the three quotation questions in D1 to `docs/licensing_decisions_2026-12-16.md`.

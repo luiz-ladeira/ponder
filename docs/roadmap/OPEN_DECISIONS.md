@@ -36,50 +36,45 @@ Answered by the product owner on 2026-12-16. Items still open are marked **OPEN*
 - **PC-7 Ontology list for the annotation dropdown.** Which ontologies to offer, and in which order. Kept open on
   the roadmap for the last week of December 2026.
 
-## OPEN: database split, quotes and licences (2026-12-16)
+## Decided 2026-12-16: quotes, licences, cache, catalogue
 
-Full options and recommendations: [DECISIONS_quote_licence.md](DECISIONS_quote_licence.md). The owner decides
-after the rebase and merge. Nothing below is implemented.
+Options and reasons: [DECISIONS_quote_licence.md](DECISIONS_quote_licence.md). Items marked *to build* are
+queued on the `dev` branch.
 
-- **QL-1 Non-members reading a public or platform project.** Cut quotes for them (recommended), hide them,
-  or leave them with a licence badge. Includes tightening `GET /aop/{id}/assessment` from "approved" to "read".
-- **QL-2 Verifying a cut quote.** Locator line (A), locator plus quote hash (B, recommended), cut around the
-  cited value (C), or nothing.
-- **QL-3 Catalogue method quotes.** Cut at the route using the source licence (recommended), store the licence
-  at extraction later, or leave as is.
-- **QL-4 Licence disagreement and old rows.** Stamp the more restrictive licence (recommended). For the 817
-  AOP189 statements: leave as UNKNOWN until re-assessment, or run a one-off backfill (recommended).
-- **QL-5 Small items.** Cut the key `quote` and remove the 80-character fragment from the progress log
-  (recommended yes); default 'UNKNOWN' (skip); `/prompts` and `/session-log` (no change).
-- **QL-6 Counsel.** Add the three quotation questions to `docs/licensing_decisions_2026-12-10.md`.
+- **QL-1 Non-members and public projects.** The public option is switched off completely for now and kept as a
+  future option. Nothing is readable by a non-member. `GET /aop/{id}/assessment` moves from "approved" to
+  "read". *To build.*
+- **QL-2 Verifying a cut quote.** Option B: locator line plus the quote hash (`quote_sha256`, backfilled from
+  the stored quote). *To build.*
+- **QL-3 Catalogue of methods.** A complete catalogue of methods for quantifying key events, with its own tab in
+  the console. Methods come from Methods2AOP (only what its licences allow) and from the papers Ponder reads.
+  The team is to list what is free to reuse and all requirements (method name, short description, limit of
+  quantification, limit of detection, controls and so on). Plan: [PLAN_methods_catalogue.md](PLAN_methods_catalogue.md).
+  The attached prototype is a starting point only.
+- **QL-4 Licence disagreement and old rows.** Stamp the more restrictive licence. The 817 AOP189 statements get
+  a one-off backfill of the licence (statement table, bank and evaluation payload). *To build; run only with a
+  backup, and the statements' content stays untouched.*
+- **QL-5 Small items.** Cut the key `quote`, and remove the 80-character fragment from the progress log.
+  Default 'UNKNOWN' stays. `/prompts` and `/session-log` unchanged. *To build.*
+- **QL-6 Counsel.** The three quotation questions are in `docs/licensing_decisions_2026-12-16.md` (section 9;
+  the file name carries the new date). Done.
+- **QL-8 Deployment.** The full-text cache must work for several users at the same time. *To build:* check
+  that one worker serves many users safely (per-user isolation, locking), and design the multi-worker option
+  before any multi-worker deployment.
+- **QL-9 Old copies.** Destroyed on 2026-12-16 at the owner's request.
+- **AOP-Wiki OECD status.** The status belongs to the versions deposited on AOP-Wiki. A Ponder assessment may
+  say that the AOP-Wiki version has that status, and never claims it for the Ponder version, which is a draft
+  for research. Done in the overview narrative, the AOP XML and the table headings.
+- **CR-1 Design system.** Stays as it is: only the rating marks are carried.
+- **CR-2 Hand-check checklist.** Dropped.
+- **CR-4 Live admin sign-in.** Stays as it is.
+- **CR-5, CR-6 Assessments.** No AOP assessment is run now. AOP189 stays as is. AOP 154 stays the candidate.
 - **QL-7 Privacy notice.** Operator identity and contact, hosting details and the retention periods are
-  proposals until counsel confirms them.
-- **QL-8 Deployment.** The full-text session cache lives in one process's memory, so the dev version runs a
-  single worker. Revisit before any multi-worker deployment.
-- **QL-9 Old copies.** `data/legacy/old-copies/` holds article text and the deleted user's data. Destroy it
-  when the owner asks.
+  proposals until counsel confirms them. Still open.
 
-## OPEN: after the merge and the carry of older work (2026-12-16)
+## OPEN
 
-Decided and done: the database split, the project console and the structure-only rule for AOP-Wiki are on
-`main`; the older uncommitted work (PRISMA flow, rating-vote fix, AOP licence notice, export file names,
-Methods2AOP seed, admin user ETag, Gemini clean-up, four ratings on the AOP-Wiki page, pathway edge routing,
-landing page and keyboard access, evidence screens, error messages, public Explorer, console labels and narrow
-screens, agent-team files) was carried onto the same line.
-
-- **CR-1 Figure design system.** The rating marks and tokens (`RatingMark`, `ratingState`, `edgeStrokes`, `tokens.ts`) were carried because the pathway and evidence screens use them. The rest of `frontend/src/design/*`, `KerFigure.tsx` and the `NetworkGraph.tsx`
-  rewrite were left out. They are large and replace `NetworkGraph`. Decide after looking at them on screen
-  (kept in the snapshot ref `refs/ponder/main-checkout-snapshot-20261216`).
-- **CR-2 Hand-check checklist (14 December).** Left out of `main`: it describes an older build. Regenerate it
-  from the merged build before use, or drop it.
-- **CR-3 Erased users' notes and annotations.** Decided: they stay attributed to the user id, and the terms of
-  service say so (clause 13.4). Counsel confirmation is part of QL-7.
-- **CR-4 Live sign-in.** Under `PONDER_ENV=production` password sign-in is refused, so the live administrator
-  account needs the production sign-in route (ORCID stays off until the owner asks).
-- **CR-5 Assessments made before the structure-only rule.** AOP189 and its KERs 1198 and 1164 may carry
-  AOP-Wiki wording. They stay untouched for review. Decide whether to re-run them or mark them as made before
-  the rule.
-- **CR-6 Next assessment.** AOP 154 (4 KERs, human relevance high at all levels, endorsed) is recommended.
-  Not started.
-- **CR-7 Stray files not carried.** `c.py` (colour-contrast checker) and `frontend/vite.audit.config.ts`
-  were dropped. Say if the checker should move to `scripts/`.
+- **CR-7 `c.py`.** Move the colour-contrast checker to `scripts/`, keep it in the history only, or delete it.
+  Options in the owner's hands.
+- **CR-3 Erased users' notes.** Notes stay attributed to the user id and the terms of service say so
+  (clause 13.4). Counsel to confirm with QL-7.

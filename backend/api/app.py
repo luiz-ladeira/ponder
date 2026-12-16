@@ -2645,7 +2645,7 @@ def _topics_html(record) -> str:
                          '<th style="padding:6px 10px;text-align:left">Title</th>'
                          '<th style="padding:6px 10px;text-align:left">Adjacency</th>'
                          '<th style="padding:6px 10px;text-align:left">Licence</th>'
-                         '<th style="padding:6px 10px;text-align:left">OECD Status</th></tr></thead>'
+                         '<th style="padding:6px 10px;text-align:left">OECD status of the AOP-Wiki version</th></tr></thead>'
                          f'<tbody>{rows}</tbody></table>')
         elif key in ("taxonomic_applicability", "sex_applicability", "life_stage_applicability"):
             if t.no_evidence or not t.table_rows:
