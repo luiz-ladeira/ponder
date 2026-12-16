@@ -58,3 +58,28 @@ after the rebase and merge. Nothing below is implemented.
   single worker. Revisit before any multi-worker deployment.
 - **QL-9 Old copies.** `data/legacy/old-copies/` holds article text and the deleted user's data. Destroy it
   when the owner asks.
+
+## OPEN: after the merge and the carry of older work (2026-12-16)
+
+Decided and done: the database split, the project console and the structure-only rule for AOP-Wiki are on
+`main`; the older uncommitted work (PRISMA flow, rating-vote fix, AOP licence notice, export file names,
+Methods2AOP seed, admin user ETag, Gemini clean-up, four ratings on the AOP-Wiki page, pathway edge routing,
+landing page and keyboard access, evidence screens, error messages, public Explorer, console labels and narrow
+screens, agent-team files) was carried onto the same line.
+
+- **CR-1 Figure design system.** The rating marks and tokens (`RatingMark`, `ratingState`, `edgeStrokes`, `tokens.ts`) were carried because the pathway and evidence screens use them. The rest of `frontend/src/design/*`, `KerFigure.tsx` and the `NetworkGraph.tsx`
+  rewrite were left out. They are large and replace `NetworkGraph`. Decide after looking at them on screen
+  (kept in the snapshot ref `refs/ponder/main-checkout-snapshot-20261216`).
+- **CR-2 Hand-check checklist (14 December).** Left out of `main`: it describes an older build. Regenerate it
+  from the merged build before use, or drop it.
+- **CR-3 Erased users' notes and annotations.** Decided: they stay attributed to the user id, and the terms of
+  service say so (clause 13.4). Counsel confirmation is part of QL-7.
+- **CR-4 Live sign-in.** Under `PONDER_ENV=production` password sign-in is refused, so the live administrator
+  account needs the production sign-in route (ORCID stays off until the owner asks).
+- **CR-5 Assessments made before the structure-only rule.** AOP189 and its KERs 1198 and 1164 may carry
+  AOP-Wiki wording. They stay untouched for review. Decide whether to re-run them or mark them as made before
+  the rule.
+- **CR-6 Next assessment.** AOP 154 (4 KERs, human relevance high at all levels, endorsed) is recommended.
+  Not started.
+- **CR-7 Stray files not carried.** `c.py` (colour-contrast checker) and `frontend/vite.audit.config.ts`
+  were dropped. Say if the checker should move to `scripts/`.
