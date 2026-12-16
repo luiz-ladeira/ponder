@@ -184,3 +184,34 @@ def test_the_read_capability_is_not_the_assess_capability(world):
     r = world["c"].put(f"/aop/{aid}/levels", headers=headers,
                        json={"placements": []})
     assert r.status_code == 403, r.status_code
+
+
+# ── UX-06: a repeat assembly is a 409 that lists only VISIBLE versions ───────
+
+def test_a_repeat_assembly_is_409_and_lists_only_versions_the_caller_may_open(world):
+    """``list_for_aop`` is keyed on the AOP-Wiki id alone, so unfiltered it
+    would hand project A's member the id of project B's version of the same AOP
+    and offer a link that 404s."""
+    mine = _an_aop(world, world["a"]["pid"], aop_id="77", title="Mine")
+    theirs = _an_aop(world, world["b"]["pid"], aop_id="77", title="Theirs")
+    r = world["c"].post("/aop/evaluate", json={"aop_id": "77"},
+                        headers=world["a"]["headers"])
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "aop_already_assembled"
+    ids = {e["id"] for e in detail["evaluations"]}
+    assert ids == {mine}
+    assert theirs not in r.text, "an id from another project leaked"
+    # Every id offered must actually open for this caller.
+    for i in ids:
+        assert world["c"].get(f"/aop/{i}",
+                              headers=world["a"]["headers"]).status_code == 200
+
+
+def test_an_admin_is_offered_every_version(world):
+    a = _an_aop(world, world["a"]["pid"], aop_id="78")
+    b = _an_aop(world, world["b"]["pid"], aop_id="78")
+    r = world["c"].post("/aop/evaluate", json={"aop_id": "78"},
+                        headers=world["admin"])
+    assert r.status_code == 409
+    assert {e["id"] for e in r.json()["detail"]["evaluations"]} == {a, b}

@@ -87,6 +87,13 @@ td,th{overflow-wrap:anywhere;word-break:break-word}
    assessment it describes. */
 .ponder-runconfig{margin:.5rem 0 0;font-size:.8125rem;background-color:#fff}
 .ponder-runconfig th{width:11rem;font-weight:600}
+/* VZ-02: all four ratings in one place. The fourth is Ponder's own indicator
+   and is ruled off from the three Handbook calls above it, because a reader who
+   takes the roll-up for a Handbook verdict has misread the assessment. */
+.ponder-ratings{margin:.5rem 0 1.25rem}
+.ponder-ratings h6{margin-bottom:.35rem}
+.ponder-rollup-row th,.ponder-rollup-row td{border-top:2px solid #c9c9d1;
+  background-color:#f7f7f9}
 /* A group the literature supports but AOP-Wiki never declared: it extends the
    relationship, so it is marked rather than printed as if authored. */
 .oos-flag{font-size:78%;font-weight:600;color:#8a5a00;background-color:#fff3cd;
@@ -142,6 +149,99 @@ def _refs_cell(refs) -> str:
         url = r.get("url") or paper_url(pmcid=r.get("pmcid"), pmid=r.get("pmid"), doi=r.get("doi"))
         parts.append(f'<a href="{esc(url)}" target="_blank" rel="noopener">{label}</a>' if url else label)
     return "; ".join(parts) or "—"
+
+
+def _ponder_ratings_html(record) -> str:
+    """All four ratings, together, with the roll-up marked as Ponder's own.
+
+    VZ-02. Until this block existed the styled KER page printed the three
+    Handbook calls as section badges and printed the KER confidence summary
+    nowhere at all — so the one number the UI shows most prominently appeared in
+    the Markdown report and in the XML but not on the page a reviewer prints.
+    Worse, it appeared on the page's own *sections* (a badge beside "Biological
+    Plausibility") with nothing anywhere saying how the three relate, which is
+    the reading error the Handbook/non-Handbook distinction exists to prevent.
+
+    So the four values are shown in one table, and the fourth is headed
+    "OUTSIDE the Handbook" in those words. The wording of the caveat is lifted
+    verbatim from ``report.py``'s roll-up block rather than reworded, because
+    three surfaces stating the same policy in three different ways is how a
+    policy sentence drifts.
+
+    This block is Ponder's, not AOP-Wiki's. It therefore sits with the other
+    Ponder blocks above the reproduced page rather than inside the page's own
+    section order, which ``_TOC`` reproduces exactly and which has no element
+    for a rating table.
+    """
+    tbh = getattr(record, "tailored_bh", None)
+    if tbh is None:
+        return ""
+    tr = record.topic_results or {}
+
+    def _rating(key, axis):
+        # topic_results is the per-axis pass and is authoritative when present;
+        # tailored_bh is the older single-shot shape and the fallback. They can
+        # disagree on a record assessed before the axis passes existed, so the
+        # newer source wins and the older one is never silently preferred.
+        t = tr.get(key)
+        if t is not None and getattr(t, "rating", None):
+            return t.rating.value
+        if axis is not None and getattr(axis, "rating", None):
+            return axis.rating.value
+        return "not assessed"
+
+    qu_axis = tbh.quantitative_understanding or tbh.essentiality
+    rows = [
+        ("Biological plausibility (§3G-i)",
+         _rating("biological_plausibility", tbh.biological_plausibility), False),
+        ("Empirical support (§3G-ii)",
+         _rating("empirical_support", tbh.empirical_support), False),
+        ("Quantitative understanding (§3I)"
+         if tbh.quantitative_understanding or not tbh.essentiality
+         else "Essentiality (legacy shape)",
+         _rating("quantitative_understanding", qu_axis), False),
+        ("KER confidence summary — Ponder, OUTSIDE the Handbook",
+         (tbh.overall_ker_woe.value if getattr(tbh, "overall_ker_woe", None)
+          else "not assessed"), True),
+    ]
+    def _cell(value: str) -> str:
+        """The badge carries the word, so the word is not also printed beside it.
+
+        "not assessed" is printed as plain text rather than as a badge. A grey
+        badge sits in the same row, at the same size, as High/Moderate/Low and
+        therefore reads as a fourth rating; the whole point of the phrase is
+        that no rating was made.
+        """
+        if value == "not assessed":
+            return f'<em>{esc(value)}</em>'
+        return _badge(value).strip() or esc(value)
+
+    body = "".join(
+        f'<tr{" class=\"ponder-rollup-row\"" if rollup else ""}>'
+        f'<th scope="row">{esc(label)}</th><td>{_cell(value)}</td></tr>'
+        for label, value, rollup in rows)
+    stale = ("<p class=\"text-muted\"><small>⚠ Ratings may not reflect recent "
+             "evidence changes — re-assess.</small></p>"
+             if getattr(record, "ratings_stale", False) else "")
+    rationale = esc(getattr(tbh, "rollup_rationale", "") or "")
+    return (
+        '<div class="ponder-ratings"><h6>Weight of evidence, all four values</h6>'
+        '<div class="table-responsive">'
+        '<table class="table table-bordered ponder-runconfig"><tbody>'
+        f"{body}</tbody></table></div>"
+        "<p><small><em>The KER confidence summary is a Ponder convenience "
+        "integrating biological plausibility and empirical support (BP×empirical "
+        "matrix) — <strong>not</strong> a Handbook element. The Handbook reports "
+        "the three axis calls above separately; those are the headline result."
+        "</em></small></p>"
+        + (f"<p><small><strong>Roll-up rationale.</strong> {rationale}</small></p>"
+           if rationale else "")
+        + stale
+        + "<p><small>&ldquo;not assessed&rdquo; here means exactly that: the axis "
+          "was never rated. It does not mean rated and found weak. The AOP-Wiki "
+          "XML carries &ldquo;Not Specified&rdquo; in the same case, because the "
+          "schema requires a value on every relationship.</small></p>"
+        "</div>")
 
 
 def _table(headers: list[str], rows_html: str) -> str:
@@ -487,6 +587,7 @@ def _article_html(record) -> str:
         note
         + provenance_html(record)
         + _run_configuration_html(record)
+        + _ponder_ratings_html(record)
         + f"<h6>Relationship: {esc(ker_id)}</h6>"
         + _section("Title", f'<h1 class="title">{esc(up)} leads to {esc(dn)}</h1>', hid="rel_title",
                    source=record.ker_structure)
@@ -571,6 +672,7 @@ def build_aopwiki_page_bundle(record) -> dict[str, Any]:
     """
     from lxml import etree as _etree
 
+    from backend.synthesis import export_names
     from backend.synthesis.export_bundle import attach_bundle_files
     from backend.synthesis.xml_builder import build_ker_xml, ker_origin_map
 
@@ -579,7 +681,14 @@ def build_aopwiki_page_bundle(record) -> dict[str, Any]:
         '<link rel="stylesheet" href="./AOP-Wiki_files/application.css">'
         f'<style>{_EXTRA_CSS}</style>'
     )
-    stem = f"ker_{_re.sub(r'[^A-Za-z0-9_.-]', '_', str(record.ker_id))}_v{record.version}"
+    # UX-11: the entry names come from the one naming module, not from here.
+    # This line used to build its own ``ker_<id>_v<n>`` stem, which was one of
+    # six grammars Ponder downloaded under and the reason a seventh was always
+    # one f-string away. The grammar is documented in docs/EXPORTS.md; the
+    # fixed entries below (proposal.htm, AOP-Wiki.htm, the asset folder) keep
+    # their names deliberately, because a ZIP entry path is a contract with any
+    # script that reads the bundle.
+    xml_name = export_names.export_filename(record, "aopwiki-xml", "xml")
     origins = ker_origin_map(record)
     bundle: dict[str, Any] = {
         "proposal.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
@@ -588,7 +697,7 @@ def build_aopwiki_page_bundle(record) -> dict[str, Any]:
         "AOP-Wiki_files/logo.png": (_ASSETS / "logo.png").read_bytes(),
     }
     try:
-        bundle[f"{stem}.xml"] = _etree.tostring(
+        bundle[xml_name] = _etree.tostring(
             build_ker_xml(record), encoding="unicode", pretty_print=True)
     except Exception as exc:  # noqa: BLE001
         # A record the XML builder refuses (a stub, under NA-20) still gets a
@@ -598,7 +707,7 @@ def build_aopwiki_page_bundle(record) -> dict[str, Any]:
     bundle["AOP-Wiki.htm"] = bundle["proposal.htm"]
     return attach_bundle_files(
         bundle, record, origins_csv=origins.csv(),
-        xml_name=f"{stem}.xml",
+        xml_name=xml_name,
         descriptions={
             "proposal.htm": "The assessment, laid out for reading and printing.",
             "AOP-Wiki.htm": "The same page under its previous file name.",

@@ -205,20 +205,53 @@ def make_aop_router(get_store: Callable[[], object],
             from backend.api import visibility
             visibility.mark_private(store.conn, "aop_evaluations", record.id)
 
+    def _visible_versions(request, aop_id: str) -> list[AopEvaluationRecord]:
+        """Stored versions of ``aop_id`` that the caller may open.
+
+        An administrator may open all of them; anyone else only those placed in
+        a project they belong to, which is the same set ``GET /aops`` returns.
+        A version in no project is visible to no one but an administrator,
+        matching the read route's refusal of an unplaced AOP.
+        """
+        from backend.store import entities_db
+        rows = _aop_store().list_for_aop(aop_id)
+        caller = getattr(request.state, "caller", None)
+        if getattr(caller, "is_admin", False):
+            return rows
+        store = _store()
+        pids = [p["id"] for p in store.list_projects(
+            getattr(caller, "user_id", None))]
+        visible = entities_db.items_in_projects(store.conn, "aop_eval", pids)
+        return [r for r in rows if r.id in visible]
+
     @router.post("/aop/evaluate")
     async def create_aop_evaluation(req: AopEvaluateRequest, request: Request):
-        aop_store = _aop_store()
-        existing = aop_store.list_for_aop(req.aop_id)
+        """Assemble an AOP, or refuse with 409 if the caller already has it.
+
+        The repeat-assembly answer used to be a 200 ``{status: "existing"}``
+        with no ``id``. The client ran it through the same normaliser as a
+        created record, handed ``undefined`` to the screen, and the screen
+        ignored it: pressing "Start this AOP" a second time did nothing at all
+        and said nothing. It is now a 409 ``aop_already_assembled``, an error
+        status a client cannot mistake for a record.
+
+        The existing-check is scoped to the caller's projects. ``list_for_aop``
+        is keyed on the AOP-Wiki id alone, so unfiltered it would have listed
+        the ids and creation times of versions in projects the caller cannot
+        open, and offered links that would 404.
+        """
+        existing = _visible_versions(request, req.aop_id)
         if existing and not req.force_new:
-            return {
-                "status": "existing",
-                "count": len(existing),
+            raise HTTPException(409, detail={
+                "code": "aop_already_assembled",
+                "message": "You have already assembled this AOP. Open one of "
+                           "its versions, or assemble it explicitly as a new "
+                           "version.",
+                "aop_id": req.aop_id,
                 "evaluations": [
                     {"id": r.id, "version": r.version,
                      "created_at": r.created_at.isoformat()} for r in existing],
-                "message": "This AOP has been assembled before. Set force_new=true "
-                           "to assemble it again as a new version.",
-            }
+            })
         try:
             record = orch.create_aop_evaluation(
                 req.aop_id, store=_store(), snapshot=get_snapshot())

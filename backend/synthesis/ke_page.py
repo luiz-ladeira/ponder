@@ -205,24 +205,31 @@ def _field_policy_element(record):
 # ── the proposal bundle ───────────────────────────────────────────────────────
 
 def build_ke_proposal_bundle(record) -> dict[str, Any]:
+    from backend.synthesis import export_names
     from backend.synthesis.aopwiki_xml import OriginMap
     from backend.synthesis.export_bundle import attach_bundle_files
 
     origins = OriginMap()
     xml = etree.tostring(build_ke_xml_document(record, origins),
                          encoding="unicode", pretty_print=True)
-    stem = f"ke_{record.ke_id}_v{record.version}"
+    # UX-11: the entry names come from the one naming module. This used to build
+    # a ``ke_<id>_v<n>`` stem here, which named the same two renditions a
+    # different way from every other export; docs/EXPORTS.md has the grammar.
+    # proposal.htm and fields.csv keep their fixed names on purpose: a ZIP entry
+    # path is a contract with whatever script reads the bundle.
+    xml_name = export_names.export_filename(record, "aopwiki-xml", "xml")
+    report_name = export_names.export_filename(record, "report", "md")
     bundle: dict[str, Any] = {
         "proposal.htm": build_ke_page_html(record),
-        f"{stem}.xml": xml,
-        f"{stem}_report.md": render_ke_report(record),
+        xml_name: xml,
+        report_name: render_ke_report(record),
         "fields.csv": _fields_csv(record),
     }
     return attach_bundle_files(
-        bundle, record, origins_csv=origins.csv(), xml_name=f"{stem}.xml",
+        bundle, record, origins_csv=origins.csv(), xml_name=xml_name,
         descriptions={
             "proposal.htm": "The key event, laid out for reading and printing.",
-            f"{stem}_report.md": "The same content as Markdown.",
+            report_name: "The same content as Markdown.",
             "fields.csv": "One row per field: its policy, its author and its spans.",
         })
 
