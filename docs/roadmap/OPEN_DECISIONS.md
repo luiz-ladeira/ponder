@@ -55,6 +55,8 @@ queued on the `dev` branch.
   The team is to list what is free to reuse and all requirements (method name, short description, limit of
   quantification, limit of detection, controls and so on). Plan: [PLAN_methods_catalogue.md](PLAN_methods_catalogue.md).
   The attached prototype is a starting point only.
+  Decisions D1 to D12 taken on 2026-12-16 are recorded in the plan (D1 C, D2 B in the user console and A in the
+  project console, D10 C, D12 C, all others A).
 - **QL-4 Licence disagreement and old rows.** Stamp the more restrictive licence. The 817 AOP189 statements get
   a one-off backfill of the licence (statement table, bank and evaluation payload). *Built on `dev`, not run
   on live data. Run only with a backup; the statements' content stays untouched.* Going forward, where the article

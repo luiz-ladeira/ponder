@@ -2715,3 +2715,33 @@ project while the public option is switched off (decision QL-1, 2026-12-16).
 
 *The PDF of this document, `licensing_decisions_2026-12-10.pdf`, was built from the earlier text and does not
 contain this section; rebuild it before the next meeting.*
+
+---
+
+## 10. Methods catalogue: questions for counsel (added 2026-12-16)
+
+The catalogue of methods for quantifying key events holds facts extracted from papers, rows built from the
+Methods2AOP workbook (CC BY 4.0) and links to external resources. Plan: `docs/roadmap/PLAN_methods_catalogue.md`.
+The answers below wait for counsel; the plan's VERIFY items are not resolved before then (owner, 2026-12-16).
+
+1. Does share-alike reach a catalogue row that carries only AOP-Wiki structure (id, title, adjacency,
+   level) plus Methods2AOP or paper-derived facts? My position is that structure-only rows do not
+   adapt AOP-Wiki prose, and counsel decides. This links to C4.
+2. Can Ponder apply "all rights reserved", or a later AGPL, to the catalogue as a compilation while the
+   Methods2AOP rows inside it stay CC BY 4.0? CC BY forbids extra restrictions on the licensed
+   material itself, not on Ponder's own selection and arrangement.
+3. Is "Adapted by Ponder" with a change note enough to satisfy the "indicate changes" duty for rows
+   built from mapped cells, or does counsel want a per-row diff?
+4. Which licence do the ontology definitions inside the workbook carry, and does copying them into
+   `fields.tsv` need separate notices? VERIFY first, then ask.
+5. Is a CC BY-NC article's extracted fact a derivative of the article, or an uncopyrightable fact?
+   The memory note permits NC caching on the basis that no commercial instance is planned. Counsel to
+   confirm, and to say what happens if that plan changes.
+6. For CC BY-ND articles, does storing a bare fact with a locator count as an adaptation? The default
+   here is to extract nothing.
+7. Is a 240-character quote, or a one-sentence paraphrase, within the quotation exceptions the quote
+   decision cites (CDPA s.30, InfoSoc Art. 5(3)(d))? Also the Brazilian position (Lei 9.610/1998
+   Art. 46), if the instance is hosted in Brazil. VERIFY the article numbers.
+8. If the catalogue is shown to every approved user, does that count as public communication for the
+   quotation exception? Open already in `DECISIONS_quote_licence.md`.
+9. Do the CAMERA and CEBS terms allow a link-out column and a name list, and any later import?

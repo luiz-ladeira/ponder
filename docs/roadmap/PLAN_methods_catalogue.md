@@ -22,7 +22,24 @@ papers that Ponder reads, and links to Methods2AOP resources (CC BY 4.0, credit 
 **Phases.** 1: read-only Methods tab. 2: refuse `aopwiki_authoritative` on a method row. 3: migrations and the
 curation screen. 4: extraction from papers in the assessment run. 5: KE coverage view and export.
 
-### Decisions to take
+### Decisions taken by the owner (2026-12-16)
+
+| # | Answer | What it means for the build |
+|---|---|---|
+| D1 | **C** | Every catalogue row is visible to every signed-in approved user. A row holds method facts, a link and a locator with the quote hash (QL-2). A quote from an article is cut to the release limit for readers outside the project that assessed the KE, as QL-1 and the licence rule require. |
+| D2 | **B in the user console, A in the project console** | The user console lists the Methods2AOP reference methods (links, not tied to KEs). The project console shows methods only under KEs that the project has assessed. |
+| D3 | **A** | Curators and above see draft rows. |
+| D4 | **A** | Units as text plus an optional unit ontology term. |
+| D5 | **A** | Export as CSV and JSON in phase 1. |
+| D6 | **A** | A method outside a KE's stated domain is shown with a label. |
+| D7 | **A** | Extractor confidence appears only in the provenance panel. |
+| D8 | **A** | Rows built from Methods2AOP carry a second line, "Adapted by Ponder", that states the changes. |
+| D9 | **A** | Two licence fields per row: `source_licence` and `contribution_licence`. |
+| D10 | **C** | The VERIFY items in Part B wait for counsel. No fetch pass now. |
+| D11 | **A** | The ten counsel questions in B.10 go into `docs/licensing_decisions_2026-12-16.md` as section 10. |
+| D12 | **C** | Build all five phases in order. |
+
+### Decisions that were offered (kept for the record)
 
 Each row gives the options and my recommendation (**Rec**). Defaults apply if you do not answer.
 
@@ -40,6 +57,23 @@ Each row gives the options and my recommendation (**Rec**). Defaults apply if yo
 | D10 | Unverified licence statements (the VERIFY marks in Part B) | **A.** Authorise a fetch pass to check Zenodo, the article page, ontology licences and the CAMERA and CEBS terms. **B.** Check by hand. **C.** Wait for counsel | A |
 | D11 | Counsel questions on the catalogue (ten, in B.10) | **A.** Add them to `docs/licensing_decisions_2026-12-16.md` as section 10. **B.** Keep them in this plan until the meeting | A |
 | D12 | When to build | **A.** Phases 1 and 2 now on `dev`; extraction (phase 4) when the first new assessment runs. **B.** Wait until phase 3 is approved. **C.** Build everything in order | A |
+
+
+Decisions:
+D1 - C
+D2 - B in the user console. A in the project console.
+D3 - A
+D4 - A
+D5 - A
+D6 - A
+D7 - A
+D8 - A
+D9 - A
+D10 - C
+D11 - A
+D12 - C
+
+
 
 Decision **QL-3** (2026-12-16). Written 2026-12-16 in the `dev` worktree, docs only.
 Licensing and what may be reused from Methods2AOP: Part B of this document
