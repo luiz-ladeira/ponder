@@ -37,7 +37,7 @@ own contract with an LLM provider when the User supplies their own key.
 | Audit log of actions on shared records, with the acting User's identifier | The instance | Traceability of changes to shared scientific records | Art. 6(1)(f) legitimate interests | Kept after deletion. The acting User's name, e-mail and ORCID are removed from the row; the user id stays **[COUNSEL]** |
 | Validation decisions in the Evidence bank, with the deciding User's identifier | The User | Show who judged a statement, and resolve disagreements | Art. 6(1)(f) legitimate interests | Kept after deletion, attributed by the user id only (clause 6) |
 | LLM provider API key supplied by the User | The User | Run that User's assessments | Art. 6(1)(b) contract | Until the User removes it or the account is deleted (then removed with the secrets entry) |
-| Prompts, notes and authored text | The User | Produce the assessment the User asked for | Art. 6(1)(b) contract | Until deleted by the User, subject to clause 6 |
+| Prompts, notes, term annotations and authored text | The User | Produce the assessment the User asked for | Art. 6(1)(b) contract | Until deleted by the User, subject to clause 6 |
 | Project names, descriptions, membership and join-request reasons | The User | Run shared projects | Art. 6(1)(b) contract | Personal-adjacent data. Memberships and requests are deleted at erasure; project records stay keyed by user id |
 | Operational logs | The instance | Operate and secure the service | Art. 6(1)(f) legitimate interests | Hold user ids, not names or e-mail addresses |
 
@@ -75,7 +75,9 @@ fields `email`, `name`, `affiliation` and `orcid` only. A later registration wit
 e-mail address receives a new identifier.
 
 A project owner cannot be erased until ownership is transferred or the project is deleted.
-Project records stay keyed by user id.
+Project records stay keyed by user id. This includes a project's notes and term annotations: they
+keep the author's user id only, are readable by members of that project, and are not part of a
+release export.
 
 The identifier is a random UUID. It carries no information about the person, and outside the
 user database there is no way to link it to a name. Members of the originating project see

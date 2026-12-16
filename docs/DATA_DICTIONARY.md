@@ -44,6 +44,9 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `derived_from` | VARCHAR | The AOP-Wiki entity this was forked from (NH-11, OD-14); null when authored outright. |
 | `deleted_at` | TIMESTAMP WITH TIME ZONE | When it was soft-deleted; null while live. |
 | `deleted_by` | VARCHAR | The user id of who deleted it. |
+| `visibility` | VARCHAR | Privacy level of this item: private, platform or public; null inherits the project's (NP-01, project console). |
+| `visibility_confirmed_by` | VARCHAR | Who widened the level, since widening is never implicit. |
+| `visibility_confirmed_at` | TIMESTAMP WITH TIME ZONE | When the level was widened. |
 
 ### `authored_entity_versions`
 
@@ -206,6 +209,7 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `mapped` | BOOLEAN | True when the value resolved to a pinned term. |
 | `source` | VARCHAR | rule | ontology | llm | curator |
 | `recorded_at` | TIMESTAMP WITH TIME ZONE | When the annotation was written. |
+| `annotated_by` | VARCHAR | user id, for a person's annotation |
 
 ### `entity_xrefs`
 
@@ -237,6 +241,21 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `visibility_confirmed_by` | VARCHAR | Who widened the level, since widening is never implicit. |
 | `visibility_confirmed_at` | TIMESTAMP WITH TIME ZONE | When the level was widened. |
 
+### `item_notes`
+
+| column | type | description |
+|---|---|---|
+| `id` | VARCHAR | Primary key of the note. |
+| `project_id` | VARCHAR | The project the note belongs to; only its members can read it. |
+| `item_kind` | VARCHAR | aop, ker or ke. |
+| `item_id` | VARCHAR | Ponder id of the item the note is about. |
+| `author_id` | VARCHAR | the authenticated caller, never the body |
+| `text` | VARCHAR | The note, free text, treated as data and never as instructions. |
+| `version` | INTEGER | How many times the note has been edited, starting at 1. |
+| `created_at` | TIMESTAMP WITH TIME ZONE | When the note was first written. |
+| `updated_at` | TIMESTAMP WITH TIME ZONE | When the note was last edited. |
+| `deleted_at` | TIMESTAMP WITH TIME ZONE | Soft delete; a deleted note is hidden but a reassessment that read it stays accountable. |
+
 ### `ke_component`
 
 | column | type | description |
@@ -264,6 +283,9 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `complete` | BOOLEAN | Whether every required field was filled; an export of a partial run is refused. |
 | `payload` | JSON | full KeEvaluationRecord JSON |
 | `created_at` | TIMESTAMP | When the evaluation row was written. |
+| `visibility` | VARCHAR | Privacy level of this item: private, platform or public; null inherits the project's (NP-01, project console). |
+| `visibility_confirmed_by` | VARCHAR | Who widened the level, since widening is never implicit. |
+| `visibility_confirmed_at` | TIMESTAMP WITH TIME ZONE | When the level was widened. |
 
 ### `m2a_field`
 
@@ -569,7 +591,7 @@ Accounts, sessions, projects, memberships, rights and the admin audit. Personal 
 | column | type | description |
 |---|---|---|
 | `project_id` | VARCHAR | The project this item belongs to. |
-| `item_kind` | VARCHAR | What kind of thing the item is: aop_eval, evaluation, ke, ker. |
+| `item_kind` | VARCHAR | What kind of thing the item is: aop_eval, ke_eval, authored_ke, authored_ker, catalogue_row. KER assessments are not listed here: evaluation_projects places them. |
 | `item_id` | VARCHAR | The item's own identifier, in its kind's scheme. |
 | `added_at` | TIMESTAMP WITH TIME ZONE | When the item was placed in the project. |
 | `added_by` | VARCHAR | Who placed it. |
@@ -595,6 +617,7 @@ Accounts, sessions, projects, memberships, rights and the admin audit. Personal 
 | `owner_id` | VARCHAR | The user who owns the project. |
 | `created_at` | TIMESTAMP WITH TIME ZONE | When the project was created. |
 | `visibility` | VARCHAR | Privacy level of the project, which its contents inherit (NP-01, NP-02). |
+| `start_mode` | VARCHAR | How the project was started, aop or ker; informational, NULL when not said. |
 
 ### `rights_capabilities`
 
