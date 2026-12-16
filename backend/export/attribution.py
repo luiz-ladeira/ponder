@@ -34,7 +34,8 @@ class IncompatibleLicence(ValueError):
 
 def attribution_block(*, wiki_derived: bool, wiki_release: str = "",
                       ponder_version: str = "", extra_sources: list[str] | None = None,
-                      licence: str | None = None) -> dict:
+                      licence: str | None = None,
+                      reserved_notice: str = "") -> dict:
     """The licence and credit block an export carries.
 
     ``wiki_release`` names WHICH snapshot the derived content came from. "Taken
@@ -57,16 +58,23 @@ def attribution_block(*, wiki_derived: bool, wiki_release: str = "",
             f"{chosen!r} is not share-alike compatible. Publish it under "
             f"{WIKI_LICENCE}, or export the Ponder-only subset.")
     release = wiki_release or "release not recorded"
+    # NH-07: the credit line below says the content is CC-BY-SA, which is true of
+    # most AOPs but not of the ones the wiki marks "All rights reserved". A caller
+    # exporting such an AOP passes licence.attention_text(record) here, and the
+    # block then carries it beside the credit instead of leaving the claim bare.
     credit = (f"Contains content from the AOP-Wiki ({release}), "
               f"licensed {WIKI_LICENCE}. Adapted and extended in Ponder "
               f"{ponder_version}.").strip()
-    return {
+    block = {
         "licence": chosen,
         "licence_url": WIKI_LICENCE_URL,
         "attribution": credit,
         "share_alike": True,
         "sources": sources + [f"AOP-Wiki {release}"],
     }
+    if reserved_notice:
+        block["attention"] = reserved_notice
+    return block
 
 
 def assert_attributed(document: dict) -> None:

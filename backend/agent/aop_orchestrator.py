@@ -229,13 +229,20 @@ def _ke_number(ke_id: str, snapshot) -> str:
     return ke_id
 
 
+_DEV_STATUS_KEYS = frozenset({"oecd_status", "saaop_status", "wiki_development_status"})
+
+
 def structural_topics(record: AopEvaluationRecord,
                       structure: AopStructure | None = None) -> dict[str, TopicResult]:
     """The two STRUCTURAL topics. Deterministic: no model call, nothing inferred."""
     overview = AOP_TOPIC_REGISTRY["aop_overview"]
     stress = AOP_TOPIC_REGISTRY["aop_stressors"]
+    # Only the development-status keys. ``status`` also carries the licence and
+    # the point-of-contact (kept for the licence notice, see export/licence.py);
+    # neither is a development status and a person's contact is not narrative.
     status_bits = ", ".join(f"{k.replace('_', ' ')}: {v}"
-                            for k, v in record.status.items() if v) or "not stated"
+                            for k, v in record.status.items()
+                            if v and k in _DEV_STATUS_KEYS) or "not stated"
     return {
         "aop_overview": TopicResult(
             topic_key="aop_overview", kind=overview.kind.value,

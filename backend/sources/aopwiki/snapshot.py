@@ -828,8 +828,16 @@ def _parse_aop(el: etree._Element, snapshot: AopWikiSnapshot,
         status={
             "oecd_status": (_text(status_el, "oecd-status") if status_el is not None else "") or "",
             "saaop_status": "",
-            "wiki_development_status": (
+            # The XSD carries no development status (see the comment in the
+            # relationship rows above), so this stays empty. It used to hold the
+            # <wiki-license> text, which made the workspace show "BY-SA" as a
+            # development-status pill; the licence is wiki_license below.
+            "wiki_development_status": "",
+            "wiki_license": (
                 _text(status_el, "wiki-license") if status_el is not None else "") or "",
+            # The AOP's own contact, kept so an all-rights-reserved export can
+            # say whom to ask. Absent means none was recorded, not "unknown".
+            "wiki_point_of_contact": _text(el, "point-of-contact") or "",
         },
         oecd_project=_text(el, "oecd-project") or "",
         key_event_ids=ordered,

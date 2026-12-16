@@ -130,6 +130,9 @@ def cancelled_links(record) -> list:
     return [link for link in record.ker_links if link.status is LinkStatus.CANCELLED]
 
 
+from backend.export.licence import attention_text, for_record  # noqa: E402
+
+
 def _is_user_authored(record) -> bool:
     from backend.models.aop import AuthoredOrigin
 
@@ -208,7 +211,10 @@ def build_aop_xml(record, children: dict | None = None,
     else:
         _el(aop_el, "authors", "Not transferred by this export")
     status_el = _el(aop_el, "status")
-    _el(status_el, "wiki-license", "All rights reserved")
+    # NH-07: this was the literal "All rights reserved" for every AOP, although
+    # 528 of the pinned snapshot's AOPs are BY-SA and 41 are open for adoption.
+    # The ingested value is used; backend/export/licence.py owns the answer.
+    _el(status_el, "wiki-license", for_record(record).xml_value)
     oecd = (record.status or {}).get("oecd_status", "")
     if oecd in ("WPHA/WNT Endorsed", "ESCA Approved", "Under Review", "Under Development"):
         _el(status_el, "oecd-status", oecd)
@@ -362,6 +368,9 @@ def _essentiality_summary_text(record) -> str:
 def _build_vendor_specific(parent, record) -> None:
     from backend.synthesis.xml_builder import build_source_ref_element
 
+    attention = attention_text(record)
+    if attention:
+        etree.SubElement(parent, "licence-attention").text = attention
     independence = etree.SubElement(parent, "independence-statement")
     independence.text = INDEPENDENCE_STATEMENT
     export_note = etree.SubElement(parent, "export-status")
@@ -720,6 +729,9 @@ def _article_html(record) -> str:
         f'last recomputed {esc(gen)}.'
         f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)} '
         f'{esc(EXPORT_IS_A_PROPOSAL)}</div></div>'
+        + (f'<div class="ponder-note licence-attention"><strong>'
+           f'{esc(attention_text(record))}</strong></div>'
+           if attention_text(record) else "")
         + _source_label_html(record.source_ref or record))
 
     overall_inner = (
@@ -850,6 +862,7 @@ def render_aop_report(record) -> str:
         "",
         provenance_note(record),
         "",
+        *([f"> **{attention_text(record)}**", ""] if attention_text(record) else []),
         label_md(record.source_ref or record, field="This AOP record"),
         "",
         f"> **Independence.** {INDEPENDENCE_STATEMENT}",
