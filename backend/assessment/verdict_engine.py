@@ -707,7 +707,12 @@ def _resolve_rated_topic(
     # reply that still does not parse enters the failure ledger under its own
     # kind, so the parse-failure rate is a quantity the run summary can report
     # rather than something a reader reconstructs from narrative text.
-    if not _parsed_ok and not _call_failed and client is not None:
+    #
+    # When a vote ran, the retry already happened INSIDE it, per member, and its
+    # outcome is the answer. A further single call here used to run after a vote
+    # that had abstained or been unreadable and could overturn it with a fourth
+    # reading, so the published level was not the level the k=3 vote reached.
+    if not _parsed_ok and not _call_failed and client is not None and _vote is None:
         llm = _llm_topic_verdict(axis, ctx, client, progress_cb, model)
         _call_failed = llm.get("__call_failed__")
         rating = _parse_rating(llm.get("rating"))
@@ -796,7 +801,8 @@ def _resolve_rated_topic(
             "k": _vote.k, "counted": _vote.counted, "levels": _vote.levels,
             "agreement": _vote.agreement, "spread": _vote.spread,
             "model_abstentions": _vote.model_abstentions,
-            "failures": _vote.failures, "low_agreement": _vote.low_agreement,
+            "failures": _vote.failures, "parse_failures": _vote.parse_failures,
+            "low_agreement": _vote.low_agreement,
             "summary": _vote.summary(),
         }
         # The full per-axis vote block already travels on the TopicResult, under
@@ -1417,8 +1423,10 @@ def _vote_topic_verdict(axis: str, ctx: dict, client, progress_cb, model, record
     retried once and then dropped from the vote entirely — counting it would make
     the agreement fraction a function of the error rate.
     """
-    from .rating_vote import combine
+    from .rating_vote import UNPARSEABLE, combine
     import time as _time
+
+    _valid = {cl.value for cl in ConfidenceLevel}
 
     levels: list[str | None] = []
     failures = 0
@@ -1440,10 +1448,37 @@ def _vote_topic_verdict(axis: str, ctx: dict, client, progress_cb, model, record
                     record, stage="rating_vote", target=axis, kind="error",
                     message=str(out.get("__call_failed__")))
                 continue
-        payloads.append(out)
         raw = out.get("rating")
-        levels.append(raw.strip() if isinstance(raw, str) and raw.strip() in
-                      {cl.value for cl in ConfidenceLevel} else None)
+        if not (isinstance(raw, str) and raw.strip() in _valid):
+            # NL-61. A reply with no readable rating is retried once, as a failed
+            # call is, and if it is still unreadable it is recorded as an
+            # instrument failure under its own sentinel. It used to be filed as
+            # None, which is a model abstention, so an unreadable reply was
+            # counted as a judgement about the evidence and no ledger entry
+            # said it had happened.
+            record.prisma_counts["rating_parse_retries"] = int(
+                record.prisma_counts.get("rating_parse_retries", 0)) + 1
+            out = _llm_topic_verdict(axis, ctx, client, progress_cb, model)
+            _calls += 1
+            if out.get("__call_failed__"):
+                failures += 1
+                _ledger.record_failure(
+                    record, stage="rating_vote", target=axis, kind="error",
+                    message=str(out.get("__call_failed__")))
+                continue
+            raw = out.get("rating")
+        payloads.append(out)
+        if isinstance(raw, str) and raw.strip() in _valid:
+            levels.append(raw.strip())
+        else:
+            levels.append(UNPARSEABLE)
+            _ledger.record_failure(
+                record, stage="rating", target=axis, kind="unparseable_rating",
+                message=("a vote member's reply carried no parseable rating after "
+                         "one retry; recorded as an instrument failure and "
+                         "excluded from the vote, not counted as an abstention"))
+            record.prisma_counts["rating_parse_failures"] = int(
+                record.prisma_counts.get("rating_parse_failures", 0)) + 1
 
     outcome = combine(levels, failures=failures, k=_RATING_VOTE_K)
     # NL-60: what the vote COST, recorded per axis. Extending the vote from one
@@ -1464,9 +1499,35 @@ def _vote_topic_verdict(axis: str, ctx: dict, client, progress_cb, model, record
         (p for p, lv in zip(payloads, levels) if lv == outcome.rating),
         payloads[0] if payloads else {"__call_failed__": "all vote members failed"},
     )
+    chosen = dict(chosen)
     if outcome.rating is not None:
-        chosen = dict(chosen)
         chosen["rating"] = outcome.rating
+    elif payloads:
+        # No level was published, so nothing of a member's own verdict may leak
+        # through on the chosen payload — and the rating key is not the only
+        # place a verdict lives. `next()` above found no member matching a null
+        # rating, so `chosen` is payloads[0], which can be the member that said
+        # High; rewriting only `rating` left its PROSE in place, and the axis
+        # then published an instrument failure above a narrative that read
+        # "Strong mechanistic support throughout; rated High." The reader was
+        # shown a verdict the vote had rejected, and _resolve_rated_topic's own
+        # abstention sentence was suppressed because this narrative was truthy.
+        if outcome.abstention_kind == "model_abstained":
+            # An explicit Not Specified is a FINDING, and a member who answered
+            # it has written the prose that explains why. Prefer that member's
+            # reply over one that argued for a level the vote threw out.
+            chosen = next(
+                (dict(p) for p, lv in zip(payloads, levels)
+                 if lv == ConfidenceLevel.NOT_SPECIFIED.value),
+                chosen)
+            chosen["rating"] = ConfidenceLevel.NOT_SPECIFIED.value
+        else:
+            # Unreadable replies are an instrument failure: there is no member
+            # whose prose describes it, so the rating AND the prose go, and the
+            # caller records `unparseable` and writes its own sentence.
+            chosen.pop("rating", None)
+            chosen.pop("narrative", None)
+            chosen.pop("narrative_claims", None)
     return chosen, outcome
 
 
@@ -1629,6 +1690,13 @@ def _apply_override(
     )
     return cr.model_copy(update={
         "rating": ov.rating,
+        # The model's own rating is kept beside the override rather than lost to
+        # it. This replaced a silent overwrite: the stored object used to hold
+        # only the human's level, so the claim that an override is "preserved
+        # alongside and never overwritten" was false about the very rating the
+        # owner is deciding on. If an override is somehow applied twice the
+        # first, genuine model rating is the one that stays.
+        "model_rating": cr.model_rating if cr.model_rating is not None else cr.rating,
         "uncertainties": (
             cr.uncertainties
             + f"\n[Human override: rated {ov.rating.value} by a reviewer — {ov.rationale}]"

@@ -18,6 +18,12 @@ Combination rules, in order:
   rating. A vote over nothing is not a measurement.
 * **Model abstentions are excluded from the median and counted.** Two or more of
   three means the axis abstains: a majority that cannot rate is not a rating.
+* **An unreadable reply is neither a level nor an abstention.** A reply that
+  carries no parseable rating is an instrument failure, not a judgement about
+  the evidence. It is passed to ``combine`` as ``UNPARSEABLE``, excluded from the
+  median, counted separately as ``parse_failures``, and any outcome that has one
+  and publishes no level is reported as ``unparseable`` rather than
+  ``model_abstained``. It can never become a level.
 * **A failed member is retried, and never counted.** A call that errored is not a
   vote for anything, and letting it reduce k would make the agreement fraction a
   function of the error rate.
@@ -36,6 +42,12 @@ log = logging.getLogger(__name__)
 _ORDER = ("Low", "Moderate", "High")
 _RANK = {level: i for i, level in enumerate(_ORDER)}
 
+#: Marks a vote member whose reply carried no rating this code could read. It is
+#: deliberately not None: None means the model ANSWERED Not Specified, which is a
+#: judgement the Handbook allows, and folding an unreadable reply into that
+#: conflated an instrument failure with a finding about the evidence.
+UNPARSEABLE = "<unparseable>"
+
 
 @dataclass
 class VoteOutcome:
@@ -45,8 +57,26 @@ class VoteOutcome:
     counted: int = 0                       # votes that carried a rating
     model_abstentions: int = 0
     failures: int = 0
+    parse_failures: int = 0                # replies with no readable rating
     levels: list[str] = field(default_factory=list)
     abstained_deterministically: bool = False
+
+    @property
+    def abstention_kind(self) -> str | None:
+        """Why no level was published, in the closed abstention vocabulary.
+
+        None when a level was published. ``unparseable`` wins over
+        ``model_abstained`` whenever any member's reply was unreadable: with an
+        unreadable member the abstention cannot be called a finding about the
+        evidence, because a readable third reply might have changed it.
+        """
+        if self.rating is not None:
+            return None
+        if self.abstained_deterministically:
+            return "no_evidence"
+        if self.parse_failures:
+            return "unparseable"
+        return "model_abstained"
 
     @property
     def agreement(self) -> float | None:
@@ -79,7 +109,22 @@ class VoteOutcome:
             return ("The axis abstained on the evidence gate, so no vote was taken: "
                     "a vote over no admissible evidence is not a measurement.")
         if self.rating is None:
-            return (f"{self.model_abstentions} of {self.k} rating call(s) abstained, "
+            # The subject of this sentence is the UNION of the two ways a call
+            # can fail to produce a level, because that union is what left the
+            # axis without one. Reporting only the abstentions produced
+            # "0 of 3 rating call(s) abstained, so the axis abstains" whenever
+            # the cause was unreadable replies — a sentence that contradicts
+            # itself, and that goes to the progress log and into
+            # extra['vote']['summary'] where a reader sees it. The two causes
+            # are still named separately inside the clause, because an
+            # instrument failure is not a finding and an abstention is.
+            could_not = self.model_abstentions + self.parse_failures
+            causes = [f"{self.model_abstentions} abstained"] if self.model_abstentions else []
+            if self.parse_failures:
+                causes.append(f"{self.parse_failures} carried no readable rating, "
+                              f"an instrument failure and not an abstention")
+            detail = f" ({'; '.join(causes)})" if causes else ""
+            return (f"{could_not} of {self.k} rating call(s) could not rate{detail}, "
                     f"so the axis abstains: a majority that cannot rate is not a "
                     f"rating.")
         agreement = self.agreement
@@ -93,6 +138,9 @@ class VoteOutcome:
             parts.append(f"spread {self.spread} level(s)")
         if self.model_abstentions:
             parts.append(f"{self.model_abstentions} abstention(s) excluded")
+        if self.parse_failures:
+            parts.append(f"{self.parse_failures} unreadable reply(ies) excluded, "
+                         f"not counted as abstentions")
         if self.failures:
             parts.append(f"{self.failures} failed call(s) retried and not counted")
         return "; ".join(parts) + "."
@@ -102,9 +150,10 @@ def combine(levels: list[str | None], *, failures: int = 0,
             deterministic_abstention: bool = False, k: int | None = None) -> VoteOutcome:
     """Combine k rating calls into one published level.
 
-    ``levels`` carries one entry per call: a level name, or None for a model
-    abstention. Failed calls are passed as ``failures`` and are not members of
-    ``levels`` — they voted for nothing.
+    ``levels`` carries one entry per call: a level name, None for a model
+    abstention, or ``UNPARSEABLE`` for a reply with no readable rating. Failed
+    calls are passed as ``failures`` and are not members of ``levels`` — they
+    voted for nothing.
     """
     total = k if k is not None else len(levels) + failures
     if deterministic_abstention:
@@ -112,17 +161,21 @@ def combine(levels: list[str | None], *, failures: int = 0,
                            abstained_deterministically=True)
 
     rated = [str(x) for x in levels if x in _RANK]
-    abstentions = sum(1 for x in levels if x not in _RANK)
+    unreadable = sum(1 for x in levels if x == UNPARSEABLE)
+    abstentions = sum(1 for x in levels if x not in _RANK and x != UNPARSEABLE)
 
-    # Two or more abstentions out of three: the axis abstains. Rating on a single
-    # surviving vote would publish a k=1 result under a k=3 label.
-    if abstentions >= 2:
+    # Two or more members that cannot rate, of either kind, means the axis
+    # abstains. Rating on a single surviving vote would publish a k=1 result
+    # under a k=3 label. An unreadable reply is not an abstention, but it is
+    # equally not a rating, so for this threshold the two are alike; for the
+    # REASON they are not, which is why they are counted apart.
+    if abstentions + unreadable >= 2:
         return VoteOutcome(rating=None, k=total, counted=len(rated),
                            model_abstentions=abstentions, failures=failures,
-                           levels=rated)
+                           parse_failures=unreadable, levels=rated)
     if not rated:
         return VoteOutcome(rating=None, k=total, model_abstentions=abstentions,
-                           failures=failures)
+                           failures=failures, parse_failures=unreadable)
 
     ranks = sorted(_RANK[level] for level in rated)
     mid = len(ranks) // 2
@@ -135,4 +188,4 @@ def combine(levels: list[str | None], *, failures: int = 0,
         median_rank = min(ranks[mid - 1], ranks[mid])
     return VoteOutcome(rating=_ORDER[median_rank], k=total, counted=len(rated),
                        model_abstentions=abstentions, failures=failures,
-                       levels=rated)
+                       parse_failures=unreadable, levels=rated)
