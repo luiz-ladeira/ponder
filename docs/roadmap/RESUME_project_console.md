@@ -10,6 +10,11 @@ Status detail: [PROJECT_CONSOLE_STATUS.md](PROJECT_CONSOLE_STATUS.md). Plan: [PL
 Walkthrough: [UX_project_console_walkthrough.md](UX_project_console_walkthrough.md).
 Decisions waiting on you: [OPEN_DECISIONS.md](OPEN_DECISIONS.md).
 
+**Update 2026-12-16:** security fixes (PC-8, PC-9), AOP overrides (PC-5) and the ten KE-gap additions are built
+(head `8fcfdfc`; backend 1734 passed, 1 known XSD failure; frontend 306 passed). The owner will rebase and merge
+`project-console` from the database-split session after finishing that work. Do not rebase or merge from here.
+The migrations 40–43 still need `dbs=(...)` targets at that point. Only PC-7 (ontology list) is open.
+
 ## Rules to keep
 - The main repo (`/home/ladeira/ponder_dev/ponder`, branch `split-db-step1-reviewer-identity`) holds ~160 uncommitted
   files from the database-split session. Never write, stash, check out or commit there, except docs under
