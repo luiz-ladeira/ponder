@@ -38,6 +38,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # of curated content; the one write is the curator's confirmation of a
     # model-drafted row, which NM-10 requires be attributable to a person.
     ("GET", "/catalogue/fields"): "approved",
+    # NM-05. Whether the Methods2AOP seed ran and whether its pinned data is
+    # still intact. Read-only and carries no row contents, so it sits with the
+    # other catalogue reads rather than behind admin: an operator looking at an
+    # empty catalogue needs to know why without being an administrator.
+    ("GET", "/catalogue/seed-status"): "approved",
     ("GET", "/catalogue/sources"): "approved",
     ("GET", "/catalogue/methods"): "approved",
     ("GET", "/catalogue/methods/{method_id}"): "approved",
@@ -198,6 +203,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # The fixed ontology list and the local suggester: reference data only.
     ("GET", "/annotate/ontologies"): "approved",
     ("GET", "/annotate/suggest"): "approved",
+    ("GET", "/admin/users/{user_id}"): "admin",   # NS-10: the drawer's record
     ("PATCH", "/admin/users/{user_id}"): "admin",
     ("POST", "/admin/projects"): "admin",
     ("PATCH", "/admin/projects/{project_id}"): "admin",

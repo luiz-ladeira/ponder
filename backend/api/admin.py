@@ -19,11 +19,12 @@ Two rules hold throughout:
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from backend.api import throttle
 from backend.store import accounts as acc
@@ -85,6 +86,39 @@ def make_admin(store, current_caller, require_admin, public_user):
 
     # ── users ─────────────────────────────────────────────────────────────
 
+    def _etag(row: dict) -> str:
+        """A weak validator for one account (NS-10, owner decision 7A-04).
+
+        Assumption: 7A-04 is unanswered, so this takes option (a), an ETag in
+        the header rather than a ``version`` field in the body.
+        Derived from everything an administrator can change, credential
+        columns included, so a password reset moves it; only the digest
+        leaves the server, never the hash that went into it.
+        """
+        parts = [row.get(k) for k in (
+            "name", "email", "affiliation", "role", "disabled",
+            "must_change_password", "password_hash", "password_salt",
+            "api_key_encrypted")]
+        parts.append(sorted((m["project_id"], m["rights"])
+                            for m in _memberships(row["id"])))
+        digest = hashlib.sha256(repr(parts).encode("utf-8")).hexdigest()[:24]
+        return f'W/"{digest}"'
+
+    @router.get("/users/{user_id}")
+    async def get_user(user_id: str, response: Response):
+        """One account, as the edit drawer reads it, with its ETag (NS-10).
+
+        Same ``admin`` tier as the other /admin/users routes, enforced by the
+        router dependency and the policy table. Goes through ``_user_out``, so
+        there is no password hash, salt or API key here, only
+        ``has_saved_api_key``.
+        """
+        user = store.get_user(user_id)
+        if not user:
+            raise HTTPException(404, "No such user")
+        response.headers["ETag"] = _etag(user)
+        return _user_out(user)
+
     @router.post("/users")
     async def create_user(payload: dict, caller: acc.Caller = Depends(current_caller)):
         """Create an account by invitation, optionally as a second admin."""
@@ -135,6 +169,7 @@ def make_admin(store, current_caller, require_admin, public_user):
 
     @router.patch("/users/{user_id}")
     async def update_user(user_id: str, payload: dict, request: Request,
+                          response: Response,
                           caller: acc.Caller = Depends(current_caller)):
         """Change one account. All of it, or none of it.
 
@@ -159,6 +194,13 @@ def make_admin(store, current_caller, require_admin, public_user):
         user = store.get_user(user_id)
         if not user:
             raise HTTPException(404, "No such user")
+        # NS-10. Optional on purpose: the console's role select and disable
+        # toggle send none. A client that sends one gets the stale check.
+        sent = request.headers.get("if-match")
+        if sent and sent.strip() != "*" and sent.strip() != _etag(user):
+            raise HTTPException(
+                409, "This account was changed by someone else since you "
+                     "opened it. Reload to see the current values.")
         own = user_id == caller.user_id
         changes: list[tuple[str, str, object, object]] = []
 
@@ -305,7 +347,9 @@ def make_admin(store, current_caller, require_admin, public_user):
 
         log.info("admin %s updated account %s (%d change(s))",
                  caller.user_id, user_id, len(changes))
-        return _user_out(store.get_user(user_id))
+        fresh = store.get_user(user_id)
+        response.headers["ETag"] = _etag(fresh)
+        return _user_out(fresh)
 
     @router.post("/users/{user_id}/approve")
     async def approve_user(user_id: str,

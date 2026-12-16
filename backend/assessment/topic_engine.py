@@ -44,9 +44,17 @@ from .ker_page_order import TOPIC_LABELS
 
 log = logging.getLogger(__name__)
 
-_MODEL_DEFAULT = "gemini-2.5-flash"
 # Model for this run — set by run_topics() from the configured model setting so
 # every per-topic LLM call uses the model the user chose (not a hardcoded default).
+#
+# There used to be a module-level ``_MODEL_DEFAULT = "gemini-2.5-flash"`` here
+# (NA-29). It had no reader anywhere in the tree — the real fallback is
+# ``_fallback_model()`` below — but it stated, in the one place a reader looks for
+# this module's default, that an uncallable provider was it. The Gemini adapter was
+# removed in step 0.2; naming a Gemini model as a default is neither true nor
+# graceful degradation, since a Gemini id sent to the Messages API is a 404 from
+# Anthropic rather than a cheaper answer. Deleted rather than renamed: the model is
+# resolved from settings, so this module should declare no default at all.
 _ACTIVE_MODEL: str | None = None
 
 
@@ -414,9 +422,32 @@ def _str(value: Any) -> str | None:
 
 
 def _fallback_model() -> str:
-    """Provider-correct model id when run_topics() did not set _ACTIVE_MODEL."""
-    from backend.llm_provider import default_model
-    return default_model("verdict")
+    """Provider-correct model id when run_topics() did not set _ACTIVE_MODEL.
+
+    This is a live path, not a defensive one: ``_llm_json`` is called directly by
+    ``aop_routes``, ``essentiality``, ``subject_extractor`` and the KE
+    orchestrator, none of which go through ``run_topics``, so for those callers
+    _ACTIVE_MODEL is still None and the model is resolved here.
+
+    ``default_model`` reads the configured provider's settings, so the id it
+    returns is the one the user chose. The guard below is for the one way that can
+    still produce an uncallable id: when ``settings_mgr`` is not importable,
+    ``default_model`` falls back to the raw ``ANTHROPIC_MODEL`` environment value
+    without the Claude-id check ``settings_mgr.get_model`` applies. Rather than
+    post a Gemini or GPT id to the Messages API and read the 404 as "the model had
+    nothing to say", say which model was configured and that no adapter can call
+    it. The caller degrades the topic, as it does for any failed call, but the
+    reason is in the log instead of being disguised as an empty answer.
+    """
+    from backend.llm_provider import LLMProviderError, default_model, is_anthropic_model
+    model = default_model("verdict")
+    if not is_anthropic_model(model):
+        raise LLMProviderError(
+            f"Configured model {model!r} is not callable by any registered adapter "
+            "(Anthropic Claude is the only provider Ponder can call). Set "
+            "ANTHROPIC_MODEL, or VERDICT_MODEL, to a Claude model id."
+        )
+    return model
 
 
 def _llm_json(client: Any | None, prompt: str) -> dict:

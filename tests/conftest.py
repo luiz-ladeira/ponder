@@ -8,9 +8,19 @@ in the UI: with ``LLM_PROVIDER=anthropic`` saved, the Gemini-path tests resolved
 Claude model ids and failed.
 
 This fixture makes every test hermetic: settings point at an empty tmp file and the
-provider defaults to Gemini. A test that wants the Anthropic path sets
+provider is set explicitly. A test that wants a different provider sets
 ``LLM_PROVIDER`` itself (env wins over the settings file, and a module-level autouse
 fixture runs after this one).
+
+The value was ``gemini`` until NA-29. That was written when there were two
+adapters, and it outlived the Gemini adapter: once the provider was removed in step
+0.2, every test in the suite ran against a provider name with no transport behind
+it, which ``llm_provider.active_provider`` silently resolves to Anthropic with a
+warning. The suite was therefore exercising the legacy-alias path rather than the
+configuration a deployment actually runs, and anything asserting a resolved model id
+was measuring the alias. It is now the one registered provider; per-provider
+parametrisation lands with the second adapter, where it has something to iterate
+over.
 """
 
 from __future__ import annotations
@@ -22,7 +32,7 @@ import pytest
 def isolated_settings(monkeypatch, tmp_path):
     import backend.api.settings_mgr as sm
     monkeypatch.setattr(sm, "_SETTINGS_PATH", tmp_path / "settings.json", raising=False)
-    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
     # The seeded administrator's credentials are no longer compiled into the
     # source (LS-13), so the suite has to name them like any other deployment.
     monkeypatch.setenv("PONDER_ADMIN_EMAIL", "admin@ponder.test")
