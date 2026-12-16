@@ -22,7 +22,7 @@ after approval: docs/roadmap/PLAN_database_separation.md.
 ## Target layout
 | Store | Contents |
 |---|---|
-| `assessments.duckdb` | `evaluations`, `ke_evaluations`, `aop_evaluations`, `aop_ker_links`, authored_*, ontology_*, ke_component, catalogue_* + `method_ke_link`, `source_record`, `wiki_span`, `m2a_field` and the views `catalogue_assay`/`catalogue_observation` (same file as their tables), entity_aliases/xrefs, `entity_term`, `stressor_xref`, `retired_id`, `snapshot_releases`, `ponder_snapshots`, `corpus_manifest` (the full-text cache `pmcid_cache` is NOT here: see [PLAN_fulltext_cache.md](PLAN_fulltext_cache.md)), own `schema_meta` + own id allocator |
+| `assessments.duckdb` | `evaluations`, `ke_evaluations`, `aop_evaluations`, `aop_ker_links`, authored_*, ontology_*, ke_component, catalogue_* + `method_ke_link`, `source_record`, `m2a_field` and the views `catalogue_assay`/`catalogue_observation` (same file as their tables), entity_aliases/xrefs, `entity_term`, `stressor_xref`, `retired_id`, `snapshot_releases`, `ponder_snapshots`, `corpus_manifest` (the full-text cache `pmcid_cache` is NOT here: see [PLAN_fulltext_cache.md](PLAN_fulltext_cache.md)), own `schema_meta` + own id allocator |
 | `statements.duckdb` | `grounded_statements`, `statement_bank`, `user_validations`, own `schema_meta` + statement-code allocator |
 | `users.duckdb` | `users`, `sessions`, `stream_tickets`, `projects`, `project_members`, `evaluation_projects`, `project_items`, `membership_requests`, `rights_*`, `admin_audit`, own `schema_meta` + project-code allocator |
 | secrets store (file) | per-user saved API keys (ciphertext), `settings.json` provider credentials; KEK stays outside the data dir (`PONDER_KEK` / `PONDER_KEK_FILE`) |

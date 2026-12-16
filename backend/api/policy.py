@@ -47,8 +47,6 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/catalogue/methods"): "approved",
     ("GET", "/catalogue/methods/{method_id}"): "approved",
     ("GET", "/catalogue/key-events/{ke_id}/methods"): "approved",
-    ("GET", "/catalogue/proposals"): "approved",
-    ("POST", "/catalogue/proposals/{method_id}/confirm"): "approved",
     # ── open ──────────────────────────────────────────────────────────────
     ("GET", "/health"): "public",
     ("GET", "/docs-page"): "public",

@@ -22,6 +22,12 @@ from backend.api import visibility as vis
 from backend.store import accounts as acc
 
 
+@pytest.fixture(autouse=True)
+def _sharing_on(monkeypatch):
+    """These tests cover the kept sharing mechanism (QL-1: off by default)."""
+    monkeypatch.setenv("PONDER_ENABLE_SHARING", "1")
+
+
 @pytest.fixture()
 def world(monkeypatch):
     with tempfile.TemporaryDirectory() as tmp:

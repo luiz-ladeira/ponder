@@ -231,8 +231,21 @@ def test_the_route_serves_the_screen_in_order(client):
     r = client.post("/auth/login", json={"email": "admin@ponder.test",
                                          "password": "ponder-test-admin-pw"})
     headers = {"Authorization": f"Bearer {r.json()['token']}"}
-    AopStore(client.app_mod._store).save(_record())
+    store = client.app_mod._store
+    AopStore(store).save(_record())
 
+    # QL-1: the route needs "read" in a project that holds the AOP, so an AOP
+    # in no project is not found, even for an approved user.
+    assert client.get("/aop/aop-eval-1/assessment",
+                      headers=headers).status_code == 404
+
+    from backend.store import entities_db
+    admin_id = next(u["id"] for u in client.get("/admin/overview", headers=headers)
+                    .json()["users"] if u["email"] == "admin@ponder.test")
+    pid = client.post("/admin/projects", headers=headers,
+                      json={"name": "P", "owner_id": admin_id}).json()["id"]
+    entities_db.add_item_to_project(store.conn, project_id=pid, kind="aop_eval",
+                                    item_id="aop-eval-1", allow_share=True)
     got = client.get("/aop/aop-eval-1/assessment", headers=headers)
     assert got.status_code == 200, got.text
     payload = got.json()

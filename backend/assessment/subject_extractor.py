@@ -155,6 +155,8 @@ class SubjectExtractor:
                 continue
             if xml_text:
                 paragraphs.extend(chunker.chunk(art.pmcid, xml_text))
+        from backend.retrieval.licence import restrict_pairs
+        restrict_pairs(self._licences, epmc.text_licences)   # QL-4
         return paragraphs
 
     # ── the admission rule ────────────────────────────────────────────────────

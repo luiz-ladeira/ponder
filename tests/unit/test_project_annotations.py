@@ -17,6 +17,12 @@ from backend.store import annotations_db as adb
 from tests.unit.test_project_privacy import _uid
 from tests.unit.test_project_summary import _ker, _summary, world  # noqa: F401
 
+@pytest.fixture(autouse=True)
+def _sharing_on(monkeypatch):
+    """These tests cover the kept sharing mechanism (QL-1: off by default)."""
+    monkeypatch.setenv("PONDER_ENABLE_SHARING", "1")
+
+
 KER = "1001"          # the ker id _ker(world, 1) assesses
 
 

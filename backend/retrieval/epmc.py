@@ -306,6 +306,10 @@ class EpmcClient:
         #: pmcid -> licence the metadata gave it. Anything not registered is UNKNOWN
         #: and refused by ``fetch_fulltext_xml``.
         self._licences: dict[str, Licence] = {}
+        #: pmcid -> the licence the article text itself states, for every body
+        #: this client returned. Callers settle a disagreement with the metadata
+        #: through ``licence.restrict_metadata`` (QL-4).
+        self.text_licences: dict[str, Licence] = {}
         # Raw EPMC totalHitCount from the most recent search() call (PRISMA "identified").
         self.last_total_hit_count: int = 0
         #: The query string as actually sent, and the date clause inside it. Only
@@ -499,6 +503,7 @@ class EpmcClient:
             cached = self._cache.get(pmcid)
             if cached:
                 log.debug("session cache hit: %s", pmcid)
+                self.text_licences[pmcid] = self._cache.licence(pmcid)
                 return cached
         url = _FT_URL.format(pmcid=quote(pmcid, safe=""))
         self._throttle()
@@ -537,6 +542,7 @@ class EpmcClient:
         if jats_lic is not meta_lic:
             log.warning("licence metadata defect for %s: metadata %s, JATS %s",
                         pmcid, meta_lic.value, jats_lic.value)
+        self.text_licences[pmcid] = jats_lic
         if self._cache is not None:
             self._cache.put(pmcid, xml_text, jats_lic, source="fulltext")
         return xml_text

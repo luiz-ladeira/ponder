@@ -37,6 +37,18 @@ def build() -> str:
       "the interface asks the server what a caller may do, so a change applies "
       "to enforcement and to what each screen offers at the same time.\n")
 
+    w("## Sharing beyond a project is switched off\n")
+    w("Decision QL-1 (2026-12-16): nothing is readable by a person who is not a "
+      "member of the project that holds it, and nothing is readable without "
+      "signing in except the pages listed as `public` below. The `platform` and "
+      "`public` levels are kept as a future option behind one switch, "
+      "`PONDER_ENABLE_SHARING` (off unless set to `1`). While it is off, no "
+      "screen or route will set a project or an item to `platform` or "
+      "`public`, and rows that already carry one of those levels stay stored "
+      "and behave as `private`. `GET /aop/{aop_eval_id}/assessment` needs the "
+      "`read` capability in a project that holds the AOP, like every other "
+      "read of an AOP.\n")
+
     w("## Three kinds of standing\n")
     w("| | System administrator | Project administrator | Member |")
     w("|---|---|---|---|")

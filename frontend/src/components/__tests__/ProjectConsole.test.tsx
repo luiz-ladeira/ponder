@@ -138,6 +138,13 @@ describe('the project console page', () => {
     expect(patch).toHaveBeenCalledWith('/api/projects/p1/visibility', { visibility: 'platform' })
   })
 
+  it('offers no way to share while sharing is switched off (QL-1)', async () => {
+    mount(summary({ sharing_enabled: false }))
+    await screen.findByRole('heading', { name: 'Liver study' })
+    expect(screen.queryByTestId('visibility-control-project')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Share on platform|Make private/ })).toBeNull()
+  })
+
   it('toggles a custom item through its authored route', async () => {
     patch.mockResolvedValue({ data: {} })
     mount(summary())

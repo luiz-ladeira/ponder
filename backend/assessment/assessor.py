@@ -1825,7 +1825,7 @@ class KERAssessor:
                     actual=f"'{quote}'")
                 diagnostics.log_final_decision(False, reason, inp)
             if progress_cb:
-                progress_cb(f"  ✗ REJECT: quote not found verbatim in {pmcid} §{para_idx}: {quote[:80]!r}")
+                progress_cb(f"  ✗ REJECT: quote not found verbatim in {pmcid} §{para_idx}")
             return {"error": f"Quote not found verbatim in {pmcid} §{para_idx} — statement rejected."}
 
         if diagnostics:

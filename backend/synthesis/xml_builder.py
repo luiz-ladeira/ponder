@@ -18,7 +18,7 @@ from pathlib import Path
 import xmlschema
 from lxml import etree
 
-from backend.export.source_licence import quote_for_release
+from backend.export.source_licence import locator, quote_for_release
 from backend.models import EvaluationRecord, canonical_sex
 from backend.synthesis.aopwiki_xml import (
     Origin,
@@ -445,8 +445,12 @@ def _build_vendor_specific(parent: etree._Element, record: EvaluationRecord) -> 
         span_el.set("para-idx", str(s.span.paragraph_index))
         span_el.set("char-start", str(s.span.char_start))
         span_el.set("char-end", str(s.span.char_end))
+        # QL-2: the verify-at-source locator travels with the (possibly cut) quote.
+        loc = locator(s.span, s.quote_sha256)
+        span_el.set("europepmc-url", loc["europepmc_url"] or "")
         quote_el = etree.SubElement(s_el, "verbatim-quote")
         quote_el.set("source-licence", s.source_licence)
+        quote_el.set("quote-sha256", loc["quote_sha256"])
         quote_el.text = quote_for_release(s.span.verbatim_quote, s.source_licence)
 
 

@@ -1507,6 +1507,8 @@ async def _run_retry_unread_job(job_id: str, eval_id: str, pmcids: list[str]) ->
             concurrency=int(os.environ.get("FETCH_CONCURRENCY", "8")),
             cancel_check=lambda: _cancelled(job_id),
         )
+        from backend.retrieval.licence import restrict_metadata
+        restrict_metadata(record.articles_metadata, epmc.text_licences)   # QL-4
         already = set(record.pmcids_retrieved)
         newly_read = [p for p in res.pmcids_retrieved if p not in already]
         record.pmcids_retrieved.extend(newly_read)
@@ -3252,6 +3254,7 @@ _BANK_PUBLIC_FIELDS = (
     "statement_id", "public_id", "claim", "quote", "section_xpath",
     "consideration", "supports", "study_type", "pmcid", "pmid", "doi",
     "validation_status", "created_at", "source_licence", "source_licence_url",
+    "locator",      # QL-2: verify-at-source line, with the quote hash
 )
 
 #: Fields that name where a statement came from. Present for a member, absent
@@ -4360,6 +4363,10 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             cancel_check=lambda: _cancelled(job_id),
         )
         all_paragraphs = _ftres.paragraphs
+        # QL-4: where the article text states a stricter licence than the search
+        # metadata, quotes are stamped with the stricter one.
+        from backend.retrieval.licence import restrict_metadata
+        restrict_metadata(record.articles_metadata, epmc.text_licences)
         record.pmcids_retrieved.extend(_ftres.pmcids_retrieved)
         # Pin the corpus as soon as it is known. The fingerprint captured at run
         # start cannot carry this: retrieval is relevance-ranked, so the corpus is

@@ -43,6 +43,62 @@ ALLOWED_FOR_FULLTEXT = frozenset({
 #: use than caching in memory, so this is a smaller set (decision D1).
 ALLOWED_FOR_VERBATIM_RELEASE = frozenset({Licence.CC0, Licence.PD, Licence.CC_BY})
 
+#: Least to most restrictive, for ``stricter``. UNKNOWN is last: when in doubt,
+#: the more restrictive reading wins (QL-4).
+_RESTRICTIVENESS = (
+    Licence.CC0, Licence.PD, Licence.CC_BY, Licence.CC_BY_SA, Licence.CC_BY_NC,
+    Licence.CC_BY_NC_SA, Licence.CC_BY_ND, Licence.CC_BY_NC_ND, Licence.OTHER_OA,
+    Licence.UNKNOWN,
+)
+
+
+def stricter(a: Licence, b: Licence) -> Licence:
+    """The more restrictive of two licences read for one paper (QL-4).
+
+    Europe PMC metadata and the article's own text can disagree; the quote is
+    stamped with whichever allows less. A tie returns ``a``.
+    """
+    return b if _RESTRICTIVENESS.index(b) > _RESTRICTIVENESS.index(a) else a
+
+
+def restrict_metadata(articles_metadata: list[dict], text_licences: dict) -> int:
+    """Stamp the stricter of the metadata licence and the article-text licence
+    onto ``articles_metadata`` dicts, in place. Returns how many changed.
+
+    ``text_licences`` maps PMCID to the ``Licence`` the article text states
+    (``EpmcClient.text_licences``). Statements are stamped from these dicts, so
+    this is where a disagreement is settled before any quote is stamped.
+    """
+    changed = 0
+    for meta in articles_metadata or []:
+        text = text_licences.get(meta.get("pmcid"))
+        if text is None:
+            continue
+        try:
+            current = Licence(meta.get("licence"))
+        except ValueError:
+            current = Licence.UNKNOWN
+        strict = stricter(current, text)
+        if strict is not current:
+            log.warning("licence disagreement for %s: metadata %s, text %s; "
+                        "stamping %s", meta.get("pmcid"), current.value,
+                        text.value, strict.value)
+            meta["licence"] = strict.value
+            meta["licence_url"] = None      # the old URL belongs to the other licence
+            changed += 1
+    return changed
+
+
+def restrict_pairs(licences: dict, text_licences: dict) -> None:
+    """The same for ``{pmcid: (licence, url)}`` maps held by the extractors."""
+    for pmcid, text in text_licences.items():
+        if pmcid in licences:
+            lic, url = licences[pmcid]
+            strict = stricter(lic if isinstance(lic, Licence) else Licence.UNKNOWN, text)
+            if strict is not lic:
+                licences[pmcid] = (strict, None)
+
+
 #: Hard cap on one full-text body.
 MAX_FULLTEXT_BYTES = 20 * 1024 * 1024
 

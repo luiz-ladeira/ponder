@@ -48,7 +48,7 @@ AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
     # ── project-scoped reads ─────────────────────────────────────────────
     # The Handbook-ordered assessment screen (NH-17). A read of the
     # assessment, classified with the other reads.
-    ("GET", "/aop/{aop_eval_id}/assessment"): "approved",
+    ("GET", "/aop/{aop_eval_id}/assessment"): "read",     # QL-1: member of a project holding it
     ("GET", "/aop/{aop_eval_id}"): "read",
     ("GET", "/aop/{aop_eval_id}/report"): "export",
     ("GET", "/aop/{aop_eval_id}/aopwiki.zip"): "export",

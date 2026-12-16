@@ -39,6 +39,8 @@ export interface Summary {
   rights: string | null
   is_owner: boolean
   capabilities: string[]
+  /** False while sharing outside the project is switched off (QL-1). */
+  sharing_enabled?: boolean
   aops: SummaryRow[]
   kers: SummaryRow[]
   kes: SummaryRow[]
@@ -108,6 +110,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
   const member = data.rights !== null
   const demo = project.visibility === 'public' && !member
   const may = (c: string) => capabilities.includes(c)
+  const sharing = data.sharing_enabled !== false
 
   async function patch(path: string, level: string) {
     try { await axios.patch(path, { visibility: level }); load() } catch (e) { setError(apiError(e)) }
@@ -228,7 +231,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
                   {btn('visualise', 'Visualise', kind, row)}
                   {row.origin === 'ponder' && btn('edit', 'Edit info', kind, row)}
                   {exportCell(kind, row)}
-                  {btn('share', row.visibility === 'platform' ? 'Make private' : 'Share on platform', kind, row)}
+                  {sharing && btn('share', row.visibility === 'platform' ? 'Make private' : 'Share on platform', kind, row)}
                 </td>
               </tr>
             ))}
@@ -262,7 +265,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
           )}
         </div>
         {project.description && <p style={{ fontSize: 13, color: MUTED }}>{project.description}</p>}
-        {may('administer') && (
+        {may('administer') && sharing && (
           <div style={{ margin: '10px 0' }}>
             <VisibilityControl scope="project" level={project.visibility} isAdmin={session.isAdmin}
               onChange={(level) => void patch(`/api/projects/${encodeURIComponent(project.id)}/visibility`, level)} />

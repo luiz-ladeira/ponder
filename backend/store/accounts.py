@@ -842,7 +842,7 @@ AUDIT_ACTIONS = (
     "project.create", "project.update", "project.delete", "project.transfer",
     "membership.grant", "membership.revoke", "membership.request",
     "statement.update", "statement.delete", "visibility.change",
-    "rights_matrix.change", "reconcile.repair",
+    "rights_matrix.change", "reconcile.repair", "licence.backfill",
 )
 
 

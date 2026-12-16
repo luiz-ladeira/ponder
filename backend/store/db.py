@@ -2471,16 +2471,22 @@ class CausalityStore:
         # It lives in the payload, so it is lifted out here rather than leaving the
         # panel to parse stored JSON.
         for d in out:
-            quote, xpath = "", ""
+            quote, xpath, loc = "", "", None
             try:
-                span = (json.loads(d.pop("payload") or "{}") or {}).get("span") or {}
+                stored = json.loads(d.pop("payload") or "{}") or {}
+                span = stored.get("span") or {}
                 quote = span.get("verbatim_quote") or ""
                 xpath = span.get("section_xpath") or ""
+                if quote:
+                    # QL-2: verify-at-source locator, wherever the quote may be cut.
+                    from backend.export.source_licence import locator
+                    loc = locator(span, stored.get("quote_sha256"))
             except Exception as exc:   # noqa: BLE001 — a bad row must not break the list
                 log.debug("could not read the span of %s: %s", d.get("statement_id"), exc)
                 d.pop("payload", None)
             d["quote"] = quote
             d["section_xpath"] = xpath
+            d["locator"] = loc
         # Every relationship each statement appears in, not only the one it was
         # first grounded for.
         appears = self.kers_for_public_ids([d.get("public_id") for d in out])

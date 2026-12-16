@@ -36,7 +36,7 @@ The tables of each database are grouped below. The glossary after Figure 1 expla
 | AOP assessments | `aop_evaluations`, `aop_ker_links` | Assessments of whole AOPs, including authored AOPs, and the KER assessments each one rests on. |
 | Authored records | `authored_entities`, `authored_entity_versions`, `authored_usage` | KEs and KERs written in Ponder, with every version. |
 | Corpus manifest | `corpus_manifest` | One row per paper considered for an assessment, with metadata only: the identifiers, the search arm that found it, the retrieval status, the licence and the hash of the text that was read. |
-| Methods catalogue | `catalogue_method`, `method_ke_link`, `catalogue_test_system`, `catalogue_method_ref`, `catalogue_provenance`, `source_record`, `wiki_span`, `m2a_field`, views `catalogue_assay` and `catalogue_observation` | Laboratory test methods and the KEs they measure. |
+| Methods catalogue | `catalogue_method`, `method_ke_link`, `catalogue_test_system`, `catalogue_method_ref`, `catalogue_provenance`, `source_record`, `m2a_field`, views `catalogue_assay` and `catalogue_observation` | Laboratory test methods and the KEs they measure. |
 | Ontologies | `ontology_release`, `ontology_term`, `ontology_ancestor`, `ke_component` | Pinned ontology releases, their terms and ancestors, and the components of each KE. |
 | Project notes | `item_notes` | Free-text notes that a project member writes on an AOP, KE or KER inside one project, visible to that project's members. Each note carries the author's user identifier. |
 | Term annotations | `entity_term` | Ontology terms attached to an entity field, with the original free text kept beside the term. |

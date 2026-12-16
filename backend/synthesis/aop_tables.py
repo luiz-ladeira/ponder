@@ -43,7 +43,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from backend.export.source_licence import for_source_paper, quote_for_release
+from backend.export.source_licence import (
+    for_source_paper, locator, quote_for_release)
 from backend.models.aop import AopEvaluationRecord, AopKerLink
 
 #: Handbook anchors, quoted the way the rest of the codebase quotes them.
@@ -220,6 +221,10 @@ def _cell(study, value_field: str, span_field: str, effect: bool,
         "span_quote": (quote_for_release(getattr(span, "verbatim_quote", ""), licence)
                        if span is not None else ""),
         "pmcid": study.pmcid,
+        # QL-2: where to verify the full quote at its source (the cell shows a
+        # cut quote unless the licence allows it in full).
+        "locator": (locator(span) if span is not None
+                    and getattr(span, "verbatim_quote", "") else None),
     }
 
 

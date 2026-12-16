@@ -193,6 +193,9 @@ def run_ker_assessment(
             ftres.failures[art.pmcid] = (
                 "no_fulltext", "Europe PMC has no open-access full text (HTTP 404).")
     fetched = ftres.fetched
+    # QL-4: stamp the stricter of the metadata and the article-text licence.
+    from backend.retrieval.licence import restrict_metadata
+    restrict_metadata(record.articles_metadata, getattr(epmc, "text_licences", {}))
     # Pin the corpus: which paper, and which TEXT of that paper, this run read.
     record.corpus_digest.update(ftres.body_digests)
     if record.run_fingerprint is not None:

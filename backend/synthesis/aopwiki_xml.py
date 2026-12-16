@@ -33,7 +33,7 @@ Ponder never writes to AOP-Wiki. Nothing in this module contacts it.
 
 from __future__ import annotations
 
-from backend.export.source_licence import quote_for_release
+from backend.export.source_licence import locator, quote_for_release
 
 import logging
 import uuid
@@ -440,10 +440,17 @@ def _ke_evaluation_block(record) -> etree._Element:
         etree.SubElement(s_el, "claim").text = s.claim
         span = etree.SubElement(s_el, "span")
         span.set("pmcid", s.span.pmcid)
+        # QL-2: section and paragraph, so the offsets point somewhere, plus the
+        # Europe PMC link and the hash of the full quote.
+        loc = locator(s.span, s.quote_sha256)
+        span.set("section-xpath", s.span.section_xpath)
+        span.set("para-idx", str(s.span.paragraph_index))
         span.set("char-start", str(s.span.char_start))
         span.set("char-end", str(s.span.char_end))
+        span.set("europepmc-url", loc["europepmc_url"] or "")
         quote_el = etree.SubElement(s_el, "verbatim-quote")
         quote_el.set("source-licence", s.source_licence)
+        quote_el.set("quote-sha256", loc["quote_sha256"])
         quote_el.text = quote_for_release(s.span.verbatim_quote, s.source_licence)
     return el
 

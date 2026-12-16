@@ -394,6 +394,8 @@ class LiveEssentialityCollector:
                     continue
                 if xml_text:
                     paragraphs.extend(chunker.chunk(art.pmcid, xml_text))
+            from backend.retrieval.licence import restrict_pairs
+            restrict_pairs(self._licences, epmc.text_licences)   # QL-4
             if not paragraphs:
                 rows.append(KeEssentialityEvidence(
                     ke_id=ke.id, ke_title=ke.title, has_no_data=True))

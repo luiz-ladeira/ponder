@@ -20,6 +20,12 @@ from tests.unit.test_accounts_e2e import (
 from tests.unit.test_reviewer_identity import _eval_with_statement
 from tests.unit.test_statement_bank import _record, _stmt
 
+@pytest.fixture(autouse=True)
+def _sharing_on(monkeypatch):
+    """These tests cover the kept sharing mechanism (QL-1: off by default)."""
+    monkeypatch.setenv("PONDER_ENABLE_SHARING", "1")
+
+
 SEED_NAME = "Zed Seeded"
 SEED_EMAIL = "zed.seeded@lab.example"
 SEED_ORCID = "0000-0002-1825-0097"

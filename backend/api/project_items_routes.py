@@ -72,6 +72,9 @@ def _rating(derived, overrides, key: str = "overall") -> str | None:
 
 def _level(own, project_level: str) -> str:
     """The level in force here: the item's own, else the project's."""
+    from backend.api.visibility import sharing_enabled
+    if not sharing_enabled():           # QL-1: a stored level behaves as private
+        return "private"
     return own if own in ("private", "platform", "public") else project_level
 
 
@@ -274,8 +277,9 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                     if caller.may(cap, [rights] if rights else [], matrix)}
         else:
             caps = {"read", "export"}      # visibility never grants writing
-        plevel = project[5] if project[5] in ("private", "platform",
-                                              "public") else "private"
+        from backend.api.visibility import sharing_enabled
+        plevel = project[5] if (sharing_enabled() and project[5] in (
+            "private", "platform", "public")) else "private"
 
         def row(kind, item_id, ponder_id, title, own, *, rating=None,
                 last_run=None, blockers=(), assessed=False, exportable=False,
@@ -415,6 +419,7 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
             "rights": rights if member else None,
             "is_owner": member and project[4] == caller.user_id,
             "capabilities": sorted(caps),
+            "sharing_enabled": sharing_enabled(),   # QL-1: the UI hides sharing controls
             "aops": aops, "kers": list(kers.values()),
             "kes": list(kes.values()),
         }

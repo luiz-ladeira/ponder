@@ -43,24 +43,31 @@ queued on the `dev` branch.
 
 - **QL-1 Non-members and public projects.** The public option is switched off completely for now and kept as a
   future option. Nothing is readable by a non-member. `GET /aop/{id}/assessment` moves from "approved" to
-  "read". *To build.*
+  "read". *Built on `dev`.* Switch: `PONDER_ENABLE_SHARING` (off by default; no screen or route sets an
+  open level while it is off; stored `platform` and `public` rows behave as private). See `docs/account_rights.md`.
 - **QL-2 Verifying a cut quote.** Option B: locator line plus the quote hash (`quote_sha256`, backfilled from
-  the stored quote). *To build.*
+  the stored quote). *Built on `dev`.* Cut quotes ship the locator and `quote_sha256` in the release export, both
+  XML builders (the AOP-Wiki XML now has section and paragraph), the AOP tables and the statement bank.
+  `python scripts/backfill_statements.py hashes [--apply]` fills old rows. `scripts/verify_corpus.py --quote`
+  confirms a full quote at its offsets against the hash.
 - **QL-3 Catalogue of methods.** A complete catalogue of methods for quantifying key events, with its own tab in
   the console. Methods come from Methods2AOP (only what its licences allow) and from the papers Ponder reads.
   The team is to list what is free to reuse and all requirements (method name, short description, limit of
   quantification, limit of detection, controls and so on). Plan: [PLAN_methods_catalogue.md](PLAN_methods_catalogue.md).
   The attached prototype is a starting point only.
 - **QL-4 Licence disagreement and old rows.** Stamp the more restrictive licence. The 817 AOP189 statements get
-  a one-off backfill of the licence (statement table, bank and evaluation payload). *To build; run only with a
-  backup, and the statements' content stays untouched.*
+  a one-off backfill of the licence (statement table, bank and evaluation payload). *Built on `dev`, not run
+  on live data. Run only with a backup; the statements' content stays untouched.* Going forward, where the article
+  text states a stricter licence than the search metadata, the stricter one is stamped. Backfill:
+  `python scripts/backfill_statements.py licences --aop <id> [--apply]` (dry run unless `--apply`; one audit row).
 - **QL-5 Small items.** Cut the key `quote`, and remove the 80-character fragment from the progress log.
-  Default 'UNKNOWN' stays. `/prompts` and `/session-log` unchanged. *To build.*
+  Default 'UNKNOWN' stays. `/prompts` and `/session-log` unchanged. *Built on `dev`.*
 - **QL-6 Counsel.** The three quotation questions are in `docs/licensing_decisions_2026-12-16.md` (section 9;
   the file name carries the new date). Done.
 - **QL-8 Deployment.** The full-text cache must work for several users at the same time. *To build:* check
   that one worker serves many users safely (per-user isolation, locking), and design the multi-worker option
-  before any multi-worker deployment.
+  before any multi-worker deployment. *Audited and fixed on `dev`; the multi-worker design is written, not built:*
+  [DESIGN_fulltext_cache_multiworker.md](DESIGN_fulltext_cache_multiworker.md).
 - **QL-9 Old copies.** Destroyed on 2026-12-16 at the owner's request.
 - **AOP-Wiki OECD status.** The status belongs to the versions deposited on AOP-Wiki. A Ponder assessment may
   say that the AOP-Wiki version has that status, and never claims it for the Ponder version, which is a draft

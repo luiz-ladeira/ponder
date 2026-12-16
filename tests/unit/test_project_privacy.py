@@ -25,6 +25,12 @@ from backend.store import accounts as acc
 from backend.store import entities_db
 from tests.unit.test_statement_bank import _record, _stmt
 
+@pytest.fixture(autouse=True)
+def _sharing_on(monkeypatch):
+    """These tests cover the kept sharing mechanism (QL-1: off by default)."""
+    monkeypatch.setenv("PONDER_ENABLE_SHARING", "1")
+
+
 PII_NAME = "Quillfeather Zyxwv"
 PII_EMAIL = "quillfeather.zyxwv@pii.test"
 PII_ORCID = "0000-0002-9999-1234"

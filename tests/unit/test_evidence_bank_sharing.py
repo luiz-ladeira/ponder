@@ -39,6 +39,12 @@ from fastapi.testclient import TestClient
 
 from backend.store import accounts as acc
 
+@pytest.fixture(autouse=True)
+def _sharing_on(monkeypatch):
+    """These tests cover the kept sharing mechanism (QL-1: off by default)."""
+    monkeypatch.setenv("PONDER_ENABLE_SHARING", "1")
+
+
 PRIVATE_PROJECT = "Secret Cadmium Work"
 PRIVATE_KE_TITLE = "Unpublished podocyte effacement marker"
 

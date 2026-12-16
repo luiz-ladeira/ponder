@@ -57,6 +57,30 @@ def quote_for_release(quote: str | None, licence) -> str:
     return _cut(text, EXPORT_QUOTE_MAX_CHARS)
 
 
+def locator(span, quote_sha256: str | None = None) -> dict:
+    """Where a reader can verify a cut quote at its source (QL-2, option B).
+
+    Ships wherever a quote is cut: the Europe PMC link, the section and
+    paragraph, the offsets in that paragraph, and the SHA-256 of the full
+    normalised quote. A reader holding the paper can check the full quote at
+    those offsets against the hash (``scripts/verify_corpus.py --quote``).
+    ``span`` is a ``PassageSpan``, its stored dict, or anything with the same fields. The hash is
+    the one stored on the statement, else computed from the stored quote.
+    """
+    from backend.assessment.source_stamp import sha256_normalised
+    from backend.retrieval.links import europepmc_url
+    get = span.get if isinstance(span, dict) else (lambda k: getattr(span, k, None))
+    pmcid = get("pmcid")
+    return {
+        "pmcid": pmcid,
+        "europepmc_url": europepmc_url(pmcid),
+        "section": get("section_xpath"),
+        "paragraph": get("paragraph_index"),
+        "offsets": f"{get('char_start')}:{get('char_end')}",
+        "quote_sha256": quote_sha256 or sha256_normalised(get("verbatim_quote") or ""),
+    }
+
+
 def release_quotes(node, articles_metadata: Iterable[dict] | None = None,
                    _licence=None):
     """A copy of a stored JSON record with every quote cut for release.
@@ -74,16 +98,28 @@ def release_quotes(node, articles_metadata: Iterable[dict] | None = None,
         return node
     licence = node.get("source_licence", _licence) if "span" in node else _licence
     out = {k: release_quotes(v, metadata, licence) for k, v in node.items()}
-    if isinstance(node.get("quote"), str) and "pmcid" in node:
-        # A measurement item of a key-event block: its own paper, its own licence.
-        out["quote"] = quote_for_release(
-            node["quote"], for_source_paper(node.get("pmcid"), metadata).licence)
+    if isinstance(node.get("quote"), str):
+        # Any ``quote`` key (QL-5): a measurement item or review finding with its
+        # own paper takes that paper's licence; otherwise the licence of the
+        # statement around it; otherwise UNKNOWN, so it is cut. Never leaks.
+        if "pmcid" in node:
+            quote_licence = for_source_paper(node.get("pmcid"), metadata).licence
+        else:
+            quote_licence = _licence
+        out["quote"] = quote_for_release(node["quote"], quote_licence)
     if "verbatim_quote" in node:
         if licence is None:
             licence = for_source_paper(node.get("pmcid"), metadata).licence
         for key in ("verbatim_quote", "model_quote"):
             if isinstance(node.get(key), str):
                 out[key] = quote_for_release(node[key], licence)
+        if "pmcid" in node and "char_start" in node:
+            # QL-2: a span already carries pmcid, section, paragraph and
+            # offsets; add the hash of the FULL quote and the link, so a cut
+            # quote can be verified at its source.
+            loc = locator(node)
+            out["quote_sha256"] = loc["quote_sha256"]
+            out["europepmc_url"] = loc["europepmc_url"]
     return out
 
 

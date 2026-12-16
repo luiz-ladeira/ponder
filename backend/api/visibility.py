@@ -26,9 +26,23 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 
 log = logging.getLogger(__name__)
+
+
+def sharing_enabled() -> bool:
+    """Whether ``platform`` and ``public`` levels do anything (QL-1).
+
+    Decision of 2026-12-16: sharing beyond a project is switched off. Nothing is
+    readable by a non-member of the project, whatever a row stores. The concept
+    is kept as a future option behind this one switch: set
+    ``PONDER_ENABLE_SHARING=1`` to bring it back. Rows already marked platform
+    or public stay stored and behave as private while the switch is off.
+    """
+    return os.environ.get("PONDER_ENABLE_SHARING", "").strip().lower() in (
+        "1", "true", "yes", "on")
 
 PRIVATE = "private"
 PLATFORM = "platform"
@@ -62,7 +76,7 @@ def project_visibility(conn, project_id: str) -> str:
     Reading the absent value as ``private`` rather than backfilling it means no
     existing project changes meaning on the day this ships.
     """
-    if not project_id:
+    if not project_id or not sharing_enabled():
         return PRIVATE
     try:
         row = conn.execute("SELECT visibility FROM projects WHERE id=?",
@@ -75,6 +89,8 @@ def project_visibility(conn, project_id: str) -> str:
 def component_visibility(conn, table: str, item_id: str) -> str:
     if not item_id:
         return INHERIT
+    if not sharing_enabled():
+        return PRIVATE
     try:
         row = conn.execute(f"SELECT visibility FROM {table} WHERE id=?",
                            [item_id]).fetchone()
@@ -115,6 +131,8 @@ def may_read(level: str, caller) -> bool:
     Membership is decided elsewhere and comes first; this answers the second
     question only, which is whether a non-member gets in anyway.
     """
+    if not sharing_enabled():
+        return False
     if level == PUBLIC:
         return True
     if level == PLATFORM:
@@ -133,6 +151,9 @@ def check_change(conn, *, caller, project_ids: list[str], new_level: str,
     levels = COMPONENT_LEVELS if kind == "component" else PROJECT_LEVELS
     if new_level not in levels:
         raise ValueError(f"visibility must be one of {', '.join(levels)}")
+    if new_level not in (PRIVATE, INHERIT) and not sharing_enabled():
+        raise ValueError("Sharing outside the project is switched off. "
+                         "Everything stays private to its project members.")
     if new_level == PUBLIC and not getattr(caller, "is_admin", False):
         # NP-06.
         raise ValueError(
