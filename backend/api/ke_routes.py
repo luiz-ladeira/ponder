@@ -102,8 +102,7 @@ def make_ke_router(get_store: Callable[[], object],
         return {"ke_id": record.ke_id, "title": record.structure.title,
                 "short_name": record.structure.short_name,
                 "level": getattr(record.structure.biological_organization_level,
-                                 "value", None),
-                "description": record.structure.description}
+                                 "value", None)}
 
     @router.get("/ke-evals")
     async def list_ke_evaluations(request: Request):

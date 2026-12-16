@@ -3,7 +3,7 @@
 **Status (step 6):** steps 1 to 6 are built. The split is the default; `PONDER_SPLIT_DB=0` is the escape hatch for one release. The live migration, the licence gate and the session cache (7a, 7b) are separate steps.
 
 ## Context
-Everything lives in one DuckDB file (`data/causality.duckdb`) opened by `CausalityStore`
+Everything lives in one DuckDB file (`data/assessments.duckdb`) opened by `CausalityStore`
 (backend/store/db.py:423), with one migration chain (`schema_meta`, `register_migration`,
 `MIGRATION_MODULES`). The goal is to separate data by owner and lifecycle, and to make the user id
 the only link between people and everything else. First version of this plan was approved
@@ -76,7 +76,7 @@ unassigned.
 6. **Backups:** all three files plus secrets as one set under one timestamp: write gate, `CHECKPOINT`
    each catalog, copy files and `.wal`, manifest of hashes. Rule: replay erasures after any restore.
    `_pre_migration_copy` (db.py:551) moves to before `duckdb.connect`, for all files, shared timestamp.
-   The retained `causality.duckdb.pre-split-<ts>` holds all PII, keys and hashes: mode 0600, outside any
+   The retained `assessments.duckdb.pre-split-<ts>` holds all PII, keys and hashes: mode 0600, outside any
    exported directory, with an expiry date.
 
 ## One-time split (new, resumable, idempotent)
@@ -193,12 +193,12 @@ Deviations from the plan text, and what the code showed:
 ### Runbook: split
 1. Stop the server (the split needs the write lock for one CHECKPOINT; a running server makes it refuse, changing nothing).
 2. Take your own copy of `data/` (plain file copy including the `.wal`).
-3. Optional rehearsal: `python scripts/validate_split.py <copy>/causality.duckdb` on a COPY (it refuses a path under `data/`).
+3. Optional rehearsal: `python scripts/validate_split.py <copy>/assessments.duckdb` on a COPY (it refuses a path under `data/`).
 4. Start normally (step 6: the split runs by default; a legacy file must first have been started once with `PONDER_SPLIT_DB=0`, see below). The split backs up, stages, verifies every table (row count and content hash), writes the
    `split_complete` marker last, then publishes. A crash at any point is safe: restart resumes (before publishing, the legacy
    file is untouched and a flag-off start still works; from publishing on, the legacy file is read-only and the restart
    finishes). A second start is a no-op. A restart with the flag at 0 is refused once the split has run (`SplitAlreadyDone`).
-5. After it: run `GET /admin/reconcile` (administrators). Keep `causality.duckdb.pre-split-*` and the backup directory
+5. After it: run `GET /admin/reconcile` (administrators). Keep `assessments.duckdb.pre-split-*` and the backup directory
    for a while, then destroy them; they hold every personal datum and the wrapped keys (rotate the KEK, step 3 caveat).
 
 ### Runbook: backup and restore
@@ -211,7 +211,7 @@ Deviations from the plan text, and what the code showed:
   OUTSIDE the backup set on purpose). It only finds the ledger beside the restored main file, and copies taken before an
   erasure still hold the person until destroyed. `reconcile` runs in report mode afterwards.
 
-### Real-data rehearsal (a copy of data/causality.duckdb, 2026-12-15)
+### Real-data rehearsal (a copy of data/assessments.duckdb, 2026-12-15)
 All 41 tables copied with equal row counts and content hashes; no constraint failures. Findings: two real
 `evaluation_projects` rows point at assessments that no longer exist (reconcile reports `dangling_link` x2; the default repair
 removes them); one saved key is in a non-v2 format and stays in `users.api_key_encrypted` for `scripts/migrate_secrets.py`; the

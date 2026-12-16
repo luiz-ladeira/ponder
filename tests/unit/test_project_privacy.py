@@ -434,3 +434,48 @@ def test_the_ke_assessment_list_is_scoped_to_the_callers_projects(world):
     c = world["c"]
     assert [r["id"] for r in c.get("/ke-evals", headers=world["owner"]).json()] == ["KE-1"]
     assert c.get("/ke-evals", headers=world["outsider"]).json() == []
+
+
+# ── review fixes: ker_id, project deletion ──────────────────────────────────
+
+def test_evaluate_drops_a_client_chosen_ker_id_from_another_project(world, monkeypatch):
+    app_mod, store = world["app"], world["store"]
+    store.save_evaluation(_record("EV-O", "PR0009"), project_id=world["other"])
+    seen = []
+
+    async def fake_job(job_id, req):
+        seen.append(req)
+
+    monkeypatch.setattr(app_mod, "_require_segmenter", lambda: None)
+    monkeypatch.setattr(app_mod, "_run_evaluation_job", fake_job)
+    ke = {"origin": "custom", "title": "x", "custom_justification": "j"}
+    r = world["c"].post(
+        "/evaluate", headers={**world["owner"], "X-Ponder-Project": world["pid"]},
+        json={"ker_id": "PR0009", "custom_ker": {"upstream": ke, "downstream": ke}})
+    assert r.status_code == 200, r.text
+    assert seen and seen[0].ker_id and seen[0].ker_id != "PR0009"
+    assert store.list_evaluations_for_ker("PR0009", [world["pid"]]) == []
+
+
+def test_a_project_holding_items_cannot_be_deleted(world):
+    c, conn = world["c"], world["store"].conn
+    _aop_row(world, "29", "AE-HELD")
+    r = c.delete(f"/admin/projects/{world['pid']}", headers=world["admin"])
+    assert r.status_code == 409, r.text
+    assert conn.execute("SELECT COUNT(*) FROM projects WHERE id=?",
+                        [world["pid"]]).fetchone()[0] == 1
+
+
+def test_deleting_a_project_removes_its_requests_and_links(world):
+    c, conn = world["c"], world["store"].conn
+    pid = c.post("/admin/projects", headers=world["admin"],
+                 json={"name": "Scratch", "owner_id": world["owner_id"]}).json()["id"]
+    conn.execute(
+        "INSERT INTO membership_requests (id,project_id,user_id,rights_asked,"
+        "status,requested_at) VALUES ('MR-1',?,?,?,'pending',?)",
+        [pid, world["out_id"], acc.FULL, datetime.now(timezone.utc)])
+    r = c.delete(f"/admin/projects/{pid}", headers=world["admin"])
+    assert r.status_code == 200, r.text
+    for table in ("membership_requests", "project_items", "evaluation_projects"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table} WHERE project_id=?",
+                            [pid]).fetchone()[0] == 0

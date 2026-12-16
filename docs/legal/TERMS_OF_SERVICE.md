@@ -257,8 +257,12 @@ suspended or closed for breach of these terms.
 assessments are **[COUNSEL]** deleted or transferred to an administrator; decide which.
 
 **13.4 What is kept.** Evidence bank entries and validation decisions are kept under clause
-9.3, pseudonymised. Audit-log rows are kept, including the ORCID iD and the name of a deleted
-User, because the audit trail attributes changes to shared records. **[COUNSEL]** Confirm the
+9.3, pseudonymised. Audit-log rows are kept with the user id of the actor. The name, e-mail
+address and ORCID iD copied into those rows are cleared when the account is closed.
+Project notes and term annotations that the User wrote are kept in the project, attributed to
+the User's user id only. They stay readable by the members of that project, and they are not
+part of a release export. A User who wants a note removed before closing the account deletes it
+inside the project. **[COUNSEL]** Confirm the
 retention period for audit rows and the ground relied on.
 
 **13.5 Export before closure.** A User may export their own content before closing their

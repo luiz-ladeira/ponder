@@ -186,6 +186,9 @@ def make_aop_router(get_store: Callable[[], object],
         store = _store()
         from backend.api.placement import project_for_new_item
         project_id = project_for_new_item(store, request)
+        if project_id is None and caller is not None:
+            raise HTTPException(
+                400, "Create or join a project first.")
         if project_id is None:
             row = store.conn.execute(
                 "SELECT id FROM projects WHERE name='Legacy' LIMIT 1"

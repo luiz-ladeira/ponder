@@ -169,8 +169,9 @@ def derive_ratings(
     ctx["study_records"] = format_study_records(record.study_records)
     # Authored applicability domain + the Handbook's own counting unit, so the
     # empirical prompt can separate in-domain from mechanism-wide evidence.
+    from backend.sources.aopwiki.structure_only import structure_view
     from .domain_scope import authored_domain, handbook_empirical_counts
-    _dom = authored_domain(record.ker_structure.applicability)
+    _dom = authored_domain(structure_view(record.ker_structure).applicability)
     ctx["authored_domain"] = "" if _dom.is_empty else _dom.summary()
     _c = handbook_empirical_counts(record.study_records)
     ctx["domain_counts"] = (

@@ -5,7 +5,6 @@ pipeline functions with ``LLM_PROVIDER=anthropic`` and a mocked Messages endpoin
 so each step the model participates in on Gemini is shown to participate on Claude:
 
   1. Europe PMC search-string building  — assessor.build_search_query
-  2. PRISMA abstract screening          — epmc.screen_articles_for_relevance
   3. Evidence gather loop (tool use)    — covered in test_llm_provider (round trip)
   4. Per-species study extraction       — study_extractor.extract_study_records
      (its retrieval path; in section-complete mode the records come from the
@@ -27,7 +26,6 @@ import pytest
 from backend.models import (
     EvaluationRecord, KERDetailLevel, KERStructure, KeyEventStructure,
 )
-from backend.retrieval.epmc import ArticleMetadata, screen_articles_for_relevance
 from backend.retrieval.jats import Paragraph
 
 MESSAGES_URL = "https://api.anthropic.com/v1/messages"
@@ -94,7 +92,7 @@ def test_search_string_building_on_claude(httpx_mock):
 
     got_query, mechanism = A.build_search_query(
         ker_id="31", upstream_title="Oxidative stress",
-        downstream_title="Hepatocyte apoptosis", ker_description="desc",
+        downstream_title="Hepatocyte apoptosis",
         api_key="test-key",
     )
     assert got_query == query                       # not the title-concatenation fallback
@@ -114,30 +112,9 @@ def test_search_string_truncation_falls_back_on_claude(httpx_mock):
         '{"mechanism": "x", "query": "(oxidative stress) AND (apopt', stop_reason="max_tokens"))
     got_query, _ = A.build_search_query(
         ker_id="31", upstream_title="Up", downstream_title="Down",
-        ker_description="desc", api_key="test-key",
+        api_key="test-key",
     )
     assert got_query == "Up Down key event relationship causality"
-
-
-# ── 2. PRISMA abstract screening ─────────────────────────────────────────────
-
-def test_prisma_screening_on_claude(httpx_mock):
-    from backend.llm_provider import make_client
-
-    articles = [
-        ArticleMetadata(pmcid=f"PMC{i}", pmid=str(i), title=f"Paper {i}", authors=["A"],
-                        journal="J", year="2024", doi=None, abstract=f"Abstract {i}")
-        for i in range(4)
-    ]
-    # markdown fences exercise the JSON salvage path as well
-    httpx_mock.add_response(url=MESSAGES_URL, json=_reply("```json\n[0, 2]\n```"))
-
-    kept = screen_articles_for_relevance(
-        articles, "Oxidative stress", "Hepatocyte apoptosis", "desc",
-        model_client=make_client("test-key"), max_selected=2,
-    )
-    assert [a.pmcid for a in kept] == ["PMC0", "PMC2"]
-    _assert_accepted_params(_bodies(httpx_mock)[0])
 
 
 # ── 4. per-species study extraction ──────────────────────────────────────────

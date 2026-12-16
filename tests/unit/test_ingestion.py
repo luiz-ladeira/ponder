@@ -70,7 +70,7 @@ def test_parse_ker(tmp_path):
     assert ker.upstream_ke_id == "ke-100"
     assert ker.downstream_ke_id == "ke-200"
     assert ker.detail_level.value == "One to One"
-    assert "CYP17" in ker.description
+    assert not ker.description        # AOP-Wiki serves as structure only
 
 
 def test_parse_ke(tmp_path):

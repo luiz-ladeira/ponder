@@ -750,8 +750,8 @@ def _article_html(record) -> str:
         + _section("Stressors",
                    _paras(_topic_text(record, "aop_stressors")), hid="aop_stressors",
                    source=[record, _ponder_ref(record)])
-        + _section("Abstract", _paras(record.abstract), hid="aop_abstract", source=record)
-        + _section("Background", _paras(record.background), hid="aop_background", source=record)
+        + _section("Abstract", _paras(record.abstract), hid="aop_abstract", source=_ponder_ref(record))
+        + _section("Background", _paras(record.background), hid="aop_background", source=_ponder_ref(record))
         + _section("Overall Assessment of the AOP", overall_inner, hid="aop_overall",
                    source=[record, _ponder_ref(record)])
         + _topic_section(record, "potential_applications",
@@ -903,7 +903,7 @@ def render_aop_report(record) -> str:
 
     out += ["", "## Overall Assessment of the AOP", "",
             block_label_md([record, _ponder_ref(record)],
-                           fields=("AOP structure and authored §4 prose",
+                           fields=("AOP structure (ids, titles, adjacency)",
                                    "every narrative and rating below")), ""]
     for key in ("aop_overall_description", "aop_domain_of_applicability"):
         spec = AOP_TOPIC_REGISTRY[key]

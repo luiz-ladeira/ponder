@@ -73,12 +73,17 @@ def _record(**ke_kwargs):
 def test_ke_children_are_parsed_with_names(tmp_path):
     snap = _snapshot(tmp_path)
     from backend.sources.aopwiki import fetch_ke
+    from backend.sources.aopwiki.snapshot import _parse_ke
+    raw = _parse_ke(snap.find_ke("11"), snap.version, snap._taxonomy_map)
+    assert raw.stressors == [{"id": "st-1", "name": "Propylthiouracil"}]
+    assert raw.references == "Smith 2019." and raw.associated_tests == "OECD TG 456."
+    assert raw.components == [{"object": "thyroid peroxidase", "process": "iodination",
+                               "action": "decreased"}]
+    # Served structure keeps neither the components nor the AOP-Wiki prose.
     ke = fetch_ke("11", snap)
-    assert ke.components == [{"object": "thyroid peroxidase", "process": "iodination",
-                              "action": "decreased"}]
-    assert ke.stressors == [{"id": "st-1", "name": "Propylthiouracil"}]
-    assert ke.references == "Smith 2019."
-    assert ke.associated_tests == "OECD TG 456."
+    assert ke.components == []
+    assert ke.stressors == [] and not ke.references and not ke.associated_tests
+    assert ke.description == ""
 
 
 def test_aops_containing_ke_reports_the_role(tmp_path):
@@ -158,7 +163,7 @@ def test_without_a_corpus_or_model_nothing_is_invented(monkeypatch):
 
 
 def test_prompt_uses_the_key_event_descriptors_and_marks_text_untrusted():
-    p = prompts.build_ke_content_prompt("upstream", "Up", "Down", "desc", "PASSAGES")
+    p = prompts.build_ke_content_prompt("upstream", "Up", "Down", "PASSAGES")
     for text in prompts.KE_APPLICABILITY_DESCRIPTORS.values():
         assert text in p
     assert prompts.APPLICABILITY_DESCRIPTORS["High"] not in p     # not the KER set
@@ -188,12 +193,10 @@ def test_block_shows_labelled_wiki_values_and_the_human_only_fields():
     blocks = ke_block_data(rec, "snap-1")
     up = blocks[0]
     labels = {label: prov for label, _v, prov in up["wiki"]}
-    assert "decreased, TPO" in [v for _l, v, _p in up["wiki"]]
-    assert "PTU" in [v for _l, v, _p in up["wiki"]]
+    assert set(labels) == {"Short name"}      # components are not read from AOP-Wiki
     assert all("not assessed by Ponder" in p and "snap-1" in p for p in labels.values())
     assert labels["Short name"].endswith("read from the source; not assessed by Ponder")
-    assert "written by the AOP-Wiki authors" not in labels["Description"]
-    assert up["lint"]                                      # stressor / MIE-AO wording
+    assert up["lint"] == []                                # the wiki description is not read
     assert up["references"] == ["PMC7, n.d. [PMC7]"]       # the link-only paper is not listed
     md = "\n".join(ke_block_md(blocks))
     html = ke_block_html(blocks)
@@ -223,7 +226,7 @@ def test_report_and_page_carry_the_block():
     rec = _record(short_name="UP")
     assert "## Key events of this relationship" in render_report(rec)
     page = build_aopwiki_page_html(rec)
-    assert 'id="rel_key_events"' in page and "Up leads to Down." in page
+    assert 'id="rel_key_events"' in page and "Up leads to Down." not in page
 
 
 def test_run_topics_reads_both_ends_with_the_applicability_axes():

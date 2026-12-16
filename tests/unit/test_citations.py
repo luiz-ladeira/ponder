@@ -44,7 +44,7 @@ def test_unknown_paper_is_cited_by_pmcid_not_guessed():
 def test_extraction_prompt_states_the_label_when_known():
     from backend.assessment import prompts
     p = prompts.build_paper_dossier_prompt(
-        up="a", dn="b", ker_id="1", ker_description="", pmcid="PMC8944900",
+        up="a", dn="b", ker_id="1", pmcid="PMC8944900",
         paper_body="[§0 | x | Intro] text", citation="Bourner et al. (2022)",
     )
     assert "## PAPER PMC8944900 — Bourner et al. (2022) — FULL TEXT" in p
@@ -55,7 +55,7 @@ def test_extraction_prompt_states_the_label_when_known():
 def test_extraction_prompt_says_so_when_the_label_is_unknown():
     from backend.assessment import prompts
     p = prompts.build_paper_dossier_prompt(
-        up="a", dn="b", ker_id="1", ker_description="", pmcid="PMC999",
+        up="a", dn="b", ker_id="1", pmcid="PMC999",
         paper_body="[§0 | x | Intro] text",
     )
     assert "## PAPER PMC999 — FULL TEXT" in p

@@ -31,13 +31,6 @@ _WIKI_FIELDS = (
     ("Organ term", "organ", "organ_term"),
     ("Cell term", "cell", "cell_term"),
     ("Components (action, process, object)", "components", "key_event_components"),
-    ("Stressors", "stressors", "stressors"),
-    ("Description", "description", "description"),
-    ("How it is measured or detected", "measurement_methodology", "how_it_is_measured"),
-    ("Associated tests", "associated_tests", "how_it_is_measured"),
-    ("Evidence supporting taxonomic applicability",
-     "evidence_supporting_taxonomic_applicability", "applicability_evidence_call"),
-    ("References", "references", "references"),
 )
 
 #: Fields Ponder must not draft (policy HUMAN_ONLY), named rather than hidden.
@@ -114,7 +107,9 @@ def _releasable_measurements(content, articles_metadata) -> list[dict]:
 def ke_block_data(record, snapshot: str) -> list[dict]:
     """One dict per end, in a shape both the HTML and Markdown renderers read."""
     blocks = []
+    from backend.sources.aopwiki.structure_only import structure_view
     for side, ke in (("upstream", record.upstream_ke), ("downstream", record.downstream_ke)):
+        ke = structure_view(ke)
         wiki = [(label, _wiki_value(ke, attr), provenance_label(key, snapshot))
                 for label, attr, key in _WIKI_FIELDS]
         lint = lint_key_event(ke.description or "", title=ke.title)

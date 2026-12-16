@@ -221,6 +221,19 @@ def test_a_custom_relationship_withholds_its_id_and_its_titles(world):
         "the project that made it must still see it")
 
 
+def test_the_projection_itself_withholds_a_custom_relationship_from_a_non_member(world):
+    """The second line of defence, tested directly: should a custom row ever
+    reach the projection, a non-member gets no id and no titles."""
+    custom = "custom:ke25--unpublished-podocyte-effacement-marker"
+    row = {"statement_id": "S9", "evaluation_id": "EVAL-X", "ker_id": custom,
+           "upstream_title": PRIVATE_KE_TITLE, "downstream_title": "Proteinuria",
+           "claim": "c", "quote": "q"}
+    out = world["app"]._bank_projection(row, member=False)
+    assert out["terms_source"] == "withheld"
+    assert "ker_id" not in out
+    assert PRIVATE_KE_TITLE not in json.dumps(out) and custom not in json.dumps(out)
+
+
 def test_a_member_still_sees_the_origin(world):
     """The projection must not take the record away from the people whose
     record it is."""

@@ -402,7 +402,7 @@ class LiveEssentialityCollector:
             ps = PassageStore(paragraphs)
             passages = ps.retrieve(query, top_k=12)
             prompt = P.build_aop_essentiality_extraction_prompt(
-                ke_title=ke.title, ke_description=ke.structure.description,
+                ke_title=ke.title,
                 passages=_render_passages(passages))
             out = _llm_json(self.client, prompt) or {}
             found = 0

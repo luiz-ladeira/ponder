@@ -647,3 +647,9 @@ def test_duckdb_refuses_a_transaction_that_writes_two_catalogues(
         conn.rollback()
     finally:
         store.close()
+
+
+def test_standard_file_names_give_plain_sibling_names():
+    q = cmap.resolve_paths("data/assessments.duckdb")
+    assert (q.statements, q.users) == ("data/statements.duckdb", "data/users.duckdb")
+    assert cmap.DEFAULT_DB_PATH == "data/assessments.duckdb"

@@ -553,7 +553,7 @@ def test_the_dossier_defines_what_an_incidence_is():
     """
     from backend.assessment import prompts
     p = prompts.build_paper_dossier_prompt(
-        up="U", dn="D", ker_id="1", ker_description="", pmcid="PMC1",
+        up="U", dn="D", ker_id="1", pmcid="PMC1",
         paper_body="x", truncated=False, citation=None)
     assert "COUNT or PROPORTION of affected units" in p
     assert "NOT an incidence" in p

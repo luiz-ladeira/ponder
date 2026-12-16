@@ -37,6 +37,7 @@ from backend.sources.source_ref import SourceKind, SourceRef, WikiStatus
 # Re-exported here so every caller resolving an AOP imports its failure
 # modes from one place.
 from .native_json import AdjacencyMissing
+from .structure_only import strip_to_structure
 
 log = logging.getLogger(__name__)
 
@@ -606,7 +607,11 @@ def _parse_ker(
 
 
 def fetch_ker(ker_id: str, snapshot: AopWikiSnapshot | None = None) -> KERStructure:
-    """Return KERStructure from snapshot (preferred), REST fallback, or stub."""
+    """KERStructure from snapshot, REST fallback or stub, reduced to structure."""
+    return strip_to_structure(_resolve_ker(ker_id, snapshot))
+
+
+def _resolve_ker(ker_id: str, snapshot: AopWikiSnapshot | None) -> KERStructure:
     if snapshot is not None:
         el = snapshot.find_ker(ker_id)
         if el is not None:
@@ -633,7 +638,11 @@ def fetch_ker(ker_id: str, snapshot: AopWikiSnapshot | None = None) -> KERStruct
 
 
 def fetch_ke(ke_id: str, snapshot: AopWikiSnapshot | None = None) -> KeyEventStructure:
-    """Return KeyEventStructure from snapshot (preferred), REST fallback, or stub."""
+    """KeyEventStructure from snapshot, REST fallback or stub, reduced to structure."""
+    return strip_to_structure(_resolve_ke(ke_id, snapshot))
+
+
+def _resolve_ke(ke_id: str, snapshot: AopWikiSnapshot | None) -> KeyEventStructure:
     if snapshot is not None:
         el = snapshot.find_ke(ke_id)
         if el is not None:
@@ -841,6 +850,11 @@ def _parse_aop(el: etree._Element, snapshot: AopWikiSnapshot,
 
 
 def fetch_aop(aop_id: str, snapshot: AopWikiSnapshot | None = None) -> AopStructure:
+    """An AOP's structure (free text blanked): see :func:`_resolve_aop`."""
+    return strip_to_structure(_resolve_aop(aop_id, snapshot))
+
+
+def _resolve_aop(aop_id: str, snapshot: AopWikiSnapshot | None) -> AopStructure:
     """Return an AOP's structure: snapshot first, native JSON next, loud failure last.
 
     The same resolution order the KER path uses, with one deliberate difference:

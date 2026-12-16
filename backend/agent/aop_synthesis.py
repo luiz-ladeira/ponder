@@ -3,7 +3,7 @@ The AOP synthesis agent — the new agent the AOP layer adds.
 
 It composes the AOP-level sections from two inputs and nothing else:
 
-(a) the AOP's own context — title, abstract, background, topology, each key
+(a) the AOP's own context — title, topology, each key
     event's biological level **and where that level came from**, the stressors
     and the applicability; and
 (b) the assessments of the individual relationships, **as already stored**.
@@ -75,7 +75,7 @@ class AopSynthesisAgent:
 
         sections = (
             ("aop_overall_description", lambda: P.build_aop_overall_description_prompt(
-                aop_title=record.title, aop_abstract=record.abstract,
+                aop_title=record.title,
                 topology=topology, ker_digest=digest)),
             ("aop_domain_of_applicability", lambda: P.build_aop_domain_of_applicability_prompt(
                 aop_title=record.title, topology=topology,
@@ -99,7 +99,7 @@ class AopSynthesisAgent:
         out["potential_applications"] = self._run_section(
             "potential_applications",
             lambda: P.build_aop_potential_applications_prompt(
-                aop_title=record.title, aop_abstract=record.abstract,
+                aop_title=record.title,
                 woe_digest=(woe.narrative if woe else "")),
             record, children)
         return out

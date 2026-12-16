@@ -91,7 +91,7 @@ Order: 0, then 1, then 2 and 3, then 4, then 5 and 6, then 7, then 8.
 
 Full plan, revised after expert review: [PLAN_database_separation.md](PLAN_database_separation.md)
 
-Split the single DuckDB (`data/causality.duckdb`) into three files plus a secrets store. One server
+Split the single DuckDB (`data/assessments.duckdb`) into three files plus a secrets store. One server
 process opens `assessments.duckdb` and attaches the other two.
 
 | Store | Contents |

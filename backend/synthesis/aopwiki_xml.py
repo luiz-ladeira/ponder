@@ -334,9 +334,8 @@ def build_key_event_element(parent: etree._Element, ke, *, guid: str = "",
         origins=origins, path=p + "description",
         origin=origin if struct.description else Origin.NOT_TRANSFERRED,
         release=release if struct.description else "", retrieved=retrieved)
-    put("measurement-methodology", struct.measurement_methodology)
-    put("evidence-supporting-taxonomic-applicability",
-        struct.evidence_supporting_taxonomic_applicability)
+    from backend.sources.aopwiki.structure_only import structure_view
+    struct = structure_view(struct)
     for tag, term in (("organ-term", struct.organ_term),
                       ("cell-term", struct.cell_term)):
         if term is None:
@@ -481,9 +480,6 @@ def build_ker_element_from_link(parent: etree._Element, link, record=None, *,
     elif getattr(link, "title", ""):
         _el(el, "description", link.title, origins=origins, path=p + "description",
             origin=origin)
-    if struct is not None and struct.evidence_collection_strategy:
-        _el(el, "evidence-collection-strategy", struct.evidence_collection_strategy,
-            origins=origins, path=p + "evidence-collection-strategy")
 
     tbh = getattr(record, "tailored_bh", None)
     if tbh is not None:
@@ -520,11 +516,9 @@ def build_ker_element_from_link(parent: etree._Element, link, record=None, *,
             _el(qu_el, "description", qu.narrative or "Not specified.")
 
     if struct is not None:
-        build_applicability(el, struct.applicability, origins=origins,
+        from backend.sources.aopwiki.structure_only import structure_view
+        build_applicability(el, structure_view(struct).applicability, origins=origins,
                             path=p + "applicability")
-        if struct.references:
-            _el(el, "references", struct.references, origins=origins,
-                path=p + "references")
     if authored:
         _el(el, "source", SOURCE_OTHER, origins=origins, path=p + "source",
             origin=Origin.PONDER_SYSTEM, detail="minted in Ponder")

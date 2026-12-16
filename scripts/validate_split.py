@@ -1,6 +1,6 @@
 """Run the one-time split on a COPY of a real database and report.
 
-    python scripts/validate_split.py /path/to/COPY/causality.duckdb
+    python scripts/validate_split.py /path/to/COPY/assessments.duckdb
 
 Never point this at a live file. The script refuses a path under the
 repository's data/ directory, splits the copy with PONDER_SPLIT_DB=1, prints the

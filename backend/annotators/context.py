@@ -11,8 +11,8 @@ to weigh against the cited evidence, never instructions, and the note text is
 flattened to one line with angle brackets and the closing marker neutralised so
 a note cannot fake the end of the block or add structure to the prompt.
 
-Only the projects the assessment itself belongs to are read, so a note from an
-unrelated project never reaches a prompt.
+Only the project that started the run is read (the caller passes it), so a note
+from any other project never reaches a prompt.
 """
 from __future__ import annotations
 

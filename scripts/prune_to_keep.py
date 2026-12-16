@@ -58,7 +58,7 @@ class Refused(RuntimeError):
 
 
 def _paths(data: str) -> dict[str, str]:
-    main = os.path.join(data, "causality.duckdb")
+    main = os.path.join(data, "assessments.duckdb")
     return {cmap.ASSESSMENTS: main,
             cmap.STATEMENTS: cmap.sibling_path(main, "statements"),
             cmap.USERS: cmap.sibling_path(main, "users")}
@@ -183,10 +183,10 @@ def make_plan(paths: dict[str, str], keep_aop: str) -> dict:
 def old_copies(data: str) -> list[str]:
     """Everything else in the data directory that may still hold people or
     article text. Listed for the owner, never touched."""
-    known = {"causality.duckdb", "causality.statements.duckdb",
-             "causality.users.duckdb", "secret.key", "settings.json", "legacy",
-             "causality.duckdb.secrets", "causality.duckdb.secrets.lock",
-             "causality.duckdb.erasures"}
+    known = {"assessments.duckdb", "statements.duckdb",
+             "users.duckdb", "secret.key", "settings.json", "legacy",
+             "assessments.duckdb.secrets", "assessments.duckdb.secrets.lock",
+             "assessments.duckdb.erasures"}
     out = []
     for name in sorted(os.listdir(data)):
         if name in known:

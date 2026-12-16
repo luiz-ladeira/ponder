@@ -69,9 +69,9 @@ def test_notes_roundtrip_and_author_is_the_caller(world):
     assert c.delete(f"{b}/notes/{note['id']}", headers=world["curator"]).status_code == 200
     assert c.get(b + "/notes", headers=world["owner"]).json()["notes"] == []
     row = world["store"].conn.execute(
-        "SELECT deleted_at IS NOT NULL FROM item_notes WHERE id=?",
+        "SELECT deleted_at IS NOT NULL, text FROM item_notes WHERE id=?",
         [note["id"]]).fetchone()
-    assert row == (True,)                      # soft delete: the row is kept
+    assert row == (True, "")                   # row kept, text blanked
 
 
 def test_a_read_only_member_reads_but_cannot_write(world):
@@ -326,6 +326,27 @@ def test_only_the_assessments_own_projects_are_read(world):
     assert block == "" and considered["n_notes"] == 0
 
 
+def test_a_run_reads_only_the_project_that_started_it(world):
+    _ker(world, 1)
+    c, admin, store = world["c"], world["admin"], world["store"]
+    root = _uid(c, admin, "root@example.test")
+    owner_id = _uid(c, admin, "owner@example.test")
+    b = c.post("/admin/projects", headers=admin,
+               json={"name": "B", "owner_id": root}).json()["id"]
+    c.post(f"/admin/projects/{b}/members", headers=admin,
+           json={"user_id": owner_id, "rights": "full"})
+    c.post(_base(world) + "/notes", headers=world["owner"],
+           json={"text": "note of project A"})
+    c.post(_base(world, b) + "/notes", headers=world["owner"],
+           json={"text": "note of project B"})
+    store.set_evaluation_projects("EV-1", [world["pid"], b], added_by=owner_id,
+                                  allow_share=True)
+    rec = store.get_evaluation("EV-1")
+    block, considered = actx.build(store.conn, rec, [b])
+    assert "note of project B" in block and "note of project A" not in block
+    assert considered["n_notes"] == 1
+
+
 def test_prompts_carry_the_block_and_nothing_when_there_is_none(world):
     from backend.assessment import topic_engine, verdict_engine as ve
     _ker(world, 1)
@@ -358,7 +379,7 @@ def test_reassess_reads_annotations_and_records_what_it_considered(world, monkey
     monkeypatch.setattr(assessment, "run_topics", lambda record, **kw: None)
     app_mod._jobs["j1"] = {"status": "queued", "progress": [], "error": None,
                            "cancelled": False}
-    asyncio.run(app_mod._run_reassess_job("j1", "EV-1"))
+    asyncio.run(app_mod._run_reassess_job("j1", "EV-1", world["pid"]))
     assert app_mod._jobs["j1"]["status"] == "done", app_mod._jobs["j1"]
     assert "Mind the species" in seen["context"]
     rec = world["store"].get_evaluation("EV-1")

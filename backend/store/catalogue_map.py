@@ -6,7 +6,7 @@ into three files that one process opens as ONE connection with two ATTACHed
 catalogues:
 
     assessments  the owning connection; DuckDB names the catalogue after the
-                 file (``causality.duckdb`` is ``causality``)
+                 file (``assessments.duckdb`` is ``causality``)
     statements   ATTACHed as ``stm``
     users        ATTACHed as ``usr``
 
@@ -59,7 +59,7 @@ ALL_DBS: tuple[str, ...] = (ASSESSMENTS, STATEMENTS, USERS)
 #: comes from its file name and is read from the connection.
 ALIAS: dict[str, str] = {STATEMENTS: "stm", USERS: "usr"}
 
-DEFAULT_DB_PATH = "data/causality.duckdb"
+DEFAULT_DB_PATH = "data/assessments.duckdb"
 
 #: table -> the file it lives in once the layout is split (plan: Target layout).
 TABLE_FILE: dict[str, str] = {
@@ -204,16 +204,20 @@ class DbPaths:
 
 def primary_db_path() -> str:
     """The main (assessments) file: ``ASSESSMENTS_DB_PATH``, else the
-    deprecated alias ``DB_PATH``, else ``data/causality.duckdb``."""
+    deprecated alias ``DB_PATH``, else ``data/assessments.duckdb``."""
     return (os.getenv("ASSESSMENTS_DB_PATH") or "").strip() or os.getenv(
         "DB_PATH", DEFAULT_DB_PATH)
 
 
 def sibling_path(main: str, label: str) -> str:
-    """``t.duckdb`` -> ``t.<label>.duckdb``; ``:memory:`` stays ``:memory:``."""
+    """``assessments.duckdb`` -> ``<label>.duckdb`` (the standard layout);
+    any other ``t.duckdb`` -> ``t.<label>.duckdb``; ``:memory:`` stays
+    ``:memory:``."""
     if main == ":memory:":
         return main
     p = Path(main)
+    if p.stem == "assessments":
+        return str(p.with_name(f"{label}{p.suffix}"))
     return str(p.with_name(f"{p.stem}.{label}{p.suffix}"))
 
 

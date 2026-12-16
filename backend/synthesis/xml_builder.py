@@ -119,15 +119,6 @@ def build_ker_xml(record: EvaluationRecord, origins: OriginMap | None = None) ->
     _el(title_el, "downstream-id", record.ker_structure.downstream_ke_id)
     _el(title_el, "detail-level", record.ker_structure.detail_level.value)
 
-    if record.ker_structure.description:
-        _el(ker_el, "description", record.ker_structure.description)
-
-    # evidence-collection-strategy = the KER's own strategy text (minOccurs=0;
-    # omit the element entirely when absent — stays XSD-valid)
-    ecs = record.ker_structure.evidence_collection_strategy
-    if ecs and ecs.strip():
-        _el(ker_el, "evidence-collection-strategy", ecs.strip())
-
     # weight-of-evidence = the three rated KER axes mapped to XSD fields
     if record.tailored_bh:
         tbh = record.tailored_bh
@@ -163,10 +154,6 @@ def build_ker_xml(record: EvaluationRecord, origins: OriginMap | None = None) ->
     # applicability — prefer the topic-derived tables (design Step 3); fall back to
     # the AOP-Wiki structural applicability when no topics were produced.
     _build_applicability(ker_el, record)
-
-    # references
-    if record.ker_structure.references:
-        _el(ker_el, "references", record.ker_structure.references)
 
     # source
     if record.ker_structure.source:
@@ -284,7 +271,8 @@ def _build_applicability(ker_el: etree._Element, record: EvaluationRecord) -> No
             )
             continue
         rows_sex.append({**r, "term": canon})
-    struct = record.ker_structure.applicability
+    from backend.sources.aopwiki.structure_only import structure_view
+    struct = structure_view(record.ker_structure).applicability
     struct_tax = struct.taxonomy if struct else []
 
     if not rows_sex and not struct_tax:

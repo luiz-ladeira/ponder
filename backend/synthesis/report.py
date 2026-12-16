@@ -110,7 +110,7 @@ def _render_topics_md(record: EvaluationRecord) -> list[str]:
         lines += [heading, ""]
         lines += [block_label_md(
             [record.ker_structure, _ponder_drafted_ref(record, t)],
-            fields=("AOP-Wiki structure in this block",
+            fields=("Structure in this block",
                     f"{_TOPIC_LABELS.get(key, key)} narrative and tables")), ""]
         if t.narrative:
             lines += [t.narrative, ""]
@@ -314,7 +314,8 @@ def _authored_applicability_lines(record, key: str) -> list[str]:
     empty structure render exactly as before.
     """
     from backend.assessment.domain_scope import authored_domain
-    dom = authored_domain(record.ker_structure.applicability)
+    from backend.sources.aopwiki.structure_only import structure_view
+    dom = authored_domain(structure_view(record.ker_structure).applicability)
     if dom.is_empty:
         return []
     if key == "taxonomic_applicability":
@@ -506,16 +507,6 @@ def render_report(
         f"{label_md(record.downstream_ke, field='Downstream event')}",
         "",
     ]
-    if record.ker_structure.description:
-        lines += [
-            "**Relationship description, as authored in AOP-Wiki:**",
-            "",
-            record.ker_structure.description,
-            "",
-            label_md(record.ker_structure, field="Relationship description"),
-            "",
-        ]
-
     # Every selected topic in KER-page order (rated inline + prose/applicability).
     lines += _render_topics_md(record)
 
@@ -622,7 +613,8 @@ def render_report(
         "This assessment was produced by the OECD Bradford Hill helper, an automated agentic "
         "system using the OECD Adverse Outcome Pathway framework (Becker et al. 2015). All "
         "claims are grounded in verbatim passages from Open Access literature (Europe PMC). "
-        "AOP-Wiki was used as a structure source only; its causality ratings were not consulted.",
+        "AOP-Wiki was used as a structure source only (identity, adjacency, titles): its "
+        "descriptions, evidence text and ratings were not consulted.",
         "",
         "**Scope of Evidence:** This assessment covers the Open Access full-text literature "
         "available via Europe PMC, bounded by the configured retrieval caps (MAX_FULL_TEXT articles, "

@@ -81,7 +81,7 @@ def _envelope(body: str, *, uncertainties: bool = True) -> str:
 # ── 4 — overall description ───────────────────────────────────────────────────
 
 def build_aop_overall_description_prompt(
-    aop_title: str, aop_abstract: str, topology: str, ker_digest: str,
+    aop_title: str, topology: str, ker_digest: str,
 ) -> str:
     return _envelope(
         f"{AOP_SYNTHESIS_SYSTEM}\n\n"
@@ -93,7 +93,7 @@ def build_aop_overall_description_prompt(
         "link. Do not restate each relationship in turn — §4's purpose is "
         "integration, not reiteration.\n\n"
         f"{NO_ROLLUP_RULE}\n\n"
-        f"## AOP\n{aop_title}\n\n## Abstract (authored, context only)\n{aop_abstract}\n\n"
+        f"## AOP\n{aop_title}\n\n"
         f"## Topology, with each key event's biological level and where that "
         f"level came from\n{topology}\n\n"
         f"## The assessed relationships\n{ker_digest}\n"
@@ -122,7 +122,7 @@ def build_aop_domain_of_applicability_prompt(
 # ── 4B — essentiality ─────────────────────────────────────────────────────────
 
 def build_aop_essentiality_extraction_prompt(
-    ke_title: str, ke_description: str, passages: str,
+    ke_title: str, passages: str,
 ) -> str:
     """Per-key-event extraction: what was manipulated, and what followed.
 
@@ -135,7 +135,7 @@ def build_aop_essentiality_extraction_prompt(
         "ESSENTIALITY of one key event in an Adverse Outcome Pathway: what happens "
         "to the events downstream of it, and to the adverse outcome, when this key "
         "event is experimentally blocked, prevented, modified or exacerbated.\n\n"
-        f"## Key event\n{ke_title}\n{ke_description}\n\n"
+        f"## Key event\n{ke_title}\n\n"
         "## What counts\n"
         f"A study that MANIPULATED this key event. Study kinds: {kinds}.\n"
         "A study that merely measured the key event alongside a downstream change "
@@ -251,7 +251,7 @@ def build_aop_quantitative_considerations_prompt(
 # ── 4F — potential applications ───────────────────────────────────────────────
 
 def build_aop_potential_applications_prompt(
-    aop_title: str, aop_abstract: str, woe_digest: str,
+    aop_title: str, woe_digest: str,
 ) -> str:
     return _envelope(
         f"{AOP_SYNTHESIS_SYSTEM}\n\n"
@@ -264,15 +264,14 @@ def build_aop_potential_applications_prompt(
         "This is not a recommendation for regulatory use: Handbook endorsement "
         "expresses confidence in the review process, not automatic regulatory "
         "applicability.\n\n"
-        f"## AOP\n{aop_title}\n\n## Abstract (authored, context only)\n{aop_abstract}\n\n"
+        f"## AOP\n{aop_title}\n\n"
         f"## What the assessments support\n{woe_digest}\n"
     )
 
 
 # ── biological level inference ────────────────────────────────────────────────
 
-def build_level_inference_prompt(ke_title: str, ke_description: str,
-                                 ladder: str) -> str:
+def build_level_inference_prompt(ke_title: str, ladder: str) -> str:
     """Infer a key event's level when AOP-Wiki leaves it blank.
 
     The result is recorded as ``level_origin='inferred'`` and is never rendered
@@ -283,14 +282,14 @@ def build_level_inference_prompt(ke_title: str, ke_description: str,
         "event below. Choose the one value from the AOP-Wiki controlled vocabulary "
         "that the event is measured at.\n\n"
         f"## Controlled vocabulary, in order\n{ladder}\n\n"
-        f"## Key event\n{ke_title}\n\n{ke_description}\n\n"
+        f"## Key event\n{ke_title}\n\n"
         "Choose the level the event itself is OBSERVED at, not the level of its "
         "consequences: 'inhibition of an enzyme' is Molecular even when it causes "
-        "organ damage. If the description does not let you choose between two "
+        "organ damage. If the title does not let you choose between two "
         "adjacent levels, return the lower (more specific) one and say so in the "
         "basis.\n\n"
         'Return exactly: {"level": "<one value from the vocabulary>", '
-        '"basis": "<one sentence naming the words in the title or description that '
+        '"basis": "<one sentence naming the words in the title that '
         'decided it>"}\n'
     )
 
@@ -299,7 +298,6 @@ def build_level_inference_prompt(ke_title: str, ke_description: str,
 
 _PLACEHOLDER_ARGS: dict[str, str] = {
     "aop_title": "<the AOP title>",
-    "aop_abstract": "<the authored AOP abstract>",
     "topology": "<the ordered key events, with each one's biological level and "
                 "whether that level was read from AOP-Wiki, inferred, or placed "
                 "by a user>",
@@ -314,7 +312,6 @@ _PLACEHOLDER_ARGS: dict[str, str] = {
     "woe_digest": "<the weight-of-evidence narrative written for §4C>",
     "evidence_table": "<the collected manipulation evidence, by key event>",
     "ke_title": "<the key event title>",
-    "ke_description": "<the key event description>",
     "passages": "<the retrieved passages for this key event>",
     "ladder": "<the AOP-Wiki biological-organization-level enumeration, in order>",
 }

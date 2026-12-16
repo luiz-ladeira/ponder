@@ -8,6 +8,11 @@ census test below is SKIPPED unless ``data/aop-wiki-snapshot.xml`` is present.
 It was run once against the owner's own snapshot while this was written, and
 measured exactly 605; the number is in the assertion rather than in a comment so
 that a run on a host that has the file checks it.
+
+Rule since the structure-only change: AOP-Wiki serves ONLY as structure. The
+readers below still read these fields (the census and the re-ingest check need
+them), but ``fetch_ke`` / ``fetch_ker`` / ``fetch_aop`` blank them before any
+caller sees them; ``test_served_structures_hold_none_of_these_fields`` pins that.
 """
 
 from __future__ import annotations
@@ -93,6 +98,13 @@ def test_the_relationship_readers_return_what_the_xml_holds(doc):
     assert READERS["ker.evidence-collection-strategy"](ker) == (
         "Systematic search of Europe PMC.")
     assert READERS["ker.references"](ker) == "Thomas et al. 2020."
+
+
+def test_served_structures_hold_none_of_these_fields():
+    from backend.sources.aopwiki import AopWikiSnapshot, fetch_ke
+    ke = fetch_ke("ke-guid-1", AopWikiSnapshot(FIXTURE))
+    assert ke.title and not ke.measurement_methodology
+    assert not ke.associated_tests and not ke.references and not ke.description
 
 
 def test_an_absent_field_reads_as_absent_not_as_an_error():

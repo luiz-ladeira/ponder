@@ -79,7 +79,7 @@ def patch_client(monkeypatch):
 
 def _q(**over):
     kw = dict(ker_id="1", upstream_title="Up", downstream_title="Down",
-              ker_description="desc", api_key="x", model="claude-haiku-5-5")
+              api_key="x", model="claude-haiku-5-5")
     kw.update(over)
     query, _mechanism = A.build_search_query(**kw)
     return query
@@ -158,7 +158,7 @@ def test_oa_filter_clauses_stripped(patch_client):
 # ── no api key short-circuit ──────────────────────────────────────────────────
 
 def test_missing_api_key_returns_fallback():
-    query, mechanism = A.build_search_query("1", "Up", "Down", "desc", api_key="")
+    query, mechanism = A.build_search_query("1", "Up", "Down", api_key="")
     assert query == FALLBACK
     assert mechanism is None
 
@@ -184,37 +184,27 @@ def test_query_config_carries_no_temperature_or_thinking_budget(patch_client):
     assert not hasattr(cfg, "thinking_config")
 
 
-# ── evidence collection strategy is used in the prompt ────────────────────────
+# ── the prompt is built from titles only (AOP-Wiki serves as structure) ───────
 
-def test_ecs_text_included_in_prompt(patch_client):
+def test_prompt_is_title_driven_and_asks_for_mechanism_extraction(patch_client):
     recorder = patch_client(_J("(a OR b)"))
-    _q(evidence_collection_strategy="Use rodent EAE models and LPC injection assays.")
+    _q()
     prompt = recorder[-1]["contents"]
-    assert "rodent EAE" in prompt
-    assert "LPC injection" in prompt
-
-
-def test_query_not_verbatim_ecs(patch_client):
-    recorder = patch_client(_J("(a OR b)"))
-    _q(evidence_collection_strategy="Use rodent EAE models and LPC injection assays.")
-    prompt = recorder[-1]["contents"]
-    # Mechanism extraction step must be present.
+    assert "Up" in prompt and "Down" in prompt
     assert "mechanism extraction" in prompt.lower()
-    # The model is told to discard AOP-specific context (organ/species/etc.).
     assert "discard" in prompt.lower()
     assert "reusable mechanistic module" in prompt.lower()
-    # ECS is explicitly framed as context only, not to be mirrored verbatim.
-    assert "context only" in prompt.lower()
-    assert "mirror" not in prompt.lower()
 
 
-def test_absent_ecs_prompts_first_principles_reasoning(patch_client):
+def test_prompt_carries_no_description_or_strategy_slot(patch_client):
     recorder = patch_client(_J("(a OR b)"))
-    _q(evidence_collection_strategy=None)
+    _q()
     prompt = recorder[-1]["contents"]
-    # When no ECS is provided the model is told to reason about mechanisms itself.
-    assert "first principles" in prompt.lower()
-    assert "mechanis" in prompt.lower()
+    assert "Not provided" not in prompt
+    assert "KER Description" not in prompt
+    assert "Evidence Collection Strategy" not in prompt
+    with pytest.raises(TypeError):
+        _q(evidence_collection_strategy="x")
 
 
 # ── regression: two-step blob must never be returned as the query ─────────────

@@ -586,7 +586,7 @@ def check_main_catalogue(main_cat: str) -> None:
         raise RuntimeError(
             f"The assessments file name gives the catalogue {main_cat!r}, "
             "which collides with a reserved or attach name. Rename the file "
-            "(for example causality.duckdb).")
+            "(for example assessments.duckdb).")
 
 
 def split_file_ddl() -> dict[str, str]:
@@ -716,7 +716,7 @@ class CausalityStore:
                 "Fix: close any process that has the file open "
                 "(check Task Manager for file-indexers, document viewers, or a previous server instance). "
                 "Or set DB_PATH env var to a path outside your project folder "
-                "(e.g. DB_PATH=%USERPROFILE%\\AppData\\Local\\bh_agents\\causality.duckdb)."
+                "(e.g. DB_PATH=%USERPROFILE%\\AppData\\Local\\bh_agents\\assessments.duckdb)."
             ) from last_exc
         try:
             # A main file that belongs to a split set must not be opened as a
@@ -737,7 +737,7 @@ class CausalityStore:
                 raise SplitAlreadyDone(
                     f"{path} belongs to a split database (three files). Unset "
                     "PONDER_SPLIT_DB (or set it to 1), or restore the pre-split backup "
-                    "(causality.duckdb.pre-split-*) to go back to one file.")
+                    "(assessments.duckdb.pre-split-*) to go back to one file.")
             # Before any DDL: a database ahead of this code may have re-keyed or
             # dropped something the statements below still assume.
             check_schema_version(self.conn)

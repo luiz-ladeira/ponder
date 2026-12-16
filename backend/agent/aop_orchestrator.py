@@ -100,10 +100,10 @@ def non_adjacent_policy() -> str:
 
 # ── 1. assemble ───────────────────────────────────────────────────────────────
 
-#: ``(ke_title, ke_description) -> (level, basis)``. Injected, so a level is
+#: ``(ke_title) -> (level, basis)``. Injected, so a level is
 #: inferred by a model in the application and by a stub in the tests, and so the
 #: assembly never depends on a model call succeeding.
-LevelInferrer = Callable[[str, str], tuple[str | None, str]]
+LevelInferrer = Callable[[str], tuple[str | None, str]]
 
 
 def create_aop_evaluation(
@@ -152,7 +152,7 @@ def build_record_from_structure(
         ke = AopKeyEvent(structure=ke_struct, role=role, order_index=i)
         if ke_struct.biological_organization_level is None and infer_level is not None:
             try:
-                level, basis = infer_level(ke_struct.title, ke_struct.description)
+                level, basis = infer_level(ke_struct.title)
             except Exception as exc:   # noqa: BLE001 — an un-levelled KE is not fatal
                 log.warning("level inference failed for KE %s: %s", ke_id, exc)
                 level, basis = None, ""
@@ -181,8 +181,6 @@ def build_record_from_structure(
         snapshot_version=structure.snapshot_version,
         title=structure.title,
         short_name=structure.short_name,
-        abstract=structure.abstract,
-        background=structure.background,
         status=dict(structure.status),
         oecd_project=structure.oecd_project,
         key_events=key_events,
@@ -257,9 +255,8 @@ def structural_topics(record: AopEvaluationRecord,
         "aop_stressors": TopicResult(
             topic_key="aop_stressors", kind=stress.kind.value,
             narrative=("; ".join(f"{s.name}" for s in record.stressors if s.name)
-                       or "No prototypical stressor is declared for this AOP."),
-            table_rows=[{"name": s.name, "description": s.description}
-                        for s in record.stressors],
+                       or "No stressor is recorded in Ponder for this AOP."),
+            table_rows=[{"name": s.name} for s in record.stressors],
             no_evidence=not record.stressors,
             extra={"provenance": "read from the AOP-Wiki record; no model call"},
         ),
@@ -1072,11 +1069,9 @@ def custom_ker_spec(record: AopEvaluationRecord, link: AopKerLink) -> dict:
         if ke.origin is AuthoredOrigin.AOPWIKI and ke.aopwiki_ke_id:
             return {"aop_wiki_id": ke.aopwiki_ke_id, "title": ke.title,
                     "short_name": ke.short_name,
-                    "description": ke.structure.description,
                     "origin": "aop-wiki", "custom_justification": None}
         return {"aop_wiki_id": None, "title": ke.title,
                 "short_name": ke.short_name,
-                "description": ke.structure.description,
                 "origin": "custom",
                 "authored_id": ke.id,
                 "custom_justification": (ke.custom_justification

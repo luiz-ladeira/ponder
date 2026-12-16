@@ -133,7 +133,7 @@ def test_the_missed_pass_offers_the_explicit_negative_first():
     first-class answer rather than a failure mode."""
     from backend.assessment import prompts
     p = prompts.build_missed_pass_prompt(
-        up="U", dn="D", ker_id="1", ker_description="", pmcid="PMC1",
+        up="U", dn="D", ker_id="1", pmcid="PMC1",
         paper_body="[§0 | x | M] (s0) A.", truncated=False, citation=None)
     assert "nothing_found_confirmed" in p
     assert "EITHER confirm that" in p

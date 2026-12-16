@@ -394,7 +394,7 @@ def test_a_level_read_from_aop_wiki_is_labelled_as_a_lookup(record):
 
 
 def test_an_inferred_level_is_never_presented_as_a_lookup(snapshot):
-    def infer(title, description):
+    def infer(title):
         return "Individual", "the event is measured as fecundity in the whole animal"
 
     rec = orch.build_record_from_structure(

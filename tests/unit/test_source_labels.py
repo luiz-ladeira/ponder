@@ -27,7 +27,7 @@ from backend.synthesis.aopwiki_page import (
 )
 from backend.synthesis.report import render_report
 from backend.synthesis.source_labels import (
-    LABEL_CLASS, MIXED_BLOCK_NOTE, block_label, label_attrs, label_text,
+    LABEL_CLASS, MIXED_BLOCK_NOTE, STRUCTURE_NOTE, block_label, label_attrs, label_text,
 )
 from backend.synthesis.xml_builder import build_ker_xml
 from tests.unit.conftest import FIXTURE_RELEASE
@@ -85,21 +85,25 @@ def test_the_two_statuses_are_never_merged_into_one_string(wiki_ker_record):
         assert "wiki/Ponder status" not in out and "status: wiki" not in out, name
 
 
-# ── a mixed block shows both labels ──────────────────────────────────────────
+# ── a Ponder block beside wiki structure shows both labels, no mixed note ────
 
-def test_a_block_mixing_wiki_and_ponder_text_shows_both_labels(wiki_ker_record):
+def test_a_block_with_wiki_structure_and_ponder_text_shows_both_labels(wiki_ker_record):
     from backend.sources.source_ref import SourceKind, SourceRef
 
     both = block_label([wiki_ker_record.ker_structure,
                         SourceRef(source=SourceKind.PONDER_AUTHORED)])
-    assert both.startswith(MIXED_BLOCK_NOTE)
+    assert MIXED_BLOCK_NOTE not in both, "AOP-Wiki free text is never in a block"
+    assert STRUCTURE_NOTE in both
     assert "AOP-Wiki XML snapshot" in both and "authored in Ponder" in both
+    # The note is raised only when AOP-Wiki free text is actually in the block.
+    assert block_label([wiki_ker_record.ker_structure,
+                        SourceRef(source=SourceKind.PONDER_AUTHORED)],
+                       has_wiki_text=True).startswith(MIXED_BLOCK_NOTE)
 
     html = build_aopwiki_page_html(wiki_ker_record)
     section = html[html.index('id="how_does_rel_work"'):]
     section = section[:section.index("</section>")]
-    assert MIXED_BLOCK_NOTE in section, \
-        "the KER description mixes wiki structure with Ponder prose"
+    assert MIXED_BLOCK_NOTE not in section
     assert "AOP-Wiki XML snapshot" in section and "authored in Ponder" in section
 
 
@@ -118,9 +122,7 @@ def test_no_ingested_string_renders_without_a_label_on_the_html_page(
         wiki_ker_record):
     html = build_aopwiki_page_html(wiki_ker_record)
     ingested = [wiki_ker_record.upstream_ke.title,
-                wiki_ker_record.downstream_ke.title,
-                wiki_ker_record.ker_structure.description or "",
-                wiki_ker_record.ker_structure.evidence_collection_strategy or ""]
+                wiki_ker_record.downstream_ke.title]
     for text in [t for t in ingested if t]:
         for section in _html_sections(html):
             if text in section and "<section" in section:
@@ -128,12 +130,26 @@ def test_no_ingested_string_renders_without_a_label_on_the_html_page(
                     f"ingested text rendered without a label: {text[:60]!r}"
 
 
+def test_the_authored_description_and_strategy_are_never_rendered(
+        wiki_ker_record, pinned_snapshot):
+    """AOP-Wiki serves as structure only: its description and evidence-collection
+    strategy are in the snapshot and in no renderer's output."""
+    from backend.sources.aopwiki.snapshot import _parse_ker
+    raw = _parse_ker(pinned_snapshot.find_ker("1688"), pinned_snapshot.version,
+                     pinned_snapshot._taxonomy_map)
+    authored = [t.strip() for t in (raw.description, raw.evidence_collection_strategy)
+                if t and t.strip()]
+    assert authored, "the fixture must hold the prose this test checks for"
+    for name, out in _ker_renderers(wiki_ker_record).items():
+        for text in authored:
+            assert text not in out, f"{name} renders AOP-Wiki prose: {text[:60]!r}"
+
+
 def test_no_ingested_string_renders_without_a_label_in_the_markdown_report(
         wiki_ker_record):
     md = render_report(wiki_ker_record)
     for text in (wiki_ker_record.upstream_ke.title,
-                 wiki_ker_record.downstream_ke.title,
-                 wiki_ker_record.ker_structure.description or ""):
+                 wiki_ker_record.downstream_ke.title):
         if not text:
             continue
         idx = md.index(text)

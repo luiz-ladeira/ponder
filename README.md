@@ -50,7 +50,7 @@ design/     design prototypes and brand assets (not used by the app)
 ## Data files, backup, restore and erasure replay
 
 By default Ponder keeps its data in three DuckDB files beside `DB_PATH` (for example
-`causality.duckdb`, `causality.statements.duckdb`, `causality.users.duckdb`), plus the saved-keys
+`assessments.duckdb`, `statements.duckdb`, `users.duckdb`), plus the saved-keys
 file `<name>.secrets` and the erasure ledger `<name>.erasures`. The assessments and statements
 files are shareable only through the filtered release export (`POST /admin/release`, written to
 `<data dir>/releases/<stamp>/`); the users file and everything else never leave the instance.

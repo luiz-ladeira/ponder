@@ -27,6 +27,7 @@ from typing import TypeVar
 from backend.models.xsd_types import KERStructure, KeyEventStructure
 
 from .identifiers import EntityKind, guid_for, urn_for
+from .aopwiki.structure_only import strip_to_structure
 from .source_ref import SourceKind, SourceRef
 
 #: The XSD ``source`` enumeration value for anything not published by AOP-Wiki.
@@ -43,7 +44,8 @@ def _fork_common(structure: T, *, kind: EntityKind, local_id: str,
         source=SourceKind.AOPWIKI_SNAPSHOT,
         sha256="", release_date="",
     )
-    forked = structure.model_copy(deep=True)
+    # A fork is Ponder content: it starts without AOP-Wiki prose.
+    forked = strip_to_structure(structure.model_copy(deep=True))
     urn = urn_for(local_id)
     ref = base.fork(wiki_id=str(wiki_id), urn=urn, by=by)
     ref.derived_from_label = f"{label} {wiki_id}" if wiki_id else label

@@ -41,7 +41,7 @@ def _aop(s, eval_id, aop_id, kers, project_id):
 def data(tmp_path, monkeypatch):
     monkeypatch.setenv("PONDER_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("PONDER_SPLIT_DB", raising=False)
-    s = CausalityStore(str(tmp_path / "causality.duckdb"))
+    s = CausalityStore(str(tmp_path / "assessments.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")["id"]
     other = s.create_user(name="Other Person", email="other@elsewhere.test",
                           password="longenough1")["id"]
@@ -85,9 +85,9 @@ def test_apply_keeps_the_aop189_set_and_archives_the_rest(data):
     out = prune.run(str(d), apply=True)
     assert out["plan"]["evals"] == ["k1", "k2"]
 
-    main = d / "causality.duckdb"
-    stm = d / "causality.statements.duckdb"
-    usr = d / "causality.users.duckdb"
+    main = d / "assessments.duckdb"
+    stm = d / "statements.duckdb"
+    usr = d / "users.duckdb"
     assert _count(main, "evaluations") == 2
     assert _count(main, "aop_evaluations") == 1
     assert _count(main, "aop_evaluations", "aop_id = '189'") == 1
@@ -115,17 +115,17 @@ def test_apply_keeps_the_aop189_set_and_archives_the_rest(data):
 
     # The archive: both files as they were, no users table, a README.
     legacy = d / "legacy"
-    assert _count(legacy / "causality.duckdb", "evaluations") == 5
-    assert _count(legacy / "causality.duckdb", "aop_evaluations") == 2
-    assert _count(legacy / "causality.statements.duckdb", "grounded_statements") == 10
-    con = duckdb.connect(str(legacy / "causality.duckdb"), read_only=True)
+    assert _count(legacy / "assessments.duckdb", "evaluations") == 5
+    assert _count(legacy / "assessments.duckdb", "aop_evaluations") == 2
+    assert _count(legacy / "statements.duckdb", "grounded_statements") == 10
+    con = duckdb.connect(str(legacy / "assessments.duckdb"), read_only=True)
     try:
         assert not con.execute("SELECT count(*) FROM duckdb_tables() WHERE "
                                "table_name IN ('users','sessions','pmcid_cache')"
                                ).fetchone()[0]
     finally:
         con.close()
-    assert not (legacy / "causality.users.duckdb").exists()
+    assert not (legacy / "users.duckdb").exists()
     assert "reference only, not used by ponder" in (legacy / "README.txt").read_text().lower()
 
     # Reconcile is clean, a backup set exists, and the admin's key is gone.
@@ -142,7 +142,7 @@ def test_apply_keeps_the_aop189_set_and_archives_the_rest(data):
 
 def test_refuses_while_a_server_holds_the_files(data):
     d, _ = data
-    held = duckdb.connect(str(d / "causality.duckdb"))
+    held = duckdb.connect(str(d / "assessments.duckdb"))
     try:
         with pytest.raises(prune.Refused):
             prune.run(str(d), apply=False)

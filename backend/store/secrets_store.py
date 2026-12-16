@@ -13,7 +13,7 @@ copied under another user's id still fails authentication where it is read
 (``acc.decrypt_key(blob, aad=user_id)``).
 
 Where it lives: beside the primary database file, named ``<file name>.secrets``
-(``causality.duckdb.secrets``), so a backup or restored copy of the database
+(``assessments.duckdb.secrets``), so a backup or restored copy of the database
 under another name never shares the live secrets file.
 In production the database is under the data volume, so so is this file; in a
 test the temp directory that holds the database holds it too.
@@ -62,7 +62,7 @@ def secrets_path_for(primary_db_path: str | None) -> str | None:
         return None
     directory, name = os.path.split(os.path.abspath(primary_db_path))
     # The FULL file name, not the stem: a pre-migration copy
-    # (``causality.duckdb.pre-migration-v1-<ts>``) must find its own
+    # (``assessments.duckdb.pre-migration-v1-<ts>``) must find its own
     # ``<copy>.secrets`` (which is what the backup writes), never the live file.
     return os.path.join(directory, name + SUFFIX)
 

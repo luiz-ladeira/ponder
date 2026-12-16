@@ -20,17 +20,18 @@ from backend.models.xsd_types import (
 )
 
 
-def _ke(title, applicability=None):
+def _ke(title, applicability=None, source=None):
+    extra = {"source": source} if source else {}
     return KeyEventStructure(id=title.lower(), title=title, short_name=title,
-                             description="", applicability=applicability)
+                             description="", applicability=applicability, **extra)
 
 
-def _record(up_app=None, dn_app=None):
+def _record(up_app=None, dn_app=None, source=None):
     return EvaluationRecord(
         id="e1", ker_id="1", version=1, aop_wiki_snapshot_version="x",
         ker_structure=KERStructure(id="k", upstream_ke_id="u", downstream_ke_id="d",
                                    detail_level=KERDetailLevel.HYPOTHETICAL),
-        upstream_ke=_ke("KEup", up_app), downstream_ke=_ke("KEdown", dn_app),
+        upstream_ke=_ke("KEup", up_app, source), downstream_ke=_ke("KEdown", dn_app, source),
     )
 
 
@@ -38,7 +39,10 @@ def _record(up_app=None, dn_app=None):
 
 def test_both_key_events_declared_terms_are_rendered():
     """A relationship cannot apply where either of its events does not, so the
-    narrower of the two bounds the KER and both must be visible."""
+    narrower of the two bounds the KER and both must be visible. Only terms a
+    user declared on their own (Ponder-authored) key events are read: the
+    AOP-Wiki serves as structure only, so its applicability terms never reach
+    a prompt."""
     up = ApplicabilityRecord(
         taxonomy=[TaxonomyApplicability(taxonomy_id="tax-1", evidence="High",
                                        taxonomy_name="Rattus norvegicus",
@@ -46,12 +50,21 @@ def test_both_key_events_declared_terms_are_rendered():
         sex=[SexApplicability(sex="Male", evidence="High")])
     dn = ApplicabilityRecord(
         life_stage=[LifeStageApplicability(life_stage="Adult", evidence="High")])
-    rendered = _declared_terms(_record(up, dn))
+    rendered = _declared_terms(_record(up, dn, source="user"))
 
     assert "Rattus norvegicus" in rendered and "10116" in rendered
     assert "Male" in rendered
     assert "Adult" in rendered
     assert "Upstream key event" in rendered and "Downstream key event" in rendered
+
+
+def test_aopwiki_applicability_terms_never_reach_the_prompt():
+    up = ApplicabilityRecord(
+        taxonomy=[TaxonomyApplicability(taxonomy_id="tax-1", evidence="High",
+                                       taxonomy_name="Rattus norvegicus",
+                                       taxonomy_source_id="10116")],
+        sex=[SexApplicability(sex="Male", evidence="High")])
+    assert _declared_terms(_record(up, up)) == ""
 
 
 def test_no_declared_terms_reads_as_unstated_not_unrestricted():

@@ -153,7 +153,12 @@ def test_a_reingested_relationship_keeps_its_rated_axes(record, snapshot, tmp_pa
     again = _reingest(doc, tmp_path)
     el = next(e for e in doc.findall("a:key-event-relationship", _NS)
               if e.find("a:weight-of-evidence", _NS) is not None)
-    back = fetch_ker(el.get("id"), again)
+    # AOP-Wiki ratings never serve (fetch_ker blanks them); the document itself
+    # still carries them, which is what this re-ingest check reads.
+    from backend.sources.aopwiki.snapshot import _parse_ker
+    assert fetch_ker(el.get("id"), again).weight_of_evidence is None
+    back = _parse_ker(again.find_ker(el.get("id")), again.version,
+                      again._taxonomy_map, source_ref=again.source_ref())
     assert back.weight_of_evidence is not None
     assert back.weight_of_evidence.biological_plausibility == "The plausibility narrative."
     assert back.weight_of_evidence.emperical_support_linkage == "The empirical narrative."

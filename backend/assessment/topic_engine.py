@@ -587,20 +587,21 @@ def _declared_terms(record: EvaluationRecord) -> str:
     Returns "" when neither event declares anything, which the prompt must read as
     UNSTATED rather than unrestricted.
     """
+    from backend.sources.aopwiki.structure_only import structure_view
     from .domain_scope import authored_domain
     lines = []
     for label, ke in (("Upstream key event", record.upstream_ke),
                       ("Downstream key event", record.downstream_ke)):
         if ke is None:
             continue
-        dom = authored_domain(getattr(ke, "applicability", None))
+        dom = authored_domain(structure_view(ke).applicability)
         if dom.is_empty:
             lines.append(f"- {label} ({ke.title}): no applicability terms recorded.")
         else:
             lines.append(f"- {label} ({ke.title}): {dom.summary()}")
     # The KER's own authored applicability, where it has one, bounds both.
     ker_dom = authored_domain(
-        getattr(getattr(record, "ker_structure", None), "applicability", None))
+        structure_view(record.ker_structure).applicability)
     if not ker_dom.is_empty:
         lines.append(f"- The relationship's own declared terms: {ker_dom.summary()}")
     if all("no applicability terms recorded" in ln for ln in lines) and lines:
@@ -1058,8 +1059,9 @@ def _evidence_strategy_topic(
     # the retrieved corpus may sit outside the applicability domain the KER authors
     # declared. Leaving that undeclared invites the report to be read as an
     # assessment of the authored KER when it is an assessment of the mechanism.
+    from backend.sources.aopwiki.structure_only import structure_view
     from .domain_scope import authored_domain
-    _dom = authored_domain(record.ker_structure.applicability)
+    _dom = authored_domain(structure_view(record.ker_structure).applicability)
     lines.append(
         "- Scoping: the search targets the KER as a REUSABLE MECHANISTIC MODULE. "
         "AOP-specific organ/tissue/species/life-stage scoping is deliberately "

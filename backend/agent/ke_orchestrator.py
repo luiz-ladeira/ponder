@@ -86,9 +86,7 @@ def extract_for_field(record: KeEvaluationRecord, field: str, *,
         raise ValueError(f"{field!r} is not a grounded field; nothing to extract.")
     from backend.assessment import prompts as _p  # noqa: F401  (registry side effects)
 
-    subject = ExtractionSubject(
-        id=record.ke_id, title=record.structure.title,
-        description=record.structure.description or "")
+    subject = ExtractionSubject(id=record.ke_id, title=record.structure.title)
     extractor = SubjectExtractor(
         topic_key=field,
         query=lambda s, f=field: _build_query(s, f),
@@ -128,7 +126,6 @@ def _build_prompt(subject: ExtractionSubject, passages: str, field: str) -> str:
         f"You are completing the '{topic.label}' section (Handbook §"
         f"{topic.handbook_section}) of the AOP-Wiki key event "
         f"'{subject.title}'.\n\n"
-        f"Key event description as held in the source:\n{subject.description or '(none)'}\n\n"
         "From the passages below, return JSON {\"rows\": [...]} where each row "
         "has: pmcid, paragraph_index, verbatim_quote (copied CHARACTER FOR "
         "CHARACTER from the passage), and claim (one sentence stating what the "

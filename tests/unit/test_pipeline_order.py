@@ -134,7 +134,7 @@ def test_the_dossier_collects_what_the_handbook_asks_for():
     rather than a question nobody put to it."""
     from backend.assessment import prompts
     p = prompts.build_paper_dossier_prompt(
-        up="U", dn="D", ker_id="1", ker_description="", pmcid="PMC1",
+        up="U", dn="D", ker_id="1", pmcid="PMC1",
         paper_body="[§0 | x | Methods]\n(s0) A.", truncated=False, citation=None)
     for register in ("statements", "systems", "study_records", "quantitative",
                      "modulators_and_feedback", "limitations"):

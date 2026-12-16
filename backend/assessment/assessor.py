@@ -78,7 +78,6 @@ _AXIS_TARGET_SHARE = {
 
 def build_search_query_prompt(
     *, ker_id: str, upstream_title: str, downstream_title: str,
-    ker_description: str | None, ecs_block: str,
 ) -> str:
     """The literature-search prompt, as one function so the prompt manager can
     display the text that is actually sent rather than a paraphrase of it."""
@@ -89,8 +88,7 @@ def build_search_query_prompt(
             f"KER ID: {ker_id}\n"
             f"Upstream Key Event (cause): {upstream_title}\n"
             f"Downstream Key Event (effect): {downstream_title}\n"
-            f"KER Description: {(ker_description or 'Not provided.')[:800]}\n"
-            f"{ecs_block}\n"
+            f"\n"
             f"## Your task\n\n"
             f"### A — mechanism extraction\n"
             f"Identify the DIRECT mechanistic link between the two KEs: the molecular/cellular "
@@ -122,11 +120,9 @@ def build_search_query(
     ker_id: str,
     upstream_title: str,
     downstream_title: str,
-    ker_description: str | None,
     api_key: str,
     model: str | None = None,
     progress_cb=None,
-    evidence_collection_strategy: str | None = None,
     filter_experimental_only: bool = False,
 ) -> tuple[str, str | None]:
     """
@@ -150,26 +146,10 @@ def build_search_query(
         client = make_client(api_key)
         if client is None:
             return fallback, None
-        if evidence_collection_strategy and evidence_collection_strategy.strip():
-            ecs_block = (
-                f"\n## Evidence Collection Strategy (from AOP-Wiki KER author) — CONTEXT ONLY\n"
-                f"{evidence_collection_strategy.strip()[:1200]}\n"
-                f"Use this only as CONTEXT to inform the mechanism extraction. Do NOT copy "
-                f"it verbatim and do NOT inherit AOP-specific scoping from it unless that scoping "
-                f"is intrinsic to the mechanism itself.\n"
-            )
-        else:
-            ecs_block = (
-                f"\n## Evidence Collection Strategy\n"
-                f"No strategy was provided by the KER author. Reason from first principles about "
-                f"the direct mechanistic link.\n"
-            )
         prompt = build_search_query_prompt(
             ker_id=ker_id,
             upstream_title=upstream_title,
             downstream_title=downstream_title,
-            ker_description=ker_description,
-            ecs_block=ecs_block,
         )
         response = client.models.generate_content(
             model=_model,
@@ -495,8 +475,9 @@ class KERAssessor:
             # Tag each record against the KER's AUTHORED applicability domain so
             # the concordance step can keep in-domain and out-of-domain evidence
             # apart (an out-of-domain record is not a test of this KER).
+            from backend.sources.aopwiki.structure_only import structure_view
             from .domain_scope import authored_domain, tag_records
-            _dom = authored_domain(record.ker_structure.applicability)
+            _dom = authored_domain(structure_view(record.ker_structure).applicability)
             tag_records(record.study_records, _dom)
             if progress_cb and not _dom.is_empty:
                 progress_cb(f"    authored applicability domain — {_dom.summary()}")
@@ -1010,7 +991,6 @@ class KERAssessor:
             )
 
         up, dn = record.upstream_ke.title, record.downstream_ke.title
-        ker_desc = record.ker_structure.description or ""
         # Author/year per paper, so the extraction can label its references
         # instead of hunting for a name in the body text and reporting failure.
         from backend.assessment.citations import citation_index, short_citation
@@ -1031,7 +1011,7 @@ class KERAssessor:
                 return
             body, truncated = self._render_paper(paragraphs)
             prompt = prompts.build_paper_dossier_prompt(
-                up=up, dn=dn, ker_id=record.ker_id, ker_description=ker_desc,
+                up=up, dn=dn, ker_id=record.ker_id,
                 pmcid=pmcid, paper_body=body, truncated=truncated,
                 citation=_citations.get(pmcid),
                 budget_chars=self._max_paper_chars(),
@@ -1192,7 +1172,7 @@ class KERAssessor:
             progress_cb, cancel_check,
         )
         self._missed_pass(
-            record, statements, paras_by_pmcid, outcomes, up, dn, ker_desc,
+            record, statements, paras_by_pmcid, outcomes, up, dn,
             _citations, progress_cb, cancel_check, diagnostics, verify_lock,
         )
 
@@ -1365,7 +1345,7 @@ class KERAssessor:
         return out
 
     def _missed_pass(self, record, statements, paras_by_pmcid, outcomes, up, dn,
-                     ker_desc, citations, progress_cb, cancel_check, diagnostics,
+                     citations, progress_cb, cancel_check, diagnostics,
                      verify_lock) -> None:
         """Handbook C.3: re-read the papers the first pass proposed nothing from.
 
@@ -1393,7 +1373,7 @@ class KERAssessor:
                 return
             body, truncated = self._render_paper(paras_by_pmcid[pmcid])
             prompt = prompts.build_missed_pass_prompt(
-                up=up, dn=dn, ker_id=record.ker_id, ker_description=ker_desc,
+                up=up, dn=dn, ker_id=record.ker_id,
                 pmcid=pmcid, paper_body=body, truncated=truncated,
                 citation=citations.get(pmcid),
             )
@@ -1966,19 +1946,10 @@ class KERAssessor:
         return (
             f"## KER BEING ASSESSED: {ker.id}\n\n"
             f"### Upstream Key Event (CAUSE)\n"
-            f"ID: {up.id} | Title: {up.title}\n{up.description[:600]}\n\n"
+            f"ID: {up.id} | Title: {up.title}\n\n"
             f"### Downstream Key Event (EFFECT)\n"
-            f"ID: {dn.id} | Title: {dn.title}\n{dn.description[:600]}\n\n"
-            f"### AOP-Wiki KER Description\n{ker.description or 'Not provided.'}\n\n"
-            + (
-                f"### AOP-Wiki Evidence Collection Strategy\n"
-                f"{ker.evidence_collection_strategy.strip()[:1000]}\n"
-                f"(This describes the search approach recommended by the KER author. "
-                f"Use it to prioritise relevant study types and terminology.)\n\n"
-                if ker.evidence_collection_strategy and ker.evidence_collection_strategy.strip()
-                else ""
-            )
-            + "---\n"
+            f"ID: {dn.id} | Title: {dn.title}\n\n"
+            "---\n"
             "## SCOPE CONSTRAINT — READ CAREFULLY\n"
             "You are assessing ONLY the direct causal link between the upstream KE and the "
             "downstream KE listed above. Do NOT assess:\n"

@@ -127,7 +127,7 @@ def test_rendered_paper_marks_sentences_for_prose_only():
 def test_the_extraction_contract_asks_for_indices_not_quotes():
     from backend.assessment import prompts
     p = prompts.build_paper_dossier_prompt(
-        up="U", dn="D", ker_id="1", ker_description="d", pmcid="PMC1",
+        up="U", dn="D", ker_id="1", pmcid="PMC1",
         paper_body="[§0 | x | Results]\n(s0) A. (s1) B.", truncated=False, citation=None)
     assert '"sentence_start"' in p and '"sentence_end"' in p
     assert "do not transcribe" in p.lower()
@@ -178,7 +178,7 @@ def test_no_live_caller_copies_quotes_out_of_marked_text():
 
     from backend.assessment import prompts
     p = prompts.build_paper_dossier_prompt(
-        up="U", dn="D", ker_id="1", ker_description="d", pmcid="PMC1",
+        up="U", dn="D", ker_id="1", pmcid="PMC1",
         paper_body="[§0 | x | Results]\n(s0) A. (s1) B.", truncated=False,
         citation=None)
     assert "do not transcribe" in p.lower()

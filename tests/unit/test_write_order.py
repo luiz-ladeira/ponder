@@ -35,7 +35,7 @@ def store(request, tmp_path, monkeypatch):
         monkeypatch.setenv("PONDER_SPLIT_DB", "1")
     else:
         monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    s = CausalityStore(str(tmp_path / "causality.duckdb"))
+    s = CausalityStore(str(tmp_path / "assessments.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")
     s.pid = s.create_project(name="P", owner_id=admin["id"])["id"]
     s.pid2 = s.create_project(name="Q", owner_id=admin["id"])["id"]

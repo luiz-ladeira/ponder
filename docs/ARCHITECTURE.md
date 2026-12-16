@@ -1,5 +1,11 @@
 # Ponder Architecture
 
+**Source rule.** AOP-Wiki serves only as structure (ids, adjacency, titles, level of biological
+organisation, MIE/AO flags); its descriptions, evidence text, references, abstracts and ratings
+never reach a prompt, a retrieval query, a stored assessment or an export. The fetch functions
+blank them (`backend/sources/aopwiki/structure_only.py`), and
+`tests/unit/test_aopwiki_structure_only.py` enforces it.
+
 ## System Overview
 
 ```mermaid
@@ -18,7 +24,7 @@ graph TB
         API["API Routes<br/>(/evaluate, /jobs, /api/*)"]
         Retrieval["Retrieval Engine<br/>(Europe PMC Search)"]
         Assessment["Assessment Engine<br/>(LLM Loop + Topics)"]
-        DB[("🗄️ DuckDB<br/>(causality.duckdb)"]
+        DB[("🗄️ DuckDB<br/>(assessments.duckdb)"]
     end
 
     subgraph External["🌐 External Services"]

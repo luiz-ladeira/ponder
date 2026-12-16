@@ -59,7 +59,7 @@ _SPECS: tuple[PromptSpec, ...] = (
         title="Literature search strategy",
         phase="retrieval",
         purpose=(
-            "Reads the two key events and the authored relationship description and returns "
+            "Reads the titles of the two key events and returns "
             "a mechanism rationale together with one Europe PMC query. The rationale is kept "
             "for the record and is never sent to the search service. On a missing key or a "
             "malformed reply the run falls back to a deterministic query built from the two "
@@ -419,7 +419,6 @@ _PLACEHOLDERS: dict[str, str] = {
     "passages": "<the retrieved passages for this axis>",
     "per_topic": "<each assessed topic's recorded uncertainties>",
     "assessment_digest": "<the ratings and findings of every topic assessed so far>",
-    "ker_description": "<the authored relationship description>",
     "paper_body": "<the full text of one paper, addressed by paragraph>",
     "pmcid": "<PMCID>",
     "tax_rows": "<the taxonomic applicability rows>",
@@ -523,12 +522,6 @@ def prompt_text(prompt_id: str) -> tuple[str | None, str]:
                 ker_id=_PLACEHOLDERS["ker_id"],
                 upstream_title=_PLACEHOLDERS["up"],
                 downstream_title=_PLACEHOLDERS["dn"],
-                ker_description=_PLACEHOLDERS["ker_description"],
-                ecs_block=(
-                    "\n## Evidence Collection Strategy (from AOP-Wiki KER author) — CONTEXT ONLY\n"
-                    "<the authored evidence-collection strategy, when the relationship has one; "
-                    "otherwise an instruction to reason from first principles>\n"
-                ),
             )
             return text, _RENDER_NOTE
         except Exception as exc:   # noqa: BLE001

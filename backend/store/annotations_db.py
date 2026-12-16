@@ -179,7 +179,8 @@ def delete_note(conn, project_id: str, kind: str, item_id: str,
                 note_id: str) -> bool:
     if get_note(conn, project_id, kind, item_id, note_id) is None:
         return False
-    conn.execute("UPDATE item_notes SET deleted_at=? WHERE id=? AND project_id=?",
+    conn.execute("UPDATE item_notes SET text='', deleted_at=? "
+                 "WHERE id=? AND project_id=?",
                  [datetime.now(timezone.utc), note_id, project_id])
     return True
 
@@ -227,8 +228,10 @@ def add_item_term(conn, project_id: str, kind: str, item_id: str, term: dict,
 def remove_item_term(conn, project_id: str, kind: str, item_id: str,
                      curie: str) -> bool:
     ensure_annotation_tables(conn)
-    where = "entity_kind=? AND entity_id=? AND field=? AND free_text=?"
-    args = [kind, item_id, term_field(project_id), curie]
+    # curie as well as free_text: after an obsolescence remap they differ.
+    where = ("entity_kind=? AND entity_id=? AND field=? "
+             "AND (free_text=? OR curie=?)")
+    args = [kind, item_id, term_field(project_id), curie, curie]
     if not conn.execute(f"SELECT 1 FROM entity_term WHERE {where}", args).fetchone():
         return False
     conn.execute(f"DELETE FROM entity_term WHERE {where}", args)

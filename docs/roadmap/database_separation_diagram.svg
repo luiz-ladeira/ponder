@@ -1,131 +1,151 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 690" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 710" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
   <title id="t">Ponder's data architecture</title>
-  <desc id="d">Three DuckDB databases (users, assessments, statements) and a secrets store. Project items and evaluation-to-project links in the users database refer to assessments by identifier, an assessment run records the project it was started from, and statements refer to assessments by identifier. Only the opaque user id crosses from the users database to the other stores.</desc>
+  <desc id="d">Three DuckDB databases (users, assessments, statements), a secrets file, an erasure ledger and an in-memory session cache. The users database refers to assessments by identifier through project items and evaluation links. An assessment records the project it was started from. Statements refer to assessments by identifier. Only the opaque user id crosses from the users database to the other stores.</desc>
   <defs>
     <marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto">
-      <path d="M0,0 L10,5 L0,10 z" fill="#6b7178"/>
+      <path d="M0,0 L10,5 L0,10 z" fill="#565c63"/>
     </marker>
     <marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" fill="#8d3621"/>
     </marker>
   </defs>
-  <rect width="1200" height="690" fill="#fcfcfb"/>
+  <rect width="1200" height="710" fill="#fcfcfb"/>
 
   <text x="40" y="44" font-size="20" font-weight="700" fill="#1f2328">Ponder's data architecture</text>
-  <text x="40" y="66" font-size="13" fill="#6b7178">Three DuckDB databases and a secrets store, linked by identifiers only. No foreign keys span files.</text>
+  <text x="40" y="66" font-size="13" fill="#565c63">Three DuckDB databases, a secrets file, an erasure ledger and an in-memory session cache. Stores refer to each other by identifier only.</text>
 
   <!-- ===== Users ===== -->
   <g>
-    <rect x="40" y="100" width="280" height="300" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
-    <path d="M40 110 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#e8b89a"/>
-    <text x="58" y="140" font-size="16" font-weight="700" fill="#1f2328">users.duckdb</text>
-    <text x="58" y="160" font-size="12" fill="#6b7178">people and access control</text>
+    <rect x="40" y="100" width="280" height="360" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
+    <path d="M40 110 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#cf7a50"/>
+    <text x="58" y="140" font-size="16" font-weight="700" fill="#1f2328">Users database</text>
+    <text x="58" y="160" font-size="13" fill="#565c63">users.duckdb</text>
     <g font-size="13" fill="#1f2328">
-      <text x="58" y="194" font-weight="600">Accounts</text>
-      <text x="58" y="211" font-size="12" fill="#6b7178">name · e-mail · ORCID · credential</text>
-      <text x="58" y="238" font-weight="600">Sessions and stream tickets</text>
-      <text x="58" y="255" font-size="12" fill="#6b7178">session API key encrypted</text>
-      <text x="58" y="282" font-weight="600">Projects and members</text>
-      <text x="58" y="299" font-size="12" fill="#6b7178">project-code allocator</text>
-      <text x="58" y="326" font-weight="600">Assessment-to-project scope</text>
-      <text x="58" y="343" font-size="12" fill="#6b7178">project items · evaluation links</text>
-      <text x="58" y="368" font-weight="600">Requests, rights, audit trail</text>
+      <text x="58" y="194" font-weight="600">Projects and members</text>
+      <text x="58" y="210" font-size="13" fill="#565c63">project-code allocator</text>
+      <text x="58" y="244" font-weight="600">Assessment-to-project scope</text>
+      <text x="58" y="260" font-size="13" fill="#565c63">project items</text>
+      <text x="58" y="275" font-size="13" fill="#565c63">evaluation links</text>
+      <text x="58" y="310" font-weight="600">Accounts</text>
+      <text x="58" y="326" font-size="13" fill="#565c63">name · e-mail · credential</text>
+      <text x="58" y="341" font-size="13" fill="#565c63">deleted user: id and date only</text>
+      <text x="58" y="374" font-weight="600">Sessions and stream tickets</text>
+      <text x="58" y="390" font-size="13" fill="#565c63">session API key encrypted</text>
+      <text x="58" y="420" font-weight="600">Membership requests, rights, audit</text>
     </g>
-    <text x="58" y="390" font-size="11" fill="#6b7178">only store holding personal data</text>
   </g>
 
   <!-- ===== Assessments ===== -->
   <g>
-    <rect x="460" y="100" width="280" height="300" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
+    <rect x="460" y="100" width="280" height="360" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
     <path d="M460 110 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#7f67b5"/>
-    <text x="478" y="140" font-size="16" font-weight="700" fill="#1f2328">assessments.duckdb</text>
-    <text x="478" y="160" font-size="12" fill="#6b7178">scientific products and reference data</text>
+    <text x="478" y="140" font-size="16" font-weight="700" fill="#1f2328">Assessments database</text>
+    <text x="478" y="160" font-size="13" fill="#565c63">assessments.duckdb</text>
     <g font-size="13" fill="#1f2328">
-      <text x="478" y="194" font-weight="600">KER assessments</text>
-      <text x="478" y="220" font-weight="600">KE assessments</text>
-      <text x="478" y="246" font-weight="600">AOP assessments and KER links</text>
-      <text x="478" y="272" font-weight="600">Authored KE, KER, AOP (versioned)</text>
-      <text x="478" y="298" font-weight="600">Ontology · catalogue · methods</text>
-      <text x="478" y="324" font-weight="600">Aliases · cross-references</text>
-      <text x="478" y="350" font-weight="600">AOP-Wiki and Ponder snapshots</text>
-      <text x="478" y="376" font-weight="600">Corpus manifest (hashes, licences)</text>
+      <text x="478" y="190" font-weight="600">KER assessments (versioned)</text>
+      <text x="478" y="216" font-weight="600">AOP assessments and KER links</text>
+      <text x="478" y="232" font-size="13" fill="#565c63">authored AOPs included</text>
+      <text x="478" y="258" font-weight="600">Authored KEs and KERs (versioned)</text>
+      <text x="478" y="284" font-weight="600">Corpus manifest</text>
+      <text x="478" y="300" font-size="13" fill="#565c63">paper metadata only · no article text</text>
+      <text x="478" y="326" font-weight="600">Methods catalogue</text>
+      <text x="478" y="342" font-size="13" fill="#565c63">test methods and the KEs they measure</text>
+      <text x="478" y="368" font-weight="600">Ontologies</text>
+      <text x="478" y="384" font-size="13" fill="#565c63">terms, ancestors, KE components</text>
+      <text x="478" y="410" font-weight="600">AOP-Wiki snapshot register</text>
+      <text x="478" y="436" font-weight="600">Identifier aliases</text>
     </g>
-    <text x="478" y="392" font-size="11" fill="#6b7178">public-id allocator (KE, KER, AOP, method)</text>
+    <text x="478" y="452" font-size="13" fill="#565c63">public-id allocator</text>
   </g>
 
   <!-- ===== Statements ===== -->
   <g>
-    <rect x="880" y="100" width="280" height="300" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
-    <path d="M880 110 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#8cba6e"/>
-    <text x="898" y="140" font-size="16" font-weight="700" fill="#1f2328">statements.duckdb</text>
-    <text x="898" y="160" font-size="12" fill="#6b7178">evidence grounded in the literature</text>
+    <rect x="880" y="100" width="280" height="360" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
+    <path d="M880 110 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#5f9a42"/>
+    <text x="898" y="140" font-size="16" font-weight="700" fill="#1f2328">Statements database</text>
+    <text x="898" y="160" font-size="13" fill="#565c63">statements.duckdb</text>
     <g font-size="13" fill="#1f2328">
       <text x="898" y="194" font-weight="600">Grounded statements</text>
-      <text x="898" y="222" font-weight="600">Statement bank (reusable)</text>
-      <text x="898" y="250" font-weight="600">Reviewer validations</text>
-      <text x="898" y="267" font-size="12" fill="#6b7178">reviewer is a user id</text>
-      <text x="898" y="294" font-weight="600">Statement-code allocator</text>
+      <text x="898" y="210" font-size="13" fill="#565c63">each with its source licence</text>
+      <text x="898" y="244" font-weight="600">Statement bank (reusable)</text>
+      <text x="898" y="260" font-size="13" fill="#565c63">each with its source licence</text>
+      <text x="898" y="294" font-weight="600">Reviewer validations</text>
+      <text x="898" y="310" font-size="13" fill="#565c63">reviewer is a user id</text>
+      <text x="898" y="344" font-weight="600">Statement-code allocator</text>
     </g>
   </g>
 
   <!-- ===== Secrets ===== -->
   <g>
-    <rect x="40" y="500" width="280" height="120" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
-    <path d="M40 510 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#7a8087"/>
-    <text x="58" y="540" font-size="16" font-weight="700" fill="#1f2328">secrets store</text>
-    <text x="58" y="560" font-size="12" fill="#6b7178">one file, owner-only, never exported</text>
-    <text x="58" y="586" font-size="13" font-weight="600" fill="#1f2328">Per-user API keys (AES-GCM)</text>
-    <text x="58" y="604" font-size="12" fill="#6b7178">key-encryption key kept outside the volume</text>
+    <rect x="40" y="550" width="280" height="120" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
+    <path d="M40 560 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#7a8087"/>
+    <text x="58" y="590" font-size="16" font-weight="700" fill="#1f2328">Secrets file</text>
+    <text x="58" y="610" font-size="13" fill="#565c63">one file, owner-only</text>
+    <text x="58" y="636" font-size="13" font-weight="600" fill="#1f2328">Per-user API keys (AES-GCM)</text>
+    <text x="58" y="654" font-size="13" fill="#565c63">encryption key held outside the data folder</text>
+  </g>
+
+  <!-- ===== Erasure ledger ===== -->
+  <g>
+    <rect x="340" y="550" width="280" height="120" rx="10" fill="#f6f7f4" stroke="#d7d9d3"/>
+    <path d="M340 560 a10 10 0 0 1 10 -10 h260 a10 10 0 0 1 10 10 v2 h-280 z" fill="#7a8087"/>
+    <text x="358" y="590" font-size="16" font-weight="700" fill="#1f2328">Erasure ledger</text>
+    <text x="358" y="610" font-size="13" fill="#565c63">one file, ids and dates only</text>
+    <text x="358" y="636" font-size="13" font-weight="600" fill="#1f2328">Erased user ids</text>
+    <text x="358" y="654" font-size="13" fill="#565c63">kept outside backups, replayed on restore</text>
   </g>
 
   <!-- ===== Session cache (memory) ===== -->
   <g>
-    <rect x="900" y="500" width="260" height="120" rx="10" fill="#fcfcfb" stroke="#b9bec4" stroke-dasharray="5 4"/>
-    <path d="M900 510 a10 10 0 0 1 10 -10 h240 a10 10 0 0 1 10 10 v2 h-260 z" fill="#b9bec4"/>
-    <text x="918" y="540" font-size="16" font-weight="700" fill="#1f2328">session cache</text>
-    <text x="918" y="560" font-size="12" fill="#6b7178">process memory, no file</text>
-    <text x="918" y="586" font-size="13" font-weight="600" fill="#1f2328">Open-licence full text</text>
-    <text x="918" y="604" font-size="12" fill="#6b7178">emptied when the session ends</text>
+    <rect x="900" y="550" width="260" height="120" rx="10" fill="#fcfcfb" stroke="#8a9097" stroke-dasharray="5 4"/>
+    <path d="M900 560 a10 10 0 0 1 10 -10 h240 a10 10 0 0 1 10 10 v2 h-260 z" fill="#8a9097"/>
+    <text x="918" y="590" font-size="16" font-weight="700" fill="#1f2328">Session cache</text>
+    <text x="918" y="610" font-size="13" fill="#565c63">process memory, no file</text>
+    <text x="918" y="636" font-size="13" font-weight="600" fill="#1f2328">Open-licence full text</text>
+    <text x="918" y="654" font-size="13" fill="#565c63">emptied when the session ends</text>
   </g>
 
   <!-- ===== Identifier references (solid grey) ===== -->
-  <line x1="320" y1="296" x2="456" y2="296" stroke="#6b7178" stroke-width="1.6" marker-end="url(#g)"/>
-  <text x="388" y="270" text-anchor="middle" font-size="11" fill="#1f2328">project_items.item_id</text>
-  <text x="388" y="314" text-anchor="middle" font-size="11" fill="#1f2328">evaluation_projects.</text>
-  <text x="388" y="328" text-anchor="middle" font-size="11" fill="#1f2328">evaluation_id</text>
-
-  <line x1="460" y1="372" x2="324" y2="372" stroke="#6b7178" stroke-width="1.6" marker-end="url(#g)"/>
-  <text x="392" y="348" text-anchor="middle" font-size="11" fill="#1f2328">evaluations.</text>
-  <text x="392" y="362" text-anchor="middle" font-size="11" fill="#1f2328">project_id</text>
-
-  <line x1="880" y1="222" x2="744" y2="222" stroke="#6b7178" stroke-width="1.6" marker-end="url(#g)"/>
-  <text x="812" y="208" text-anchor="middle" font-size="11" fill="#1f2328">evaluation_id</text>
-  <text x="812" y="244" text-anchor="middle" font-size="11" fill="#1f2328">subject_id</text>
-
+  <path d="M460 196 H324" fill="none" stroke="#565c63" stroke-width="1.6" marker-end="url(#g)"/>
+  <text x="388" y="156" text-anchor="middle" font-size="12" fill="#1f2328">evaluations.</text>
+  <text x="388" y="171" text-anchor="middle" font-size="12" fill="#1f2328">project_id</text>
+  <path d="M320 262 H456" fill="none" stroke="#565c63" stroke-width="1.6" marker-end="url(#g)"/>
+  <text x="388" y="212" text-anchor="middle" font-size="12" fill="#1f2328">project_items.</text>
+  <text x="388" y="225" text-anchor="middle" font-size="12" fill="#1f2328">item_id</text>
+  <text x="388" y="242" text-anchor="middle" font-size="12" fill="#1f2328">evaluation_projects.</text>
+  <text x="388" y="255" text-anchor="middle" font-size="12" fill="#1f2328">evaluation_id</text>
+  <path d="M880 196 H744" fill="none" stroke="#565c63" stroke-width="1.6" marker-end="url(#g)"/>
+  <text x="812" y="156" text-anchor="middle" font-size="12" fill="#1f2328">grounded_statements.</text>
+  <text x="812" y="171" text-anchor="middle" font-size="12" fill="#1f2328">evaluation_id</text>
+  <path d="M880 262 H744" fill="none" stroke="#565c63" stroke-width="1.6" marker-end="url(#g)"/>
+  <text x="812" y="222" text-anchor="middle" font-size="12" fill="#1f2328">grounded_statements.</text>
+  <text x="812" y="237" text-anchor="middle" font-size="12" fill="#1f2328">subject_id</text>
+  
   <!-- ===== User id (solid, terracotta) ===== -->
   <g fill="none" stroke="#8d3621" stroke-width="1.8" stroke-linecap="round">
-    <path d="M180 400 V500" marker-end="url(#o)"/>
-    <path d="M180 450 H600 V404" marker-end="url(#o)"/>
-    <path d="M600 450 H1020 V404" marker-end="url(#o)"/>
+    <path d="M180 460 V550" marker-end="url(#o)"/>
+    <path d="M180 500 H600 V464" marker-end="url(#o)"/>
+    <path d="M480 500 V550" marker-end="url(#o)"/>
+    <path d="M600 500 H1020 V464" marker-end="url(#o)"/>
   </g>
-  <circle cx="180" cy="450" r="4" fill="#8d3621"/>
-  <circle cx="600" cy="450" r="4" fill="#8d3621"/>
+  <circle cx="180" cy="500" r="4" fill="#8d3621"/>
+  <circle cx="480" cy="500" r="4" fill="#8d3621"/>
+  <circle cx="600" cy="500" r="4" fill="#8d3621"/>
 
-  <g font-size="11" fill="#1f2328">
-    <text x="192" y="482">key owner</text>
-    <text x="612" y="440">created_by · curated_by · confirmed_by</text>
-    <text x="1032" y="440">reviewer user id</text>
+  <g font-size="12" fill="#1f2328">
+    <text x="192" y="532">key owner</text>
+    <text x="492" y="532">erased user id</text>
+    <text x="612" y="490">created_by · curated_by · confirmed_by</text>
+    <text x="1032" y="490">reviewer user id</text>
   </g>
 
   <!-- ===== Legend ===== -->
   <g font-size="12" fill="#1f2328">
-    <line x1="460" y1="520" x2="510" y2="520" stroke="#6b7178" stroke-width="1.6" marker-end="url(#g)"/>
-    <text x="524" y="524">Reference by identifier</text>
-    <line x1="460" y1="548" x2="510" y2="548" stroke="#8d3621" stroke-width="1.8" marker-end="url(#o)"/>
-    <text x="524" y="552">Opaque user id (no personal data crosses)</text>
-    <text x="460" y="588" fill="#6b7178">Writes run assessments, then statements, then users.</text>
-    <text x="460" y="606" fill="#6b7178">A reconciliation check reports orphaned references.</text>
-    <text x="460" y="624" fill="#6b7178">Names resolve only through a membership-checked lookup.</text>
-    <text x="460" y="642" fill="#6b7178">Deposits are filtered exports of public records, with no user id.</text>
+    <line x1="640" y1="568" x2="690" y2="568" stroke="#565c63" stroke-width="1.6" marker-end="url(#g)"/>
+    <text x="702" y="572">Reference by identifier</text>
+    <text x="702" y="587" fill="#565c63">arrow points to the referenced store</text>
+    <line x1="640" y1="610" x2="690" y2="610" stroke="#8d3621" stroke-width="1.8" marker-end="url(#o)"/>
+    <text x="702" y="614">Opaque user id</text>
+    <text x="702" y="629" fill="#565c63">copied from the users database</text>
   </g>
 </svg>

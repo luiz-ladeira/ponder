@@ -18,8 +18,10 @@ Two rules this module enforces by construction:
 * ``wiki_status`` and ``ponder_status`` are rendered as two labelled clauses
   and are never concatenated into one status string (plan §3.3).
 * A block that mixes AOP-Wiki text with Ponder text carries both labels, each
-  naming what it covers (:func:`block_label`). One label over mixed content
-  would attribute all of it to whichever source was named.
+  naming what it covers (:func:`block_label`), and the mixed-block note. One
+  label over mixed content would attribute all of it to whichever source was
+  named. AOP-Wiki serves as structure only (ids, titles, adjacency), so no
+  block holds its free text and the note is never raised by the renderers.
 """
 
 from __future__ import annotations
@@ -41,6 +43,9 @@ NO_SOURCE_RECORDED = f"Source: not recorded; {LEGACY_CHECKSUM_NOTE}"
 
 #: Introduces the two labels of a mixed block.
 MIXED_BLOCK_NOTE = "This block mixes AOP-Wiki text with text produced in Ponder."
+
+#: What every AOP-Wiki-derived label says it was read for.
+STRUCTURE_NOTE = "Structure (ids, titles, adjacency) read from AOP-Wiki"
 
 #: The CSS class every HTML label carries, so one rule styles all of them.
 LABEL_CLASS = "ponder-source-label"
@@ -98,6 +103,8 @@ def label_text(obj: Any, *, field: str = "") -> str:
                 + PonderStatus(drafted_by="ingested").label())
     wiki, ponder = status_clauses(ref)
     clauses = [source_clause(ref)]
+    if ref.source.is_wiki_derived:
+        clauses.insert(0, STRUCTURE_NOTE)
     if ref.source.is_wiki_derived or ref.source is SourceKind.PONDER_FORK:
         clauses.append(wiki)
     clauses.append(ponder)
@@ -142,8 +149,13 @@ def label_attrs(ref: SourceRef | None) -> dict[str, str]:
     }
 
 
-def block_label(refs: Sequence[Any], *, fields: Sequence[str] = ()) -> str:
+def block_label(refs: Sequence[Any], *, fields: Sequence[str] = (),
+                has_wiki_text: bool = False) -> str:
     """The label for a block whose content came from more than one source.
+
+    The mixed-block note is added only when AOP-Wiki free text is actually in
+    the block (``has_wiki_text``); a block that merely carries wiki structure
+    beside Ponder text gets the two labels without it.
 
     Each distinct source gets its own line, naming what it covers. Where the
     caller knows which field came from which source it passes ``fields``,
@@ -162,7 +174,8 @@ def block_label(refs: Sequence[Any], *, fields: Sequence[str] = ()) -> str:
         labels.append(label_text(ref, field=field))
     if len(labels) <= 1:
         return labels[0] if labels else NO_SOURCE_RECORDED
-    return MIXED_BLOCK_NOTE + " " + " | ".join(labels)
+    joined = " | ".join(labels)
+    return f"{MIXED_BLOCK_NOTE} {joined}" if has_wiki_text else joined
 
 
 def block_label_md(refs: Sequence[Any], *, fields: Sequence[str] = ()) -> str:
@@ -176,7 +189,8 @@ def block_label_html(refs: Sequence[Any], *, fields: Sequence[str] = (),
 
 
 __all__ = [
-    "LABEL_CLASS", "MIXED_BLOCK_NOTE", "NO_SOURCE_RECORDED", "block_label",
+    "LABEL_CLASS", "MIXED_BLOCK_NOTE", "NO_SOURCE_RECORDED", "STRUCTURE_NOTE",
+    "block_label",
     "block_label_html", "block_label_md", "label_attrs", "label_html",
     "label_md", "label_text", "source_clause", "status_clauses",
 ]

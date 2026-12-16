@@ -49,6 +49,7 @@ from backend.assessment.grounding_diagnostics import GroundingDiagnosticsSession
 from backend.assessment.ker_page_order import KER_PAGE_ORDER, TOPIC_LABELS, event_url
 from backend.sources.aopwiki import AopWikiSnapshot, fetch_ke, fetch_ker, set_active_snapshot
 from backend.sources.aopwiki import links as _source_links
+from backend.sources.aopwiki.structure_only import strip_to_structure
 from backend.models import (
     ConfidenceLevel,
     EvaluationRecord,
@@ -825,13 +826,11 @@ async def get_ker_preview(ker_id: str):
         raise
     except Exception as exc:
         raise HTTPException(404, f"KER {ker_id} not found: {exc}") from exc
-    description = _strip_html(ker.description or "")[:600]
     return {
         "ker_id": ker_id,
         "upstream_ke": {"id": up_ke.id, "title": _strip_html(up_ke.title)},
         "downstream_ke": {"id": dn_ke.id, "title": _strip_html(dn_ke.title)},
         "relationship_title": _strip_html(getattr(ker, "relationship_title", None) or f"KE {ker.upstream_ke_id} → KE {ker.downstream_ke_id}"),
-        "description": description,
         "aop_wiki_url": _source_links.relationship_url(ker_id),
     }
 
@@ -898,10 +897,15 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
     mine = _store.visible_project_ids(caller) if caller is not None else None
     if req.custom_ker is not None:
         _require_own_authored(req.custom_ker, mine)
-        if not req.ker_id:
-            given = _given_custom_ker_id(req.custom_ker)
-            if given:
-                req = req.model_copy(update={"ker_id": given})
+        given = _given_custom_ker_id(req.custom_ker)
+        # A client-chosen ker_id is kept only when the caller can already see an
+        # assessment under it (a re-run). Otherwise it could name another
+        # project's authored relationship.
+        if (req.ker_id and req.ker_id != given
+                and not _store.list_evaluations_for_ker(req.ker_id, mine)):
+            req = req.model_copy(update={"ker_id": None})
+        if not req.ker_id and given:
+            req = req.model_copy(update={"ker_id": given})
     existing = (_store.list_evaluations_for_ker(req.ker_id, mine)
                 if req.ker_id else [])
     if existing and not req.force_new:
@@ -1140,8 +1144,6 @@ async def build_search_strategy_endpoint(req: KerRequest, request: Request):
         ker_id=ker_id,
         upstream_title=up_ke.title,
         downstream_title=dn_ke.title,
-        ker_description=ker.description,
-        evidence_collection_strategy=ker.evidence_collection_strategy,
         api_key=_llm_api_key(),
         filter_experimental_only=req.filter_experimental_only,
     )
@@ -1265,6 +1267,9 @@ async def get_evaluation(eval_id: str):
             )
     except Exception as exc:   # noqa: BLE001 — a derived figure must not 500 a read
         log.warning("completeness recompute failed for %s: %s", eval_id, exc)
+    # Records stored before the structure-only rule may still hold AOP-Wiki prose.
+    for structure in (record.ker_structure, record.upstream_ke, record.downstream_ke):
+        strip_to_structure(structure)
     return record.model_dump()
 
 
@@ -2286,7 +2291,7 @@ a 10-second backoff is applied before the next tenacity retry. Persistent 503/ti
   <tr><td><code>NCBI_API_KEY</code></td><td>optional</td><td>NCBI E-utilities key (higher rate limits for taxon-id resolution)</td></tr>
   <tr><td><code>EPMC_API_BASE</code></td><td>https://www.ebi.ac.uk/europepmc/webservices/rest</td><td>Override for dev/proxy</td></tr>
   <tr><td><code>AOPWIKI_DUMP_PATH</code></td><td>data/aop-wiki-snapshot.xml</td><td>Local AOP-Wiki snapshot path</td></tr>
-  <tr><td><code>DB_PATH</code></td><td>data/causality.duckdb</td><td>PonderDB file path (deprecated alias of <code>ASSESSMENTS_DB_PATH</code>)</td></tr>
+  <tr><td><code>DB_PATH</code></td><td>data/assessments.duckdb</td><td>PonderDB file path (deprecated alias of <code>ASSESSMENTS_DB_PATH</code>)</td></tr>
   <tr><td><code>ASSESSMENTS_DB_PATH</code></td><td>(DB_PATH)</td><td>Main (assessments) file; wins over <code>DB_PATH</code></td></tr>
   <tr><td><code>STATEMENTS_DB_PATH</code>, <code>USERS_DB_PATH</code></td><td>derived from the main file's name</td><td>Sibling files, used unless <code>PONDER_SPLIT_DB=0</code></td></tr>
   <tr><td><code>PONDER_SPLIT_DB</code></td><td>on</td><td>Three attached database files by default. 0 = single-file escape hatch for one release (a legacy single file is migrated first with 0, then split on the next start without it; once split, 0 is refused)</td></tr>
@@ -3647,14 +3652,18 @@ def _assessment_signature(record) -> str:
 
 
 @app.post("/evaluation/{eval_id}/reassess")
-async def reassess(eval_id: str, bg: BackgroundTasks):
+async def reassess(eval_id: str, request: Request, bg: BackgroundTasks):
     """Re-derive ratings from the current admissible evidence (LLM verdict pass)."""
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
+    try:
+        project_id = _project_for_new_work(request)
+    except HTTPException:
+        project_id = None      # project unknown: the run reads no notes
     job_id = str(uuid.uuid4())
     _jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": eval_id, "error": None, "cancelled": False}
-    bg.add_task(_run_reassess_job, job_id, eval_id)
+    bg.add_task(_run_reassess_job, job_id, eval_id, project_id)
     return {"job_id": job_id, "status": "queued"}
 
 
@@ -3714,13 +3723,9 @@ async def set_override(eval_id: str, req: OverrideRequest, request: Request):
     Project-scoped by the policy middleware (``eval_id`` resolves to the
     projects holding the assessment); the author is the authenticated caller.
     """
+    # The reviewer is the signed-in caller; nothing in the body can name one.
     reviewer = _reviewer_id(request)
     from backend.models import RatingOverride, ConfidenceLevel
-    # The reviewer is the signed-in caller; nothing in the body can name one.
-    caller = getattr(request.state, "caller", None)
-    reviewer = getattr(caller, "user_id", None)
-    if not reviewer:
-        raise HTTPException(401, "Sign in to override a rating.")
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
@@ -3798,7 +3803,8 @@ async def release_override(eval_id: str, consideration_key: str):
     return {"ok": True, "stale": True}
 
 
-async def _run_reassess_job(job_id: str, eval_id: str) -> None:
+async def _run_reassess_job(job_id: str, eval_id: str,
+                            project_id: str | None = None) -> None:
     from backend.assessment import derive_ratings
 
     def progress(msg: str) -> None:
@@ -3823,11 +3829,12 @@ async def _run_reassess_job(job_id: str, eval_id: str) -> None:
             raise RuntimeError("Evaluation not found")
         record.statements = _store.get_statements(eval_id)
         # The team's notes, term annotations and overrides, as one delimited
-        # block of untrusted context (annotators.context); only the projects
-        # this assessment belongs to are read.
+        # block of untrusted context (annotators.context); only the project
+        # that started this run is read, and only if the assessment is in it.
         from backend.annotators.context import build as build_annotations
+        in_project = project_id in _store.projects_of_evaluation(eval_id)
         record.annotation_context, considered = build_annotations(
-            _store.conn, record, _store.projects_of_evaluation(eval_id))
+            _store.conn, record, [project_id] if in_project else [])
         record.annotations_considered = (
             considered if (considered["n_notes"] or considered["n_terms"]
                            or considered["n_overrides"]) else None)
@@ -4000,8 +4007,6 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             record.query_mechanism_rationale = None
         else:
             progress("Building optimised search query with LLM…")
-            if ker.evidence_collection_strategy:
-                progress(f"Evidence collection strategy found — will inform search query.")
             # Off the event loop: this is a synchronous model call, and while it ran
             # on the loop the cancel endpoint could not be served at all (the UI froze).
             query, mechanism_rationale = await asyncio.to_thread(
@@ -4009,8 +4014,6 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
                 ker_id=ker_id,
                 upstream_title=up_ke.title,
                 downstream_title=dn_ke.title,
-                ker_description=ker.description,
-                evidence_collection_strategy=ker.evidence_collection_strategy,
                 api_key=_llm_api_key(),
                 progress_cb=progress,
                 filter_experimental_only=req.filter_experimental_only,

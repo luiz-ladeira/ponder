@@ -97,7 +97,7 @@ def _end_content(side: str, ke, other, record: EvaluationRecord, passage_store: 
     if not hits:
         return content
     out = _llm_json(client, prompts.build_ke_content_prompt(
-        side, ke.title, other.title, ke.description or "", _format_passages(hits, record)))
+        side, ke.title, other.title, _format_passages(hits, record)))
     if not out:
         content.methods += " The model returned nothing usable."
         return content

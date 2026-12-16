@@ -114,7 +114,6 @@ def _query_text(record) -> str:
         record.query_mechanism_rationale or "",
         record.upstream_ke.title or "",
         record.downstream_ke.title or "",
-        (record.ker_structure.description or "")[:600],
     ]
     return " ".join(p for p in parts if p).strip() or (
         f"{record.upstream_ke.title} {record.downstream_ke.title}"

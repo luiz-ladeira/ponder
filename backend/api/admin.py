@@ -608,14 +608,24 @@ def make_admin(store, current_caller, require_admin, public_user):
                 400, f"'{row[0]}' still holds {held} assessment(s). Move them "
                      f"to another project first — deleting the project would "
                      f"leave them in none, which is the same as losing them.")
+        items = store.conn.execute(
+            "SELECT COUNT(*) FROM project_items WHERE project_id=?",
+            [project_id]).fetchone()[0]
+        if items:
+            raise HTTPException(
+                409, f"'{row[0]}' still holds {items} item(s). Remove them "
+                     f"from the project first.")
         # The project's notes and term annotations go with it (assessments file,
         # autocommit, before the project row so a crash leaves the project).
         from backend.store import annotations_db as adb
         store.conn.execute("DELETE FROM item_notes WHERE project_id=?", [project_id])
         store.conn.execute("DELETE FROM entity_term WHERE field=?",
                            [adb.term_field(project_id)])
-        store.conn.execute("DELETE FROM project_members WHERE project_id=?",
-                           [project_id])
+        # Users-file rows, one autocommit statement each, then the project.
+        for table in ("membership_requests", "evaluation_projects",
+                      "project_items", "project_members"):
+            store.conn.execute(f"DELETE FROM {table} WHERE project_id=?",
+                               [project_id])
         store.conn.execute("DELETE FROM projects WHERE id=?", [project_id])
         log.info("admin %s DELETED project %s", caller.user_id, row[0])
         return {"ok": True, "deleted": row[0]}

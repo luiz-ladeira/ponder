@@ -38,8 +38,8 @@ services:
       # is visible rather than silent.
       PONDER_VERSION: ${PONDER_VERSION}
       PONDER_DATA_DIR: /data
-      DB_PATH: /data/causality.duckdb
-      # Three database files by default (causality.duckdb, .statements.duckdb,
+      DB_PATH: /data/assessments.duckdb
+      # Three database files by default (assessments.duckdb, .statements.duckdb,
       # .users.duckdb). 0 is the escape hatch to the single file for one
       # release; it is refused once the split has run.
       PONDER_SPLIT_DB: ${PONDER_SPLIT_DB:-1}
