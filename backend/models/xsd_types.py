@@ -161,6 +161,14 @@ class KeyEventStructure(BaseModel):
     organ_term: BiologicalTermRef | None = None
     cell_term: BiologicalTermRef | None = None
     applicability: ApplicabilityRecord | None = None
+    #: The four key-event children the parser used to read past (NA-08), read
+    #: from the snapshot and shown as AOP-Wiki's own words, never assessed.
+    #: Components are ``{"object", "process", "action"}`` term names; stressors
+    #: are ``{"id", "name"}``.
+    components: list[dict[str, str]] = Field(default_factory=list)
+    stressors: list[dict[str, str]] = Field(default_factory=list)
+    references: str | None = None
+    associated_tests: str | None = None
     source: str | None = None
     source_internal_id: str | None = None
     uri: str | None = None

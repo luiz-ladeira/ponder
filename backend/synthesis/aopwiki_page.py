@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.assessment.ker_page_order import event_url, aop_url
+from backend.synthesis.ke_block import ke_block_data, ke_block_html
 from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
 from backend.synthesis.source_labels import block_label_html, label_html
 
@@ -44,6 +45,7 @@ _BADGE_CLASS = {
 # Standard KER-page Table of Contents (identical on every AOP-Wiki KER page).
 _TOC = [
     (1, "rel_title", "KE Relationship Title"),
+    (1, "rel_key_events", "Key events of this relationship"),
     (1, "rel_overview", "KE Relationship Overview"),
     (2, "aops_referencing", "AOPs Referencing Relationship"),
     (2, "taxon_terms", "Taxonomic Applicability"),
@@ -492,6 +494,10 @@ def _article_html(record) -> str:
                    source=record.upstream_ke)
         + _section("Downstream event", _event_link(dn, dn_url), level=5, hid="rel_downstream",
                    source=record.downstream_ke)
+        + _section("Key events of this relationship",
+                   ke_block_html(ke_block_data(record, _snapshot_label(
+                       record.aop_wiki_snapshot_version))),
+                   hid="rel_key_events", source=[record.upstream_ke, record.downstream_ke])
         + _section("Key Event Relationship Overview", _overview_inner(record), hid="rel_overview",
                    source=record.ker_structure)
         + _section("Key Event Relationship Description", _prose(record, "ker_description"),

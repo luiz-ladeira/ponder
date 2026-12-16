@@ -382,6 +382,37 @@ class AopWikiSnapshot:
         rows.sort(key=lambda r: (not str(r["aop_id"]).isdigit(), int(r["aop_id"]) if str(r["aop_id"]).isdigit() else 0, str(r["aop_id"])))
         return rows
 
+    def aops_containing_ke(self, ke_id: str) -> list[dict]:
+        """The AOPs that include key event *ke_id*, with its role in each.
+
+        STRUCTURE ONLY, mirroring :meth:`aops_referencing_ker`. Each row is
+        ``{aop_id, title, url, role}`` with ``role`` one of ``MIE`` / ``KE`` / ``AO``.
+        """
+        guid = self._ke_guid_map.get(str(ke_id))
+        if guid is None:
+            guid = str(ke_id) if "-" in str(ke_id) else None
+        if guid is None:
+            return []
+        rows: list[dict] = []
+        for aop in self._root.findall("a:aop", _NS):
+            role = next((r for r, path in (
+                ("MIE", "a:molecular-initiating-event"),
+                ("AO", "a:adverse-outcome"),
+                ("KE", "a:key-events/a:key-event"),
+            ) if any(e.get("key-event-id") == guid for e in aop.findall(path, _NS))), None)
+            if role is None:
+                continue
+            aop_num = self._aop_num_map.get(aop.get("id") or "", "")
+            rows.append({
+                "aop_id": aop_num or aop.get("id") or "",
+                "title": _text(aop, "title") or "",
+                "url": f"https://aopwiki.org/aops/{aop_num or aop.get('id') or ''}",
+                "role": role,
+            })
+        rows.sort(key=lambda r: (not str(r["aop_id"]).isdigit(),
+                                 int(r["aop_id"]) if str(r["aop_id"]).isdigit() else 0))
+        return rows
+
 
 def _text(el: etree._Element | None, tag: str, ns: bool = True) -> str | None:
     if el is None:
@@ -449,6 +480,41 @@ def _parse_biological_term(el: etree._Element | None, tag: str) -> BiologicalTer
     )
 
 
+def _vocab_name(root: etree._Element, tag: str, guid: str) -> str:
+    """The name of a document-level vocabulary term (object / process / action)."""
+    if not guid:
+        return ""
+    term = root.find(f'a:{tag}[@id="{guid}"]', _NS)
+    return (_text(term, "name") or "") if term is not None else ""
+
+
+def _parse_ke_extras(el: etree._Element) -> dict:
+    """Components, stressors, references and associated tests of one key event.
+
+    Reuses the NA-08 readers; only the GUID-to-name lookups are added here.
+    """
+    from . import dropped_fields as _df
+    root = el.getroottree().getroot()
+    components = [
+        {"object": _vocab_name(root, "biological-object", ev["object_id"]),
+         "process": _vocab_name(root, "biological-process", ev["process_id"]),
+         "action": _vocab_name(root, "biological-action", ev["action_id"])}
+        for ev in _df.ke_biological_events(el)
+    ]
+    stressors = []
+    holder = el.find("a:key-event-stressors", _NS)
+    for st in (holder.findall("a:key-event-stressor", _NS) if holder is not None else []):
+        sid = st.get("stressor-id") or ""
+        src = root.find(f'a:stressor[@id="{sid}"]', _NS) if sid else None
+        stressors.append({"id": sid, "name": (_text(src, "name") or "") if src is not None else ""})
+    return {
+        "components": components,
+        "stressors": stressors,
+        "references": _df.ke_references(el) or None,
+        "associated_tests": _df.ke_associated_tests(el) or None,
+    }
+
+
 def _parse_ke(
     el: etree._Element, snapshot_version: str,
     taxonomy_map: dict[str, tuple[str | None, str | None, str | None]] | None = None,
@@ -474,6 +540,7 @@ def _parse_ke(
         organ_term=_parse_biological_term(el, "organ-term"),
         cell_term=_parse_biological_term(el, "cell-term"),
         applicability=_parse_applicability(el, taxonomy_map),
+        **_parse_ke_extras(el),
         source=_text(el, "source"),
         source_internal_id=_text(el, "source-internal-id"),
         uri=_text(el, "uri"),

@@ -165,6 +165,12 @@ def run_topics(
 
     if _stop():
         return
+    if _app_axes:
+        from .ke_content import run_ke_content
+        run_ke_content(record, passage_store, client, _log)
+
+    if _stop():
+        return
     if _do_descriptive and "modulating_factors" in selected:
         record.topic_results["modulating_factors"] = _modulating_factors_topic(
             up, dn, evidence, methods, client, _log, record, passage_store,
@@ -532,6 +538,15 @@ _APPLICABILITY_RATINGS = {
 }
 
 
+def _passage_pmcid(p) -> str:
+    # RetrievedPassage carries pmcid on its span/paragraph, not directly.
+    for attr in ("span", "paragraph"):
+        obj = getattr(p, attr, None)
+        if obj is not None and getattr(obj, "pmcid", None):
+            return obj.pmcid
+    return getattr(p, "pmcid", "") or ""
+
+
 def _format_passages(passages: list, record: EvaluationRecord) -> str:
     """Render retrieved full-text passages as a cited evidence block."""
     meta = {m["pmcid"]: m for m in (record.articles_metadata or [])}
@@ -539,13 +554,7 @@ def _format_passages(passages: list, record: EvaluationRecord) -> str:
     def _cite(pmcid: str) -> str:
         return short_citation(meta.get(pmcid), pmcid)
 
-    def _pmcid(p) -> str:
-        # RetrievedPassage carries pmcid on its span/paragraph, not directly.
-        for attr in ("span", "paragraph"):
-            obj = getattr(p, attr, None)
-            if obj is not None and getattr(obj, "pmcid", None):
-                return obj.pmcid
-        return getattr(p, "pmcid", "") or ""
+    _pmcid = _passage_pmcid
 
     if not passages:
         return "(no full-text passages retrieved for this axis)"

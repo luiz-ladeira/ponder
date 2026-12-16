@@ -75,6 +75,12 @@ class GroundedStatement(BaseModel):
     evaluation_id: str
     consideration_key: str    # e.g. "tbh_biological_plausibility", "bh_temporality"
     claim: str
+    #: Which end of the relationship the claim is about: "upstream" or
+    #: "downstream" (one key event on its own) or "link" (the relationship between
+    #: them). None on rows written before attribution, and when the extractor
+    #: did not say. It lets a per-key-event evidence view and reference list be
+    #: built from statements already admitted; it changes no rating.
+    ke_end: str | None = None
     span: PassageSpan         # mandatory — absent span is a failing test
     study_design_tier: int = Field(default=3, ge=1, le=6)  # legacy; metadata only, not used in score formula
     # LLM-assigned classification of the SOURCE paper, judged from the full text it read
@@ -402,6 +408,28 @@ class TopicResult(BaseModel):
     counter_statement_ids: list[str] = Field(default_factory=list)
     no_evidence: bool = False               # drives the "no evidence found" note
     extra: dict = Field(default_factory=dict)  # topic-specific structured payload
+
+
+class KeEndContent(BaseModel):
+    """What the KER run read about ONE key event, read-through (PC-3, PC-5).
+
+    Not a rating and never overridable: ``measurability_call`` is the Handbook
+    §2I evidence call on whether the event can be MEASURED in the groups listed,
+    drafted by a model and labelled as such wherever it is shown.
+    """
+    side: str                                   # "upstream" | "downstream"
+    #: High | Moderate | Low, or None when nothing was retrieved or the call failed.
+    measurability_call: str | None = None
+    narrative: str = ""
+    uncertainties: str = ""
+    no_evidence: bool = True
+    #: Per-group rows: {dimension: taxon|life_stage|sex, term, evidence, references, note}.
+    groups: list[dict] = Field(default_factory=list)
+    #: Verbatim-checked measurement items: {assay, endpoint, test_system, pmcid, quote}.
+    measurements: list[dict] = Field(default_factory=list)
+    #: Items the model proposed whose quote was not found in the retrieved text.
+    measurements_dropped: int = 0
+    methods: str = ""
 
 
 class RollupAxis(BaseModel):
@@ -969,6 +997,9 @@ class EvaluationRecord(BaseModel):
     topics_selected: list[str] = Field(default_factory=list)
     # Per-topic results (design §4), keyed by topic_key. Absent on legacy rows.
     topic_results: dict[str, TopicResult] = Field(default_factory=dict)
+    #: Per-key-event content read by the KER run, keyed "upstream" / "downstream".
+    #: Kept apart from ``topic_results`` so nothing that walks topics sees it.
+    ke_content: dict[str, KeEndContent] = Field(default_factory=dict)
     # Per-species study records for empirical concordance (design §3). Absent on legacy rows.
     study_records: list[StudyEvidenceRecord] = Field(default_factory=list)
     # Per-topic Europe PMC queries actually issued (design §2). Absent on legacy rows.

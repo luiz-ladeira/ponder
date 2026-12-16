@@ -116,6 +116,18 @@ _SPECS: tuple[PromptSpec, ...] = (
         builder="prompts.build_evidence_appraisal_prompt",
     ),
     PromptSpec(
+        prompt_id="ke_content",
+        title="Key event measurability and measurement methods",
+        phase="extraction",
+        purpose=(
+            "Read-through for ONE key event of the KER, over the corpus the run already "
+            "retrieved: the §2I measurability call per group (Key-Event descriptors) and "
+            "the assay, endpoint and test system the papers name, each with a quote that is "
+            "checked against the text. Not a rating of the event; never overridable."
+        ),
+        builder="prompts.build_ke_content_prompt",
+    ),
+    PromptSpec(
         prompt_id="biological_plausibility",
         title="Biological plausibility",
         phase="rating",
@@ -551,6 +563,7 @@ def prompt_text(prompt_id: str) -> tuple[str | None, str]:
         "feedback_loops": "build_qu_subtopic_prompt",
         "full_paper_extraction": "build_paper_dossier_prompt",
         "evidence_appraisal": "build_evidence_appraisal_prompt",
+        "ke_content": "build_ke_content_prompt",
     }
     name = builders.get(prompt_id)
     if name is None:

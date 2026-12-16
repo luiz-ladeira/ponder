@@ -426,6 +426,11 @@ def render_report(
         "",
     ]
 
+    from backend.synthesis.ke_block import ke_block_data, ke_block_md
+    lines += ke_block_md(ke_block_data(
+        record, _snapshot_label(record.aop_wiki_snapshot_version)))
+    lines += ["---", ""]
+
     # Rated KER axes summary table (qualitative — no numbers)
     if record.tailored_bh:
         tbh = record.tailored_bh

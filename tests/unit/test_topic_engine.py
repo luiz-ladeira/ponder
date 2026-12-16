@@ -330,9 +330,10 @@ def test_concurrent_applicability_axes_match_serial(monkeypatch):
         assert par[a].rating.value == ser[a].rating.value
         assert par[a].table_rows == ser[a].table_rows
         assert par[a].methods == ser[a].methods
-    # one retrieve per axis in both modes (no warm-up fired; no double-scan)
-    assert len(ps_par.queries) == len(axes)
-    assert len(ps_ser.queries) == len(axes)
+    # one retrieve per axis in both modes (no warm-up fired; no double-scan), plus
+    # one per key event for the read-through of how each end is measured
+    assert len(ps_par.queries) == len(axes) + 2
+    assert len(ps_ser.queries) == len(axes) + 2
 
 
 # ── NCBI taxon-id resolution: taxonomic axis only ────────────────────────────

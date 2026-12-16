@@ -32,6 +32,12 @@ from .verdict_engine import derive_ratings
 
 log = logging.getLogger(__name__)
 
+
+def _ke_end(value) -> str | None:
+    """The end a statement is about, or None when the model did not say clearly."""
+    end = str(value or "").strip().lower()
+    return end if end in ("upstream", "downstream", "link") else None
+
 _MODEL_DEFAULT = "gemini-2.5-flash"
 #: Runaway guard on ADMISSION, deliberately far above any plausible evidence set
 #: for one axis and polarity. The per-axis prompt budget is MAX_STMTS_PER_KEY and
@@ -1914,6 +1920,7 @@ class KERAssessor:
             evaluation_id=record.id,
             consideration_key=str(inp["consideration_key"]),
             claim=str(inp["claim"]),
+            ke_end=_ke_end(inp.get("ke_end")),
             span=span,
             study_design_tier=int(inp.get("study_design_tier", 3)),
             study_type=_study_type,
@@ -2156,6 +2163,10 @@ class KERAssessor:
                                 "'quantitative_understanding' (response-response form, time-scale, thresholds, "
                                 "feedback loops). Only for on-mechanism evidence in THIS KER's causal direction.")),
                         "claim": types.Schema(type=types.Type.STRING),
+                        "ke_end": types.Schema(type=types.Type.STRING,
+                            description=("optional: 'upstream' or 'downstream' when the claim is "
+                                "about that key event on its own, 'link' when it is about the "
+                                "relationship between them")),
                         "pmcid": types.Schema(type=types.Type.STRING),
                         "section_xpath": types.Schema(type=types.Type.STRING),
                         "paragraph_index": types.Schema(type=types.Type.INTEGER),
