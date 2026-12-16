@@ -13,6 +13,7 @@ import pytest
 
 from backend.annotators import context as actx
 from backend.api import policy
+from backend.store import annotations_db as adb
 from tests.unit.test_project_privacy import _uid
 from tests.unit.test_project_summary import _ker, _summary, world  # noqa: F401
 
@@ -442,3 +443,23 @@ def test_only_kers_and_aops_offer_an_override_never_kes(world):
     body = _summary(world).json()
     assert all("override" in r["actions"] for r in body["kers"] + body["aops"])
     assert all("override" not in r["actions"] for r in body["kes"])
+
+
+def test_deleting_a_project_deletes_its_notes_and_term_annotations(world):
+    c, conn = world["c"], world["store"].conn
+    pid = c.post("/projects", headers=world["owner"],
+                 json={"name": "Scratch"}).json()["id"]
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        "INSERT INTO item_notes (id, project_id, item_kind, item_id, author_id, "
+        "text, version, created_at, updated_at) VALUES "
+        "('n-gone', ?, 'ker', ?, 'u', 'x', 1, ?, ?)", [pid, KER, now, now])
+    conn.execute(
+        "INSERT INTO entity_term (entity_kind, entity_id, field, free_text, "
+        "recorded_at) VALUES ('ker', ?, ?, 'GO:0006915', ?)",
+        [KER, adb.term_field(pid), now])
+    assert c.delete(f"/admin/projects/{pid}", headers=world["admin"]).status_code == 200
+    assert conn.execute("SELECT COUNT(*) FROM item_notes WHERE project_id=?",
+                        [pid]).fetchone() == (0,)
+    assert conn.execute("SELECT COUNT(*) FROM entity_term WHERE field=?",
+                        [adb.term_field(pid)]).fetchone() == (0,)

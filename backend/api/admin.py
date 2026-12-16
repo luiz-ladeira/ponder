@@ -608,6 +608,12 @@ def make_admin(store, current_caller, require_admin, public_user):
                 400, f"'{row[0]}' still holds {held} assessment(s). Move them "
                      f"to another project first — deleting the project would "
                      f"leave them in none, which is the same as losing them.")
+        # The project's notes and term annotations go with it (assessments file,
+        # autocommit, before the project row so a crash leaves the project).
+        from backend.store import annotations_db as adb
+        store.conn.execute("DELETE FROM item_notes WHERE project_id=?", [project_id])
+        store.conn.execute("DELETE FROM entity_term WHERE field=?",
+                           [adb.term_field(project_id)])
         store.conn.execute("DELETE FROM project_members WHERE project_id=?",
                            [project_id])
         store.conn.execute("DELETE FROM projects WHERE id=?", [project_id])

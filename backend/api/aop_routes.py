@@ -413,9 +413,8 @@ def make_aop_router(get_store: Callable[[], object],
         from datetime import datetime, timezone
 
         from backend.models import ConfidenceLevel, RatingOverride
-        reviewer = getattr(getattr(request.state, "caller", None), "user_id", None)
-        if not reviewer:
-            raise HTTPException(401, "Sign in to override a rating.")
+        from backend.api.app import _reviewer_id   # the one reviewer-id rule
+        reviewer = _reviewer_id(request)
         record = _record(aop_eval_id)
         try:
             rating = ConfidenceLevel(req.rating)
