@@ -3,9 +3,7 @@ NM-07: the catalogue's read-only API.
 
 "Read-only first" is the plan's own instruction, and it is the right order for
 a reason beyond caution: until the catalogue can be READ, nobody can see what
-curation would be curating. Every route here is a GET, and the one route that
-changes anything — confirming a model proposal — is behind an authenticated
-caller and is marked as the single write surface.
+curation would be curating. Every route here is a GET.
 
 The router is built by a factory over the application's store, following
 ``backend/api/aop_routes.py``: importing ``backend.api.app`` from here would be
@@ -25,14 +23,12 @@ from __future__ import annotations
 
 from typing import Callable
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from backend.catalogue import authority as auth
 from backend.catalogue import methods as m
 from backend.catalogue import seed_methods2aop as seed
 from backend.catalogue import sources as src
-from backend.catalogue import wiki_spans as ws
-from backend.catalogue.store import get_method
 
 #: The authority floor every read route applies unless the caller asks for a
 #: weaker one AND is allowed to.
@@ -49,11 +45,6 @@ def make_catalogue_router(get_store: Callable[[], object],
         if store is None:
             raise HTTPException(503, "The database is not open yet.")
         return store.conn
-
-    def _caller_dependency():
-        if current_caller is None:
-            raise HTTPException(503, "Authentication is not configured.")
-        return current_caller
 
     @router.get("/fields")
     def list_fields():
@@ -158,35 +149,10 @@ def make_catalogue_router(get_store: Callable[[], object],
         return {"key_event": ke_id, "methods": rows,
                 "census": m.polarity_census(conn, ke_id)}
 
-    @router.get("/proposals")
-    def list_proposals():
-        """The curation queue: what a model drafted and nobody has confirmed."""
-        conn = _conn()
-        return {"proposals": ws.proposed_methods(conn)}
-
     @router.get("/sources")
     def list_sources():
         conn = _conn()
         return {"sources": src.all_sources(conn),
                 "licence_audit": src.licence_audit(conn)}
-
-    # ── the one write surface ───────────────────────────────────────────────
-
-    @router.post("/proposals/{method_id}/confirm")
-    def confirm_proposal(method_id: str, note: str = "",
-                         caller=Depends(_caller_dependency)):
-        """Confirm a model proposal. The only route here that changes a row.
-
-        The caller object comes from the application's own authentication; this
-        route does not decide who is authenticated, it only refuses to act
-        without one.
-        """
-        conn = _conn()
-        if get_method(conn, method_id) is None:
-            raise HTTPException(404, f"No method {method_id}.")
-        try:
-            return {"method": ws.confirm(conn, method_id, principal=caller, note=note)}
-        except ws.NotAuthenticated as exc:
-            raise HTTPException(401, str(exc)) from None
 
     return router

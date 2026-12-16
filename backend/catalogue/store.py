@@ -53,12 +53,9 @@ def _require_provenance(row: dict) -> None:
     section, so the same rule applies to it.
     """
     missing = [field for field in ("quote", "paragraph_id") if not (row.get(field) or "").strip()]
-    # 7F addition (NM-06): a method may also rest on a source that is not a
-    # paper. A structuring proposed from the AOP-Wiki's own
-    # measurement-methodology text has a snapshot and a character range, not a
-    # PMCID, and refusing it would mean the wiki's own text is the one source
-    # the catalogue cannot cite. ``source_id`` names a row in
-    # ``source_record`` (NF-04), which carries the licence and the checksum.
+    # A method may also rest on a source that is not a paper (a dataset, a
+    # guideline). ``source_id`` names a row in ``source_record`` (NF-04), which
+    # carries the licence and the checksum. AOP-Wiki text is never such a source.
     if not any((row.get(f) or "").strip()
                for f in ("source_pmcid", "source_pmid", "source_doi", "source_id")):
         missing.append("source_pmcid/source_pmid/source_doi/source_id")

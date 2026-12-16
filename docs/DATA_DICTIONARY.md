@@ -434,21 +434,6 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `release_id` | VARCHAR | The ChEBI release it resolved in. |
 | `recorded_at` | TIMESTAMP WITH TIME ZONE | When the row was written. |
 
-### `wiki_span`
-
-| column | type | description |
-|---|---|---|
-| `id` | VARCHAR | Primary key of one span anchor. |
-| `source_id` | VARCHAR | → source_record.id, the snapshot |
-| `snapshot_sha256` | VARCHAR | digest of the snapshot the offsets are in |
-| `entity_kind` | VARCHAR | 'key_event' | 'relationship' |
-| `entity_id` | VARCHAR | The entity the span is about. |
-| `field` | VARCHAR | 'measurement-methodology', … |
-| `char_start` | INTEGER | First character of the span in the snapshot text. |
-| `char_end` | INTEGER | One past the last character of the span. |
-| `quote` | VARCHAR | The anchored text, stored for reading, never as the evidence. |
-| `created_at` | TIMESTAMP WITH TIME ZONE | When the anchor was written. |
-
 ## File: `statements.duckdb`
 
 Statements and the validation votes cast on them (`user_validations`). Shareable only through the filtered release export; a vote is attributed by user id, never by name.

@@ -483,13 +483,18 @@ def test_the_csv_export_is_one_row_per_observation(seeded):
 
 
 def test_a_model_drafted_row_is_absent_from_every_export(seeded):
-    from backend.catalogue import wiki_spans as ws
+    from backend.catalogue import methods as m
+    from backend.catalogue.store import add_method
     conn = seeded.conn
-    ws.propose_structuring(
-        conn, ke_id="398", measurement_text="Measured by flow cytometry at 24 h.",
-        proposal={"title": "Unconfirmed stub readout", "quote": "flow cytometry",
-                  "endpoint": "CD86"},
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
+    row = add_method(conn, {
+        "title": "Unconfirmed stub readout", "method_kind": "assay",
+        "quote": "flow cytometry", "paragraph_id": "p1", "source_pmcid": "PMC1",
+        "model": "stub-model"})
+    m.set_emod_fields(conn, row["id"], {"authority": "ponder_llm_proposed"})
+    m.record_observation(conn, row["id"], "398", polarity="supports",
+                         relevance="unrated", status="proposed",
+                         authority="ponder_llm_proposed", quote="flow cytometry",
+                         paragraph_id="p1", source_id="")
     document = export.jsonld_export(conn, ["398"], licence="CC-BY-SA-4.0")
     titles = [node.get("title") for node in document["@graph"]]
     assert "Unconfirmed stub readout" not in titles

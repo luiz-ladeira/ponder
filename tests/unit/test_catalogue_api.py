@@ -1,5 +1,5 @@
 """
-NM-07: the catalogue's read-only API and its one write surface.
+NM-07: the catalogue's read-only API.
 
 The routes are driven over a real store with the seed loaded. No application
 singleton is imported: the router is built by its factory over a test store,
@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 
 from backend.api.catalogue_routes import make_catalogue_router
 from backend.catalogue import seed_methods2aop as seed
-from backend.catalogue import wiki_spans as ws
 from backend.store.db import CausalityStore
 from backend.store.methods_db import ensure_methods_tables
 
@@ -102,62 +101,8 @@ def test_an_unknown_filter_value_is_a_400(client):
     assert "observation_polarity" in response.json()["detail"]
 
 
-def test_a_model_proposal_is_in_the_queue_and_not_in_the_list(client):
-    conn = client.store.conn
-    ws.propose_structuring(
-        conn, ke_id="398", measurement_text="Read out by flow cytometry at 24 h.",
-        proposal={"title": "A proposed readout", "quote": "flow cytometry"},
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
-    listed = client.get("/catalogue/methods").json()["methods"]
-    assert "A proposed readout" not in [m["title"] for m in listed]
-    queue = client.get("/catalogue/proposals").json()["proposals"]
-    assert [p["title"] for p in queue] == ["A proposed readout"]
-
-
-def test_reading_a_proposal_directly_is_refused_at_the_default_floor(client):
-    conn = client.store.conn
-    row = ws.propose_structuring(
-        conn, ke_id="398", measurement_text="Read out by flow cytometry at 24 h.",
-        proposal={"title": "A proposed readout", "quote": "flow cytometry"},
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
-    assert client.get(f"/catalogue/methods/{row['id']}").status_code == 403
-    allowed = client.get(
-        f"/catalogue/methods/{row['id']}?authority_floor=ponder_llm_proposed")
-    assert allowed.status_code == 200
-
-
-def test_confirming_a_proposal_is_the_only_write_and_it_names_the_user(client):
-    conn = client.store.conn
-    row = ws.propose_structuring(
-        conn, ke_id="398", measurement_text="Read out by flow cytometry at 24 h.",
-        proposal={"title": "A proposed readout", "quote": "flow cytometry"},
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
-    body = client.post(f"/catalogue/proposals/{row['id']}/confirm?note=checked").json()
-    assert body["method"]["effective_authority"] == "ponder_curated"
-    assert body["method"]["curated_by"] == "u-7"
-    assert client.get("/catalogue/proposals").json()["proposals"] == []
-
-
-def test_an_unauthenticated_caller_cannot_confirm(tmp_path):
-    _require_seed()
-    store = CausalityStore(str(tmp_path / "api2.duckdb"))
-    ensure_methods_tables(store.conn)
-    seed.seed(store.conn)
-    row = ws.propose_structuring(
-        store.conn, ke_id="398", measurement_text="Read out by flow cytometry.",
-        proposal={"title": "A proposed readout", "quote": "flow cytometry"},
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
-    app = FastAPI()
-    app.include_router(make_catalogue_router(lambda: store,
-                                             _Caller("u-7", authenticated=False)))
-    with TestClient(app) as anonymous:
-        assert anonymous.post(
-            f"/catalogue/proposals/{row['id']}/confirm").status_code == 401
-    store.close()
-
-
-def test_every_route_but_one_is_a_get():
-    """Read-only first (NM-07), asserted on the router rather than on the app.
+def test_every_route_is_a_get():
+    """Read-only (NM-07), asserted on the router rather than on the app.
 
     FastAPI 0.162 includes a router lazily, as a ``_IncludedRouter`` placeholder
     in ``app.routes``, so the routes are not visible there until the app is
@@ -166,13 +111,10 @@ def test_every_route_but_one_is_a_get():
     router = make_catalogue_router(lambda: None, _Caller())
     writes = [route for route in router.routes
               if getattr(route, "methods", None) and route.methods - {"GET", "HEAD"}]
-    assert [route.path for route in writes] == [
-        "/catalogue/proposals/{method_id}/confirm"]
-    # Eight routes since NM-05 added the read-only /catalogue/seed-status. The
-    # count is pinned deliberately: a new route on this router has to be a
-    # conscious act, because the one thing this module must not grow quietly is
-    # a second write surface.
-    assert len(router.routes) == 8
+    assert writes == []
+    # Six routes. The count is pinned deliberately: a new route on this router
+    # has to be a conscious act.
+    assert len(router.routes) == 6
 
 
 def test_the_router_never_imports_the_verdict_path():

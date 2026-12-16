@@ -473,14 +473,6 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "preferred_preset": "The run preset this user defaults to.",
         "role": "Account tier: what this account may do without asking (NS-01).",
     },
-    "wiki_span": {
-        "char_end": "One past the last character of the span.",
-        "char_start": "First character of the span in the snapshot text.",
-        "created_at": "When the anchor was written.",
-        "entity_id": "The entity the span is about.",
-        "id": "Primary key of one span anchor.",
-        "quote": "The anchored text, stored for reading, never as the evidence.",
-    },
 }
 
 

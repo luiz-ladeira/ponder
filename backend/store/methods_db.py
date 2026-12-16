@@ -189,32 +189,6 @@ CREATE TABLE IF NOT EXISTS catalogue_provenance (
 );
 """
 
-# ── 20. the span anchor for wiki text (NM-06) ────────────────────────────────
-WIKI_SPAN_DDL = """
--- NM-06: where in a source's text a structured field came from. Ponder's
--- existing anchors point into a paper's JATS body; this one points into the
--- AOP-Wiki snapshot, which is a different document with a different identity,
--- so it carries the SNAPSHOT's digest rather than a JATS digest.
---
--- A span is (source, snapshot, character range), and the quote is stored
--- beside it so a reader can see what was anchored without reopening a 52 MB
--- file. The quote is verified against the snapshot before the row is written;
--- storing it is a convenience, never the evidence.
-CREATE TABLE IF NOT EXISTS wiki_span (
-    id             VARCHAR PRIMARY KEY,
-    source_id      VARCHAR NOT NULL,     -- → source_record.id, the snapshot
-    snapshot_sha256 VARCHAR NOT NULL,    -- digest of the snapshot the offsets are in
-    entity_kind    VARCHAR NOT NULL,     -- 'key_event' | 'relationship'
-    entity_id      VARCHAR NOT NULL,
-    field          VARCHAR NOT NULL,     -- 'measurement-methodology', …
-    char_start     INTEGER NOT NULL,
-    char_end       INTEGER NOT NULL,
-    quote          VARCHAR NOT NULL,
-    created_at     TIMESTAMPTZ NOT NULL
-);
-"""
-
-
 # ── 19. the Methods2AOP field catalogue, and the EMOD-named views ────────────
 M2A_FIELD_DDL = """
 -- NM-05: the field list the Methods2AOP collaboration publishes, loaded from
@@ -334,8 +308,9 @@ def _apply_migration_18(conn) -> None:
     conn.execute(PROVENANCE_DDL)
 
 
-def _apply_migration_20(conn) -> None:
-    conn.execute(WIKI_SPAN_DDL)
+def _apply_migration_37(conn) -> None:
+    """Owner rule: AOP-Wiki text is never catalogue content. Drop its span anchors."""
+    conn.execute("DROP TABLE IF EXISTS wiki_span")
 
 
 def _apply_migration_19(conn) -> None:
@@ -347,8 +322,7 @@ def _apply_migration_19(conn) -> None:
 def ensure_methods_tables(conn) -> None:
     """Create every 7F table, column and view. Idempotent, in any order."""
     for apply in (_apply_migration_14, _apply_migration_15, _apply_migration_16,
-                  _apply_migration_17, _apply_migration_18, _apply_migration_19,
-                  _apply_migration_20):
+                  _apply_migration_17, _apply_migration_18, _apply_migration_19):
         apply(conn)
 
 
@@ -367,8 +341,8 @@ def register_store_migrations() -> None:
                        _apply_migration_18, dbs=("assessments",))
     register_migration(22, "m2a_field and the EMOD-named views (NM-03, NM-05)",
                        _apply_migration_19, dbs=("assessments",))
-    register_migration(23, "wiki_span: span anchors into the AOP-Wiki snapshot (NM-06)",
-                       _apply_migration_20, dbs=("assessments",))
+    register_migration(37, "drop the AOP-Wiki span table: AOP-Wiki text is structure only",
+                       _apply_migration_37, dbs=("assessments",))
 
 
 register_store_migrations()

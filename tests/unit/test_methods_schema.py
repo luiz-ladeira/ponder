@@ -1,5 +1,5 @@
 """
-7F: the KE-to-methods catalogue — schema, observations, seed, proposals, authority.
+7F: the KE-to-methods catalogue — schema, observations, seed, authority.
 
 Covers NM-03 (schema and migration), NM-04 (observation-link semantics),
 NM-05 (the Methods2AOP seed), NM-06 (model proposal confirmed by a human) and
@@ -22,7 +22,6 @@ from backend.catalogue import authority as auth
 from backend.catalogue import methods as m
 from backend.catalogue import seed_methods2aop as seed
 from backend.catalogue import sources as src
-from backend.catalogue import wiki_spans as ws
 from backend.catalogue.store import add_method
 from backend.store.db import CausalityStore
 from backend.store.methods_db import (
@@ -82,7 +81,7 @@ def test_migration_is_idempotent_on_an_empty_database(store):
     before = {t: _columns(conn, t) for t in
               ("source_record", "catalogue_method", "method_ke_link",
                "catalogue_test_system", "catalogue_method_ref",
-               "catalogue_provenance", "m2a_field", "wiki_span")}
+               "catalogue_provenance", "m2a_field")}
     assert all(before.values()), "every 7F table exists after one pass"
     ensure_methods_tables(conn)
     ensure_methods_tables(conn)
@@ -401,99 +400,3 @@ def test_the_seed_records_prov_o_provenance(store):
     seeded = [h for h in history if h["activity"] == "seed"][0]
     assert seeded["agent_kind"] == "prov:SoftwareAgent"
     assert seeded["used"] == "10.5281/zenodo.18400991"
-
-
-# ── NM-06: a model proposes, a person confirms ───────────────────────────────
-
-WIKI_TEXT = (
-    "Thyroperoxidase activity is measured in thyroid microsomes using the\n"
-    "guaiacol oxidation assay, with absorbance read at 470 nm."
-)
-
-
-class _User:
-    def __init__(self, user_id: str, authenticated: bool = True) -> None:
-        self.id = user_id
-        self.is_authenticated = authenticated
-
-
-def _proposal(quote: str) -> dict:
-    return {"title": "Guaiacol oxidation assay", "endpoint": "thyroperoxidase activity",
-            "detection_technology": "absorbance", "test_system": "thyroid microsomes",
-            "quote": quote}
-
-
-def test_a_non_verbatim_quote_is_rejected(store):
-    """*Done when:* a non-verbatim quote is rejected."""
-    conn = store.conn
-    ensure_methods_tables(conn)
-    with pytest.raises(ws.NonVerbatimQuote):
-        ws.propose_structuring(
-            conn, ke_id="279", measurement_text=WIKI_TEXT,
-            proposal=_proposal("measured with the guaiacol method"),
-            source_id="s1", snapshot_sha256="a" * 64, model="stub-model")
-    assert conn.execute("SELECT COUNT(*) FROM catalogue_method").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM wiki_span").fetchone()[0] == 0
-
-
-def test_a_verbatim_quote_is_anchored_with_the_snapshot_digest(store):
-    conn = store.conn
-    ensure_methods_tables(conn)
-    row = ws.propose_structuring(
-        conn, ke_id="279", measurement_text=WIKI_TEXT,
-        proposal=_proposal("guaiacol oxidation assay"),
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model",
-        prompt_id="methods_structure", prompt_sha256="c" * 64)
-    spans = ws.spans_of(conn, "key_event", "279")
-    assert len(spans) == 1
-    span = spans[0]
-    assert span["snapshot_sha256"] == "b" * 64
-    assert WIKI_TEXT[span["char_start"]:span["char_end"]] == "guaiacol oxidation assay"
-    assert ws.verify_span(WIKI_TEXT, span)
-    assert row["authority"] == "ponder_llm_proposed"
-
-
-def test_a_quote_reflowed_across_a_line_break_still_anchors(store):
-    conn = store.conn
-    ensure_methods_tables(conn)
-    ws.propose_structuring(
-        conn, ke_id="279", measurement_text=WIKI_TEXT,
-        proposal=_proposal("microsomes using the guaiacol oxidation assay"),
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
-    span = ws.spans_of(conn, "key_event", "279")[0]
-    assert ws.verify_span(WIKI_TEXT, span)
-    assert "\n" in WIKI_TEXT[span["char_start"]:span["char_end"]]
-
-
-def test_a_proposed_row_never_appears_in_an_export(store):
-    """*Done when:* a ``proposed`` row never appears in an export."""
-    conn = store.conn
-    ensure_methods_tables(conn)
-    ws.propose_structuring(
-        conn, ke_id="279", measurement_text=WIKI_TEXT,
-        proposal=_proposal("guaiacol oxidation assay"),
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
-    rows = m.methods_for_ke(conn, "279")
-    assert len(rows) == 1
-    assert auth.filter_exportable(rows) == []
-    assert len(ws.proposed_methods(conn)) == 1
-
-
-def test_confirmation_without_an_authenticated_user_fails(store):
-    """*Done when:* confirmation without an authenticated user fails."""
-    conn = store.conn
-    ensure_methods_tables(conn)
-    row = ws.propose_structuring(
-        conn, ke_id="279", measurement_text=WIKI_TEXT,
-        proposal=_proposal("guaiacol oxidation assay"),
-        source_id="s1", snapshot_sha256="b" * 64, model="stub-model")
-    for principal in (_User("", True), _User("u-7", False), {"id": "u-7"}, None):
-        with pytest.raises(ws.NotAuthenticated):
-            ws.confirm(conn, row["id"], principal=principal)
-    assert ws.proposed_methods(conn)
-
-    confirmed = ws.confirm(conn, row["id"], principal=_User("u-7"),
-                           note="checked the wiki text")
-    assert confirmed["effective_authority"] == "ponder_curated"
-    assert ws.proposed_methods(conn) == []
-    assert auth.filter_exportable(m.methods_for_ke(conn, "279"))

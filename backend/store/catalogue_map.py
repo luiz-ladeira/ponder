@@ -70,7 +70,7 @@ TABLE_FILE: dict[str, str] = {
         "ontology_release", "ontology_term", "ontology_ancestor", "ke_component",
         "catalogue_method", "method_ke_link", "catalogue_test_system",
         "catalogue_method_ref", "catalogue_provenance", "source_record",
-        "wiki_span", "m2a_field",
+        "m2a_field",
         "entity_aliases", "entity_xrefs", "entity_term", "stressor_xref",
         "retired_id", "item_notes", "snapshot_releases", "ponder_snapshots",
         "public_id_seq", "split_state",

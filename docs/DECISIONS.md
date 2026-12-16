@@ -454,7 +454,7 @@ principle binds, as the plan states them:
 | § | Principle | Items it binds |
 |---|---|---|
 | 3.1 | Public interfaces only, through one adapter | NA-19, NR-01, NA-25 |
-| 3.2 | Source, release, checksum, retrieval time and status on every derived field | NA-20, NA-21, NF-04, NM-03 (`source_record`), NM-06 (`wiki_span`) |
+| 3.2 | Source, release, checksum, retrieval time and status on every derived field | NA-20, NA-21, NF-04, NM-03 (`source_record`) |
 | 3.3 | Two status systems, never merged: `wiki_status` and `ponder_status` | NA-21, NM-10 (the authority ladder keeps `aopwiki_authoritative` distinct from every `ponder_*` value) |
 | 3.4 | AI output is not authoritative | NH-22, NA-23, NM-06, NM-10, NO-07 |
 | 3.5 | Exports are proposals for human submission; Ponder never writes to AOP-Wiki | NA-22, NF-06, NF-08 |
