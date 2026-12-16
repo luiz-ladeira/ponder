@@ -157,7 +157,7 @@ register_migration(28, "users.deleted_at (tombstone)", _m028_users_deleted_at,
 _register_global_migrations()
 
 
-def _m029_project_start_mode(conn) -> None:
+def _m033_project_start_mode(conn) -> None:
     """projects.start_mode: how the project was started (aop | ker), or NULL.
 
     Informational only, so nothing depends on it; the values are checked by the
@@ -167,12 +167,12 @@ def _m029_project_start_mode(conn) -> None:
     conn.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS start_mode VARCHAR")
 
 
-#: Number 40: block 40-43 is reserved for the console, above both trees (the split uses up to 29);
-#: The split tree uses 28 and 29. At rebase add ``dbs=("users",)``.
-register_migration(40, "projects.start_mode (project console)",
-                   _m029_project_start_mode)
+#: The console takes the global numbers 33 to 36 (the split tree ends at 32).
+register_migration(33, "projects.start_mode (project console)",
+                   _m033_project_start_mode, dbs=("users",))
 
-def _m031_component_visibility(conn) -> None:
+
+def _m034_component_visibility(conn) -> None:
     """visibility on key event assessments and authored entities.
 
     Same three columns the AOP and KER assessments already carry (see
@@ -191,10 +191,9 @@ def _m031_component_visibility(conn) -> None:
                 f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {coltype}")
 
 
-#: Number 41 (console block 40-43, above the split tree).  At rebase add
-#: ``dbs=("assessments",)``.
-register_migration(41, "ke_evaluations and authored_entities visibility "
-                   "(project console)", _m031_component_visibility)
+register_migration(34, "ke_evaluations and authored_entities visibility "
+                   "(project console)", _m034_component_visibility,
+                   dbs=("assessments",))
 
 #: The values ``projects.start_mode`` may hold. NULL means not said.
 PROJECT_START_MODES = ("aop", "ker")

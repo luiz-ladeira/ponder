@@ -247,11 +247,11 @@ def _apply_migration_23(conn) -> None:
     conn.execute(RETIRED_ID_DDL)
 
 
-def _apply_migration_34(conn) -> None:
+def _apply_migration_35(conn) -> None:
     conn.execute(ITEM_NOTES_DDL)
 
 
-def _apply_migration_35(conn) -> None:
+def _apply_migration_36(conn) -> None:
     conn.execute("ALTER TABLE entity_term ADD COLUMN IF NOT EXISTS annotated_by VARCHAR")
 
 
@@ -264,11 +264,10 @@ def register_store_migrations() -> None:
                        _apply_migration_22, dbs=("assessments",))
     register_migration(26, "retired_id: identifiers are never reused (NF-05)",
                        _apply_migration_23, dbs=("assessments",))
-    # 34 and 35: highest used in either tree (31) plus a gap of 2; renumber at
-    # rebase onto the database split, both with dbs=("assessments",).
-    register_migration(34, "item_notes: project-private notes on items (console)",
-                       _apply_migration_34, dbs=("assessments",))
-    register_migration(43, "entity_term.annotated_by (console)", _apply_migration_35,
+    # 35 and 36: the console takes 33 to 36 (the split tree ends at 32).
+    register_migration(35, "item_notes: project-private notes on items (console)",
+                       _apply_migration_35, dbs=("assessments",))
+    register_migration(36, "entity_term.annotated_by (console)", _apply_migration_36,
                        dbs=("assessments",))
 
 

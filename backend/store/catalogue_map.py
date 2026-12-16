@@ -72,7 +72,7 @@ TABLE_FILE: dict[str, str] = {
         "catalogue_method_ref", "catalogue_provenance", "source_record",
         "wiki_span", "m2a_field",
         "entity_aliases", "entity_xrefs", "entity_term", "stressor_xref",
-        "retired_id", "snapshot_releases", "ponder_snapshots",
+        "retired_id", "item_notes", "snapshot_releases", "ponder_snapshots",
         "public_id_seq", "split_state",
     ), ASSESSMENTS),
     **dict.fromkeys((
