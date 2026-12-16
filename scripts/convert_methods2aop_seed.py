@@ -17,9 +17,28 @@ collapsing only tabs and newlines inside a cell so the TSV stays one row per
 record. ``docs/data/methods2aop/MANIFEST.json`` records the upstream sha256 and
 the sha256 of each file produced, so the conversion can be re-run and compared.
 
+The comparison is the point, so it happens BEFORE anything in the repository is
+touched. Until 2026-12-14 this script converted straight into
+``docs/data/methods2aop/`` and only then compared the result with
+``MANIFEST.json``, printing "DERIVED FILES DIFFER" after it had already
+overwritten the committed, digest-pinned data — the one message you most want
+to see before the files change, printed after. It now converts into a temporary
+directory, checks both the upstream workbook's sha256 and the three derived
+digests against ``MANIFEST.json``, and copies over the committed files only when
+both agree. ``--allow-new-upstream`` is how you deliberately take a new version
+of the record: it replaces the files on a mismatch and prints the digests to
+paste into ``MANIFEST.json``, which this script does not rewrite (the manifest
+also carries hand-written fields — creators, attribution, accessed — that no
+converter can derive).
+
 Usage::
 
     python scripts/convert_methods2aop_seed.py Methods2AOP_SUPPLEMENTAL_v2.xlsx
+    python scripts/convert_methods2aop_seed.py NEW.xlsx --allow-new-upstream
+
+Exit status is 0 when the derived files match the manifest (or were replaced
+under ``--allow-new-upstream``) and 1 on any mismatch that stopped the write,
+so ``make seed-refresh`` fails loudly rather than silently re-pinning.
 
 Only the standard library is used: a .xlsx is a zip of XML.
 """
@@ -29,7 +48,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import shutil
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -37,6 +58,11 @@ from xml.etree import ElementTree as ET
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 OUT_DIR = Path(__file__).resolve().parents[1] / "docs" / "data" / "methods2aop"
+
+MANIFEST_PATH = OUT_DIR / "MANIFEST.json"
+
+#: The three files this script produces, in the order the manifest lists them.
+DERIVED = ("fields.tsv", "examples.tsv", "ontology_sources.tsv")
 
 #: Sheet name → (example key, study type). The four worked examples the plan
 #: names: hCLAT, EpiSensA, rat ECG and ADRA.
@@ -121,7 +147,7 @@ def convert(xlsx: Path, out_dir: Path = OUT_DIR) -> dict:
                ["example", "study_type", "field_group", "field_name", "value"], examples)
 
     digests = {}
-    for name in ("fields.tsv", "examples.tsv", "ontology_sources.tsv"):
+    for name in DERIVED:
         data = (out_dir / name).read_bytes()
         digests[name] = {"bytes": len(data),
                          "sha256": hashlib.sha256(data).hexdigest()}
@@ -130,18 +156,63 @@ def convert(xlsx: Path, out_dir: Path = OUT_DIR) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    """Convert into a temporary directory, compare, and only then replace.
+
+    The order matters more than it looks. A mismatch here means one of two
+    things: the workbook is not the pinned one, or the conversion no longer
+    reproduces the committed TSVs. Either way the committed files are the
+    evidence you need to diagnose it, so they are not overwritten until the
+    comparison has passed.
+    """
+    flags = {a for a in argv[1:] if a.startswith("--")}
+    positional = [a for a in argv[1:] if not a.startswith("--")]
+    if len(positional) != 1 or flags - {"--allow-new-upstream"}:
         print(__doc__)
         return 2
-    result = convert(Path(argv[1]))
-    print(json.dumps(result, indent=1))
-    manifest_path = OUT_DIR / "MANIFEST.json"
-    if manifest_path.exists():
-        manifest = json.loads(manifest_path.read_text())
-        same = manifest.get("derived_files") == result["derived_files"]
-        print("derived files match MANIFEST.json" if same
-              else "DERIVED FILES DIFFER from MANIFEST.json")
-        return 0 if same else 1
+    xlsx, allow_new = Path(positional[0]), "--allow-new-upstream" in flags
+
+    manifest = (json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+                if MANIFEST_PATH.exists() else {})
+
+    with tempfile.TemporaryDirectory(prefix="m2a-convert-") as tmp:
+        staging = Path(tmp)
+        result = convert(xlsx, staging)
+        print(json.dumps(result, indent=1))
+
+        problems = []
+        want_upstream = (manifest.get("upstream_file") or {}).get("sha256")
+        if want_upstream and want_upstream != result["upstream_sha256"]:
+            # Computed since the first version of this script and never
+            # compared with anything, which made the pinned upstream sha256 a
+            # decoration rather than a check.
+            problems.append(
+                f"UPSTREAM WORKBOOK DIFFERS from MANIFEST.json\n"
+                f"  manifest: {want_upstream}\n"
+                f"  this one: {result['upstream_sha256']}")
+        if manifest.get("derived_files") not in (None, result["derived_files"]):
+            problems.append("DERIVED FILES DIFFER from MANIFEST.json")
+
+        if problems:
+            print("\n".join(problems))
+            if not allow_new:
+                print(f"Nothing written. {OUT_DIR} is unchanged. Re-run with "
+                      f"--allow-new-upstream if this workbook really is a new "
+                      f"version of the record.")
+                return 1
+            print("--allow-new-upstream given: replacing the derived files. "
+                  "Update MANIFEST.json by hand with the digests printed above "
+                  "(upstream_file.sha256, upstream_file.bytes, derived_files) "
+                  "and record the new version DOI and accessed date.")
+
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        for name in DERIVED:
+            shutil.copyfile(staging / name, OUT_DIR / name)
+        print(f"wrote {', '.join(DERIVED)} to {OUT_DIR}")
+
+        if not problems:
+            print("derived files match MANIFEST.json"
+                  if manifest.get("derived_files")
+                  else "no derived_files in MANIFEST.json to compare against")
     return 0
 
 

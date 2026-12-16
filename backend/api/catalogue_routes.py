@@ -65,8 +65,45 @@ def make_catalogue_router(get_store: Callable[[], object],
         ).fetchall()
         keys = ("field_group", "field_name", "study_scope", "ontology",
                 "ontology_iri", "tier", "example_input")
+        # CC BY 4.0 asks for credit, not for a licence identifier. A consumer
+        # given only {"licence": "CC-BY-4.0"} has to go and find out who to
+        # credit; the attribution string the record itself requires is in
+        # MANIFEST.json, so it travels with the data.
+        try:
+            attribution = seed.manifest()["attribution"]
+        except (OSError, KeyError, ValueError):
+            attribution = seed.SOURCE.get("attribution", "")
         return {"fields": [dict(zip(keys, r)) for r in rows],
-                "source": seed.SOURCE["doi"], "licence": seed.SOURCE["licence"]}
+                "source": seed.SOURCE["doi"], "licence": seed.SOURCE["licence"],
+                "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+                "attribution": attribution}
+
+    @router.get("/seed-status")
+    def seed_status():
+        """Whether the Methods2AOP seed has run, and whether its data is intact.
+
+        An operator could otherwise only answer "is the catalogue empty, and
+        why" by opening a shell. The three things that go wrong are: the seed
+        never ran (every count zero), the derived TSVs are missing (digests
+        absent), or they were edited (digests present and wrong) — and this
+        tells them apart. Read-only, like the rest of this module.
+        """
+        conn = _conn()
+        try:
+            digests = seed.verify_digests()
+            info = seed.manifest()
+            man = {"record": info["record"], "licence": info["licence"],
+                   "upstream_sha256": info["upstream_file"]["sha256"],
+                   "accessed": info["accessed"]}
+        except (OSError, KeyError, ValueError) as exc:
+            digests, man = {}, {"error": str(exc)}
+        return {
+            "census": seed.census(conn),
+            "manifest": man,
+            "digests": digests,
+            "digests_match": bool(digests) and all(digests.values()),
+            "duplicate_keys": [list(k) for k in seed.duplicate_keys()],
+        }
 
     @router.get("/methods")
     def list_methods(authority_floor: str = DEFAULT_FLOOR, limit: int = 100,

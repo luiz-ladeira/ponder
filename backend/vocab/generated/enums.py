@@ -132,6 +132,9 @@ class Methods2AopStudyType(str, Enum):
     IN_VIVO = "in vivo"
     IN_CHEMICO = "in chemico"
     IN_SILICO = "in silico"
+    HUMAN = "human"
+    ECOLOGICAL = "ecological"
+    OTHER_UNCLEAR = "other/unclear"
 
 
 class CatalogueActivity(str, Enum):

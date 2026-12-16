@@ -1,0 +1,110 @@
+example	study_type	field_group	field_name	value
+hCLAT	in vitro	Stressor	Route of Administration/Exposure Route	medium
+hCLAT	in vitro	Study Husbandry/Care	Culture Conditions	37 ± 1 °C under 5% CO2
+hCLAT	in vitro	Study Husbandry/Care	Passage Number (at treatment)	not exceed 30
+hCLAT	in vitro	Study Subject Type	Culture Mode	monolayer culture
+hCLAT	in vitro	Study Subject Type	Cell Type	Monocytes
+hCLAT	in vitro	Study Subject Type	Cell Line Name	THP-1 (CLO:0009348)
+hCLAT	in vitro	Assay Characteristic	General Technology	Flow cytometry–based detection of cell surface markers (OBI:0000916)
+hCLAT	in vitro	Assay Characteristic	Instrument	Flow cytometer (OBI:0400044)
+hCLAT	in vitro	Assay Documentation	Assay Name	Human Cell Line Activation Test (hCLAT)
+hCLAT	in vitro	Assay Documentation	SOP	https://www.oecd.org/en/publications/2023/07/test-no-442e-in-vitro-skin-sensitisation_g1g6ece4.html
+hCLAT	in vitro	Assay Documentation	Publication	OECD Test Guideline 442E
+hCLAT	in vitro	Assay Documentation	Source	https://jacvam.jp/files/list/05/05_11.pdf
+hCLAT	in vitro	Assay Documentation		Validated
+hCLAT	in vitro	Assay Measurement	Endpoint Molecular Target	CD86 Expression; CD54 Expression
+hCLAT	in vitro	Assay Measurement	Endpoint Relationship	Indirect - skin sensitisation
+hCLAT	in vitro	Assay Measurement	Direction	Increase (PATO:0000470)
+hCLAT	in vitro	Assay Measurement	Analysis	The expression of CD86 and CD54 is analysed with flow cytometry with the acquisition channel FL-1. Based on the geometric mean fluorescence intensity (MFI), the relative fluorescence intensity (RFI) of CD86 and CD54 for positive control (ctrl) cells and chemical-treated cells
+hCLAT	in vitro	Stressor	Vehicle	saline or medium as first solvent/vehicle options or dimethyl sulfoxide (DMSO
+hCLAT	in vitro	Study Documentation	Study Test Guideline	https://www.oecd.org/en/publications/test-no-442e-in-vitro-skin-sensitisation_9789264264359-en.html
+hCLAT	in vitro	Study Documentation	Study Name	Test Guideline No. 442E In Vitro Skin Sensitisation In Vitro Skin Sensitisation assays addressing the Key Event on activation of dendritic cells on the Adverse Outcome Pathway for Skin Sensitisation
+hCLAT	in vitro	Study Documentation	Study SOP	https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/EURL-ECVAM/datasets/DBALM/LATEST/online/DBALM_docs/158_P_human%20Cell%20Line%20Activation%20Test.pdf
+hCLAT	in vitro	Study Documentation	Study Publication	Skin Sensitization
+hCLAT	in vitro	Study Documentation	Associated KEs	KE398 Activation of Dendritic Cells in AOP40
+hCLAT	in vitro	Study Species	HOST SPECIES - Kingdom	eukaryota
+hCLAT	in vitro	Study Species	HOST SPECIES -Class	Mammalia
+hCLAT	in vitro	Study Species	HOST SPECIES - Species Common Name	Human
+hCLAT	in vitro	Study Species	HOST SPECIES - Taxonomic Term	Homo sapiens
+hCLAT	in vitro	Study Species	TARGET SPECIES - Kingdom	Mammal
+hCLAT	in vitro	Study Species	TARGET SPECIES - Species Common Name	Human
+hCLAT	in vitro	Study Species	TARGET SPECIES - Taxonomic Term	Homo sapiens
+ADRA	in chemico	Assay Characteristic	General Technology	ultraviolet (UV) detection and fluorescence (FL) detection
+ADRA	in chemico	Assay Documentation	Assay Name	Amino acid Derivative Reactivity Assay (ADRA)
+ADRA	in chemico	Assay Documentation	SOP	https://www.oecd.org/content/dam/oecd/en/publications/reports/2023/07/test-no-442c-in-chemico-skin-sensitisation_g1g507cd/9789264229709-en.pdf
+ADRA	in chemico	Assay Documentation	Publication	OECD Test No. 442C
+ADRA	in chemico	Assay Documentation	Source	https://one.oecd.org/document/ENV/JM/MONO(2019)20/REV1/en/pdf
+ADRA	in chemico	Assay Documentation		Validated
+ADRA	in chemico	Assay Measurement	Endpoint Molecular Target	NAC Depletion; NAL Depletion
+ADRA	in chemico	Assay Measurement	Endpoint Relationship	Indirect - skin sensitisation
+ADRA	in chemico	Assay Measurement	Direction	decrease
+ADRA	in chemico	Assay Measurement	Analysis	percent depletion for both NAC and NAL is determined in each sample by measuring the peak area and dividing it by the mean peak area of the relevant Reference Controls
+ADRA	in chemico	Stressor	Stressor	allows testing of poorly soluble chemicals
+ADRA	in chemico	Study Documentation	Study Test Guideline	https://www.oecd.org/en/publications/2023/07/test-no-442c-in-chemico-skin-sensitisation_g1g507cd.html
+ADRA	in chemico	Study Documentation	Study Name	OECD Test No. 442C: In Chemico Skin Sensitisation: Assays addressing the Adverse Outcome Pathway key event on covalent binding to proteins
+ADRA	in chemico	Study Documentation	Associated KEs	(MIE) KE396 Covalent Binding to Proteins in AOP40
+ADRA	in chemico	Study Species	HOST SPECIES - Kingdom	eukaryota
+ADRA	in chemico	Study Species	HOST SPECIES -Class	Mammalia
+ADRA	in chemico	Study Species	HOST SPECIES - Species Common Name	Human
+ADRA	in chemico	Study Species	HOST SPECIES - Taxonomic Term	Homo sapiens
+ADRA	in chemico	Study Species	TARGET SPECIES - Kingdom	Mammal
+ADRA	in chemico	Study Species	TARGET SPECIES - Species Common Name	Human
+ADRA	in chemico	Study Species	TARGET SPECIES - Taxonomic Term	Homo sapiens
+EpiSensA	in vitro	Stressor	Route of Administration/Exposure Route	air-liquid interface
+EpiSensA	in vitro	Study Husbandry/Care	Culture Conditions	37 ± 1 °C with 5% CO2
+EpiSensA	in vitro	Study Subject Type	Culture Mode	mulitlayer culture
+EpiSensA	in vitro	Study Subject Type	Cell Type	keratinocytes
+EpiSensA	in vitro	Study Subject Type	Cell Line Name	LabCyte EPI-MODEL 24
+EpiSensA	in vitro	Assay Characteristic	General Technology	Gene expression
+EpiSensA	in vitro	Assay Characteristic	Instrument	RT-qPCR
+EpiSensA	in vitro	Assay Documentation	Assay Name	Epidermal Sensitization Assay (EpiSensA)
+EpiSensA	in vitro	Assay Documentation	SOP	https://www.oecd.org/en/publications/test-no-442d-in-vitro-skin-sensitisation_9789264229822-en.html
+EpiSensA	in vitro	Assay Documentation	Publication	OECD Test Guideline 442D
+EpiSensA	in vitro	Assay Documentation	Source	DOI: 10.1002/jat.4559
+EpiSensA	in vitro	Assay Documentation		Validated
+EpiSensA	in vitro	Assay Measurement	Endpoint Molecular Target	ATF3 Expression; GCLM Expression; DNAJB4 Expression; IL-8 Expression
+EpiSensA	in vitro	Assay Measurement	Endpoint Relationship	Indirect - skin sensitisation
+EpiSensA	in vitro	Assay Measurement	Direction	Increase
+EpiSensA	in vitro	Assay Measurement	Analysis	Relative gene expression based on the threshold cycle (Ct) value, the ΔCt and ΔΔCt values as well as fold-induction.
+EpiSensA	in vitro	Stressor	Vehicle	acetone:olive oil, distilled water, or 50% ethanol
+EpiSensA	in vitro	Stressor	Stressor	stable test chemical solution or suspension
+EpiSensA	in vitro	Study Documentation	Study Test Guideline	https://www.oecd.org/content/dam/oecd/en/publications/reports/2022/06/test-no-442d-in-vitro-skin-sensitisation_g1g507d0/9789264229822-en.pdf
+EpiSensA	in vitro	Study Documentation	Study Name	OECD  Test No. 442D: In Vitro Skin Sensitisation Assays addressing the Adverse Outcome Pathway Key Event on Keratinocyte activation
+EpiSensA	in vitro	Study Documentation	Study SOP	https://tsar.jrc.ec.europa.eu/test-method/tm2018-01-0
+EpiSensA	in vitro	Study Documentation	Associated KEs	KE826 Activation of Keratinocytes in AOP40
+EpiSensA	in vitro	Study Species	HOST SPECIES - Kingdom	eukaryota
+EpiSensA	in vitro	Study Species	HOST SPECIES -Class	Mammalia
+EpiSensA	in vitro	Study Species	HOST SPECIES - Species Common Name	Human
+EpiSensA	in vitro	Study Species	HOST SPECIES - Taxonomic Term	Homo sapiens
+EpiSensA	in vitro	Study Species	TARGET SPECIES - Kingdom	Mammal
+EpiSensA	in vitro	Study Species	TARGET SPECIES - Species Common Name	Human
+EpiSensA	in vitro	Study Species	TARGET SPECIES - Taxonomic Term	Homo sapiens
+rat ECG	in vivo	Assay Input Sample from Study	Life Stage	adult organism (UBERON:0007023)
+rat ECG	in vivo	Assay Input Sample from Study	Organ/Tissue	female organism (UBERON:0003100) adult organism (UBERON:0007023) with phenotype alive (PATO:0001421)
+rat ECG	in vivo	Stressor	Exposure Frequency	one time
+rat ECG	in vivo	Stressor	Exposure Duration	4 hours (hour UO:0000032)
+rat ECG	in vivo	Study Husbandry/Care	Diet	Diet NTP-2000
+rat ECG	in vivo	Study Husbandry/Care	Light Cycle	12 hours light
+rat ECG	in vivo	Study Husbandry/Care	Caging Parameters	animal cage (OBI:0400171)
+rat ECG	in vivo	Study Husbandry/Care	Other Conditions	22 degrees C, 50% relative humidity, 12 hours light
+rat ECG	in vivo	Study Subject Type	Population	Rattus norvegicus NCBITaxon:10116
+rat ECG	in vivo	Study Subject Type	Age at initiation	12 weeks (age since birth measurement datum OBI:0001169)
+rat ECG	in vivo	Study Subject Type	Life Stage at study initiation	adult organism (UBERON:0007023)
+rat ECG	in vivo	Study Subject Type	Modification	implanted biotelemeter (OBI:0003807)
+rat ECG	in vivo	Assay Characteristic	General Technology	Toxicology assessment (in process of adding)
+rat ECG	in vivo	Assay Characteristic	Instrument	electrocardiograph (OBI:0003806)
+rat ECG	in vivo	Assay Documentation	Assay Name	heart rate variability assay (OBI:0003717)
+rat ECG	in vivo	Assay Documentation	SOP	https://ntp.niehs.nih.gov/data/research/toxicology (a rodent care protocol OBI:0000688; example for DTT studies)
+rat ECG	in vivo	Assay Documentation	Publication	PMID: 25944145
+rat ECG	in vivo	Stressor	Vehicle	atmosphere
+rat ECG	in vivo	Stressor	Stressor	ozone (CHEBI:25812), fine respirable suspended particulate matter (ENVO:01000415)
+rat ECG	in vivo	Study Species	HOST SPECIES - Kingdom	eukaryota
+rat ECG	in vivo	Study Species	HOST SPECIES -Class	Mammalia
+rat ECG	in vivo	Study Species	HOST SPECIES - Species Common Name	Rat
+rat ECG	in vivo	Study Species	HOST SPECIES - Taxonomic Term	Rattus Norvegicus
+rat ECG	in vivo	Study Species	HOST SPECIES - Strain	Spontaneously Hypertensive (SHR) rat
+rat ECG	in vivo	Study Species	TARGET SPECIES - Kingdom	Mammal
+rat ECG	in vivo	Study Species	TARGET SPECIES - Species Common Name	Rat
+rat ECG	in vivo	Study Species	TARGET SPECIES - Taxonomic Term	Rattus Norvegicus
+rat ECG	in vivo	Study Species	TARGET SPECIES - Strain	Spontaneously Hypertensive (SHR) rat
+rat ECG	in vivo	Study Subject Type	Sex	male, female

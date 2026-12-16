@@ -168,7 +168,11 @@ def test_every_route_but_one_is_a_get():
               if getattr(route, "methods", None) and route.methods - {"GET", "HEAD"}]
     assert [route.path for route in writes] == [
         "/catalogue/proposals/{method_id}/confirm"]
-    assert len(router.routes) == 7
+    # Eight routes since NM-05 added the read-only /catalogue/seed-status. The
+    # count is pinned deliberately: a new route on this router has to be a
+    # conscious act, because the one thing this module must not grow quietly is
+    # a second write surface.
+    assert len(router.routes) == 8
 
 
 def test_the_router_never_imports_the_verdict_path():

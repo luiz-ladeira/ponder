@@ -306,12 +306,29 @@ class ConsiderationResult(BaseModel):
     #: Three different situations used to be indistinguishable in a stored record,
     #: all of them rendering as "Not Specified":
     #:   "no_evidence"      - no admissible statement reached the call. A finding.
-    #:   "model_abstained"  - the call ran and returned no parseable rating. Also a
-    #:                        finding, and the honest outcome when the rubric's
-    #:                        upper cells are unreachable from the evidence.
+    #:   "model_abstained"  - the call ran and the model explicitly answered Not
+    #:                        Specified. A finding, and the honest outcome when
+    #:                        the rubric's upper cells are unreachable from the
+    #:                        evidence.
     #:   "call_failed"      - the call did not complete. NOT a finding: nothing was
     #:                        assessed, and a reader must not read it as one.
+    #:   "unparseable"      - the call ran and its reply carried no rating this
+    #:                        code could read. An INSTRUMENT FAILURE, not a finding,
+    #:                        and never a level.
+    #:
+    #: NL-61: until this was corrected, "model_abstained" was defined here as
+    #: "returned no parseable rating" — the same words as "unparseable". The two
+    #: are opposites: one is the model answering, the other is the model's answer
+    #: being unreadable. Conflating them in the enumeration that DEFINES the
+    #: vocabulary is how an instrument failure came to be stored as a finding.
     abstention_kind: str | None = None
+    #: The model's own rating when a human override has replaced ``rating``; None
+    #: when no override applies. ``rating`` is what the roll-up consumes and so is
+    #: the human's level under an override, while this is what the model said, kept
+    #: so the override is genuinely "preserved alongside and never overwritten".
+    #: Whether the override is shown to the model is a separate, undecided matter
+    #: and is not changed by this field.
+    model_rating: ConfidenceLevel | None = None
     #: The narrative as addressed claims, each naming the statements it rests on:
     #: ``{text, statement_ids, not_characterised}``. The same shape as
     #: ``narrative_slots``, extended with ids, so a marker in the interface can

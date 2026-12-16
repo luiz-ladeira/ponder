@@ -31,6 +31,7 @@ stands behind the row being in the catalogue, not that the method is validated.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -55,8 +56,13 @@ SOURCE = {
     "access_date": "2026-12-11",
 }
 
-#: Methods2AOP's required tier, expressed as the fields of the published table
-#: that carry it. Everything else loads as ``optional``.
+#: PONDER'S reading of which published fields are indispensable. This is NOT a
+#: tier the Methods2AOP table carries: the workbook sheet has no tier column at
+#: all, and the paper's own ranking (Table 1: 24 fields, grouped
+#: scientific/technical, analysis/interpretation and validation/regulatory, each
+#: marked ConVocab or Free Text) is not in the data Ponder loads. These six names
+#: are an editorial choice made here and recorded in docs/DATA_DICTIONARY.md
+#: under ``m2a_field.tier``. Everything else loads as ``optional``.
 REQUIRED_FIELD_NAMES: frozenset[str] = frozenset({
     "Assay Name", "General Technology", "Endpoint Molecular Target",
     "Associated KEs", "Publication", "Study Publication",
@@ -73,6 +79,22 @@ _FIELD_MAP = {
     "classification": ("Assay Measurement", "Endpoint Relationship"),
 }
 
+#: What may be stored in ``test_guideline``. The published "Publication" cell
+#: holds a test-guideline identifier for three of the four worked examples
+#: ("OECD Test Guideline 442E", "OECD Test No. 442C") but a literature citation
+#: for the fourth ("PMID: 25944145", rat ECG). ``test_guideline`` is exported as
+#: a column of the RO-Crate and read as a regulatory claim, so a PMID landing
+#: there publishes the assertion that an assay follows a guideline that does not
+#: exist. Anything not matching this is routed to ``catalogue_method_ref``
+#: instead, where a citation belongs.
+#:
+#: Deliberately NOT solved by reading ("Study Documentation", "Study Test
+#: Guideline") first: that cell holds a URL to the guideline PDF, not its
+#: identifier, so preferring it would put a link where an identifier belongs and
+#: would leave rat ECG — the only example with no such cell — exactly as wrong.
+_GUIDELINE_RE = re.compile(r"\b(OECD|ISO|OPPTS|EPA|EN)\b|\bTG\s*\d|\bTest\s+(No\.|Guideline)",
+                           re.IGNORECASE)
+
 #: The published Direction cell, mapped onto EMOD's BiologicalActionEnum. Only
 #: the two values the record actually uses are mapped; anything else is left
 #: empty rather than guessed.
@@ -82,8 +104,56 @@ _KE = re.compile(r"KE\s*(\d+)")
 
 
 def _rows(path: Path) -> list[dict]:
+    """Read one derived TSV, normalising whitespace per cell.
+
+    The published workbook contains real U+00A0 non-breaking spaces inside four
+    values — ``'PMID:\xa025944145'``, ``'DOI:\xa010.1002/jat.4559'`` and the two
+    ``'Spontaneously Hypertensive (SHR)\xa0rat'`` strain cells. Left as they are,
+    a search for "PMID: 25944145" does not match the stored value and the strain
+    does not match the same strain written with an ordinary space.
+
+    Normalising HERE and not in the converter is deliberate: the converter's
+    output digests are pinned in ``MANIFEST.json`` and quoted in the phase-7F
+    audit, so changing what it writes would invalidate both. The file on disk
+    stays byte-identical to the published table; only what Ponder loads from it
+    is normalised, which is also what keeps the CC BY "content unchanged"
+    attribution true of the redistributed file.
+    """
     with path.open(encoding="utf-8", newline="") as handle:
-        return list(csv.DictReader(handle, delimiter="\t"))
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    return [{k: _norm(v) for k, v in row.items()} for row in rows]
+
+
+def _norm(value: str | None) -> str:
+    """Collapse non-breaking spaces and whitespace runs; keep everything else."""
+    if value is None:
+        return ""
+    return " ".join(value.replace("\u00a0", " ").split())
+
+
+class SeedDigestMismatch(ValueError):
+    """A derived TSV no longer matches the digest ``MANIFEST.json`` pinned for it."""
+
+
+def verify_digests(seed_dir: Path | None = None) -> dict[str, bool]:
+    """Compare each derived TSV against ``MANIFEST.json``. Returns name → matches.
+
+    ``MANIFEST.json`` has always carried these digests and nothing has ever
+    checked them, so a hand-edited TSV was indistinguishable from the published
+    table. The seed refuses to load on a mismatch rather than quietly seeding a
+    catalogue from altered reference data and attributing it to the
+    collaboration under CC BY 4.0.
+    """
+    directory = Path(seed_dir or SEED_DIR)
+    expected = manifest(directory)["derived_files"]
+    out: dict[str, bool] = {}
+    for name, want in expected.items():
+        path = directory / name
+        out[name] = (
+            path.exists()
+            and hashlib.sha256(path.read_bytes()).hexdigest() == want["sha256"]
+        )
+    return out
 
 
 def manifest(seed_dir: Path | None = None) -> dict:
@@ -105,6 +175,14 @@ def seed(conn, *, seed_dir: Path | None = None, curator_id: str = "methods2aop-s
     """
     ensure_methods_tables(conn)
     directory = Path(seed_dir or SEED_DIR)
+    bad = [name for name, ok in verify_digests(directory).items() if not ok]
+    if bad:
+        raise SeedDigestMismatch(
+            f"{', '.join(sorted(bad))} in {directory} do not match the digests in "
+            f"MANIFEST.json. Regenerate them with "
+            f"scripts/convert_methods2aop_seed.py against the pinned workbook "
+            f"(sha256 {manifest(directory)['upstream_file']['sha256']}); do not "
+            f"edit them by hand.")
     info = manifest(directory)
     source = src.register_source(conn, dict(
         SOURCE, checksum=info["upstream_file"]["sha256"],
@@ -190,12 +268,17 @@ def _seed_one(conn, name: str, entry: dict, seed_key: str, source: dict,
     })
     method_id = stored["id"]
     conn.execute("UPDATE catalogue_method SET seed_key=? WHERE id=?", [seed_key, method_id])
+    # The published "Publication" cell is a test-guideline identifier for three
+    # of the four examples and a PMID for the fourth. Only a guideline goes in
+    # the guideline field; see _GUIDELINE_RE.
+    published = get(*_FIELD_MAP["test_guideline"])
+    guideline = published if _GUIDELINE_RE.search(published) else ""
     m.set_emod_fields(conn, method_id, {
         "study_type": entry["study_type"],
         "detection_technology": get(*_FIELD_MAP["detection_technology"]),
         "instrument": get(*_FIELD_MAP["instrument"]),
         "classification": get(*_FIELD_MAP["classification"]),
-        "test_guideline": get(*_FIELD_MAP["test_guideline"]),
+        "test_guideline": guideline,
         "endpoint_free_text": endpoint,
         "endpoint_is_free_text": True,
         "biological_action": _direction(get("Assay Measurement", "Direction")),
@@ -209,6 +292,14 @@ def _seed_one(conn, name: str, entry: dict, seed_key: str, source: dict,
         "UPDATE catalogue_method SET curated_by=?, curation_note=? WHERE id=?",
         [curator_id, f"seeded from {source['doi']}", method_id])
     m.add_method_ref(conn, method_id, source["id"], role="seed")
+    if published and not guideline:
+        # A citation, not a guideline. It is kept — losing it would be worse than
+        # mis-filing it — but as a reference against the record that reported it,
+        # with the citation itself as the locator. The source is the Methods2AOP
+        # record because that is what Ponder read; no source_record is minted for
+        # the cited paper, since the seed never retrieved it.
+        m.add_method_ref(conn, method_id, source["id"], role="publication",
+                         locator=published)
     _seed_test_system(conn, method_id, get)
     _seed_observations(conn, method_id, get, source, curator_id)
     m.record_provenance(conn, entity_table="catalogue_method", entity_id=method_id,

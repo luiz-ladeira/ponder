@@ -184,15 +184,40 @@ SCHEMES: dict[str, Scheme] = {
             Concept("rejected", "rejected",
                     "Refused by a person and kept, so the refusal is auditable."),
         )),
+    # The scheme first shipped with four concepts - in vitro, in vivo,
+    # in chemico, in silico - and because it is CLOSED that was not merely
+    # incomplete: ``methods.set_emod_fields`` raises on any value outside the
+    # scheme (backend/catalogue/methods.py:84), so a curator could not record a
+    # human or an ecological study AT ALL. The Methods2AOP paper's tier 1 names
+    # six study types - in vitro, in silico, in vivo, human, ecological and
+    # other/unclear - so three of the six were missing outright. They are added
+    # here rather than the scheme being opened, because a closed scheme is what
+    # keeps free text out of the column.
     "m2a_study_type": Scheme(
         key="m2a_study_type", title="Methods2AOP study type", source=M2A, closed=True,
         enum_name="Methods2AopStudyType",
         concepts=(
             Concept("in vitro", "in vitro", "Carried out in cultured cells or tissue."),
             Concept("in vivo", "in vivo", "Carried out in a living organism."),
+            # KEPT although the paper's tier 1 does not list it: the pinned
+            # record's own worked-example sheet is named
+            # ``EXAMPLE_in chemico_ADRA``, and the ADRA rows in examples.tsv
+            # carry study type "in chemico". Dropping the term to match the
+            # paper would make the data Ponder actually seeds unrepresentable,
+            # and tests/unit/test_methods2aop_seed_data.py asserts every study
+            # type in the seed is a concept of this scheme.
             Concept("in chemico", "in chemico",
                     "Carried out on a chemical system with no cells."),
             Concept("in silico", "in silico", "Carried out computationally."),
+            Concept("human", "human",
+                    "Carried out in or on human subjects, clinical and "
+                    "epidemiological studies included."),
+            Concept("ecological", "ecological",
+                    "Carried out on a non-human population, community or "
+                    "ecosystem rather than on an individual test organism."),
+            Concept("other/unclear", "other/unclear",
+                    "None of the above, or the publication does not say which. "
+                    "Recorded as unclear rather than guessed at."),
         )),
     "prov_activity": Scheme(
         key="prov_activity", title="Catalogue provenance activity", source=PONDER,
