@@ -22,7 +22,9 @@ Answered by the product owner on 2026-12-16. Items still open are marked **OPEN*
   as the real assessment start.
 - **PC-9 Override reviewer.** Bound to the authenticated caller, as on the other routes.
 - **PC-10 Rebase onto the database split.** After split steps 5–6 land, not before, and only when the owner asks.
+  Done 2026-12-16: rebased onto `merge-2026-12-11`, console migrations renumbered 33 to 36.
 - **PC-11 Decision-log number.** Entry D-27 is renumbered if the main tree already used D-27.
+  Checked at the rebase: the main decision log ends at D-26, so D-27 stays.
 - **PC-12 Roadmap step 0.** Struck. The owner is nearly done with the other session and will ask for the rebase
   before anything moves forward. Wait for that order.
 
@@ -33,3 +35,26 @@ Answered by the product owner on 2026-12-16. Items still open are marked **OPEN*
 
 - **PC-7 Ontology list for the annotation dropdown.** Which ontologies to offer, and in which order. Kept open on
   the roadmap for the last week of December 2026.
+
+## OPEN: database split, quotes and licences (2026-12-16)
+
+Full options and recommendations: [DECISIONS_quote_licence.md](DECISIONS_quote_licence.md). The owner decides
+after the rebase and merge. Nothing below is implemented.
+
+- **QL-1 Non-members reading a public or platform project.** Cut quotes for them (recommended), hide them,
+  or leave them with a licence badge. Includes tightening `GET /aop/{id}/assessment` from "approved" to "read".
+- **QL-2 Verifying a cut quote.** Locator line (A), locator plus quote hash (B, recommended), cut around the
+  cited value (C), or nothing.
+- **QL-3 Catalogue method quotes.** Cut at the route using the source licence (recommended), store the licence
+  at extraction later, or leave as is.
+- **QL-4 Licence disagreement and old rows.** Stamp the more restrictive licence (recommended). For the 817
+  AOP189 statements: leave as UNKNOWN until re-assessment, or run a one-off backfill (recommended).
+- **QL-5 Small items.** Cut the key `quote` and remove the 80-character fragment from the progress log
+  (recommended yes); default 'UNKNOWN' (skip); `/prompts` and `/session-log` (no change).
+- **QL-6 Counsel.** Add the three quotation questions to `docs/licensing_decisions_2026-12-10.md`.
+- **QL-7 Privacy notice.** Operator identity and contact, hosting details and the retention periods are
+  proposals until counsel confirms them.
+- **QL-8 Deployment.** The full-text session cache lives in one process's memory, so the dev version runs a
+  single worker. Revisit before any multi-worker deployment.
+- **QL-9 Old copies.** `data/legacy/old-copies/` holds article text and the deleted user's data. Destroy it
+  when the owner asks.

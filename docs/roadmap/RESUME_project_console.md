@@ -10,10 +10,13 @@ Status detail: [PROJECT_CONSOLE_STATUS.md](PROJECT_CONSOLE_STATUS.md). Plan: [PL
 Walkthrough: [UX_project_console_walkthrough.md](UX_project_console_walkthrough.md).
 Decisions waiting on you: [OPEN_DECISIONS.md](OPEN_DECISIONS.md).
 
-**Update 2026-12-16:** security fixes (PC-8, PC-9), AOP overrides (PC-5) and the ten KE-gap additions are built
-(head `8fcfdfc`; backend 1734 passed, 1 known XSD failure; frontend 306 passed). The owner will rebase and merge
-`project-console` from the database-split session after finishing that work. Do not rebase or merge from here.
-The migrations 40–43 still need `dbs=(...)` targets at that point. Only PC-7 (ontology list) is open.
+**Update 2026-12-16 (evening):** rebased onto `merge-2026-12-11` (backup ref
+`refs/ponder/project-console-before-rebase`), migrations renumbered 33 to 36 with `dbs=`, data dictionary
+regenerated. Ready for review and merge; the owner moves `merge-2026-12-11`.
+
+**Update 2026-12-16 (earlier):** security fixes (PC-8, PC-9), AOP overrides (PC-5) and the ten KE-gap additions are built
+(backend 1734 passed, 1 known XSD failure; frontend 306 passed, before the rebase). Only PC-7 (ontology list) is open
+on the console side; QL-1 to QL-9 (quotes and licences) are open on the split side.
 
 ## Rules to keep
 - The main repo (`/home/ladeira/ponder_dev/ponder`, branch `split-db-step1-reviewer-identity`) holds ~160 uncommitted
@@ -36,9 +39,7 @@ The migrations 40–43 still need `dbs=(...)` targets at that point. Only PC-7 (
    the recommendations" is enough).
 2. Quick wins that need no decision, if you want them: PC-8 (scope strategy-preview routes) and PC-9 (bind
    override reviewer to the caller). Each is a small backend change plus a test in `tests/unit/test_project_privacy.py`.
-3. Check the other session's progress on the database split. When its steps 5–6 land: rebase `project-console`
-   onto that branch, add `dbs=(...)` to migrations 40–43, resolve conflicts in `backend/store/db.py`,
-   `entities_db.py`, `accounts.py`, `app.py`, `policy.py`, `auth.py`, `Console.tsx`, `App.tsx`, then rerun both suites.
+3. Done 2026-12-16: the rebase onto the split, migration numbers 33 to 36 with `dbs=`, conflicts resolved.
 4. Run the app and walk the flow once by hand (sign in, create a project, author a custom KE/KER, run, annotate,
    reassess, flip sharing, open the demo project) and note any rough edges.
 5. Update `Roadmap_Ponder.md` as items close, and open a PR when you are happy.

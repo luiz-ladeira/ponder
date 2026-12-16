@@ -12,20 +12,22 @@
 | 7 | Project page, settings, annotation drawer | partial: no KE editor, override on KER rows only | abdd721 |
 | 8 | Docs | done | this commit |
 
-## Migrations: reserved block 40-43
+## Migrations: numbers 33 to 36
 
-The split tree uses 28 and 29 (and its planned step 5 adds no more). The console block 40-43 sits above both trees. At rebase onto the split, add the owning file to each registration.
+The split tree ends at 32. After the rebase onto it (2026-12-16) the console takes 33 to 36, each with its file.
+Per-file ceilings: assessments 36, users 33, statements 32 (asserted in `test_split_migration`).
 
 | Number | Change | Owning file (`dbs=`) |
 |---|---|---|
-| 40 | `projects.start_mode` | `dbs=("users",)` |
-| 41 | visibility columns on `ke_evaluations`, `authored_entities` | `dbs=("assessments",)` |
-| 42 | `item_notes` table | `dbs=("assessments",)` |
-| 43 | `entity_term.annotated_by` | `dbs=("assessments",)` |
+| 33 | `projects.start_mode` | `dbs=("users",)` |
+| 34 | visibility columns on `ke_evaluations`, `authored_entities` | `dbs=("assessments",)` |
+| 35 | `item_notes` table (also in `TABLE_FILE`, assessments) | `dbs=("assessments",)` |
+| 36 | `entity_term.annotated_by` | `dbs=("assessments",)` |
 
 Step 1b used none.
 
-## Files the split session also changes
+## After the rebase
 
-`backend/store/db.py`, `entities_db.py`, `annotations_db.py`, `accounts.py`, `data_dictionary.py`,
-`backend/api/app.py`, `auth.py`, `policy.py`, `admin.py`, `docs/DATA_DICTIONARY.md` (regenerate after merge).
+`docs/DATA_DICTIONARY.md` is regenerated from a split store. Quotes in the key-event block, the release export and
+public reads are cut with `quote_for_release`. Notes and term annotations hold user ids only and never enter the
+release export.

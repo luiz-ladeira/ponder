@@ -7,7 +7,8 @@ Full plan: [PLAN_project_console.md](PLAN_project_console.md). User walkthrough,
 
 **Status (2026-12-15):** steps 1–8 are built, reviewed and committed on branch `project-console` (head `8b6ceef`),
 in a separate worktree so the database-split session is untouched. Step 0 was dropped (the split session owns that
-work). New migrations are numbered 40–43 and need file targets when rebased onto the split. Detail:
+work). Rebased onto the database split on 2026-12-16 (`merge-2026-12-11`); the console migrations are now
+33 to 36, each with its file (`dbs=`). Detail:
 [PROJECT_CONSOLE_STATUS.md](PROJECT_CONSOLE_STATUS.md). Questions waiting on the owner:
 [OPEN_DECISIONS.md](OPEN_DECISIONS.md). How to continue: [RESUME_project_console.md](RESUME_project_console.md).
 
@@ -22,7 +23,7 @@ work). New migrations are numbered 40–43 and need file targets when rebased on
   - **Still open (stays on the roadmap, owner confirmed 2026-12-16):** which ontologies the annotation dropdown offers, and in what order (PC-7).
 - **First week of January 2027:** build the public demo project content (read-only, anonymised, signed-in viewing
   only). Any demo export must remove author names and all personal data completely.
-- Rebase onto the database split: only when the owner asks, after split steps 5–6.
+- Rebase onto the database split: done 2026-12-16, awaiting review and merge.
 
 After sign-in the user lands in the app console. A project holds users, AOPs, KEs and KERs. A new project opens
 on a settings page. Entering a project opens the project console, from which every action is reachable.
