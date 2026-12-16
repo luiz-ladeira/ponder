@@ -212,12 +212,22 @@ def _render_topics_md(record: EvaluationRecord) -> list[str]:
     return lines if emitted else []
 
 
-def _after_filter_label(record: EvaluationRecord) -> str:
-    """PRISMA 'after filter' row label, reflecting the actual date window used."""
-    dw = getattr(record, "date_window_years", 15)
-    if dw:
-        return f"After OA + {dw}-year date filter"
-    return "After OA filter (no date limit)"
+# ``_after_filter_label`` used to live here. It returned
+# "After OA + {n}-year date filter" for the second box of the flow, and that was
+# false in the same way the exclusion reason beside it was false: the
+# open-access, full-text, non-preprint and date clauses are inside the query
+# string that produced the ``identified`` hit count
+# (backend/retrieval/epmc.py:331-356), so every record counted in the box ABOVE
+# had already met them and none of them is what this box removed. What actually
+# stands between the two boxes is the per-arm result ceiling, plus
+# de-duplication across arms.
+#
+# It is deleted rather than rewritten because the phrase now has exactly one
+# definition, shared by every renderer:
+# ``prisma_compat.FLOW_PHRASES["after_date_oa_filter"]``. The filter description
+# has not been dropped, only moved to where it is true: ``_filters_applied_line``
+# below states it of the SEARCH, and the figure's first-box note states it of
+# the identified records.
 
 
 def _filters_applied_line(record: EvaluationRecord) -> str:
@@ -549,37 +559,61 @@ def render_report(
         else:
             lines.append(f"- {pmcid}{lic}")
 
-    # PRISMA review flow (read from record.prisma_counts — single source of truth)
+    # Study selection, rendered from the one flow model (backend/synthesis/
+    # prisma_figure.py) that also draws the SVG figure, so the Markdown report
+    # and the HTML/PDF report cannot disagree about a number or about a phrase.
+    #
+    # What this replaced: an eight-row "Systematic Review (PRISMA) Flow" table
+    # with no exclusion arm, followed by a bullet list keyed by the raw dict
+    # names (``by_date_oa_filter``, ``not_screened_for_fulltext``). Two things
+    # were wrong with it beyond the keys. The heading claimed a systematic
+    # review, which this is not. And the largest exclusion was labelled with
+    # criteria the query had already applied — see the note on
+    # ``_after_filter_label`` above and the reason string in
+    # backend/synthesis/prisma.py.
     pc = record.prisma_counts or {}
     if pc:
-        lines += [
-            "",
-            "---",
-            "",
-            "## Systematic Review (PRISMA) Flow",
-            "",
-            "| Phase | Count |",
-            "|---|---|",
-            f"| Records identified (Europe PMC) | {pc.get('identified', 0)} |",
-            f"| {_after_filter_label(record)} | {pc.get('after_date_oa_filter', 0)} |",
-            f"| Screened (full-text attempts, incl. backfill) | {pc.get('screened', 0)} |",
-            f"| Full texts retrieved | {pc.get('fulltext_retrieved', 0)} |",
-            f"| Candidate statements proposed | {pc.get('candidate_statements', 0)} |",
-            f"| Of which re-anchored to verbatim source | {pc.get('statements_reanchored', 0)} |",
-            f"| Sources with ≥1 grounded statement | {pc.get('with_statement', 0)} |",
-            f"| Total grounded statements | {pc.get('total_statements', 0)} |",
-            "",
+        from backend.synthesis.prisma_figure import render_table_md
+        flow_lines = render_table_md(record)
+        if flow_lines:
+            lines += ["", "---", ""] + flow_lines
+
+        # Statement-level counts are NOT part of study selection — they
+        # describe what was extracted from the reports that survived it — so
+        # they are reported beside the flow rather than inside it, where they
+        # would be read as further stages of a funnel over papers when they
+        # count statements.
+        extraction_rows = [
+            ("Candidate statements proposed", pc.get("candidate_statements")),
+            ("Of which re-anchored to verbatim source", pc.get("statements_reanchored")),
+            ("Grounded statements admitted", pc.get("total_statements")),
         ]
-        if record.prisma_excluded:
-            lines.append("**Per-phase exclusions:**")
+        extraction_rows = [(k, v) for k, v in extraction_rows if isinstance(v, int)]
+        if extraction_rows:
+            lines += [
+                "**Evidence extracted from the reports that were read**",
+                "",
+                "| Quantity | Count |",
+                "|---|---:|",
+            ]
+            lines += [f"| {k} | {v} |" for k, v in extraction_rows]
             lines.append("")
-            for k, v in record.prisma_excluded.items():
-                reason = (record.prisma_exclusion_reasons or {}).get(k, "")
-                lines.append(f"- {k}: {v}" + (f" — {reason}" if reason else ""))
+
+        # Any exclusion reason the pipeline recorded that no arm of the flow
+        # carries — ``no_abstract_screening`` is the standing example, and it
+        # is a statement about what did NOT happen. Printed rather than dropped,
+        # because a reason with no box is still something the reader is entitled
+        # to know.
+        from backend.store.prisma_compat import canonical_excluded as _canon_excl
+        _armed = set(_canon_excl(record.prisma_excluded).keys())
+        orphan_reasons = [
+            (k, r) for k, r in (record.prisma_exclusion_reasons or {}).items()
+            if k not in _armed and k not in (record.prisma_excluded or {})
+        ]
+        if orphan_reasons:
+            lines += ["**Also recorded about selection**", ""]
+            lines += [f"- {r}" for _k, r in orphan_reasons]
             lines.append("")
-        for k, reason in (record.prisma_exclusion_reasons or {}).items():
-            if k not in (record.prisma_excluded or {}):
-                lines.append(f"- {k}: {reason}")
 
     # Expert actions: active overrides + rejected statements
     from backend.models import StatementStatus as _SS
