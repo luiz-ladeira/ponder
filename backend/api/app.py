@@ -1658,13 +1658,50 @@ async def db_debug():
     }
 
 
+def _download_headers(record, kind: str, ext: str, *, attachment: bool = True) -> dict:
+    """Content-Disposition for an export, named from the record rather than a literal.
+
+    The AOP-Wiki zip used to send ``filename="sample.zip"`` for every evaluation,
+    so every export saved under the same name and a second download silently
+    became ``sample (1).zip``. The name is now subject, kind, version and the
+    record's ``last_recomputed_at`` date. That date is stored on the record and
+    never ``now()``, so the same record always produces the same name and a
+    changed record produces a different one.
+
+    ``backend.synthesis.export_names`` is the shared builder; the inline form
+    below is the fallback for an installation that does not have it yet.
+    ``attachment=False`` sends ``inline`` for pages a reader normally views in the
+    tab, which still gives Save-as the right name without forcing a download.
+
+    The except is ``ImportError`` and nothing wider, deliberately. ``EXPORT_KINDS``
+    is a closed vocabulary and ``export_filename`` RAISES on a kind it does not
+    know — that refusal is the whole point of the module, and it is what stops a
+    sixteenth filename f-string being added quietly. A broad ``except Exception``
+    here caught that refusal too: three routes were passing kinds that are not in
+    the vocabulary (``aopwiki``, ``ker``), fell through to the fallback, and
+    reported themselves as using the shared builder while using a different naming
+    scheme. A wrong kind must now fail loudly in a test, not degrade in production.
+    """
+    try:
+        from backend.synthesis.export_names import export_filename
+        name = export_filename(record, kind, ext)
+    except ImportError:
+        import re as _re
+        stamp = record.last_recomputed_at.strftime("%Y%m%d")
+        raw = f"{record.ker_id}-{kind}-v{record.version}-{stamp}"
+        name = _re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._") + "." + ext
+    disposition = "attachment" if attachment else "inline"
+    return {"Content-Disposition": f'{disposition}; filename="{name}"'}
+
+
 @app.get("/evaluation/{eval_id}/report")
 async def get_report(eval_id: str):
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
     md = render_report(record)
-    return Response(content=md, media_type="text/plain; charset=utf-8")
+    return Response(content=md, media_type="text/plain; charset=utf-8",
+                    headers=_download_headers(record, "report", "txt", attachment=False))
 
 
 @app.get("/evaluation/{eval_id}/report.html")
@@ -1675,7 +1712,8 @@ async def get_report_html(eval_id: str):
     if not record:
         raise HTTPException(404, "Evaluation not found")
     html = _build_html_report(record)
-    return Response(content=html, media_type="text/html")
+    return Response(content=html, media_type="text/html",
+                    headers=_download_headers(record, "report", "html", attachment=False))
 
 
 def _gate_aopwiki_export(record):
@@ -1726,7 +1764,8 @@ async def get_aopwiki_page(eval_id: str):
         raise HTTPException(404, "Evaluation not found")
     _gate_aopwiki_export(record)
     html = build_aopwiki_page_html(record)
-    return Response(content=html, media_type="text/html")
+    return Response(content=html, media_type="text/html",
+                    headers=_download_headers(record, "page", "html", attachment=False))
 
 
 @app.get("/evaluation/{eval_id}/aopwiki.zip")
@@ -1740,7 +1779,7 @@ async def get_aopwiki_zip(eval_id: str):
     _gate_aopwiki_export(record)
     data = build_aopwiki_page_zip(record)
     return Response(content=data, media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="sample.zip"'})
+                    headers=_download_headers(record, "proposal", "zip"))
 
 
 @app.get("/docs-page")
@@ -1800,7 +1839,7 @@ def _build_docs_html() -> str:
   <a href="#grounding" class="section-link">6. Grounding & spans</a>
   <a href="#rating" class="section-link">7. Rating engines</a>
   <a href="#woe" class="section-link">8. Confidence indicator</a>
-  <a href="#prisma" class="section-link">9. PRISMA flow</a>
+  <a href="#prisma" class="section-link">9. PRISMA-style counts</a>
   <a href="#humanloop" class="section-link">10. Human-in-the-loop</a>
   <a href="#tools" class="section-link">11. External tools</a>
   <a href="#config" class="section-link">12. Configuration</a>
@@ -1860,7 +1899,7 @@ backend/ingestion/          ← AOP-Wiki fetch (snapshot + native JSON feeds)
     │  fetch_ker / fetch_ke
     ▼
 backend/assessment/assessor.py
-    │  build_search_query()  ← Gemini: mechanism extraction + query gen (2-step)
+    │  build_search_query()  ← Claude: mechanism extraction + query gen (one call, two fields)
     ▼
 backend/retrieval/epmc.py   ← Europe PMC search + full-text fetch (JATS XML)
     ▼
@@ -1921,8 +1960,8 @@ frontend/                   ← React + Vite: topic selector, statement UI, grap
 <code>fetch_ke()</code> resolves upstream/downstream KE titles via the same chain.</p>
 
 <h4>Step 1 — LLM query generation</h4>
-<p><code>build_search_query()</code> in <code>assessor.py</code> calls Gemini in a two-step
-structured JSON format:</p>
+<p><code>build_search_query()</code> in <code>assessor.py</code> makes one Anthropic Claude call that
+returns structured JSON with two fields (mechanism, then query):</p>
 <ul>
   <li><strong>Step A — Mechanism extraction:</strong> Identify the molecular/cellular processes
   connecting the two KEs. AOP-specific scoping (organ, tissue, cell type, species, life stage) is
@@ -1981,7 +2020,7 @@ verification (see §6). The loop gathers toward a per-axis supporting-statement 
 stall-guard (no new statements in 3 iterations) or the MAX_ITER ceiling.</p>
 
 <h4>Step 5 — Rating derivation</h4>
-<p><code>derive_ratings()</code> in <code>verdict_engine.py</code> calls Gemini once per rated axis
+<p><code>derive_ratings()</code> in <code>verdict_engine.py</code> calls Claude once per rated axis
 with the full admissible evidence set and the Becker Table 1 H/M/L descriptors verbatim. A
 deterministic cross-check — applied to empirical support only, counting studies with a dependent
 change in both key events under a distinct stressor — is logged for auditability but never
@@ -2068,7 +2107,7 @@ index (<code>rank-bm25 v0.2.2</code>, BM25Okapi) and a sentence-transformer embe
   and a span is verified (see §6). Only passages with verified spans are returned.</li>
 </ol>
 <div class="note"><strong>Why 56/60 papers may yield no statements:</strong> Grounding happens
-during Gemini's function-calling loop. The model calls <code>retrieve_passages(query)</code> which
+during Claude's tool-use loop. The model calls <code>retrieve_passages(query)</code> which
 returns top-k passages from the hybrid index — passages from lower-ranked papers score below
 those from the most relevant papers and may never be retrieved. "Indexed but yielded no grounded
 statement" means the paper's paragraphs were in the index but their hybrid scores were consistently
@@ -2181,9 +2220,12 @@ not on the KER page.</p>
 </ul>
 
 <!-- ═══════════════════════════════════════════════════════════════════════ -->
-<h2 id="prisma">9. PRISMA flow &amp; per-phase exclusions</h2>
+<h2 id="prisma">9. PRISMA-style counts &amp; per-phase exclusions</h2>
 
-<p>PRISMA accounting phases (stored in <code>record.prisma_counts</code> and
+<p>Ponder keeps PRISMA-informed record-keeping over a single database (Europe PMC) for each
+assessment run. It is not a registered or protocol-driven systematic review: there is no
+pre-registered protocol, one database is searched, and screening is partly an LLM pass. The counts
+below let a reader see what each stage of this run kept and dropped. Phases (stored in <code>record.prisma_counts</code> and
 <code>record.prisma_excluded</code>):</p>
 <table>
   <tr><th>Phase</th><th>Description</th></tr>
@@ -2211,7 +2253,7 @@ admissible set. Stale verdicts are flagged in the UI and report header.</p>
 
 <h3>Re-assessment</h3>
 <p>POST <code>/evaluation/{{id}}/reassess</code> re-derives all rated-axis verdicts from the
-current admissible statement set (Gemini reasoning pass). Prose and applicability topics are not
+current admissible statement set (Claude reasoning pass). Prose and applicability topics are not
 re-run (they depend on the same evidence pool). The re-assessment streams progress via SSE.</p>
 
 <h3>Rating overrides</h3>
@@ -2331,7 +2373,7 @@ record = run_ker_assessment(
 <h3>Markdown report (<code>/evaluation/{{id}}/report</code>)</h3>
 <p>Sections in KER-page order: OECD WoE summary table → roll-up rationale → KER structure →
 KER-page topics (AOPs, applicability, description, evidence strategy, rated axes, modulating
-factors, QU, DOA) → references (APA-7, PubMed links) → PRISMA flow → expert actions →
+factors, QU, DOA) → references (APA-7, PubMed links) → PRISMA-style counts → expert actions →
 methodology note.</p>
 
 <h3>HTML report (<code>/evaluation/{{id}}/report.html</code>)</h3>
@@ -2389,7 +2431,7 @@ element.</p>
   <li>Essentiality (KE manipulation evidence) — AOP-level, not KER-level (Handbook §4B)</li>
   <li>AOP-level evaluation, AOP networks, shared-KE assembly</li>
   <li>Quantitative numeric aggregation of the ordinal scale (Collier 2003 warning)</li>
-  <li>PRISMA systematic review protocol (pre-registered inclusion/exclusion criteria)</li>
+  <li>A registered PRISMA systematic-review protocol (pre-registered inclusion/exclusion criteria); the counts in §9 are record-keeping only</li>
 </ul>
 
 <h3>Roadmap (open items)</h3>
@@ -2436,15 +2478,17 @@ every generated report.</p>
 Ladeira, L. ({APP_VERSION}). {APP_NAME}: Causal relationship assessment helper for adverse outcome pathways.
 <a href="{GITHUB_URL}" target="_blank">{GITHUB_URL}</a></p>
 
-<h4>Why is the Build query step shown before Gemini API usage appears?</h4>
-<p>Query building is intentionally deterministic (Step A mechanism extraction + Step B boolean
-assembly use a single Gemini call). The "Build query" step icon tracks the LLM call completion,
-but the SSE log may show the step starting before Gemini usage registers in external dashboards
-due to propagation delay in API monitoring. The query building step <em>does</em> use Gemini.</p>
+<h4>Why is the Build query step shown before Anthropic API usage appears?</h4>
+<p>Query building is one Anthropic Claude call (mechanism extraction and boolean query come back
+in the same JSON reply). It is not deterministic: the same KER can yield a different query on a
+later run, which is why the query is stored on the record. Only when no API key is configured, or
+the call fails or returns malformed JSON, does Ponder fall back to a plain title-concatenation
+query. The "Build query" step icon tracks the LLM call completion, but the SSE log may show the
+step starting before usage registers in the Anthropic console, because usage reporting lags.</p>
 
 <h4>How do I interpret "Indexed but yielded no verifiable grounded statement"?</h4>
 <p>This PRISMA exclusion phase means the paper's JATS XML was fetched and its paragraphs were
-added to the passage index, but the Gemini grounding loop never retrieved a passage from that
+added to the passage index, but the Claude grounding loop never retrieved a passage from that
 paper above the hybrid scoring threshold — or retrieved one but could not produce a quote that
 passed all 4 tiers of span verification. This is normal: the hybrid index returns the globally
 highest-scoring passages, not one per paper.</p>
@@ -3128,7 +3172,8 @@ async def get_xml(eval_id: str):
         raise HTTPException(404, "Evaluation not found")
     root = build_ker_xml(record)
     xml_bytes = etree.tostring(root, encoding="UTF-8", xml_declaration=True, pretty_print=True)
-    return Response(content=xml_bytes, media_type="application/xml")
+    return Response(content=xml_bytes, media_type="application/xml",
+                    headers=_download_headers(record, "aopwiki-xml", "xml"))
 
 
 @app.get("/evaluation/{eval_id}/graph")
@@ -3999,6 +4044,14 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         else:
             progress("Publication types: all")
 
+        # Stop here rather than at the next stage. Cancellation is cooperative
+        # (see backend/agent/cancellation.py), so its promise is only as good as
+        # the spacing of these checks, and the gap between "fetch" and
+        # "fulltext" used to hold the whole query and search stage: a user who
+        # pressed stop while the strategy was being built still paid for the
+        # model call below and still had every search arm issued on their
+        # behalf. The run looked stopped in the interface and was not.
+        _raise_if_cancelled(job_id)
         step("query")
         if req.search_query and req.search_query.strip():
             # Two-step flow: use the user-confirmed (optionally edited) strategy.
@@ -4059,6 +4112,11 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         if eff_date_window is not None:
             progress(f"Date window: last {eff_date_window} year(s) (biological plausibility: no limit).")
         step("query", "done")
+        # The search fan-out below issues three to six Europe PMC passes at
+        # once. Once they are handed to asyncio.gather there is nothing to stop
+        # them, so the only place the user's request can be honoured is here,
+        # before they are launched.
+        _raise_if_cancelled(job_id)
         step("search")
         progress(f"Searching Europe PMC for up to {eff_max_articles} articles…")
         # One search strategy: the main query with the date window. Plausibility breadth
@@ -4097,6 +4155,12 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             for _i, (_label, _q, _n, _d) in enumerate(_passes)
         ]
         search_results = await asyncio.gather(*search_tasks, return_exceptions=True)
+        # Screening, de-duplication and the PRISMA counts run from here to the
+        # end of the stage with no network call of their own, but on a wide
+        # search they are not quick. Checking once the arms have landed means a
+        # cancellation during the search is acted on as soon as the work it
+        # cannot interrupt has finished, instead of at the next stage.
+        _raise_if_cancelled(job_id)
 
         _duplicates_removed = 0
         main_res = search_results[0]
@@ -4373,6 +4437,9 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         # Reuse prior grounded statements from mechanistically-similar KERs
         # (validated preferred, non-validated flagged). Best-effort.
         seed_statements: list = []
+        # The bank query reads across every project's statements and is the last
+        # thing before assess(); a cancelled run has no use for its result.
+        _raise_if_cancelled(job_id)
         try:
             if not getattr(req, "use_statement_bank", True):
                 progress("Statement bank disabled for this run — assessing only from freshly retrieved literature.")
@@ -4492,6 +4559,10 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         # text is retrieved, nothing enters the passage store, and no rating moves.
         # A failed audit is recorded as a failure, never as a zero.
         try:
+            # A cancelled run does not need a coverage audit: it issues further
+            # PubMed requests after the user has already asked Ponder to stop,
+            # which is the behaviour that made a stopped run look alive.
+            _raise_if_cancelled(job_id)
             from backend.retrieval.pubmed_coverage import audit_coverage
             record.pubmed_coverage = await asyncio.to_thread(
                 audit_coverage, record, (record.topic_queries or {}).get("search", ""),
