@@ -19,7 +19,7 @@ const del = axios.delete as unknown as ReturnType<typeof vi.fn>
 
 const BASE = '/api/projects/p1/items/ker/uker%3Aabc'
 
-function open(canOverride = true, kind: 'ker' | 'aop' = 'ker') {
+function open(canOverride = true, kind: 'ker' | 'aop' | 'ke' = 'ker') {
   const onChanged = vi.fn()
   render(<AnnotationDrawer projectId="p1" kind={kind} ponderId="uker:abc" evalId="ev1"
     title="Custom KER" canOverride={canOverride} onClose={() => undefined} onChanged={onChanged} />)
@@ -88,10 +88,27 @@ describe('rating override', () => {
       { consideration_key: 'overall', rating: 'Low', rationale: 'Because' })
   })
 
-  it('offers none without the right, or on an AOP', async () => {
+  it('offers none without the right', async () => {
     open(false)
     await userEvent.click(screen.getByRole('tab', { name: 'Rating override' }))
     expect(screen.getByText(/needs assessment rights/i)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save override' })).toBeNull()
+  })
+
+  it('posts an AOP override to the AOP route', async () => {
+    post.mockResolvedValue({ data: {} })
+    open(true, 'aop')
+    await userEvent.click(screen.getByRole('tab', { name: 'Rating override' }))
+    await userEvent.type(screen.getByLabelText('Rationale'), 'Because')
+    await userEvent.click(screen.getByRole('button', { name: 'Save override' }))
+    expect(post).toHaveBeenCalledWith('/api/aop/ev1/override',
+      { rating: 'Moderate', rationale: 'Because' })
+  })
+
+  it('offers none on a key event, which has no rating', async () => {
+    open(true, 'ke')
+    await userEvent.click(screen.getByRole('tab', { name: 'Rating override' }))
+    expect(screen.getByText(/no rating/i)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Save override' })).toBeNull()
   })
 })

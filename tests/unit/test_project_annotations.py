@@ -390,3 +390,55 @@ def test_the_policy_table_matches_the_registered_annotation_routes(world):
                   if k[1].startswith("/annotate") or "/notes" in k[1]
                   or "/terms" in k[1]}
     assert registered == classified and len(registered) == 9
+
+
+def test_a_rating_override_needs_the_signed_in_caller_not_the_body(world):
+    _ker(world, 1)
+    c = world["c"]
+    body = {"consideration_key": "overall", "rating": "Low",
+            "rationale": "r", "user_session": "mallory"}
+    assert c.post("/evaluation/EV-1/override", json=body).status_code in (401, 403)
+    assert world["store"].get_evaluation("EV-1").rating_overrides == []
+
+
+def _assessed_aop(world):
+    from backend.models.aop import AopEvaluationRecord
+    from backend.store.aop_db import AopStore
+    rec = AopEvaluationRecord.model_validate({
+        "id": "AE-9", "aop_id": "PA0009", "title": "AOP nine",
+        "ker_links": [{"ker_id": "1", "status": "done", "adjacency": "adjacent",
+                        "evaluation_id": "EV-1"}]})
+    AopStore(world["store"]).save(rec)
+    from backend.store import entities_db
+    entities_db.add_item_to_project(world["store"].conn, project_id=world["pid"],
+                                    kind="aop_eval", item_id="AE-9",
+                                    allow_share=True)
+
+
+def test_an_aop_rating_is_overridden_by_the_caller_and_survives_rederiving(world):
+    _ker(world, 1)
+    _assessed_aop(world)
+    c = world["c"]
+    body = {"rating": "Low", "rationale": "expert view", "user_session": "mallory"}
+    assert c.post("/aop/AE-9/override", headers=world["outsider"], json=body).status_code == 404
+    assert c.post("/aop/AE-9/override", headers=world["curator"], json=body).status_code == 403
+    assert c.post("/aop/AE-9/override", headers=world["owner"],
+                  json={**body, "rating": "Bad"}).status_code == 400
+    assert c.post("/aop/AE-9/override", headers=world["owner"], json=body).status_code == 200
+    from backend.agent import aop_orchestrator as orch
+    from backend.store.aop_db import AopStore
+    rec = AopStore(world["store"]).get("AE-9")
+    assert rec.rating_overrides[0].overridden_by == _uid(
+        c, world["admin"], "owner@example.test")
+    # A fresh derivation of the topic keeps the override.
+    assert orch._essentiality_topic(rec).rating.value == "Low"
+    row = _summary(world).json()["aops"][0]
+    assert row["rating"] == "Low" and "override" in row["actions"]
+
+
+def test_only_kers_and_aops_offer_an_override_never_kes(world):
+    _ker(world, 1)
+    _assessed_aop(world)
+    body = _summary(world).json()
+    assert all("override" in r["actions"] for r in body["kers"] + body["aops"])
+    assert all("override" not in r["actions"] for r in body["kes"])

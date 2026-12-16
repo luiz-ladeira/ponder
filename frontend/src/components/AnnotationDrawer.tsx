@@ -23,7 +23,7 @@ export default function AnnotationDrawer({ projectId, kind, ponderId, evalId, ti
   projectId: string
   kind: ItemKind
   ponderId: string
-  /** The KER assessment id; the override is stored on the assessment. */
+  /** The KER assessment id or AOP evaluation id; the override is stored on it. */
   evalId: string
   title: string
   canOverride: boolean
@@ -143,7 +143,7 @@ export default function AnnotationDrawer({ projectId, kind, ponderId, evalId, ti
         </div>
       )}
 
-      {tab === 'override' && (kind === 'ker' && canOverride ? (
+      {tab === 'override' && (kind !== 'ke' && canOverride ? (
         <div>
           <p style={{ fontSize: 12.5 }}>
             Replaces the overall rating until released. It survives reassessment, and the
@@ -158,15 +158,20 @@ export default function AnnotationDrawer({ projectId, kind, ponderId, evalId, ti
           <textarea id="ov-why" rows={3} value={rationale} onChange={(e) => setRationale(e.target.value)}
             style={{ display: 'block', width: '100%' }} />
           <button disabled={!rationale.trim()} onClick={() => act(async () => {
-            await axios.post(`/api/evaluation/${encodeURIComponent(evalId)}/override`,
-              { consideration_key: 'overall', rating, rationale: rationale.trim() })
+            // A KER override is stored on its assessment; an AOP's on the AOP
+            // (its one rated topic, essentiality). A KE has no rating.
+            await (kind === 'aop'
+              ? axios.post(`/api/aop/${encodeURIComponent(evalId)}/override`,
+                { rating, rationale: rationale.trim() })
+              : axios.post(`/api/evaluation/${encodeURIComponent(evalId)}/override`,
+                { consideration_key: 'overall', rating, rationale: rationale.trim() }))
             setRationale('')
           }, 'Override saved.')}>Save override</button>
         </div>
       ) : (
         <p style={{ fontSize: 13 }}>
-          {kind !== 'ker'
-            ? 'A rating is overridden on the KER assessment it comes from.'
+          {kind === 'ke'
+            ? 'A key event has no rating. Override the KER or AOP assessment it feeds.'
             : 'Overriding a rating needs assessment rights in this project.'}
         </p>
       ))}

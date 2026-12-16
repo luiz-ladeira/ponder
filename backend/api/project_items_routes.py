@@ -62,10 +62,10 @@ def _json(value):
     return value
 
 
-def _rating(derived, overrides) -> str | None:
-    """The rating shown: a live overall override wins over the derived one."""
+def _rating(derived, overrides, key: str = "overall") -> str | None:
+    """The rating shown: a live override of ``key`` wins over the derived one."""
     for o in _json(overrides) or []:
-        if o.get("consideration_key") == "overall" and not o.get("released"):
+        if o.get("consideration_key") == key and not o.get("released"):
             return o.get("rating")
     return derived
 
@@ -82,7 +82,9 @@ def _actions(caps: set[str], *, kind: str, origin: str, assessed: bool,
     if kind != "ke":                  # a KE is read through its KER assessments
         want.append("reassess" if assessed else "run")
     if assessed:
-        want += ["review", "annotate", "override"]
+        want += ["review", "annotate"]
+        if kind != "ke":              # a KE carries no rating to override
+            want.append("override")
     want.append("visualise")
     if origin == "ponder":
         want.append("edit")
@@ -299,10 +301,13 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                 continue
             data = _json(payload) or {}
             links, done, ready = _aop_progress(data)
-            top = (data.get("aop_topic_results") or {}).get("overall") or {}
+            # An AOP has one rated topic (§4B essentiality); no rolled-up rating.
+            top = (data.get("aop_topic_results") or {}).get(
+                "key_event_essentiality") or {}
             aops.append(row(
                 "aop", eid, aop_id, data.get("title"), own,
-                rating=_rating(top.get("rating"), data.get("rating_overrides")),
+                rating=_rating(top.get("rating"), data.get("rating_overrides"),
+                               "key_event_essentiality"),
                 last_run=created, blockers=ready["blockers"],
                 assessed=bool(done), exportable=ready["ready"],
                 n_kers=len(links), n_done=len(done)))

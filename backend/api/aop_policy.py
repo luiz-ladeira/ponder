@@ -61,6 +61,7 @@ AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/aop/{aop_eval_id}/ker/{ker_id}/evaluate"): "assess",
     ("POST", "/aop/{aop_eval_id}/assess"): "assess",
     ("PUT", "/aop/{aop_eval_id}/levels"): "assess",
+    ("POST", "/aop/{aop_eval_id}/override"): "assess",   # as the KER override
     ("PUT", "/aop/{aop_eval_id}/structure"): "assess",
     ("DELETE", "/aop/{aop_eval_id}/ker/{ker_id}"): "assess",
     ("DELETE", "/aop/{aop_eval_id}/ke/{ke_id}"): "assess",

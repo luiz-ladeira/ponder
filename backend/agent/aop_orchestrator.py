@@ -497,11 +497,20 @@ def _essentiality_topic(record: AopEvaluationRecord) -> TopicResult:
     spec = AOP_TOPIC_REGISTRY["key_event_essentiality"]
     ess = record.essentiality
     ids = sorted({sid for row in ess.evidence for sid in row.statement_ids})
+    # A sticky human override wins over the derived call, and survives every
+    # re-derivation because the record keeps it apart from the topic result.
+    ov = next((o for o in record.rating_overrides
+               if o.consideration_key == "key_event_essentiality"
+               and not o.released), None)
+    narrative = ess.rationale
+    if ov is not None:
+        narrative += (f"\n[Human override: {ov.rating.value} by "
+                      f"{ov.overridden_by} - {ov.rationale}]")
     return TopicResult(
         topic_key="key_event_essentiality",
         kind=spec.kind.value,
-        rating=ess.confidence,
-        narrative=ess.rationale,
+        rating=ov.rating if ov is not None else ess.confidence,
+        narrative=narrative,
         uncertainties=ess.uncertainties,
         supporting_statement_ids=ids,
         table_rows=[row.model_dump() for row in ess.evidence],

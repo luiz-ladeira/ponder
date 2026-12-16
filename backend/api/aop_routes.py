@@ -106,6 +106,13 @@ class LevelPlacementRequest(BaseModel):
     placements: list[LevelPlacement] = Field(default_factory=list)
 
 
+class AopOverrideRequest(BaseModel):
+    """Override of the AOP's one rated topic (§4B essentiality). No reviewer
+    field: the reviewer is the signed-in caller."""
+    rating: str             # High | Moderate | Low | Not Specified
+    rationale: str
+
+
 def make_aop_router(get_store: Callable[[], object],
                     get_snapshot: Callable[[], object],
                     jobs: dict,
@@ -394,6 +401,39 @@ def make_aop_router(get_store: Callable[[], object],
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        return record.api_payload()
+
+    # ── rating override ───────────────────────────────────────────────────────
+
+    @router.post("/aop/{aop_eval_id}/override")
+    async def override_aop_rating(aop_eval_id: str, req: AopOverrideRequest,
+                                  request: Request):
+        """Sticky human override of the AOP's essentiality rating (its only rated
+        topic). Survives reassessment; the reviewer is the authenticated caller."""
+        from datetime import datetime, timezone
+
+        from backend.models import ConfidenceLevel, RatingOverride
+        reviewer = getattr(getattr(request.state, "caller", None), "user_id", None)
+        if not reviewer:
+            raise HTTPException(401, "Sign in to override a rating.")
+        record = _record(aop_eval_id)
+        try:
+            rating = ConfidenceLevel(req.rating)
+        except ValueError:
+            raise HTTPException(
+                400, "rating must be High | Moderate | Low | Not Specified")
+        if not req.rationale.strip():
+            raise HTTPException(400, "An override needs a rationale.")
+        record.rating_overrides = [
+            o for o in record.rating_overrides
+            if o.consideration_key != "key_event_essentiality"]
+        record.rating_overrides.append(RatingOverride(
+            consideration_key="key_event_essentiality", rating=rating,
+            rationale=req.rationale.strip(), overridden_by=reviewer,
+            timestamp=datetime.now(timezone.utc)))
+        record.aop_topic_results["key_event_essentiality"] = (
+            orch._essentiality_topic(record))
+        _aop_store().save(record)
         return record.api_payload()
 
     # ── exports ───────────────────────────────────────────────────────────────
