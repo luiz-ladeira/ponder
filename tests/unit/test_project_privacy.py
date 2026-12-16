@@ -404,3 +404,33 @@ def test_a_body_that_cannot_be_scanned_is_not_served_publicly(world):
     conn = world["store"].conn
     assert vis.anonymise_body(b"PK\x03\x04", "application/zip", conn) is None
     assert vis.anonymise_body(b'{"a": 1}', "application/json", conn) == b'{"a": 1}'
+
+
+# ── a private entry is not discoverable from another project (PC-8) ─────────
+
+def _strategy_body(ke_id):
+    ke = {"origin": "custom", "title": "x", "custom_justification": "j"}
+    return {"custom_ker": {"upstream": {**ke, "authored_id": ke_id},
+                           "downstream": ke}}
+
+
+def test_the_strategy_preview_refuses_another_projects_authored_id(world, monkeypatch):
+    monkeypatch.setattr(world["app"], "_require_segmenter", lambda: None)
+    eid = _create_authored_ke(world)
+    r = world["c"].post("/search-strategy", headers=world["outsider"],
+                        json=_strategy_body(eid))
+    assert r.status_code == 404
+    assert eid not in r.text or "was not found" in r.text
+
+
+def test_the_ke_assessment_list_is_scoped_to_the_callers_projects(world):
+    conn = world["store"].conn
+    conn.execute(
+        "INSERT INTO ke_evaluations (id,ke_id,version,snapshot_ver,complete,"
+        "payload,created_at) VALUES ('KE-1','1496',1,'t',FALSE,'{}',?)",
+        [datetime.now(timezone.utc).replace(tzinfo=None)])
+    entities_db.add_item_to_project(conn, project_id=world["pid"],
+                                    kind="ke_eval", item_id="KE-1")
+    c = world["c"]
+    assert [r["id"] for r in c.get("/ke-evals", headers=world["owner"]).json()] == ["KE-1"]
+    assert c.get("/ke-evals", headers=world["outsider"]).json() == []

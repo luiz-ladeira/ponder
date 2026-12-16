@@ -106,8 +106,17 @@ def make_ke_router(get_store: Callable[[], object],
                 "description": record.structure.description}
 
     @router.get("/ke-evals")
-    async def list_ke_evaluations():
-        return _ke_store().list_records()
+    async def list_ke_evaluations(request: Request):
+        """Key-event assessments in the caller's projects (an admin sees all)."""
+        rows = _ke_store().list_records()
+        caller = getattr(request.state, "caller", None)
+        if getattr(caller, "is_admin", False):
+            return rows
+        store = get_store()
+        from backend.store import entities_db
+        pids = [p["id"] for p in store.list_projects(getattr(caller, "user_id", None))]
+        visible = entities_db.items_in_projects(store.conn, "ke_eval", pids)
+        return [r for r in rows if r["id"] in visible]
 
     @router.get("/ke-eval/{eval_id}")
     async def get_ke_evaluation(eval_id: str):

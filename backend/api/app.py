@@ -1110,7 +1110,7 @@ def _resolve_ker_inputs(req: "KerRequest", *, mint: bool = False):
 
 
 @app.post("/search-strategy")
-async def build_search_strategy_endpoint(req: KerRequest):
+async def build_search_strategy_endpoint(req: KerRequest, request: Request):
     """Two-step flow (step 1): build the Europe PMC search strategy for review.
 
     Returns the main query, the mechanism rationale, and the per-topic queries so the
@@ -1121,6 +1121,11 @@ async def build_search_strategy_endpoint(req: KerRequest):
     # Refused here as well as at /evaluate: the strategy costs a model call, and
     # paying for it only to be refused at Confirm is the worse order.
     _require_segmenter()
+    if req.custom_ker is not None:
+        caller = getattr(request.state, "caller", None)
+        _require_own_authored(
+            req.custom_ker,
+            _store.visible_project_ids(caller) if caller is not None else None)
     ker, up_ke, dn_ke, ker_id = _resolve_ker_inputs(req)
     from backend.sources.aopwiki import is_stub
     if req.custom_ker is None and (is_stub(ker) or is_stub(up_ke) or is_stub(dn_ke)):
@@ -3711,6 +3716,11 @@ async def set_override(eval_id: str, req: OverrideRequest, request: Request):
     """
     reviewer = _reviewer_id(request)
     from backend.models import RatingOverride, ConfidenceLevel
+    # The reviewer is the signed-in caller; nothing in the body can name one.
+    caller = getattr(request.state, "caller", None)
+    reviewer = getattr(caller, "user_id", None)
+    if not reviewer:
+        raise HTTPException(401, "Sign in to override a rating.")
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
