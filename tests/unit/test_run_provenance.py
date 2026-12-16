@@ -160,32 +160,8 @@ def test_replay_mode_is_off_unless_asked_for(monkeypatch):
     assert replay_mode() is True
 
 
-def test_replay_raises_on_a_cache_miss_instead_of_fetching(monkeypatch):
-    """The JATS cache never expires, so without an explicit mode a replay and a
-    routine run are indistinguishable and a miss silently fetches today's body."""
-    from backend.retrieval.epmc import EpmcClient, ReplayCacheMiss
-
-    class _EmptyStore:
-        def get_cached_jats(self, pmcid):  # noqa: D102
-            return None
-
-    monkeypatch.setenv("PONDER_REPLAY", "1")
-    client = EpmcClient(store=_EmptyStore())
-    with pytest.raises(ReplayCacheMiss) as exc:
-        client._fetch_fulltext_xml("PMC999999")
-    assert "PONDER_REPLAY" in str(exc.value)
-
-
-def test_replay_serves_a_cache_hit(monkeypatch):
-    from backend.retrieval.epmc import EpmcClient
-
-    class _Store:
-        def get_cached_jats(self, pmcid):  # noqa: D102
-            return "<article>frozen</article>"
-
-    monkeypatch.setenv("PONDER_REPLAY", "1")
-    client = EpmcClient(store=_Store())
-    assert client._fetch_fulltext_xml("PMC1") == "<article>frozen</article>"
+# Replay refetches through the licence gate and compares digests; those tests
+# live in tests/unit/test_source_licence.py.
 
 
 # ── per-body corpus digest ───────────────────────────────────────────────────

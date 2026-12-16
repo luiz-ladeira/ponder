@@ -63,7 +63,9 @@ class SubjectExtractor:
                  max_articles: int = 12, max_full_text: int = 6,
                  top_k: int = 12,
                  progress_cb: Callable[[str], None] | None = None,
-                 cancel_check: Callable[[], bool] | None = None) -> None:
+                 cancel_check: Callable[[], bool] | None = None,
+                 cache=None) -> None:
+        self.cache = cache      # the session's full-text workspace, or None
         self.topic_key = topic_key
         self.query = query
         self.prompt = prompt
@@ -78,6 +80,8 @@ class SubjectExtractor:
         self.progress_cb = progress_cb
         self.cancel_check = cancel_check
         self.statements: list = []
+        #: pmcid -> (licence, licence url) of the papers this run fetched.
+        self._licences: dict = {}
         self.queries: dict[str, str] = {}
         self.rejected: list[dict] = []
 
@@ -137,14 +141,17 @@ class SubjectExtractor:
         return out
 
     def _paragraphs(self, articles, EpmcClient, JatsChunker) -> list:
-        epmc, chunker, paragraphs = EpmcClient(store=self.store), JatsChunker(), []
+        epmc, chunker, paragraphs = EpmcClient(cache=self.cache), JatsChunker(), []
+        epmc.register_licences(articles)   # the client refuses any paper not on the allow list
+        self._licences.update({a.pmcid: (a.licence, a.licence_url) for a in articles})
         for art in articles[: self.max_full_text]:
             if not art.pmcid:
                 continue
             try:
                 xml_text = epmc.fetch_fulltext_xml(art.pmcid)
             except Exception as exc:  # noqa: BLE001
-                log.debug("%s: %s unavailable (%s)", self.topic_key, art.pmcid, exc)
+                log.debug("%s: %s unavailable (%s)", self.topic_key, art.pmcid,
+                          exc.__class__.__name__)
                 continue
             if xml_text:
                 paragraphs.extend(chunker.chunk(art.pmcid, xml_text))
@@ -160,6 +167,7 @@ class SubjectExtractor:
         model produced that the index could not confirm is a measurement of the
         run, and discarding it hides the extraction's error rate.
         """
+        from backend.assessment.source_stamp import stamp_statement
         from backend.assessment.span_canonical import canonicalise_quote
         from backend.models.evaluation import GroundedStatement, PassageSpan
 
@@ -187,7 +195,7 @@ class SubjectExtractor:
             self.rejected.append({"reason": "quote is not in the paper", "raw": raw})
             return None
         c0, c1, canonical = canonicalise_quote(para.text, start, start + len(quote))
-        return GroundedStatement(
+        stmt = GroundedStatement(
             id=str(uuid.uuid4()),
             evaluation_id=evaluation_id,
             consideration_key=self.topic_key,
@@ -199,6 +207,10 @@ class SubjectExtractor:
             study_type=str(raw.get("study_type") or ""),
             supports=not bool(raw.get("discordant")),
         )
+        licence, licence_url = self._licences.get(pmcid, (None, None))
+        stamp_statement(stmt, licence=licence, licence_url=licence_url,
+                        paragraph_text=para.text)
+        return stmt
 
 
 def _render_passages(passages: list) -> str:

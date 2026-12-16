@@ -104,7 +104,9 @@ def test_store_refuses_to_open_a_database_from_a_newer_schema(tmp_path: Path):
     with pytest.raises(SchemaVersionTooNew) as exc:
         CausalityStore(path)
     assert str(future) in str(exc.value)
-    assert str(code_schema_version()) in str(exc.value)
+    # The ceiling is per file (a statements-only migration does not raise the
+    # assessments file's), so the message names that file's own ceiling.
+    assert "knows only up to version" in str(exc.value)
 
 
 def test_registered_migrations_are_ordered_and_versions_unique():
@@ -116,7 +118,8 @@ def test_registered_migrations_are_ordered_and_versions_unique():
         register_migration(versions[0], "clashing version", _adds_table("nope"))
 
 
-def test_a_fresh_store_records_every_shipped_migration(tmp_path: Path):
+def test_a_fresh_store_records_every_shipped_migration(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # versions are per file when split
     store = CausalityStore(str(tmp_path / "fresh.duckdb"))
     try:
         rows = store.conn.execute(
@@ -127,7 +130,7 @@ def test_a_fresh_store_records_every_shipped_migration(tmp_path: Path):
         store.close()
 
 
-def test_a_database_this_code_migrated_can_be_reopened(tmp_path):
+def test_a_database_this_code_migrated_can_be_reopened(tmp_path, monkeypatch):
     """The regression that broke every sign-in on 2026-12-01.
 
     ``check_schema_version()`` runs before ``_migrate()``, and the AOP layer
@@ -139,6 +142,7 @@ def test_a_database_this_code_migrated_can_be_reopened(tmp_path):
     not open at all, which surfaced far away as a KeyError on the caller's
     role.
     """
+    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # raw handle on a single file
     path = str(tmp_path / "reopen.duckdb")
     first = CausalityStore(path)
     stamped = schema_version(first.conn)

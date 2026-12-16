@@ -102,11 +102,11 @@ def register_store_migrations() -> None:
     from backend.store.db import register_migration
 
     register_migration(24, "entity_term: controlled values with their free text (NO-05)",
-                       _apply_migration_21)
+                       _apply_migration_21, dbs=("assessments",))
     register_migration(25, "stressor_xref: chemical identity, never guessed (NO-06)",
-                       _apply_migration_22)
+                       _apply_migration_22, dbs=("assessments",))
     register_migration(26, "retired_id: identifiers are never reused (NF-05)",
-                       _apply_migration_23)
+                       _apply_migration_23, dbs=("assessments",))
 
 
 register_store_migrations()

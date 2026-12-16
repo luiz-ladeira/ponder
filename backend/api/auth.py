@@ -21,6 +21,7 @@ from backend.api.caller_key import (
     CURRENT_API_KEY,
     CURRENT_MODEL,
     CURRENT_PRESET,
+    CURRENT_SESSION_DIGEST,
     CURRENT_USER_ID,
     effective_api_key,
     effective_model,
@@ -338,7 +339,7 @@ def make_auth(store):
             raise HTTPException(400, str(exc)) from exc
         store.conn.execute(
             "UPDATE users SET must_change_password=TRUE WHERE id=?", [user["id"]])
-        log.info("admin %s created account %s", caller.email, user["email"])
+        log.info("admin %s created account %s", caller.user_id, user["id"])
         return _public_user(store.get_user(user["id"]))
 
     @router.get("/mode")
@@ -385,8 +386,7 @@ def make_auth(store):
             raise HTTPException(401, "Email or password is incorrect.")
         key = (req.api_key or "").strip()
         if key and req.remember_api_key:
-            store.conn.execute("UPDATE users SET api_key_encrypted=? WHERE id=?",
-                               [acc.encrypt_key(key, aad=user["id"]), user["id"]])
+            store.save_user_key(user["id"], key)
             ephemeral = None
         else:
             ephemeral = key or None
@@ -648,7 +648,7 @@ def make_auth(store):
             [user_id, name, f"orcid:{iid}", acc.NO_PASSWORD,
              acc.NO_PASSWORD, acc.NO_PASSWORD, "", acc.PENDING,
              datetime.now(timezone.utc), iid, name])
-        log.info("ORCID sign-in created a pending account for %s", iid)
+        log.info("ORCID sign-in created a pending account %s", user_id)
         return store.get_user(user_id)
 
     def _link_orcid(user_id: str, iid: str, name: str, actor) -> None:
@@ -677,16 +677,13 @@ def make_auth(store):
         key = str(payload.get("api_key") or "").strip()
         remember = bool(payload.get("remember"))
         if not key:
-            store.conn.execute("UPDATE users SET api_key_encrypted=NULL WHERE id=?",
-                               [caller.user_id])
+            store.clear_user_key(caller.user_id)
             store.conn.execute(
                 "UPDATE sessions SET api_key_ephemeral=NULL WHERE token=?",
                 [acc.token_digest(caller.session_token)])
             return {"ok": True, "stored": False}
         if remember:
-            store.conn.execute(
-                "UPDATE users SET api_key_encrypted=? WHERE id=?",
-                [acc.encrypt_key(key, aad=caller.user_id), caller.user_id])
+            store.save_user_key(caller.user_id, key)
             store.conn.execute(
                 "UPDATE sessions SET api_key_ephemeral=NULL WHERE token=?",
                 [acc.token_digest(caller.session_token)])
@@ -754,10 +751,12 @@ def install_policy_middleware(app, store):
                 # check has something to compare and the enforced-auth and
                 # disabled-auth paths do not diverge in what they record.
                 uid_token = CURRENT_USER_ID.set("local")
+                sid_token = CURRENT_SESSION_DIGEST.set("local")
                 try:
                     return await call_next(request)
                 finally:
                     CURRENT_USER_ID.reset(uid_token)
+                    CURRENT_SESSION_DIGEST.reset(sid_token)
             path = request.url.path
             if request.method == "OPTIONS" or is_exempt(path):
                 return await call_next(request)
@@ -800,6 +799,8 @@ def install_policy_middleware(app, store):
             preset_token = CURRENT_PRESET.set(
                 effective_preset(store, caller.user_id))
             user_token = CURRENT_USER_ID.set(caller.user_id)
+            session_token = CURRENT_SESSION_DIGEST.set(
+                acc.token_digest(caller.session_token))
             request.state.api_key_token = key_token
 
             try:
@@ -810,6 +811,7 @@ def install_policy_middleware(app, store):
                 CURRENT_MODEL.reset(model_token)
                 CURRENT_PRESET.reset(preset_token)
                 CURRENT_USER_ID.reset(user_token)
+                CURRENT_SESSION_DIGEST.reset(session_token)
 
         def _not_approved(self, caller, template: str):
             """The refusal an account that has not been admitted gets.
@@ -850,6 +852,18 @@ def install_policy_middleware(app, store):
                 # inherits the check instead of needing to remember it.
                 return self._not_approved(caller, template)
             if capability == "approved":
+                request.state.caller = caller
+                return await call_next(request)
+            if capability == "integrity":
+                # Rollout step 4: the cross-file consistency check. Installation
+                # wide like "admin", but with a refusal that says what it is.
+                if not caller.is_admin:
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "Checking and repairing the "
+                                           "database files needs the "
+                                           "\"integrity\" capability, which "
+                                           "only system administrators hold."})
                 request.state.caller = caller
                 return await call_next(request)
             if capability == "admin":

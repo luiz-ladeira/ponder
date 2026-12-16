@@ -18,6 +18,7 @@ from pathlib import Path
 import xmlschema
 from lxml import etree
 
+from backend.export.source_licence import quote_for_release
 from backend.models import EvaluationRecord, canonical_sex
 from backend.synthesis.aopwiki_xml import (
     Origin,
@@ -457,7 +458,8 @@ def _build_vendor_specific(parent: etree._Element, record: EvaluationRecord) -> 
         span_el.set("char-start", str(s.span.char_start))
         span_el.set("char-end", str(s.span.char_end))
         quote_el = etree.SubElement(s_el, "verbatim-quote")
-        quote_el.text = s.span.verbatim_quote
+        quote_el.set("source-licence", s.source_licence)
+        quote_el.text = quote_for_release(s.span.verbatim_quote, s.source_licence)
 
 
 def validate_xml(root: etree._Element, schema_path: Path | None = None) -> list[str]:

@@ -38,13 +38,24 @@ def _looks_hex(value: str) -> bool:
 
 
 def migrate_user_keys(store, apply: bool) -> dict:
+    """Bring every saved key to v2 AND into the secrets store.
+
+    The store is written (fsynced) first, the column nulled after, only where
+    it still holds what was moved. Entries already in the store count as
+    ``already``; the store wins over a column copy of the same user."""
     out = {"already": 0, "from_legacy": 0, "from_clear": 0, "unreadable": 0}
-    for uid, blob in store.conn.execute(
-            "SELECT id, api_key_encrypted FROM users "
-            "WHERE api_key_encrypted IS NOT NULL").fetchall():
+    in_store = store.secrets.items()
+    moved: dict[str, str] = {}      # uid -> value for the store
+    nulls: dict[str, str] = {}      # uid -> the column value to clear
+    rows = store.conn.execute(
+        "SELECT id, api_key_encrypted FROM users "
+        "WHERE api_key_encrypted IS NOT NULL").fetchall()
+    for uid, blob in rows:
         blob = str(blob)
         if acc.is_encrypted(blob):
             out["already"] += 1
+            moved[uid] = blob
+            nulls[uid] = blob
             continue
         try:
             plain = acc.legacy_decrypt(blob) if _looks_hex(blob) else blob
@@ -52,11 +63,16 @@ def migrate_user_keys(store, apply: bool) -> dict:
         except acc.SecretUnreadable:
             out["unreadable"] += 1
             continue
-        if apply:
-            store.conn.execute(
-                "UPDATE users SET api_key_encrypted=? WHERE id=?",
-                [acc.encrypt_secret(plain, aad=uid), uid])
+        moved[uid] = acc.encrypt_secret(plain, aad=uid)
+        nulls[uid] = blob
         out[kind] += 1
+    out["already"] += len([u for u in in_store if u not in {r[0] for r in rows}])
+    if apply and moved:
+        store.secrets.add_missing(moved)
+        for uid, blob in nulls.items():
+            store.conn.execute(
+                "UPDATE users SET api_key_encrypted=NULL "
+                "WHERE id=? AND api_key_encrypted=?", [uid, blob])
     return out
 
 

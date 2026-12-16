@@ -8,6 +8,7 @@ from __future__ import annotations
 from backend.sources.aopwiki import links as _source_links
 
 
+from backend.export.source_licence import for_source_paper
 from backend.models import EvaluationRecord
 from backend.app_info import APP_NAME, APP_VERSIONED, GITHUB_URL
 from backend.version import APP_VERSION as APP_VERSION_FALLBACK
@@ -538,17 +539,19 @@ def render_report(
 
     for pmcid in cited_pmcids:
         m = meta_by_pmcid.get(pmcid)
+        # The licence of the cited paper, printed with the reference (plan 7c).
+        lic = f" [{for_source_paper(pmcid, record.articles_metadata).label}]"
         if m and m.get("apa7"):
             apa = _re.sub(r'(https://doi\.org/\S+)', r'[\1](\1)', m["apa7"])
-            lines.append(f"- {apa}{_pubmed_suffix(m, pmcid)}")
+            lines.append(f"- {apa}{_pubmed_suffix(m, pmcid)}{lic}")
         elif m:
             authors = "; ".join(m.get("authors", [])[:3])
             year = m.get("year", "n.d.")
             title = m.get("title", "")
             journal = m.get("journal", "")
-            lines.append(f"- {authors} ({year}). {title}. *{journal}*.{_pubmed_suffix(m, pmcid)}")
+            lines.append(f"- {authors} ({year}). {title}. *{journal}*.{_pubmed_suffix(m, pmcid)}{lic}")
         else:
-            lines.append(f"- {pmcid}")
+            lines.append(f"- {pmcid}{lic}")
 
     # PRISMA review flow (read from record.prisma_counts — single source of truth)
     pc = record.prisma_counts or {}
@@ -598,7 +601,7 @@ def render_report(
                 ref = f" PMID: {o.pmid}"
             lines.append(
                 f"- **Override** — {o.consideration_key}: → {o.rating.value} "
-                f"by {o.overridden_by} ({o.timestamp:%Y-%m-%d}). Rationale: {o.rationale}.{ref}"
+                f"by a reviewer ({o.timestamp:%Y-%m-%d}). Rationale: {o.rationale}.{ref}"
             )
         for s in rejected_stmts:
             pmcid = s.span.pmcid if s.span else "?"

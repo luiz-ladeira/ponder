@@ -67,7 +67,8 @@ def test_a_refused_open_does_not_hold_the_file_lock(tmp_path: Path):
 # ── the pre-migration copy ────────────────────────────────────────────────────
 
 def test_a_pre_migration_copy_is_taken_before_pending_migrations_apply(
-        tmp_path: Path):
+        tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # a hand-built legacy single file
     path = tmp_path / "data.duckdb"
     # A database at version 0 with rows to lose.
     conn = duckdb.connect(str(path))

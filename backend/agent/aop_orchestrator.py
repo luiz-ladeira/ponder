@@ -314,6 +314,9 @@ def run_ker_in_aop(
 
     if runner is None:
         from backend.agent.orchestrator import run_ker_assessment as runner
+        # Reuse the caller's store; a second one on the same files cannot
+        # attach them when PONDER_SPLIT_DB is on.
+        runner_kwargs.setdefault("store", store)
 
     def _record_cancellation() -> None:
         """Leave the link truthful, and distinguishable from a failure.
@@ -875,7 +878,7 @@ def apply_structure(
     record.ker_links = new_links
     record.aop_topic_results.update(structural_topics(record))
     record.progress_log.append(
-        f"Structure set by {edited_by or 'an unidentified user'}: "
+        "Structure set by a reviewer: "
         f"{len(new_kes)} key event(s) "
         f"({len(record.authored_key_events())} user-defined), "
         f"{len(new_links)} relationship(s) "

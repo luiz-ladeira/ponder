@@ -43,6 +43,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from backend.export.source_licence import for_source_paper, quote_for_release
 from backend.models.aop import AopEvaluationRecord, AopKerLink
 
 #: Handbook anchors, quoted the way the rest of the codebase quotes them.
@@ -198,7 +199,8 @@ _DIMENSIONS = (("dose", "up_dose", "dn_dose", "up_dose_span", "dn_dose_span"),
                 "up_incidence_span", "dn_incidence_span"))
 
 
-def _cell(study, value_field: str, span_field: str, effect: bool) -> dict:
+def _cell(study, value_field: str, span_field: str, effect: bool,
+          licence=None) -> dict:
     """One cell, verbatim, or an explicit absence.
 
     ``value`` is the stored string and nothing else: no rounding, no unit
@@ -215,7 +217,8 @@ def _cell(study, value_field: str, span_field: str, effect: bool) -> dict:
         # ``verbatim_quote`` is the span's stored text, never regenerated
         # (``PassageSpan``). The cell shows the value and the sentence it was
         # read from, so a reader can check the number without leaving the row.
-        "span_quote": getattr(span, "verbatim_quote", "") if span is not None else "",
+        "span_quote": (quote_for_release(getattr(span, "verbatim_quote", ""), licence)
+                       if span is not None else ""),
         "pmcid": study.pmcid,
     }
 
@@ -236,6 +239,8 @@ def build_table6(record: AopEvaluationRecord, children: dict) -> dict:
         if child is None:
             continue
         for study in getattr(child, "study_records", []) or []:
+            licence = for_source_paper(
+                study.pmcid, getattr(child, "articles_metadata", None)).licence
             key = (study.pmcid, study.species or "", study.sex or "",
                    study.life_stage or "", study.stressor or "",
                    study.up_arm or "", study.dn_arm or "")
@@ -265,7 +270,7 @@ def build_table6(record: AopEvaluationRecord, children: dict) -> dict:
                 for name, up_field, dn_field, up_span, dn_span in _DIMENSIONS:
                     field = up_field if which == "up" else dn_field
                     span = up_span if which == "up" else dn_span
-                    new = _cell(study, field, span, effect)
+                    new = _cell(study, field, span, effect, licence)
                     old = cell.get(name)
                     if old is None or (not old["reported"] and new["reported"]):
                         cell[name] = new

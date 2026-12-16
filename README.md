@@ -47,6 +47,29 @@ docs/       plan, audits, roadmap, architecture, methodology
 design/     design prototypes and brand assets (not used by the app)
 ```
 
+## Data files, backup, restore and erasure replay
+
+By default Ponder keeps its data in three DuckDB files beside `DB_PATH` (for example
+`causality.duckdb`, `causality.statements.duckdb`, `causality.users.duckdb`), plus the saved-keys
+file `<name>.secrets` and the erasure ledger `<name>.erasures`. The assessments and statements
+files are shareable only through the filtered release export (`POST /admin/release`, written to
+`<data dir>/releases/<stamp>/`); the users file and everything else never leave the instance.
+
+- **Backup:** `POST /admin/backup` (administrators), or `backend.store.backup_set.backup_set`.
+- **Verify and restore:** `python scripts/backup_set.py verify <dir>` and `restore <dir> <target> [--force]`,
+  with the server stopped. Restore replays the erasure ledger, so people deleted since the backup stay deleted.
+- **Check:** `GET /admin/reconcile` (administrators) after a split or a restore.
+- **Escape hatch:** `PONDER_SPLIT_DB=0` selects the old single file for one release. It is refused once the split has run.
+- **Upgrading a legacy single file:** stop; copy `data/`; start once with `PONDER_SPLIT_DB=0`; stop; rehearse
+  `scripts/validate_split.py` on a copy; start with the flag unset (the split runs); check `/admin/reconcile`.
+  Keep the pre-split copies only as long as needed: they hold every personal datum.
+- **Full text:** no file holds article text. Open-licence articles are cached in process memory for one login
+  session and cleared at logout, expiry or restart. Because that cache is in-process memory, the dev version
+  must run a single worker (`--workers 2` would leave text in a worker a logout cannot reach).
+  Each statement stores the licence of its source paper. A quote leaves in an export at full length only for
+  CC0, public domain and CC BY; for any other or unknown licence it is cut at a sentence boundary to 240
+  characters.
+
 ## Licence and citation
 
 Ponder is all rights reserved. No `LICENSE` file is committed and no licence identifier is

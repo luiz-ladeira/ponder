@@ -332,8 +332,10 @@ class LiveEssentialityCollector:
     def __init__(self, *, store=None, client=None, model: str | None = None,
                  max_articles: int = 12, max_full_text: int = 6,
                  progress_cb: Callable[[str], None] | None = None,
-                 cancel_check: Callable[[], bool] | None = None) -> None:
+                 cancel_check: Callable[[], bool] | None = None,
+                 cache=None) -> None:
         self.cancel_check = cancel_check
+        self.cache = cache      # the session's full-text workspace, or None
         self.store = store
         self.client = client
         self.model = model
@@ -341,6 +343,8 @@ class LiveEssentialityCollector:
         self.max_full_text = max_full_text
         self.progress_cb = progress_cb
         self.statements: list = []
+        #: pmcid -> (licence, licence url) of the papers this run fetched.
+        self._licences: dict = {}
         self.queries: dict[str, str] = {}
 
     def _log(self, msg: str) -> None:
@@ -377,14 +381,16 @@ class LiveEssentialityCollector:
                     ke_id=ke.id, ke_title=ke.title, has_no_data=True))
                 continue
 
-            epmc, chunker, paragraphs = EpmcClient(store=self.store), JatsChunker(), []
+            epmc, chunker, paragraphs = EpmcClient(cache=self.cache), JatsChunker(), []
+            epmc.register_licences(articles)   # the client refuses any paper not on the allow list
+            self._licences.update({a.pmcid: (a.licence, a.licence_url) for a in articles})
             for art in articles[: self.max_full_text]:
                 if not art.pmcid:
                     continue
                 try:
                     xml_text = epmc.fetch_fulltext_xml(art.pmcid)
                 except Exception as exc:   # noqa: BLE001
-                    log.debug("essentiality: %s unavailable (%s)", art.pmcid, exc)
+                    log.debug("essentiality: %s unavailable (%s)", art.pmcid, exc.__class__.__name__)
                     continue
                 if xml_text:
                     paragraphs.extend(chunker.chunk(art.pmcid, xml_text))
@@ -416,6 +422,7 @@ class LiveEssentialityCollector:
         """Admit one row only if its quote verifies verbatim against the index."""
         import uuid as _uuid
 
+        from backend.assessment.source_stamp import stamp_statement
         from backend.assessment.span_canonical import canonicalise_quote
         from backend.models.evaluation import GroundedStatement, PassageSpan
 
@@ -449,6 +456,9 @@ class LiveEssentialityCollector:
             study_type=str(raw.get("study_type") or ""),
             supports=not bool(raw.get("discordant")),
         )
+        licence, licence_url = self._licences.get(pmcid, (None, None))
+        stamp_statement(stmt, licence=licence, licence_url=licence_url,
+                        paragraph_text=para.text)
         self.statements.append(stmt)
         return KeEssentialityEvidence(
             ke_id=ke.id,

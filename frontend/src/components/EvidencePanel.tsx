@@ -174,7 +174,7 @@ export default function EvidencePanel({
     setPending((p) => ({ ...p, [id]: action }))
     try {
       await axios.post(`/api/evaluation/${evalId}/validate`, {
-        statement_id: id, action, user_session: 'ui-user',
+        statement_id: id, action,
       })
       // Same endpoint the Evidence page posts to, so the write lands in
       // grounded_statements and the statement bank by the same path, and the

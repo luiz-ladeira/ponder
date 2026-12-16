@@ -21,6 +21,7 @@ import pytest
 from backend.agent import aop_orchestrator as orch
 from backend.agent import orchestrator as ker_orch
 from backend.agent.cancellation import JobCancelled, raise_if_cancelled
+from backend.retrieval.licence import Licence
 from backend.sources.aopwiki import AopWikiSnapshot, fetch_aop
 from backend.models.aop import AuthoredOrigin, LinkStatus
 from backend.store.aop_db import AopStore
@@ -335,12 +336,17 @@ def test_run_ker_assessment_stops_between_full_text_fetches(monkeypatch, tmp_pat
             self.journal = "J. Test"
             self.year = 2020
             self.doi = f"10.0/{pmcid}"
+            self.licence = Licence.CC_BY
+            self.licence_url = ""
 
         def apa7_citation(self) -> str:
             return f"Author, A. (2020). {self.title}."
 
     class _Epmc:
         def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def register_licences(self, articles) -> None:
             pass
 
         def fetch_fulltext_xml(self, pmcid):

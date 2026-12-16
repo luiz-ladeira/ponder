@@ -28,6 +28,8 @@ from backend.store.db import CausalityStore         # noqa: E402
 #: bound to when it was written; rotation must reproduce it exactly or every
 #: row fails to authenticate.
 TARGETS = (
+    # Saved keys now live in the secrets store (rotated below); this column is
+    # scanned only so a key whose move failed is not stranded under the old KEK.
     ("users", "id", "api_key_encrypted", ""),
     ("sessions", "token", "api_key_ephemeral", "session:"),
 )
@@ -45,6 +47,38 @@ def _keys() -> tuple[bytes, bytes]:
         raise SystemExit("PONDER_KEK_OLD and PONDER_KEK are the same value; "
                          "there is nothing to rotate.")
     return old.encode("utf-8"), new.encode("utf-8")
+
+
+def _rotate_secrets_store(store, old: bytes, new: bytes, new_kid: str,
+                          apply: bool, report: dict) -> None:
+    """Re-wrap the secrets-store entries (aad = the user id).
+
+    Computed first, then applied in ONE atomic write of the file, and each
+    entry only if it still holds the value that was read, so a concurrent save
+    is not undone. An unreadable entry is kept exactly as it is."""
+    changes: dict[str, tuple[str, str]] = {}
+    for uid, blob in store.secrets.items().items():
+        if not blob:
+            report["empty"] += 1
+            continue
+        kid = blob.split(":")[1] if blob.startswith("v2:") else None
+        if kid == new_kid:
+            report["already_new"] += 1
+            continue
+        try:
+            plain = acc.decrypt_secret(blob, aad=uid, material=old)
+        except acc.SecretUnreadable as exc:
+            print(f"  unreadable secrets-store entry for user {uid}: {exc}")
+            report["unreadable"] += 1
+            continue
+        changes[uid] = (blob, acc.encrypt_secret(plain, aad=uid, material=new))
+        report["rewrapped"] += 1
+    if apply and changes:
+        def _swap(entries: dict[str, str]) -> None:
+            for uid, (before, after) in changes.items():
+                if entries.get(uid) == before:
+                    entries[uid] = after
+        store.secrets.update(_swap)
 
 
 def rotate(store, old: bytes, new: bytes, apply: bool) -> dict:
@@ -77,6 +111,7 @@ def rotate(store, old: bytes, new: bytes, apply: bool) -> dict:
                     f"UPDATE {table} SET {col}=? WHERE {id_col}=?",
                     [acc.encrypt_secret(plain, aad=aad, material=new), row_id])
             report["rewrapped"] += 1
+    _rotate_secrets_store(store, old, new, new_kid, apply, report)
     report["from_key"] = old_kid
     report["to_key"] = new_kid
     return report

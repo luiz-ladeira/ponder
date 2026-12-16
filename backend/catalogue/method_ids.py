@@ -92,9 +92,10 @@ def allocate_method_id(conn, method_kind: str | None) -> str:
     number; ``RETURNING`` gives back what was stored rather than what a prior
     ``SELECT`` expected.
     """
+    from backend.store.catalogue_map import allocator_table   # circular at module level
     prefix = seq_prefix(method_kind)
     row = conn.execute(
-        "INSERT INTO statement_id_seq (prefix, next_value) VALUES (?, 2) "
+        f"INSERT INTO {allocator_table('assessment')} (prefix, next_value) VALUES (?, 2) "
         "ON CONFLICT (prefix) DO UPDATE SET next_value = next_value + 1 "
         "RETURNING next_value", [prefix]).fetchone()
     allocated = 1 if row[0] == 2 and _is_first(conn, prefix) else row[0] - 1
@@ -102,6 +103,8 @@ def allocate_method_id(conn, method_kind: str | None) -> str:
 
 
 def _is_first(conn, prefix: str) -> bool:
+    from backend.store.catalogue_map import allocator_table
     row = conn.execute(
-        "SELECT next_value FROM statement_id_seq WHERE prefix=?", [prefix]).fetchone()
+        f"SELECT next_value FROM {allocator_table('assessment')} WHERE prefix=?",
+        [prefix]).fetchone()
     return bool(row and row[0] == 2)

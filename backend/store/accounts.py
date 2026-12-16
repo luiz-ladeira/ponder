@@ -657,13 +657,63 @@ def token_digest(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
 
 
+# ── ending sessions: the one place that deletes from ``sessions`` ────────────
+
+def end_sessions(conn, callback=None, *, digest: str | None = None,
+                 user_id: str | None = None) -> None:
+    """Delete one session (by digest) or every session of a user.
+
+    The rows are deleted first, then ``callback(digests, user_id, revoked)``
+    runs in a ``finally`` so whatever is held for the session (the in-memory
+    full-text cache) is emptied even if the delete fails, and a request cannot
+    recreate it between the purge and the delete (a dead session gets no
+    workspace). ``revoked`` is True when a user's sessions are cut off
+    wholesale. A callback that fails is logged: a session must still end.
+    ``tests/unit/test_session_choke_point.py`` fails on any other
+    ``DELETE FROM sessions``.
+    """
+    if (digest is None) == (user_id is None):
+        raise ValueError("name exactly one of digest and user_id")
+    if digest is not None:
+        rows = conn.execute("SELECT token,user_id FROM sessions WHERE token=?",
+                            [digest]).fetchall()
+        digests, owner, revoked = [r[0] for r in rows], (rows[0][1] if rows else None), False
+    else:
+        rows = conn.execute("SELECT token FROM sessions WHERE user_id=?",
+                            [user_id]).fetchall()
+        digests, owner, revoked = [r[0] for r in rows], user_id, True
+    try:
+        if digest is not None:
+            conn.execute("DELETE FROM sessions WHERE token=?", [digest])
+        else:
+            conn.execute("DELETE FROM sessions WHERE user_id=?", [user_id])
+    finally:
+        if callback is not None and (digests or revoked):
+            try:
+                callback(digests, owner, revoked)
+            except Exception:    # noqa: BLE001 - the session must still end
+                logging.getLogger(__name__).exception("on_session_ended failed")
+
+
 # ── file modes (LS-32) ───────────────────────────────────────────────────────
 
 #: Files that must never be group- or world-readable, relative to the data
 #: directory. Glob patterns, because the write-ahead log and the rotated keys
 #: carry suffixes the application does not choose.
 PRIVATE_PATTERNS = ("*.duckdb", "*.duckdb.wal", "*.wal", "settings.json",
-                    "secret.key", "*.key", "*.bak", "backups/*", "ledger*")
+                    "secret.key", "*.key", "*.bak", "backups/*/*", "ledger*",
+                    "*.secrets", "*.secrets.lock", "*.erasures",
+                    # Timestamped copies (pre-migration, pre-split): they hold
+                    # everything the live files do. "*.duckdb" does not match
+                    # them because they end in a timestamp.
+                    "*.duckdb.pre-*",
+                    # Restore sets the live files aside as <name>.replaced-<stamp>
+                    # and the split keeps <main>.pre-split-backup-<ts>/ (files
+                    # one level down): both hold every personal datum.
+                    "*.replaced-*", "*.pre-split-backup-*/*")
+# The assessments and statements files are shareable only through the filtered
+# release export (backend/export/release.py), never as files; releases/<stamp>/
+# is deliberately not private because it is that shareable output.
 
 
 def _require_private_mode(path: str) -> None:
@@ -789,7 +839,7 @@ AUDIT_ACTIONS = (
     "project.create", "project.update", "project.delete",
     "membership.grant", "membership.revoke", "membership.request",
     "statement.update", "statement.delete", "visibility.change",
-    "rights_matrix.change",
+    "rights_matrix.change", "reconcile.repair",
 )
 
 

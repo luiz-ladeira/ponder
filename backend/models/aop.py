@@ -147,7 +147,7 @@ class KeMatchOffer(BaseModel):
                     f"({self.declined_at.strftime('%Y-%m-%d')}).")
         names = "; ".join(f"KE {c.ke_id} ({c.title})" for c in self.candidates[:5])
         return (f"{len(self.candidates)} AOP-Wiki candidate(s) were offered and "
-                f"declined by {self.declined_by or 'an unidentified user'} on "
+                f"declined by a reviewer on "
                 f"{self.declined_at.strftime('%Y-%m-%d')}: {names}.")
 
 
@@ -241,9 +241,8 @@ class AopKeyEvent(BaseModel):
             basis = f": {self.level_inference_basis}" if self.level_inference_basis else ""
             return (f"{lvl} (inferred by Ponder from the key event's title and "
                     f"description — not an AOP-Wiki value{basis})")
-        who = self.level_placed_by or "an unidentified user"
         when = self.level_placed_at.strftime("%Y-%m-%d") if self.level_placed_at else "date not recorded"
-        return f"{lvl} (placed by {who} on {when} — not an AOP-Wiki value)"
+        return f"{lvl} (placed by a reviewer on {when} — not an AOP-Wiki value)"
 
     def set_level(self, level: BiologicalOrganizationLevel | str | None, *,
                   origin: LevelOrigin, by: str | None = None,

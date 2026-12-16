@@ -26,7 +26,9 @@ from backend.models import (
     StatementStatus,
     UserValidation,
 )
+from backend.store import catalogue_map as cmap
 from backend.store.digest import jats_digest
+from backend.store.write_gate import GatedCursor, WriteGate
 
 log = logging.getLogger(__name__)
 
@@ -76,21 +78,6 @@ CREATE TABLE IF NOT EXISTS user_validations (
     timestamp       TIMESTAMPTZ NOT NULL
 );
 
--- The JATS cache is CONTENT-ADDRESSED: one row per (paper, body), not per
--- paper. PMC revises open-access full text, and an evaluation is grounded in
--- the exact bytes it read, so a later fetch must add a revision instead of
--- overwriting the body an earlier evaluation was grounded against (which a
--- PRIMARY KEY on pmcid alone made it do, silently). jats_sha256 is
--- store.digest.jats_digest of jats_xml — the same digest the full-text fetch
--- records in EvaluationRecord.corpus_digest.
-CREATE TABLE IF NOT EXISTS pmcid_cache (
-    pmcid           VARCHAR NOT NULL,
-    jats_sha256     VARCHAR NOT NULL,      -- content address of jats_xml
-    jats_xml        VARCHAR NOT NULL,      -- raw XML text
-    fetched_at      TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (pmcid, jats_sha256)
-);
-
 -- Cross-evaluation statement bank: a reusable, mechanism-searchable knowledge
 -- base of every originally-grounded statement (origin='epmc'), denormalised with
 -- the KER context + mechanism needed to reuse it in a later assessment. Reused
@@ -131,7 +118,7 @@ CREATE TABLE IF NOT EXISTS corpus_manifest (
     pmcid           VARCHAR,
     pmid            VARCHAR,
     doi             VARCHAR,
-    fulltext_status VARCHAR NOT NULL,      -- retrieved | no_fulltext | unrenderable | upstream_error | not_attempted
+    fulltext_status VARCHAR NOT NULL,      -- retrieved | no_fulltext | unrenderable | upstream_error | not_attempted | not_open_licence | licence_unknown
     fetched_at      TIMESTAMPTZ,
     jats_sha256     VARCHAR,
     paragraph_count INTEGER
@@ -199,12 +186,31 @@ class MigrationError(RuntimeError):
     """A numbered migration failed; its version is NOT recorded as applied."""
 
 
+class SplitSetIncomplete(RuntimeError):
+    """A split store (PONDER_SPLIT_DB) found the three files in a state it
+    will not open: a file missing next to existing data, or a legacy
+    single-file database. Opening would silently create an empty file beside
+    real data, so it refuses instead (fail closed)."""
+
+
+class SplitAlreadyDone(RuntimeError):
+    """The main file belongs to a split set (it carries ``split_state``) but
+    PONDER_SPLIT_DB is off. Opening it as a single file would silently create
+    an empty ``users`` table beside the assessments and seed a second admin
+    (a fork), so it refuses (rollout step 4)."""
+
+
 @dataclass(frozen=True)
 class Migration:
     """One numbered, idempotent schema change."""
     version: int
     description: str
     apply: Callable[[Any], None]
+    #: The files this migration touches (database separation, step 2). The
+    #: FIRST is its home: the file an unqualified CREATE lands in. The version
+    #: is recorded in every file listed. Single-file mode ignores it. The
+    #: default, every file, is what a migration written before the split means.
+    dbs: tuple[str, ...] = cmap.ALL_DBS
 
 
 _MIGRATIONS: list[Migration] = []
@@ -212,15 +218,26 @@ _MIGRATIONS: list[Migration] = []
 
 def register_migration(
     version: int, description: str, apply: Callable[[Any], None],
+    dbs: tuple[str, ...] | None = None,
 ) -> Migration:
-    """Register a numbered migration, keeping the list ordered by version."""
+    """Register a numbered migration, keeping the list ordered by version.
+
+    ``dbs`` names the file(s) it touches, home first (see ``Migration.dbs``);
+    omitted means all three, which changes nothing in single-file mode.
+    """
     clash = next((m for m in _MIGRATIONS if m.version == version), None)
     if clash is not None:
         raise ValueError(
             f"schema migration {version} is already registered ({clash.description!r}); "
             "pick the next free version rather than renumbering an applied one."
         )
-    mig = Migration(version=version, description=description, apply=apply)
+    files = cmap.ALL_DBS if dbs is None else tuple(dbs)
+    if not files or not set(files) <= set(cmap.ALL_DBS):
+        raise ValueError(
+            f"schema migration {version}: dbs must be a non-empty subset of "
+            f"{cmap.ALL_DBS}, got {files!r}")
+    mig = Migration(version=version, description=description, apply=apply,
+                    dbs=files)
     _MIGRATIONS.append(mig)
     _MIGRATIONS.sort(key=lambda m: m.version)
     return mig
@@ -252,32 +269,58 @@ def load_migration_modules() -> None:
         importlib.import_module(module)
 
 
-def code_schema_version(migrations: list[Migration] | None = None) -> int:
-    """The highest migration version this code knows how to apply."""
+def code_schema_version(migrations: list[Migration] | None = None,
+                        db: str | None = None) -> int:
+    """The highest migration version this code knows how to apply.
+
+    With ``db`` (a logical file), only the migrations that touch that file
+    count: each file's recorded version is compared with its OWN ceiling, so a
+    database the process itself wrote is never refused.
+    """
     if migrations is None:
         load_migration_modules()
-    return max((m.version for m in (_MIGRATIONS if migrations is None else migrations)),
+    pool = _MIGRATIONS if migrations is None else migrations
+    return max((m.version for m in pool if db is None or db in m.dbs),
                default=0)
 
 
-def schema_version(conn) -> int:
-    """The highest migration version recorded in this database (0 when none)."""
-    conn.execute(SCHEMA_META_DDL)
-    row = conn.execute("SELECT max(version) FROM schema_meta").fetchone()
+def _q(name: str) -> str:
+    """A catalogue or schema name as a quoted identifier."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def schema_version(conn, catalog: str | None = None) -> int:
+    """The highest migration version recorded in this database (0 when none).
+
+    ``catalog`` names one attached file's own ``schema_meta`` (each file has
+    one); without it the unqualified table is read, as in single-file mode.
+    """
+    if catalog is None:
+        conn.execute(SCHEMA_META_DDL)
+        table = "schema_meta"
+    else:
+        table = f"{_q(catalog)}.main.schema_meta"
+        conn.execute(SCHEMA_META_DDL.replace("schema_meta", table))
+    row = conn.execute(f"SELECT max(version) FROM {table}").fetchone()
     return int(row[0]) if row and row[0] is not None else 0
 
 
-def check_schema_version(conn, migrations: list[Migration] | None = None) -> int:
+def check_schema_version(conn, migrations: list[Migration] | None = None,
+                         catalog: str | None = None,
+                         file_label: str | None = None) -> int:
     """Refuse a database written by a newer schema than this code knows.
 
-    Returns the recorded version so the caller can log it.
+    Returns the recorded version so the caller can log it. With ``catalog`` and
+    ``file_label`` the check is for that one file of a split store, against the
+    ceiling of the migrations that touch it, and the refusal names the file.
     """
-    recorded = schema_version(conn)
-    ceiling = code_schema_version(migrations)
+    recorded = schema_version(conn, catalog)
+    ceiling = code_schema_version(migrations, db=file_label)
     if recorded > ceiling:
+        where = f" in the {file_label} file" if file_label else ""
         raise SchemaVersionTooNew(
-            f"This database is at schema version {recorded}, but this code knows "
-            f"only up to version {ceiling}. It was written by a newer Ponder; "
+            f"This database is at schema version {recorded}{where}, but this code "
+            f"knows only up to version {ceiling}. It was written by a newer Ponder; "
             "upgrade the application rather than opening it with this one."
         )
     return recorded
@@ -313,6 +356,64 @@ def run_migrations(conn, migrations: list[Migration] | None = None) -> list[int]
             [mig.version, datetime.now(timezone.utc), mig.description],
         )
         applied.append(mig.version)
+    return applied
+
+
+def run_split_migrations(store, migrations: list[Migration] | None = None) -> list[int]:
+    """The runner for a split store: one global numbering, per-file records.
+
+    For each migration in version order, the files in ``mig.dbs`` that have not
+    recorded it are the work. ``mig.apply`` runs ONCE, on a cursor whose search
+    path starts with the home file (``mig.dbs[0]``), so the unqualified DDL in
+    the migration modules creates in the right file and ALTERs and joins still
+    resolve across the other catalogues. Afterwards the version is recorded in
+    each missing file's own ``schema_meta``, one autocommit statement per file:
+    DuckDB refuses one transaction that writes two attached databases. A crash
+    between two of those inserts makes the next open run the migration again,
+    which is safe because every migration is idempotent.
+
+    Each file is checked against its own ceiling first. Raises
+    ``MigrationError`` on the first failure, leaving that version unrecorded.
+    """
+    if migrations is None:
+        load_migration_modules()
+    ordered = sorted(_MIGRATIONS if migrations is None else migrations,
+                     key=lambda m: m.version)
+    cats = store._catalog
+    applied: list[int] = []
+    meta = store._cursor_for(cmap.ASSESSMENTS)
+    try:
+        for logical in cmap.ALL_DBS:
+            check_schema_version(meta, ordered, catalog=cats[logical],
+                                 file_label=logical)
+        recorded = {
+            logical: {int(r[0]) for r in meta.execute(
+                f"SELECT version FROM {_q(cats[logical])}.main.schema_meta"
+            ).fetchall()}
+            for logical in cmap.ALL_DBS}
+        for mig in ordered:
+            todo = [f for f in mig.dbs if mig.version not in recorded[f]]
+            if not todo:
+                continue
+            home = store._cursor_for(mig.dbs[0])
+            try:
+                mig.apply(home)
+            except Exception as exc:
+                raise MigrationError(
+                    f"schema migration {mig.version} ({mig.description}) failed: {exc}"
+                ) from exc
+            finally:
+                home.close()
+            for logical in todo:
+                meta.execute(
+                    f"INSERT INTO {_q(cats[logical])}.main.schema_meta "
+                    "(version, applied_at, description) VALUES (?,?,?)",
+                    [mig.version, datetime.now(timezone.utc), mig.description],
+                )
+                recorded[logical].add(mig.version)
+            applied.append(mig.version)
+    finally:
+        meta.close()
     return applied
 
 
@@ -355,8 +456,9 @@ def _m002_content_address_jats_cache(conn) -> None:
     whole JATS bodies, and reading every one of them into memory to migrate a
     key would make the upgrade itself the heaviest thing the process ever did.
     """
-    if "jats_sha256" in _table_columns(conn, "pmcid_cache"):
-        return   # fresh database: the DDL already created the keyed shape
+    cols = _table_columns(conn, "pmcid_cache")
+    if not cols or "jats_sha256" in cols:
+        return   # no table (fresh database; migration 31 drops it) or already keyed
     # Hash in place first, then re-key in SQL. Only jats_xml crosses into
     # Python: DuckDB 2.0 needs pytz to convert a TIMESTAMPTZ and pytz is not a
     # declared dependency, so a migration that read fetched_at back would fail
@@ -397,10 +499,65 @@ register_migration(
     _m001_post_creation_columns)
 register_migration(
     2, "content-address the JATS cache: PRIMARY KEY (pmcid, jats_sha256)",
-    _m002_content_address_jats_cache)
+    _m002_content_address_jats_cache, dbs=(cmap.ASSESSMENTS,))
 register_migration(
     3, "corpus_manifest: one row per retrieval candidate",
-    _m003_corpus_manifest)
+    _m003_corpus_manifest, dbs=(cmap.ASSESSMENTS,))
+
+
+def _m030_corpus_manifest_licence(conn) -> None:
+    """The licence each candidate carried when the gate looked at it."""
+    for col in ("licence", "licence_url", "licence_source"):
+        conn.execute(f"ALTER TABLE corpus_manifest ADD COLUMN IF NOT EXISTS {col} VARCHAR")
+
+
+# 27 stays reserved and 28 and 29 are taken elsewhere, so this one is 30.
+register_migration(
+    30, "corpus_manifest: licence, licence_url, licence_source",
+    _m030_corpus_manifest_licence, dbs=(cmap.ASSESSMENTS,))
+def _m031_drop_pmcid_cache(conn) -> None:
+    """Article text is no longer stored in any database (full-text plan 7b)."""
+    conn.execute("DROP TABLE IF EXISTS pmcid_cache")
+    conn.execute("DROP TABLE IF EXISTS pmcid_cache_migrated")
+
+
+register_migration(
+    31, "drop pmcid_cache: full text lives in the session cache only",
+    _m031_drop_pmcid_cache, dbs=(cmap.ASSESSMENTS,))
+
+
+#: Columns the source licence and the verification triple add to both statement
+#: tables (full-text plan 7c). ``corpus_manifest`` (assessments file) already has
+#: its licence columns from migration 30.
+LICENCE_COLUMNS = (
+    ("source_licence", "VARCHAR"), ("source_licence_url", "VARCHAR"),
+    ("licence_checked_at", "TIMESTAMPTZ"),
+    ("quote_sha256", "VARCHAR"), ("context_sha256", "VARCHAR"),
+    ("quote_offsets", "VARCHAR"),
+)
+
+
+def _m032_statement_licence(conn) -> None:
+    """The licence of each statement's source paper; existing rows are UNKNOWN."""
+    for table in ("grounded_statements", "statement_bank"):
+        for col, coltype in LICENCE_COLUMNS:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {coltype}")
+        conn.execute(f"UPDATE {table} SET source_licence = 'UNKNOWN' "
+                     "WHERE source_licence IS NULL")
+
+
+register_migration(
+    32, "grounded_statements, statement_bank: source licence and verification triple",
+    _m032_statement_licence, dbs=(cmap.STATEMENTS,))
+# Migration 1 keeps the default (all three files, home = assessments): it only
+# runs ALTER ... ADD COLUMN IF NOT EXISTS, and an ALTER resolves its table
+# through the cursor's search path, so it works from any first catalogue.
+
+
+def _licence_values(stmt) -> list:
+    """The licence and verification columns of one statement, in column order."""
+    return [stmt.source_licence, stmt.source_licence_url, stmt.licence_checked_at,
+            stmt.quote_sha256, stmt.context_sha256, stmt.quote_offsets]
 
 
 def _assert_prisma_flow(record) -> None:
@@ -418,6 +575,73 @@ def _assert_prisma_flow(record) -> None:
         return
     if getattr(record, "prisma_schema_version", None) == PRISMA_SCHEMA_VERSION:
         assert_flow_on_write(record)
+
+
+def check_main_catalogue(main_cat: str) -> None:
+    """Refuse a main file whose name gives a catalogue that collides with an
+    attach alias or a reserved name (also checked before a split is built)."""
+    if main_cat in ("stm", "usr", "system", "temp", "old") or any(
+            ch in main_cat for ch in ',"'):
+        raise RuntimeError(
+            f"The assessments file name gives the catalogue {main_cat!r}, "
+            "which collides with a reserved or attach name. Rename the file "
+            "(for example causality.duckdb).")
+
+
+def split_file_ddl() -> dict[str, str]:
+    """The full base DDL of each file of a split set (constraints included)."""
+    from backend.store.accounts import ACCOUNTS_DDL
+    base = cmap.split_base_ddl(DDL)
+    return {
+        cmap.ASSESSMENTS: base[cmap.ASSESSMENTS]
+        + cmap.SPLIT_ONLY_DDL[cmap.ASSESSMENTS],
+        cmap.STATEMENTS: base[cmap.STATEMENTS]
+        + cmap.SPLIT_ONLY_DDL[cmap.STATEMENTS],
+        cmap.USERS: ACCOUNTS_DDL + cmap.SPLIT_ONLY_DDL[cmap.USERS],
+    }
+
+
+def split_apply_ddl(owner) -> None:
+    """Run the base DDL (and the split-only ALTERs) in each file, each on a
+    target-first cursor. ``owner`` provides ``_catalog`` and ``_cursor_for``;
+    the store and the one-time split's staging builder share this one path, so
+    a split made from a legacy file has exactly the constraints of a fresh one
+    (never CREATE TABLE AS SELECT)."""
+    ddl = split_file_ddl()
+    for logical in cmap.ALL_DBS:
+        cur = owner._cursor_for(logical)
+        try:
+            # Before any DDL, per file, as in single-file mode.
+            check_schema_version(cur, catalog=owner._catalog[logical],
+                                 file_label=logical)
+            cur.execute(ddl[logical])
+            for stmt in cmap.SPLIT_ONLY_ALTER.get(logical, ()):
+                cur.execute(stmt)
+        finally:
+            cur.close()
+
+
+def _open_with_retry(path: str):
+    """``duckdb.connect`` with the store's five-attempt retry (split layout)."""
+    import time
+    last_exc = None
+    for attempt in range(5):
+        try:
+            return duckdb.connect(path)
+        except Exception as exc:
+            last_exc = exc
+            log.warning(
+                "DuckDB open failed (attempt %d/5): %s - "
+                "another process may have the file locked. Retrying in 2 s...",
+                attempt + 1, exc,
+            )
+            time.sleep(2)
+    raise RuntimeError(
+        f"Cannot open DuckDB at '{path}' after 5 attempts.\n"
+        f"Last error: {last_exc}\n"
+        "Fix: close any process that has the file open, or set "
+        "ASSESSMENTS_DB_PATH (or the deprecated DB_PATH) to another path."
+    ) from last_exc
 
 
 class CausalityStore:
@@ -445,10 +669,26 @@ class CausalityStore:
     property of an embedded engine.
     """
 
+    #: ``callback(digests, user_id, revoked)``, set by the API layer. Called
+    #: before any session row is deleted (see ``accounts.end_sessions``).
+    on_session_ended = None
+
     def __init__(self, db_path: str | None = None) -> None:
-        path = db_path or os.getenv("DB_PATH", "data/causality.duckdb")
+        # Database separation, step 2: PONDER_SPLIT_DB selects the three-file
+        # layout (the default). 0 takes the single-file path below, unchanged.
+        self._split = False
+        self._search_path_sql: str | None = None
+        #: Taken (exclusive) by backup_set so no writer runs while the files
+        #: are checkpointed and copied; the cursors handed out take its shared
+        #: side around every write.
+        self._gate = WriteGate()
+        if cmap.split_enabled():
+            self._init_split(db_path)
+            return
+        path = db_path or cmap.primary_db_path()
         #: The database file, kept so the pre-migration copy knows what to copy.
         self._path = path
+        self._init_secrets(path)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         # Set before the first ``self.conn`` access below: the property reads them.
         self._local = threading.local()
@@ -478,6 +718,25 @@ class CausalityStore:
                 "(e.g. DB_PATH=%USERPROFILE%\\AppData\\Local\\bh_agents\\causality.duckdb)."
             ) from last_exc
         try:
+            # A main file that belongs to a split set must not be opened as a
+            # single file: it would grow an empty users table beside the
+            # assessments (rollout step 4).
+            # (A short-lived cursor, closed at once: a result left half-read
+            # on the OWNING connection keeps a transaction open and makes
+            # every later CHECKPOINT refuse.)
+            probe = self._conn.cursor()
+            try:
+                is_split_file = probe.execute(
+                    "SELECT count(*) FROM duckdb_tables() WHERE "
+                    "database_name = current_database() AND "
+                    "table_name = 'split_state'").fetchone()[0]
+            finally:
+                probe.close()
+            if is_split_file:
+                raise SplitAlreadyDone(
+                    f"{path} belongs to a split database (three files). Unset "
+                    "PONDER_SPLIT_DB (or set it to 1), or restore the pre-split backup "
+                    "(causality.duckdb.pre-split-*) to go back to one file.")
             # Before any DDL: a database ahead of this code may have re-keyed or
             # dropped something the statements below still assume.
             check_schema_version(self.conn)
@@ -486,6 +745,7 @@ class CausalityStore:
             self.conn.execute(ACCOUNTS_DDL)
             self._migrate()
             self._seed_admin()
+            self._migrate_user_keys_to_secrets_store()
         except Exception:
             # Do not hold the file open behind a refused or failed open — the
             # next process would then fail for a second, unrelated reason.
@@ -497,6 +757,125 @@ class CausalityStore:
                 log.debug("closing the connection after a failed open: %s", close_exc)
             raise
         log.info("CausalityStore opened at %s", path)
+
+    # ── the split layout (PONDER_SPLIT_DB) ────────────────────────────────────
+
+    def _init_split(self, db_path: str | None) -> None:
+        """Open the assessments file and ATTACH statements (``stm``) and users
+        (``usr``): one connection, per-thread cursors, three catalogues."""
+        paths = cmap.resolve_paths(db_path)
+        self._split = True
+        self._paths = paths
+        self._path = paths.assessments
+        self._init_secrets(paths.assessments)
+        self._local = threading.local()
+        self._cursors: weakref.WeakSet = weakref.WeakSet()
+        self._cursor_lock = threading.Lock()
+        memory = paths.assessments == ":memory:"
+        if not memory:
+            for p in (paths.assessments, paths.statements, paths.users):
+                Path(p).parent.mkdir(parents=True, exist_ok=True)
+            # Rollout step 4: a legacy single file is split here, BEFORE
+            # anything opens the main file for a schema check. A no-op for an
+            # already split set and for a fresh install.
+            from backend.store import split_db
+            split_db.prepare_layout(paths)
+            # Before connecting: duckdb.connect would create an empty main file
+            # beside siblings that hold real data.
+            present = [p for p in (paths.statements, paths.users)
+                       if os.path.exists(p)]
+            if present and not os.path.exists(paths.assessments):
+                raise SplitSetIncomplete(
+                    f"The assessments file {paths.assessments} is missing but "
+                    f"{', '.join(present)} exist. Restore the whole set; "
+                    "Ponder will not create an empty assessments file beside "
+                    "existing data.")
+        self._conn = _open_with_retry(paths.assessments)
+        try:
+            self._attach_and_prepare(paths, memory)
+        except Exception:
+            try:
+                self._conn.close()
+            except Exception as close_exc:   # noqa: BLE001 - the open error is the one to report
+                log.debug("closing the connection after a failed open: %s", close_exc)
+            raise
+        log.info("CausalityStore opened (split) at %s, %s, %s",
+                 paths.assessments, paths.statements, paths.users)
+
+    def _attach_and_prepare(self, paths, memory: bool) -> None:
+        main_cat = self._conn.execute("SELECT current_database()").fetchone()[0]
+        check_main_catalogue(main_cat)
+        missing = [] if memory else [
+            logical for logical in (cmap.STATEMENTS, cmap.USERS)
+            if not os.path.exists(paths.for_file(logical))]
+        if missing:
+            held = self._conn.execute(
+                "SELECT count(*) FROM duckdb_tables() WHERE database_name = ? "
+                "AND NOT internal", [main_cat]).fetchone()[0]
+            # A sibling that exists and holds tables is existing data too:
+            # an empty main file beside a populated sibling must not be
+            # completed with a fresh, empty counterpart.
+            siblings = [] if held else [
+                paths.for_file(l) for l in (cmap.STATEMENTS, cmap.USERS)
+                if os.path.exists(paths.for_file(l))]
+            for sib in siblings:
+                self._conn.execute("ATTACH ? AS _probe (READ_ONLY)", [sib])
+                try:
+                    held += self._conn.execute(
+                        "SELECT count(*) FROM duckdb_tables() WHERE "
+                        "database_name = '_probe' AND NOT internal"
+                    ).fetchone()[0]
+                finally:
+                    self._conn.execute("DETACH _probe")
+            if held:
+                raise SplitSetIncomplete(
+                    f"{', '.join(paths.for_file(m) for m in missing)} missing "
+                    f"next to existing data in {paths.assessments}. This looks "
+                    "like a damaged set; Ponder will not create empty files "
+                    "beside it. Restore the missing file(s) from the backup "
+                    "set.")
+        for logical in (cmap.STATEMENTS, cmap.USERS):
+            self._conn.execute(f"ATTACH ? AS {cmap.ALIAS[logical]}",
+                               [paths.for_file(logical)])
+        self._catalog = {cmap.ASSESSMENTS: main_cat,
+                         cmap.STATEMENTS: cmap.ALIAS[cmap.STATEMENTS],
+                         cmap.USERS: cmap.ALIAS[cmap.USERS]}
+        self._search_path_sql = self._search_path_stmt(cmap.ASSESSMENTS)
+        split_apply_ddl(self)
+        self._migrate()
+        self._seed_admin()
+        self._migrate_user_keys_to_secrets_store()
+
+    def _search_path_stmt(self, first: str) -> str:
+        """``SET search_path`` with ``first``'s catalogue leading. Real quoted
+        catalogue names, never a bare ``main``: that is resolved against the
+        cursor's current default catalogue, which this very statement moves."""
+        order = [first] + [f for f in cmap.ALL_DBS if f != first]
+        path = ",".join(f"{_q(self._catalog[f])}.main" for f in order)
+        return "SET search_path = '" + path.replace("'", "''") + "'"
+
+    def _cursor_for(self, logical: str):
+        """A fresh cursor (not thread-local; the caller closes it) whose first
+        catalogue is ``logical``'s file: DDL and migrations run on it so an
+        unqualified CREATE lands in the right file."""
+        cur = self._conn.cursor()
+        cur.execute(self._search_path_stmt(logical))
+        return cur
+
+    def checkpoint_all(self) -> None:
+        """CHECKPOINT every catalogue by name. A bare CHECKPOINT covers only
+        the default one and would leave the other files' WALs behind."""
+        if not self._split:
+            return
+        cur = self._conn.cursor()
+        try:
+            for catalog in self._catalog.values():
+                try:
+                    cur.execute(f"CHECKPOINT {_q(catalog)}")
+                except Exception as exc:   # noqa: BLE001 - never block a close or a copy
+                    log.warning("CHECKPOINT of %s failed: %s", catalog, exc)
+        finally:
+            cur.close()
 
     @property
     def conn(self):
@@ -510,9 +889,17 @@ class CausalityStore:
         cur = getattr(self._local, "cursor", None)
         if cur is None:
             with self._cursor_lock:
-                cur = self._conn.cursor()
+                raw = self._conn.cursor()
+            if self._split:
+                # A cursor starts with no search path and it does not carry
+                # across cursors, so every one is given it here.
+                raw.execute(self._search_path_sql)
+            # The write gate (rollout step 4): a thin proxy that holds the
+            # gate's shared side around every writing statement, so a backup
+            # can wait for writers. Everything else passes straight through.
+            cur = GatedCursor(raw, self._gate)
             self._local.cursor = cur
-            self._cursors.add(cur)
+            self._cursors.add(raw)
         return cur
 
     def open_cursor_count(self) -> int:
@@ -537,13 +924,27 @@ class CausalityStore:
         pending = self._pending_versions()
         if pending:
             self._pre_migration_copy(pending)
-        applied = run_migrations(self.conn)
+        applied = (run_split_migrations(self) if self._split
+                   else run_migrations(self.conn))
         if applied:
             log.info("Applied schema migration(s): %s",
                      ", ".join(str(v) for v in applied))
 
     def _pending_versions(self) -> list[int]:
         """Migration versions this database has not recorded."""
+        if self._split:
+            cur = self._cursor_for(cmap.ASSESSMENTS)
+            try:
+                pending: set[int] = set()
+                for logical in cmap.ALL_DBS:
+                    have = {int(r[0]) for r in cur.execute(
+                        f"SELECT version FROM {_q(self._catalog[logical])}"
+                        ".main.schema_meta").fetchall()}
+                    pending |= {m.version for m in _MIGRATIONS
+                                if logical in m.dbs and m.version not in have}
+            finally:
+                cur.close()
+            return sorted(pending)
         recorded = {int(r[0]) for r in
                     self.conn.execute("SELECT version FROM schema_meta").fetchall()}
         return sorted(m.version for m in _MIGRATIONS if m.version not in recorded)
@@ -560,6 +961,8 @@ class CausalityStore:
         """
         import shutil
 
+        if self._split:
+            return self._pre_migration_copy_split(pending)
         path = Path(self._path)
         if not path.exists() or str(path) == ":memory:":
             return None
@@ -574,6 +977,9 @@ class CausalityStore:
             wal = path.with_name(path.name + ".wal")
             if wal.exists():
                 shutil.copy2(wal, target.with_name(target.name + ".wal"))
+            # The saved keys are part of the same set (rollout step 3).
+            from backend.store.secrets_store import copy_beside
+            copy_beside(self.secrets, str(target) + ".secrets")
         except Exception as exc:   # noqa: BLE001 — a backup failure is not an outage
             log.warning(
                 "Could not copy %s before applying migration(s) %s: %s. "
@@ -583,6 +989,57 @@ class CausalityStore:
         log.info("Copied %s to %s before applying migration(s) %s",
                  path, target.name, pending)
         return target
+
+    def _pre_migration_copy_split(self, pending: list[int]) -> Path | None:
+        """The same safety net for a split store: all three files, each with
+        its ``.wal``, as ONE set under ONE timestamp, after a CHECKPOINT of
+        every catalogue. A set that could not be completed is removed again, so
+        a partial copy can never be mistaken for a backup. Never blocks the
+        open. (Taking the copy before ``duckdb.connect`` is a deliberate deferral to
+        rollout step 6, when the flag becomes the default; see the plan.)"""
+        import shutil
+
+        if self._paths.assessments == ":memory:":
+            return None
+        self.checkpoint_all()
+        stamp = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+        made: list[Path] = []
+        try:
+            cur = self._cursor_for(cmap.ASSESSMENTS)
+            try:
+                versions = {f: schema_version(cur, self._catalog[f])
+                            for f in cmap.ALL_DBS}
+            finally:
+                cur.close()
+            for logical in cmap.ALL_DBS:
+                src = Path(self._paths.for_file(logical))
+                dst = src.with_name(
+                    f"{src.name}.pre-migration-v{versions[logical]}-{stamp}")
+                shutil.copy2(src, dst)
+                made.append(dst)
+                wal = src.with_name(src.name + ".wal")
+                if wal.exists():
+                    wal_dst = dst.with_name(dst.name + ".wal")
+                    shutil.copy2(wal, wal_dst)
+                    made.append(wal_dst)
+            from backend.store.secrets_store import copy_beside
+            sec = copy_beside(self.secrets, str(made[0]) + ".secrets")
+            if sec:
+                made.append(Path(sec))
+        except Exception as exc:   # noqa: BLE001 - a backup failure is not an outage
+            for p in made:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+            log.warning(
+                "Could not copy the database set before applying migration(s) "
+                "%s: %s. Proceeding; the deploy script's own backup is the "
+                "first net.", pending, exc)
+            return None
+        log.info("Copied the database set to %s before applying migration(s) %s",
+                 ", ".join(p.name for p in made), pending)
+        return made[0]
 
     def _seed_admin(self) -> None:
         """Create the admin account and adopt every pre-existing evaluation.
@@ -738,25 +1195,144 @@ class CausalityStore:
                     "CAST(created_at AS VARCHAR),disabled,preferred_model,"
                     "preferred_preset")
 
-    def _user_row(self, row) -> dict | None:
+    def _user_row(self, row, entries: dict | None = None) -> dict | None:
         if not row:
             return None
         keys = self._USER_COLS.split(",")
-        return dict(zip(keys, row))
+        out = dict(zip(keys, row))
+        # Rollout step 3: the saved key now lives in the secrets store and the
+        # column is NULL once moved. The ciphertext is overlaid here so that
+        # ``has_saved_api_key`` and the admin ETag keep working unchanged; it
+        # is as opaque and as excluded from every response as it always was.
+        try:
+            ents = entries if entries is not None else self.secrets.items()
+            out["api_key_encrypted"] = ents.get(out["id"]) or out["api_key_encrypted"]
+        except Exception as exc:    # noqa: BLE001 - a user read must not 500 on this
+            log.warning("could not read the secrets store: %s", exc)
+        return out
+
+    # ── saved provider keys: the secrets store (rollout step 3) ───────────────
+
+    def _init_secrets(self, primary_path: str) -> None:
+        from backend.store.secrets_store import SecretsStore, secrets_path_for
+        #: ``{user_id: ciphertext}`` in a file beside the primary database file
+        #: (in memory for ``:memory:``). Never holds plaintext.
+        self.secrets = SecretsStore(secrets_path_for(primary_path))
+
+    def save_user_key(self, user_id: str, plaintext: str) -> None:
+        """Encrypt, bound to the user id, and keep it in the secrets store.
+
+        The store is written (and fsynced) FIRST; the column is nulled only
+        afterwards, so a failure in between leaves the key readable from the
+        store and, at worst, a stale copy in the column that the next open
+        removes. If the store write raises, nothing else changes."""
+        from backend.store import accounts as _acc
+        self.secrets.set(user_id, _acc.encrypt_key(plaintext, aad=user_id))
+        self.conn.execute("UPDATE users SET api_key_encrypted=NULL WHERE id=?",
+                          [user_id])
+
+    def clear_user_key(self, user_id: str) -> None:
+        self.secrets.delete(user_id)
+        self.conn.execute("UPDATE users SET api_key_encrypted=NULL WHERE id=?",
+                          [user_id])
+
+    def delete_user_secrets(self, user_id: str) -> None:
+        """Remove every secret a user owns. Called before the user row goes, so
+        a key never outlives its owner."""
+        self.secrets.delete(user_id)
+
+    def user_key_plain(self, user_id: str) -> str:
+        """The user's saved key, "" if none; ``SecretUnreadable`` if the stored
+        value cannot be read. Store first, the column as a fallback for a row
+        not yet moved."""
+        from backend.store import accounts as _acc
+        blob = self.secrets.get(user_id)
+        if not blob:
+            row = self.conn.execute(
+                "SELECT api_key_encrypted FROM users WHERE id=?", [user_id]).fetchone()
+            blob = row[0] if row else None
+        if not blob:
+            return ""
+        return _acc.decrypt_key(str(blob), aad=user_id)
+
+    def _migrate_user_keys_to_secrets_store(self) -> None:
+        """One-time, idempotent, resumable move of ``users.api_key_encrypted``.
+
+        The v2 ciphertext is copied as it is (no decryption, so it needs no
+        KEK and cannot change the format). Order: write and fsync the store,
+        and only then NULL each column, and only where it still holds the value
+        that was moved. A failure writing the store leaves every column alone;
+        a crash between the two leaves the same blob in both places and the next
+        open finishes the job. Legacy-format values stay for
+        scripts/migrate_secrets.py, which converts before it moves."""
+        from backend.store import accounts as _acc
+        try:
+            rows = self.conn.execute(
+                "SELECT id, api_key_encrypted FROM users "
+                "WHERE api_key_encrypted IS NOT NULL").fetchall()
+            movable = {str(u): str(b) for u, b in rows if _acc.is_encrypted(b)}
+            if len(rows) != len(movable):
+                log.warning("%d saved key(s) are not in the v2 format and stay "
+                            "in the users table; run scripts/migrate_secrets.py",
+                            len(rows) - len(movable))
+            if not movable:
+                return
+            self.secrets.add_missing(movable)
+        except Exception as exc:    # noqa: BLE001 - the open must not fail on this
+            log.warning("saved keys were NOT moved to the secrets store (they "
+                        "stay readable where they are): %s: %s",
+                        type(exc).__name__, exc)
+            return
+        for uid, blob in movable.items():
+            self.conn.execute(
+                "UPDATE users SET api_key_encrypted=NULL "
+                "WHERE id=? AND api_key_encrypted=?", [uid, blob])
+        log.info("moved %d saved key(s) to the secrets store", len(movable))
+        # DuckDB does not scrub freed blocks: the NULL above stops the column
+        # being read, but the old wrapped blobs can stay in the file's free
+        # space, and so in earlier copies, backups and pre-migration copies.
+        # Only the external key-encryption key protects those; rotate it
+        # (scripts/rotate_kek.py) and destroy old copies of the users file.
+        log.warning("the previous wrapped key values may remain in the free "
+                    "space of the users database file and its copies; rotate "
+                    "the KEK and destroy old copies")
 
     def get_user(self, user_id: str) -> dict | None:
         return self._user_row(self.conn.execute(
-            f"SELECT {self._USER_SELECT} FROM users WHERE id=?", [user_id]).fetchone())
+            f"SELECT {self._USER_SELECT} FROM users WHERE id=? "
+            "AND deleted_at IS NULL", [user_id]).fetchone())
+
+    def display_names(self, ids) -> dict[str, dict]:
+        """``{id: {"name", "orcid"}}`` for the ids that exist, in ONE query and
+        no JOIN (step 5). A tombstoned id resolves to "a deleted user", never a
+        person; an unknown id is simply absent. This is the only reader that
+        sees tombstones, and callers must already have decided that the
+        viewer may see names (project members only)."""
+        ids = sorted({i for i in ids if isinstance(i, str) and i})
+        if not ids:
+            return {}
+        rows = self.conn.execute(
+            "SELECT id, name, orcid, deleted_at IS NOT NULL FROM users WHERE id IN (%s)"
+            % ",".join("?" * len(ids)), ids).fetchall()
+        return {r[0]: {"name": "a deleted user" if r[3] else r[1],
+                       "orcid": None if r[3] else r[2]} for r in rows}
 
     def get_user_by_email(self, email: str) -> dict | None:
         return self._user_row(self.conn.execute(
-            f"SELECT {self._USER_SELECT} FROM users WHERE email=?",
+            f"SELECT {self._USER_SELECT} FROM users WHERE email=? "
+            "AND deleted_at IS NULL",
             [(email or "").strip().lower()]).fetchone())
 
     def list_users(self) -> list[dict]:
         rows = self.conn.execute(
-            f"SELECT {self._USER_SELECT} FROM users ORDER BY created_at").fetchall()
-        return [self._user_row(r) for r in rows]
+            f"SELECT {self._USER_SELECT} FROM users WHERE deleted_at IS NULL "
+            "ORDER BY created_at").fetchall()
+        try:
+            ents = self.secrets.items()
+        except Exception as exc:    # noqa: BLE001
+            log.warning("could not read the secrets store: %s", exc)
+            ents = {}
+        return [self._user_row(r, ents) for r in rows]
 
     def set_password(self, user_id: str, password: str) -> None:
         from backend.store import accounts as _acc
@@ -800,7 +1376,7 @@ class CausalityStore:
         # The memberships are restored in a finally, so a refused update
         # (a duplicate address) cannot cost someone their project access.
         try:
-            self.conn.execute("DELETE FROM sessions WHERE user_id=?", [user_id])
+            self.revoke_user_sessions(user_id)
             self.conn.execute("DELETE FROM project_members WHERE user_id=?",
                               [user_id])
             self.conn.execute("UPDATE users SET email=? WHERE id=?",
@@ -901,8 +1477,14 @@ class CausalityStore:
 
     def close_session(self, token: str) -> None:
         from backend.store import accounts as _acc
-        self.conn.execute("DELETE FROM sessions WHERE token=?",
-                          [_acc.token_digest(token or "")])
+        _acc.end_sessions(self.conn, self.on_session_ended,
+                          digest=_acc.token_digest(token or ""))
+
+    def revoke_user_sessions(self, user_id: str) -> None:
+        """End every session of a user (admin revoke, disable, role change,
+        password reset, e-mail change, erasure)."""
+        from backend.store import accounts as _acc
+        _acc.end_sessions(self.conn, self.on_session_ended, user_id=user_id)
 
     # ── projects and membership ───────────────────────────────────────────────
 
@@ -1109,9 +1691,18 @@ class CausalityStore:
             raise ValueError(
                 "An assessment must be available in at least one project.")
         now = datetime.now(timezone.utc)
-        self.conn.execute(
-            "DELETE FROM evaluation_projects WHERE evaluation_id=?", [eval_id])
+        # Rollout step 4: add first, remove last. The old order deleted every
+        # link and then inserted the new ones, so a crash in between left the
+        # assessment with no link at all (invisible). Now there is never a
+        # moment with zero links: the wanted ones are inserted, the origin
+        # column is moved onto one of them, and only then are the others
+        # deleted.
+        have = {r[0] for r in self.conn.execute(
+            "SELECT project_id FROM evaluation_projects WHERE evaluation_id=?",
+            [eval_id]).fetchall()}
         for pid in wanted:
+            if pid in have:
+                continue
             self.conn.execute(
                 "INSERT INTO evaluation_projects "
                 "(evaluation_id, project_id, added_at, added_by) "
@@ -1124,6 +1715,10 @@ class CausalityStore:
         if row and row[0] not in wanted:
             self.conn.execute("UPDATE evaluations SET project_id=? WHERE id=?",
                               [wanted[0], eval_id])
+        for pid in have - set(wanted):
+            self.conn.execute(
+                "DELETE FROM evaluation_projects WHERE evaluation_id=? "
+                "AND project_id=?", [eval_id, pid])
 
     def set_evaluation_project(self, eval_id: str, project_id: str) -> None:
         """Make this the only project the assessment is available in."""
@@ -1133,11 +1728,47 @@ class CausalityStore:
 
     def save_evaluation(self, record: EvaluationRecord,
                         project_id: str | None = None) -> None:
+        """Store an assessment, its statements, the bank entries and the link
+        that makes it visible in a project.
+
+        WRITE ORDER (database separation, rollout step 4). The three catalogues
+        cannot be written in one transaction, so the order is what keeps them
+        consistent after a crash: the assessment (the parent) first, then the
+        statements and the bank rows, and the users-file link LAST. A crash can
+        therefore leave an assessment without its link (invisible, fail closed,
+        and re-linked by ``_seed_admin`` on the next open) or without some
+        statements or bank rows (reported by reconcile as ``statement_missing``
+        / ``bank_missing`` and completed by saving again or by its
+        ``complete_saves`` repair); it can never leave a statement or a
+        link pointing at an assessment that does not exist.
+
+        RESUMABLE. Saving a record that is already stored no longer stops at
+        "already stored": it completes whatever a previous attempt did not
+        write (missing statements, bank rows, the link) and touches nothing
+        that exists, so a validation made in the meantime is not overwritten.
+        """
         _assert_prisma_flow(record)
-        existing = self.get_evaluation(record.id)
-        if existing is not None:
-            log.debug("Evaluation %s already stored \u2014 skipping.", record.id)
-            return
+        stored = self.conn.execute(
+            "SELECT project_id FROM evaluations WHERE id=?",
+            [record.id]).fetchone()
+        resumed = stored is not None
+        if resumed:
+            log.info("Evaluation %s is already stored; completing anything a "
+                     "previous attempt did not write.", record.id)
+            project_id = project_id or stored[0]
+        else:
+            project_id = self._insert_evaluation(record, project_id)
+        self._write_statements(record, only_missing=resumed)
+        # LAST: the users-file link. Until it exists the assessment is
+        # invisible to every project-scoped list (fail closed).
+        self._share(record.id, project_id)
+        log.info("%s evaluation %s (KER %s v%s)",
+                 "Completed" if resumed else "Saved",
+                 record.id, record.ker_id, record.version)
+
+    def _insert_evaluation(self, record: EvaluationRecord,
+                           project_id: str | None) -> str | None:
+        """INSERT the assessment row; returns the project it was filed under."""
         # Columns NAMED, not positional. A positional insert breaks silently
         # the next time the table gains a column, which is exactly what adding
         # project_id did — nine tests failed on a column-count mismatch rather
@@ -1168,7 +1799,6 @@ class CausalityStore:
                 "storing it as version %s instead.",
                 record.version, record.ker_id, moved_to)
             record.version = moved_to
-        self._share(record.id, project_id)
         self.conn.execute(
             "INSERT INTO evaluations (id,ker_id,version,snapshot_ver,"
             "is_canonical,payload,created_at,project_id) "
@@ -1184,20 +1814,34 @@ class CausalityStore:
                 project_id,
             ],
         )
+        return project_id
+
+    def _write_statements(self, record: EvaluationRecord, *,
+                          only_missing: bool = False) -> None:
         # NA-09: the subject comes from the RECORD, not from the statement — a
         # statement does not know what it was gathered for, and reading it off
         # the parent is what lets a key-event statement be stored beside a
         # relationship one without a second table.
         from backend.store.polymorphic_statements import subject_of
         subject_kind, subject_id = subject_of(record)
+        have_stmt: set[str] = set()
+        have_bank: set[str] = set()
+        if only_missing:
+            have_stmt = {r[0] for r in self.conn.execute(
+                "SELECT id FROM grounded_statements WHERE evaluation_id=?",
+                [record.id]).fetchall()}
+            have_bank = {r[0] for r in self.conn.execute(
+                "SELECT statement_id FROM statement_bank WHERE evaluation_id=?",
+                [record.id]).fetchall()}
         for stmt in record.statements:
-            self._upsert_statement(stmt, subject_kind=subject_kind,
-                                   subject_id=subject_id)
+            if stmt.id not in have_stmt:
+                self._upsert_statement(stmt, subject_kind=subject_kind,
+                                       subject_id=subject_id)
             # Bank only ORIGINALLY-grounded statements; reused copies (origin='bank')
             # already have their original in the bank, so re-banking would duplicate.
-            if getattr(stmt, "origin", "epmc") != "bank":
+            if (getattr(stmt, "origin", "epmc") != "bank"
+                    and stmt.id not in have_bank):
                 self._upsert_bank_entry(record, stmt)
-        log.info("Saved evaluation %s (KER %s v%s)", record.id, record.ker_id, record.version)
 
     def update_evaluation(self, record: EvaluationRecord) -> None:
         """Overwrite payload after re-assessment or override (statements unchanged)."""
@@ -1380,17 +2024,24 @@ class CausalityStore:
         self.conn.execute(
             """INSERT INTO grounded_statements
                    (id, evaluation_id, subject_kind, subject_id, consideration,
-                    status, payload, public_id)
-               VALUES (?,?,?,?,?,?,?,?)
+                    status, payload, public_id, source_licence, source_licence_url,
+                    licence_checked_at, quote_sha256, context_sha256, quote_offsets)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(id) DO UPDATE SET
                    subject_kind=excluded.subject_kind,
                    subject_id=excluded.subject_id,
                    status=excluded.status,
                    payload=excluded.payload,
-                   public_id=COALESCE(grounded_statements.public_id, excluded.public_id)""",
+                   public_id=COALESCE(grounded_statements.public_id, excluded.public_id),
+                   source_licence=excluded.source_licence,
+                   source_licence_url=excluded.source_licence_url,
+                   licence_checked_at=excluded.licence_checked_at,
+                   quote_sha256=excluded.quote_sha256,
+                   context_sha256=excluded.context_sha256,
+                   quote_offsets=excluded.quote_offsets""",
             [stmt.id, stmt.evaluation_id, subject_kind, str(subject_id),
              stmt.consideration_key, stmt.status.value, stmt.model_dump_json(),
-             stmt.public_id],
+             stmt.public_id, *_licence_values(stmt)],
         )
 
     def kers_for_public_ids(self, public_ids: list[str]) -> dict[str, list[dict]]:
@@ -1564,11 +2215,19 @@ class CausalityStore:
             """INSERT INTO statement_bank
                    (statement_id, evaluation_id, ker_id, upstream_title, downstream_title,
                     consideration, claim, supports, study_type, pmcid, mechanism,
-                    validation_status, payload, created_at, public_id, pmid)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    validation_status, payload, created_at, public_id, pmid,
+                    source_licence, source_licence_url, licence_checked_at,
+                    quote_sha256, context_sha256, quote_offsets)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(statement_id) DO UPDATE SET
                  validation_status=excluded.validation_status,
                  payload=excluded.payload,
+                 source_licence=excluded.source_licence,
+                 source_licence_url=excluded.source_licence_url,
+                 licence_checked_at=excluded.licence_checked_at,
+                 quote_sha256=excluded.quote_sha256,
+                 context_sha256=excluded.context_sha256,
+                 quote_offsets=excluded.quote_offsets,
                  public_id=COALESCE(statement_bank.public_id, excluded.public_id),
                  pmid=COALESCE(statement_bank.pmid, excluded.pmid)""",
             [
@@ -1588,6 +2247,7 @@ class CausalityStore:
                 record.created_at,
                 getattr(stmt, "public_id", None),
                 pmid,
+                *_licence_values(stmt),
             ],
         )
 
@@ -1666,7 +2326,9 @@ class CausalityStore:
         sql = (
             "SELECT statement_id, evaluation_id, ker_id, upstream_title, downstream_title, "
             "consideration, claim, supports, study_type, pmcid, validation_status, "
-            "CAST(created_at AS VARCHAR), public_id, pmid, payload FROM statement_bank"
+            "CAST(created_at AS VARCHAR), public_id, pmid, "
+            "COALESCE(source_licence, 'UNKNOWN'), source_licence_url, payload "
+            "FROM statement_bank"
         )
         clauses: list[str] = []
         params: list = []
@@ -1724,7 +2386,8 @@ class CausalityStore:
         cols = [
             "statement_id", "evaluation_id", "ker_id", "upstream_title", "downstream_title",
             "consideration", "claim", "supports", "study_type", "pmcid",
-            "validation_status", "created_at", "public_id", "pmid", "payload",
+            "validation_status", "created_at", "public_id", "pmid",
+            "source_licence", "source_licence_url", "payload",
         ]
         out = [dict(zip(cols, r)) for r in rows]
         # The verbatim quotation is the evidence; the claim is the reading of it.
@@ -1781,7 +2444,10 @@ class CausalityStore:
 
     def save_validation(self, v: UserValidation) -> None:
         self.conn.execute(
-            "INSERT OR REPLACE INTO user_validations VALUES (?,?,?,?,?,?,?)",
+            # Columns NAMED: a split store's table also has legacy_session.
+            "INSERT OR REPLACE INTO user_validations (id,evaluation_id,"
+            "user_session,statement_id,action,rationale,timestamp) "
+            "VALUES (?,?,?,?,?,?,?)",
             [v.id, v.evaluation_id, v.user_session,
              v.statement_id, v.action.value if hasattr(v.action, 'value') else v.action,
              v.rationale, v.timestamp],
@@ -1813,59 +2479,6 @@ class CausalityStore:
             for r in rows
         ]
 
-    # ── JATS cache ────────────────────────────────────────────────────────────
-
-    def cache_jats(self, pmcid: str, xml_text: str, fetched_at,
-                   *, sha256: str | None = None) -> str:
-        """Store ONE revision of a paper's JATS body; return its content address.
-
-        A later fetch of the same PMCID adds a revision instead of replacing the
-        stored body: PMC revises open-access full text, and an evaluation is
-        grounded in the exact bytes it read. Keyed on (pmcid, jats_sha256),
-        INSERT OR REPLACE can therefore only ever rewrite bytes identical to
-        those already there.
-        """
-        sha = sha256 or jats_digest(xml_text)
-        self.conn.execute(
-            "INSERT OR REPLACE INTO pmcid_cache "
-            "(pmcid, jats_sha256, jats_xml, fetched_at) VALUES (?,?,?,?)",
-            [pmcid, sha, xml_text, fetched_at],
-        )
-        return sha
-
-    def get_cached_jats(self, pmcid: str, sha: str | None = None) -> str | None:
-        """The cached body: the newest revision, or the exact one named by ``sha``.
-
-        Newest-by-default keeps a routine run on the current text. A replay
-        passes the sha the original run recorded, which is the only way to read
-        the same text twice once a paper has more than one revision.
-        """
-        if sha:
-            row = self.conn.execute(
-                "SELECT jats_xml FROM pmcid_cache WHERE pmcid=? AND jats_sha256=?",
-                [pmcid, sha],
-            ).fetchone()
-        else:
-            row = self.conn.execute(
-                "SELECT jats_xml FROM pmcid_cache WHERE pmcid=? "
-                "ORDER BY fetched_at DESC, jats_sha256 DESC LIMIT 1",
-                [pmcid],
-            ).fetchone()
-        return row[0] if row else None
-
-    def list_jats_revisions(self, pmcid: str) -> list[dict]:
-        """Every stored revision of one paper, newest first."""
-        rows = self.conn.execute(
-            # CAST: DuckDB 2.0 needs pytz to hand a TIMESTAMPTZ back to Python and
-            # pytz is not a declared dependency of this project, so every
-            # timestamp this module returns is an ISO-8601 string.
-            "SELECT jats_sha256, CAST(fetched_at AS VARCHAR), length(jats_xml) "
-            "FROM pmcid_cache "
-            "WHERE pmcid=? ORDER BY fetched_at DESC, jats_sha256 DESC",
-            [pmcid],
-        ).fetchall()
-        return [{"jats_sha256": r[0], "fetched_at": r[1], "length": r[2]} for r in rows]
-
     # ── Corpus manifest ───────────────────────────────────────────────────────
 
     #: Column order of ``corpus_manifest``, used by both helpers below so the
@@ -1873,6 +2486,7 @@ class CausalityStore:
     MANIFEST_COLUMNS: tuple[str, ...] = (
         "evaluation_id", "rank", "source", "pmcid", "pmid", "doi",
         "fulltext_status", "fetched_at", "jats_sha256", "paragraph_count",
+        "licence", "licence_url", "licence_source",
     )
 
     def save_corpus_manifest(self, evaluation_id: str, rows: list[dict]) -> int:
@@ -1897,7 +2511,7 @@ class CausalityStore:
 
     def get_corpus_manifest(self, evaluation_id: str) -> list[dict]:
         """This evaluation's manifest in fetch order."""
-        # fetched_at is cast for the reason given in list_jats_revisions.
+        # CAST: DuckDB needs pytz to hand a TIMESTAMPTZ to Python; timestamps leave as ISO strings.
         cols = ",".join(
             f"CAST({c} AS VARCHAR)" if c == "fetched_at" else c
             for c in self.MANIFEST_COLUMNS
@@ -1916,4 +2530,6 @@ class CausalityStore:
         with their threads. Closing ``self.conn`` here would close only the
         calling thread's cursor and leave the file locked.
         """
+        if self._split:
+            self.checkpoint_all()
         self._conn.close()

@@ -135,10 +135,24 @@ def _register_global_migrations() -> None:
     migration anybody can apply out of order.
     """
     for number, name, _sql in MIGRATIONS:
+        # Home is users (it creates project_items and membership_requests and
+        # alters users and projects); evaluations and aop_evaluations are
+        # altered through the cursor's search path in the assessments file.
         register_migration(_GLOBAL_MIGRATION_BASE + number,
                            f"{name} (entities layer)",
-                           _m006_project_items_and_identity)
+                           _m006_project_items_and_identity,
+                           dbs=("users", "assessments"))
 
+
+def _m028_users_deleted_at(conn) -> None:
+    """Rollout step 5: a deleted account stays as a tombstone row (id and
+    deleted_at only), so ids written into records keep meaning something."""
+    conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ")
+
+
+# 27 is reserved for NRL-03 (see db.py); 28 and 29 belong to step 5.
+register_migration(28, "users.deleted_at (tombstone)", _m028_users_deleted_at,
+                   dbs=("users",))
 
 _register_global_migrations()
 

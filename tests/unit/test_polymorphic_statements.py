@@ -218,6 +218,9 @@ def test_a_fresh_database_and_a_migrated_one_have_the_same_shape(
     conn = _pre_na09_database(tmp_path / "pre4.duckdb")
     try:
         _apply_migration_13(conn)
+        from backend.store.db import _m032_statement_licence
+        conn.execute("CREATE TABLE IF NOT EXISTS statement_bank (statement_id VARCHAR)")
+        _m032_statement_licence(conn)
         migrated = {r[1] for r in conn.execute(
             "PRAGMA table_info('grounded_statements')").fetchall()}
     finally:
@@ -225,7 +228,10 @@ def test_a_fresh_database_and_a_migrated_one_have_the_same_shape(
     assert fresh == migrated
 
 
-def test_migration_13_is_recorded(store):
+def test_migration_13_is_recorded(tmp_path, monkeypatch):
+    # Single-file layout: every version is recorded in the one schema_meta.
+    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+    store = CausalityStore(str(tmp_path / "single.duckdb"))
     taken = {r[0] for r in store.conn.execute(
         "SELECT version FROM schema_meta").fetchall()}
     assert 13 in taken
@@ -234,3 +240,4 @@ def test_migration_13_is_recorded(store):
     # asserted, so a later lane cannot quietly take either.
     assert 6 in taken, "migration 6 belongs to backend.store.entities_db (NA-05)"
     assert 27 not in taken, "migration 27 is reserved for NRL-03 (D-10)"
+    store.close()

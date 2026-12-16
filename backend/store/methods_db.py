@@ -278,8 +278,11 @@ FROM method_ke_link;
 
 
 def _columns(conn, table: str) -> set[str]:
+    # Filtered on the catalogue: a split store lists every attached file here,
+    # and the cursor's first catalogue is the file this module's tables are in.
     rows = conn.execute(
-        "SELECT column_name FROM information_schema.columns WHERE table_name = ?",
+        "SELECT column_name FROM information_schema.columns WHERE table_name = ? "
+        "AND table_catalog = current_database()",
         [table]).fetchall()
     return {r[0] for r in rows}
 
@@ -353,19 +356,19 @@ def register_store_migrations() -> None:
     from backend.store.db import register_migration
 
     register_migration(17, "source_record: shared source and citation register (NF-04)",
-                       _apply_migration_14)
+                       _apply_migration_14, dbs=("assessments",))
     register_migration(18, "catalogue_method: EMOD Assay columns and authority (NM-03, NM-10)",
-                       _apply_migration_15)
+                       _apply_migration_15, dbs=("assessments",))
     register_migration(19, "method_ke_link: observation semantics (NM-04)",
-                       _apply_migration_16)
+                       _apply_migration_16, dbs=("assessments",))
     register_migration(20, "catalogue_test_system, catalogue_method_ref (NM-03)",
-                       _apply_migration_17)
+                       _apply_migration_17, dbs=("assessments",))
     register_migration(21, "catalogue_provenance: PROV-O mapping (NM-03)",
-                       _apply_migration_18)
+                       _apply_migration_18, dbs=("assessments",))
     register_migration(22, "m2a_field and the EMOD-named views (NM-03, NM-05)",
-                       _apply_migration_19)
+                       _apply_migration_19, dbs=("assessments",))
     register_migration(23, "wiki_span: span anchors into the AOP-Wiki snapshot (NM-06)",
-                       _apply_migration_20)
+                       _apply_migration_20, dbs=("assessments",))
 
 
 register_store_migrations()

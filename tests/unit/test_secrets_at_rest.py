@@ -227,8 +227,8 @@ def test_rotation_rewraps_every_row(live, monkeypatch):
     # Under the new key every value reads back; under the old one none do.
     monkeypatch.setenv("PONDER_KEK", new.decode())
     uid = app_mod._store.get_user_by_email("root@example.test")["id"]
-    blob = app_mod._store.conn.execute(
-        "SELECT api_key_encrypted FROM users WHERE id=?", [uid]).fetchone()[0]
+    # Step 3: the saved key is in the secrets store, not the users column.
+    blob = app_mod._store.secrets.get(uid)
     assert acc.decrypt_key(blob, aad=uid) == SEEDED_KEY
     monkeypatch.setenv("PONDER_KEK", KEK)
     with pytest.raises(acc.SecretUnreadable):
@@ -299,7 +299,9 @@ def test_a_legacy_row_is_migrated_and_then_reads(live, monkeypatch):
 
     report = migrate_user_keys(app_mod._store, True)
     assert report["from_legacy"] == 1, report
-    blob = app_mod._store.conn.execute(
-        "SELECT api_key_encrypted FROM users WHERE id=?", [uid]).fetchone()[0]
+    # Converted to v2 and moved into the secrets store; the column is emptied.
+    blob = app_mod._store.secrets.get(uid)
+    assert app_mod._store.conn.execute(
+        "SELECT api_key_encrypted FROM users WHERE id=?", [uid]).fetchone()[0] is None
     assert acc.is_encrypted(blob)
     assert acc.decrypt_key(blob, aad=uid) == SEEDED_KEY

@@ -1,9 +1,9 @@
 """verify_corpus: a stored run's evidence must still match its source.
 
-Ponder's JATS cache never expires — deliberately, since that is what made the 20
-replicates comparable — so a stored run depends on an unversioned cache. These
-tests cover the acceptance criterion for the checkable corpus: 0 changed bodies on
-a fresh record, exactly 1 after mutating one cached body by a single character.
+Ponder keeps no article text, so verification re-fetches each body through the
+licence gate. These tests cover 0 changed bodies on a fresh record, exactly 1
+after one body differs by a single character, and a refused paper reported as
+unverifiable. The network is faked.
 """
 
 from __future__ import annotations
@@ -33,8 +33,6 @@ class _FakeStore:
     def get_evaluation(self, eval_id):
         return self._record if eval_id == self._record.id else None
 
-    def get_cached_jats(self, pmcid):
-        return self._bodies.get(pmcid)
 
 
 class _Rec:
@@ -50,9 +48,21 @@ def _run_main(monkeypatch, record, bodies, argv):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
+    import backend.retrieval as retrieval
+    import backend.retrieval.epmc as epmc_mod
     import backend.store.db as db
+
+    class _FakeEpmc:
+        def register_licences(self, articles):
+            pass
+
+        def fetch_fulltext_xml(self, pmcid):
+            return bodies.get(pmcid)
+
     monkeypatch.setattr(db, "CausalityStore", lambda *a, **k: _FakeStore(record, bodies))
-    monkeypatch.setattr(sys, "argv", ["verify_corpus.py", *argv])
+    monkeypatch.setattr(retrieval, "EpmcClient", _FakeEpmc)
+    monkeypatch.setattr(epmc_mod, "fetch_metadata_for_pmcids", lambda ids: [])
+    monkeypatch.setattr(sys, "argv", ["verify_corpus.py", *argv, "--refetch"])
     return mod.main()
 
 

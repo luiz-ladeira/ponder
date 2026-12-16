@@ -341,6 +341,7 @@ def _modulating_inner(record) -> str:
 
 
 def _references_inner(record) -> str:
+    from backend.export.source_licence import for_source_paper
     from backend.retrieval.links import paper_url
     meta_by_pmcid = {m["pmcid"]: m for m in (record.articles_metadata or [])}
     ordered = list(dict.fromkeys(s.span.pmcid for s in record.statements if s.span))
@@ -364,7 +365,8 @@ def _references_inner(record) -> str:
             txt = esc(entry)
         if not complete:
             txt = f'<span style="color:#92400e">{txt}</span>' 
-        items.append(f"<li>{txt}{link}</li>")
+        lic = esc(f" [{for_source_paper(pmcid, record.articles_metadata).label}]")
+        items.append(f"<li>{txt}{link}{lic}</li>")
     return f'<ol>{"".join(items)}</ol>'
 
 

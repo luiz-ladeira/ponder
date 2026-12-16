@@ -99,10 +99,10 @@ def register_store_migrations() -> None:
 
     register_migration(
         8, "ontology_release, ontology_term, ontology_ancestor (NM-02)",
-        _apply_migration_8)
+        _apply_migration_8, dbs=("assessments",))
     register_migration(
         9, "ke_component: key-event components with ontology IRIs (NO-03)",
-        _apply_migration_9)
+        _apply_migration_9, dbs=("assessments",))
 
 
 register_store_migrations()

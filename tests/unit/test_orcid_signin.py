@@ -93,6 +93,7 @@ def world(monkeypatch):
         monkeypatch.setenv("PONDER_ADMIN_EMAIL", "root@example.test")
         monkeypatch.setenv("PONDER_ADMIN_PASSWORD", "seededadminpassword")
         monkeypatch.setenv("PONDER_THROTTLE", "off")
+        monkeypatch.setenv("PONDER_ORCID", "on")
         monkeypatch.setenv("ORCID_ENV", "sandbox")
         monkeypatch.setenv("ORCID_CLIENT_ID", CLIENT_ID)
         monkeypatch.setenv("ORCID_CLIENT_SECRET", CLIENT_SECRET)
@@ -423,3 +424,14 @@ def test_a_link_writes_an_audit_row(world):
         "SELECT action, after_value FROM admin_audit WHERE subject_id=?",
         [uid]).fetchall()
     assert ("user.link_orcid", IID) in [(r[0], r[1]) for r in rows]
+
+
+def test_orcid_stays_off_without_the_switch(monkeypatch):
+    from backend.api import orcid
+    monkeypatch.setenv("ORCID_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("ORCID_CLIENT_SECRET", CLIENT_SECRET)
+    monkeypatch.setenv("ORCID_REDIRECT_URI", REDIRECT)
+    monkeypatch.delenv("PONDER_ORCID", raising=False)
+    assert orcid.is_configured() is False
+    monkeypatch.setenv("PONDER_ORCID", "on")
+    assert orcid.is_configured() is True

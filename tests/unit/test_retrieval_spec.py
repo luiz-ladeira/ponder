@@ -19,6 +19,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend.retrieval.licence import Licence
+
 import pytest
 
 from backend.models import (
@@ -45,6 +47,7 @@ class _Art:
         self.pmcid, self.pmid, self.doi = pmcid, pmid, doi
         self.title, self.authors, self.journal, self.year = "T", [], "J", "2020"
         self.abstract, self.pub_types = "", []
+        self.licence, self.licence_url, self.licence_source = Licence.CC_BY, None, "search_result"
 
     def apa7_citation(self):
         return "A (2020). T. J."
@@ -275,7 +278,8 @@ def test_orchestrator_path_carries_a_complete_fingerprint(tmp_path: Path, monkey
         return [_Art("PMC1", pmid="11"), _Art("PMC2", pmid="22")], [query], 31
 
     class _FakeEpmc:
-        def __init__(self, store=None): pass
+        def __init__(self, store=None, cache=None): pass
+        def register_licences(self, articles): pass
         def fetch_fulltext_xml(self, pmcid, **kw):
             return "<article><body><sec><p>Body text.</p></sec></body></article>" \
                 if pmcid == "PMC1" else None

@@ -104,10 +104,10 @@ def register_store_migrations() -> None:
 
     register_migration(
         10, "catalogue_method: the methods catalogue (NM-11, NM-13, NM-14)",
-        _apply_migration_10)
+        _apply_migration_10, dbs=("assessments",))
     register_migration(
         11, "method_ke_link: method reuse across key events (NM-12)",
-        _apply_migration_11)
+        _apply_migration_11, dbs=("assessments",))
 
 
 register_store_migrations()

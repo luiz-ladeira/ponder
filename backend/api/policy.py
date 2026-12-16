@@ -20,6 +20,8 @@ Capabilities come from ``accounts.CAN``:
                  because each rewrites or supersedes the assessment itself.
 * ``admin``    — installation-wide: settings, the AOP-Wiki snapshot, user and
                  project administration.
+* ``integrity``: checking and repairing consistency across the database files.
+                 Administrators only, with a refusal that names what it guards.
 
 Project resolution is implicit: where a path carries ``eval_id`` the middleware
 looks up which project that evaluation belongs to, so a route cannot forget to
@@ -168,6 +170,12 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # added later that should have been narrower, and the point of this table
     # is that nothing is classified by accident.
     ("GET", "/admin/overview"): "admin",
+    # Rollout step 4: the cross-file consistency check and its repair. A tier of
+    # its own (administrators only) so the refusal can say what it protects.
+    ("GET", "/admin/reconcile"): "integrity",
+    ("POST", "/admin/reconcile/repair"): "integrity",
+    ("POST", "/admin/backup"): "integrity",
+    ("POST", "/admin/release"): "integrity",
     ("POST", "/admin/users"): "admin",
     # What this project holds (NA-16). Scoped the same way and for the same
     # reason: the list of AOPs in a project names what the project is working
@@ -214,6 +222,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # Who shares this project. Any member may see it; the middleware resolves
     # the project from the path, so a non-member gets 404.
     ("GET", "/projects/{project_id}/members"): "read",
+    # Names are shown to members of the project only (step 5). In the "read"
+    # tier on purpose: a non-member gets the middleware's uniform 404, the
+    # same as for any project they cannot see, because a distinguishable
+    # refusal would tell them which ids belong to people.
+    ("GET", "/projects/{project_id}/people"): "read",
     # NP-01. The control belongs to the holder of ``administer`` on the
     # project; a system administrator passes the same check, which is the
     # override the task asks for.
@@ -246,7 +259,7 @@ PENDING_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({
 
 #: Capabilities that are about the account's standing in the installation
 #: rather than about one project. Ordered weakest first.
-TIER_CAPABILITIES = ("public", "signed_in", "approved", "admin")
+TIER_CAPABILITIES = ("public", "signed_in", "approved", "admin", "integrity")
 
 
 def is_tier(capability: str) -> bool:

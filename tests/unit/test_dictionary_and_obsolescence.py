@@ -52,10 +52,32 @@ def test_the_document_renders_every_table_and_the_views(store):
     assert text.startswith("# Ponder data dictionary")
     for table in ("catalogue_method", "method_ke_link", "source_record",
                   "entity_term", "stressor_xref", "retired_id"):
-        assert f"## `{table}`" in text
+        assert f"### `{table}`" in text
     assert "**no entry**" not in text
     for view in dd.VIEW_NOTES:
         assert f"`{view}`" in text
+
+
+def test_the_document_is_grouped_by_file(store):
+    from backend.store import catalogue_map as cmap
+    text = dd.as_markdown(store.conn)
+    heads = {cmap.ASSESSMENTS: "## File: `assessments.duckdb`",
+             cmap.STATEMENTS: "## File: `statements.duckdb`",
+             cmap.USERS: "## File: `users.duckdb`"}
+    spans = {}
+    for db, head in heads.items():
+        assert head in text
+        start = text.index(head)
+        later = [text.index(h) for h in list(heads.values()) + ["## In every file"]
+                 if text.index(h) > start]
+        spans[db] = text[start:min(later)]
+    assert "### `users`" in spans[cmap.USERS]
+    assert "### `user_validations`" in spans[cmap.STATEMENTS]
+    assert "### `evaluations`" in spans[cmap.ASSESSMENTS]
+    assert "### `schema_meta`" in text[text.index("## In every file"):]
+    assert "## Unassigned" not in text
+    assert "`legacy_session`" in text and "`user_session`" in text
+    assert "shareable only through the filtered release export" in text.lower()
 
 
 def test_the_shipped_document_is_the_generated_one(store):

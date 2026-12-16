@@ -123,8 +123,72 @@ def _register_global_migrations() -> None:
             conn.execute(_sql)
 
         register_migration(_GLOBAL_MIGRATION_BASE + number,
-                           f"{name} (authored layer)", _apply)
+                           f"{name} (authored layer)", _apply,
+                           dbs=("assessments",))
 
+
+UNKNOWN_USER = "unknown_user"
+
+
+def _m029_authors_to_ids(conn) -> None:
+    """Rollout step 5: authorship is a user id, not a name or e-mail.
+
+    A stored name or e-mail becomes the matching account's id; a value that is
+    already an id stays; anything else (including a name two accounts share)
+    becomes the neutral marker. Idempotent. The stored etag is left alone: it
+    stays a valid If-Match token and the next update recomputes it. Plain
+    autocommit statements: users and authored_* may be different files.
+    """
+    try:
+        users = conn.execute("SELECT id, name, email FROM users").fetchall()
+    except Exception:          # noqa: BLE001 - no users table here: nothing to map
+        users = []
+    ids = {u[0] for u in users}
+    by_email = {(u[2] or "").strip().lower(): u[0] for u in users if u[2]}
+    names: dict[str, str | None] = {}
+    for uid, name, _e in users:
+        key = (name or "").strip().lower()
+        if key:
+            names[key] = None if key in names else uid      # ambiguous -> none
+
+    def to_id(value):
+        if not value or value == UNKNOWN_USER or value in ids:
+            return value
+        key = str(value).strip().lower()
+        return by_email.get(key) or names.get(key) or UNKNOWN_USER
+
+    for table, cols in (("authored_entities", ("created_by", "deleted_by")),
+                        ("authored_entity_versions", ("created_by",))):
+        key = "id" if table == "authored_entities" else "entity_id, version"
+        for col in cols:
+            for row in conn.execute(
+                    f"SELECT {key}, {col} FROM {table} "
+                    f"WHERE {col} IS NOT NULL").fetchall():
+                new = to_id(row[-1])
+                if new != row[-1]:
+                    where = ("id=?" if table == "authored_entities"
+                             else "entity_id=? AND version=?")
+                    conn.execute(f"UPDATE {table} SET {col}=? WHERE {where}",
+                                 [new, *row[:-1]])
+    for ent, ver, payload in conn.execute(
+            "SELECT entity_id, version, CAST(payload AS VARCHAR) "
+            "FROM authored_entity_versions").fetchall():
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("authored_by"):
+            new = to_id(data["authored_by"])
+            if new != data["authored_by"]:
+                data["authored_by"] = new
+                conn.execute(
+                    "UPDATE authored_entity_versions SET payload=? "
+                    "WHERE entity_id=? AND version=?",
+                    [json.dumps(data), ent, ver])
+
+
+register_migration(29, "authorship as user ids (authored layer)",
+                   _m029_authors_to_ids, dbs=("assessments",))
 
 _register_global_migrations()
 

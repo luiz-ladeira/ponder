@@ -30,6 +30,7 @@ from backend.app_info import (
 )
 # NA-21: one source label, consumed by every renderer, including this one.
 from backend.synthesis.source_labels import label_text
+from backend.export.source_licence import for_source_paper, quote_for_release
 from backend.api.settings_mgr import (
     apply_saved_settings,
     reset_caps_to_recommended,
@@ -56,6 +57,7 @@ from backend.models import (
     UserValidation,
 )
 from backend.retrieval import EpmcClient, EpmcUnavailable, JatsChunker, search_articles
+from backend.retrieval import fulltext_cache
 from backend.retrieval.passage_store import PassageStore
 from backend.store import CausalityStore
 from backend.synthesis import build_ker_xml, render_report, validate_xml
@@ -97,8 +99,9 @@ class _JobRegistry(dict):
 
     def __setitem__(self, key, value):
         if isinstance(value, dict) and "owner_id" not in value:
-            from backend.api.caller_key import CURRENT_USER_ID
-            value = {**value, "owner_id": CURRENT_USER_ID.get() or None}
+            from backend.api.caller_key import CURRENT_SESSION_DIGEST, CURRENT_USER_ID
+            value = {**value, "owner_id": CURRENT_USER_ID.get() or None,
+                     "session_digest": CURRENT_SESSION_DIGEST.get() or None}
         super().__setitem__(key, value)
 
 
@@ -159,6 +162,10 @@ async def startup() -> None:
     apply_saved_settings()          # non-secret settings only; keys stay encrypted
     reset_caps_to_recommended()     # caps are session-scoped: start from recommended each run
     _store = CausalityStore()
+    _store.on_session_ended = _on_session_ended
+    asyncio.create_task(fulltext_cache.sweeper(_session_is_live))
+    from backend.assessment.grounding_diagnostics import purge as _purge_grounding_debug
+    _purge_grounding_debug()        # a dump from an earlier process never survives a start
     # NA-20. The snapshot this instance read is registered as a release, so a
     # stored quote resolves to the release it came from rather than to a bare
     # version string. Provenance is never fatal to start-up.
@@ -198,6 +205,38 @@ async def startup() -> None:
     if not segmenter_available():
         log.error("pysbd is not installed in this environment. Assessments are "
                   "refused until it is: %s", SEGMENTER_INSTALL_HINT)
+
+
+def _on_session_ended(digests: list[str], user_id: str | None, revoked: bool) -> None:
+    """``store.on_session_ended``: empty the session's full-text cache. A
+    logout or an expiry stops there (a running job works from its own copy); an
+    admin revoke or a disabled account also cancels that user's jobs."""
+    fulltext_cache.CACHE.end_sessions(digests)
+    if not revoked or not user_id:
+        return
+    fulltext_cache.CACHE.purge_user(user_id)
+    for job in list(_jobs.values()):
+        if job.get("owner_id") == user_id and job.get("status") in ("queued", "running"):
+            job["cancelled"] = True
+            job["status"] = "cancelled"
+
+
+def _session_is_live(digest: str) -> bool:
+    if digest == fulltext_cache.LOCAL_KEY:
+        return True
+    row = _store.conn.execute(
+        "SELECT 1 FROM sessions WHERE token=? "
+        "AND (expires_at IS NULL OR expires_at > now())", [digest]).fetchone()
+    return row is not None
+
+
+fulltext_cache.set_liveness(_session_is_live)
+
+
+def _job_cache(job_id: str):
+    """The full-text workspace of the session that started this job."""
+    job = _jobs.get(job_id, {})
+    return fulltext_cache.workspace_for(job.get("session_digest"), job.get("owner_id"))
 
 
 def _require_segmenter() -> None:
@@ -430,7 +469,6 @@ class KerRequest(BaseModel):
     # endpoints. When set, ``ker_id`` is generated rather than looked up.
     custom_ker: CustomKerSpec | None = None
     force_new: bool = False
-    user_session: str = "anonymous"
     # Defaults come from saved settings (or recommended if not set).
     # Evaluated at request time so a settings change takes effect without restart.
     max_articles: int | None = None   # articles retrieved from EPMC
@@ -461,14 +499,27 @@ class ValidationRequest(BaseModel):
     # not sit there doing nothing.
     action: str
     rationale: str | None = None
-    user_session: str = "anonymous"
 
 
 class BankValidationRequest(BaseModel):
     """Validate a statement from the bank (statement_id comes from the path)."""
     action: str  # "accepted" | "rejected"
     rationale: str | None = None
-    user_session: str = "anonymous"
+
+
+def _reviewer_id(request: Request) -> str:
+    """The id to record against a validation or override: the authenticated
+    caller's users.id, never anything the client sent. A client that still
+    posts ``user_session`` has it ignored (pydantic drops unknown fields)."""
+    caller = getattr(request.state, "caller", None)
+    if caller is None:
+        raise HTTPException(401, "Sign in to record a review.")
+    uid = (caller.user_id or "").strip()
+    if not uid or uid.lower() == "anonymous":
+        raise HTTPException(401, "Sign in to record a review.")
+    if not caller.is_approved:
+        raise HTTPException(403, "Your account has not been approved yet.")
+    return uid
 
 
 # ── endpoints ─────────────────────────────────────────────────────────────────
@@ -1231,12 +1282,13 @@ def _export_fitness_summary(record) -> dict:
 
 
 class AcceptCompletePayload(BaseModel):
-    accepted_by: str
+    accepted_by: str = ""     # ignored: the authenticated caller's id is recorded
     note: str = ""
 
 
 @app.post("/evaluation/{eval_id}/accept-complete")
-async def accept_complete(eval_id: str, payload: AcceptCompletePayload):
+async def accept_complete(eval_id: str, payload: AcceptCompletePayload,
+                          request: Request):
     """Declare a partial run complete without reading the outstanding papers.
 
     Recorded with who and when rather than applied silently: a run that read 57
@@ -1247,9 +1299,7 @@ async def accept_complete(eval_id: str, payload: AcceptCompletePayload):
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
-    who = payload.accepted_by.strip()
-    if not who:
-        raise HTTPException(400, "accepted_by is required: an override must name who made it.")
+    who = _reviewer_id(request)   # never the client's claim (step 5)
     if record.completeness is None:
         raise HTTPException(
             409,
@@ -1272,6 +1322,9 @@ async def accept_complete(eval_id: str, payload: AcceptCompletePayload):
     }
 
 
+_RETRY_MAX_PMCIDS = 200
+
+
 @app.post("/evaluation/{eval_id}/retry-unread")
 async def retry_unread(eval_id: str, pmcids: list[str] | None = None):
     """Re-attempt retrieval and reading for the unread papers only.
@@ -1286,13 +1339,31 @@ async def retry_unread(eval_id: str, pmcids: list[str] | None = None):
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
-    targets = [p.strip() for p in (pmcids or []) if p.strip()] or [
-        u.pmcid for u in (record.unread_papers or [])
-        # "not_requested" papers were never attempted because the walk met its
-        # target; retrying them would widen the corpus rather than repair it, so
-        # they are excluded unless named explicitly.
-        if u.kind != "not_requested"
-    ]
+    from backend.assessment.failure_ledger import NOT_ATTEMPTED_KINDS
+    from backend.retrieval.licence import valid_pmcid
+    if pmcids:
+        # Caller-named ids are validated and must belong to this evaluation's own
+        # corpus: the route must not become a way to fetch an arbitrary PMCID.
+        if len(pmcids) > _RETRY_MAX_PMCIDS:
+            raise HTTPException(422, f"Name at most {_RETRY_MAX_PMCIDS} PMCIDs per retry.")
+        named = [valid_pmcid(p) for p in pmcids]
+        if not all(named):
+            raise HTTPException(422, "Every PMCID must look like PMC followed by digits.")
+        own = ({u.pmcid for u in (record.unread_papers or [])}
+               | set(record.pmcids_retrieved or []))
+        stray = [p for p in named if p not in own]
+        if stray:
+            raise HTTPException(422, f"Not part of this evaluation's corpus: {', '.join(stray[:5])}")
+        targets = list(dict.fromkeys(named))
+    else:
+        targets = [
+            u.pmcid for u in (record.unread_papers or [])
+            # "not_requested" papers were never attempted because the walk met its
+            # target; retrying them would widen the corpus rather than repair it, so
+            # they are excluded unless named explicitly. Papers refused on licence
+            # grounds are excluded for good: asking again changes nothing.
+            if u.kind not in NOT_ATTEMPTED_KINDS
+        ]
     if not targets:
         raise HTTPException(
             409,
@@ -1331,15 +1402,24 @@ async def _run_retry_unread_job(job_id: str, eval_id: str, pmcids: list[str]) ->
 
         progress(f"Retrying {len(pmcids)} unread paper(s): {', '.join(pmcids[:10])}"
                  + (" \u2026" if len(pmcids) > 10 else ""))
-        epmc = EpmcClient(store=_store)
+        epmc = EpmcClient(cache=_job_cache(job_id))
         chunker = JatsChunker()
 
+        # Bare PMCIDs carry no licence, so resolve them with one batched metadata
+        # lookup before any download. An id missing from the answer, or a failed
+        # lookup, stays UNKNOWN and is refused by the gate.
+        from backend.retrieval.epmc import fetch_metadata_for_pmcids
+        from backend.retrieval.licence import Licence
+
         class _Candidate:
+            licence = Licence.UNKNOWN
+
             def __init__(self, pmcid: str) -> None:
                 self.pmcid = pmcid
 
+        found = {m.pmcid: m for m in await asyncio.to_thread(fetch_metadata_for_pmcids, pmcids)}
         res = await fetch_full_texts(
-            [_Candidate(p) for p in pmcids], epmc, chunker, len(pmcids),
+            [found.get(p) or _Candidate(p) for p in pmcids], epmc, chunker, len(pmcids),
             progress=progress,
             concurrency=int(os.environ.get("FETCH_CONCURRENCY", "8")),
             cancel_check=lambda: _cancelled(job_id),
@@ -1481,7 +1561,8 @@ async def woe_rollup_modes():
 async def db_debug():
     """Diagnostic: raw table counts and first row sample."""
     import os as _os
-    db_path = _os.getenv("DB_PATH", "data/causality.duckdb")
+    from backend.store.catalogue_map import primary_db_path
+    db_path = primary_db_path()
     count = _store.conn.execute("SELECT COUNT(*) FROM evaluations").fetchone()[0]
     sample = _store.conn.execute(
         "SELECT id, ker_id, version, created_at FROM evaluations ORDER BY created_at DESC LIMIT 5"
@@ -2065,7 +2146,7 @@ and listed in the report's Expert Actions section.</p>
   <tr><td>LLM provider: Anthropic Claude (the only adapter in this version)</td><td>claude-sonnet-5-5 (default); claude-haiku-5-5 / claude-opus-5-5 (optional)</td><td>Commercial API (Anthropic)</td><td>Query gen, evidence grounding loop, per-paper extraction, rating derivation, topic prose. The provider and model that actually ran are recorded with each run.</td></tr>
   <tr><td>sentence-transformers</td><td>all-MiniLM-L6-v2 (384-dim)</td><td>MIT</td><td>Passage embeddings for hybrid retrieval</td></tr>
   <tr><td>rank-bm25</td><td>0.2.2</td><td>Apache 2.0</td><td>BM25Okapi passage scoring</td></tr>
-  <tr><td>Europe PMC REST API</td><td>v5 / v6 (search, fullTextXML)</td><td>CC BY 4.0 (API usage per EBI terms)</td><td>Article search, full-text JATS XML retrieval</td></tr>
+  <tr><td>Europe PMC REST API</td><td>v5 / v6 (search, fullTextXML)</td><td>Europe PMC terms of use (<a href="https://europepmc.org/Terms" target="_blank" rel="noopener">europepmc.org/Terms</a>). Each article carries its own licence; Ponder downloads full text only for papers whose licence it can read and allows.</td><td>Article search, full-text JATS XML retrieval</td></tr>
   <tr><td>AOP-Wiki public JSON endpoints</td><td><code>aopwiki.org/*.json</code>, read at the time shown on each field</td><td>CC BY SA 4.0</td><td>KER / KE structure, AOP membership (structure only, not ratings). Every field carries the source and the time it was read; the pinned snapshot is the reference copy.</td></tr>
   <tr><td>DuckDB</td><td>≥0.10</td><td>MIT</td><td>PonderDB — local evaluation storage (EvaluationRecord, statements, validations)</td></tr>
   <tr><td>FastAPI</td><td>≥0.110</td><td>MIT</td><td>REST API + SSE progress streaming</td></tr>
@@ -2127,7 +2208,10 @@ a 10-second backoff is applied before the next tenacity retry. Persistent 503/ti
   <tr><td><code>NCBI_API_KEY</code></td><td>optional</td><td>NCBI E-utilities key (higher rate limits for taxon-id resolution)</td></tr>
   <tr><td><code>EPMC_API_BASE</code></td><td>https://www.ebi.ac.uk/europepmc/webservices/rest</td><td>Override for dev/proxy</td></tr>
   <tr><td><code>AOPWIKI_DUMP_PATH</code></td><td>data/aop-wiki-snapshot.xml</td><td>Local AOP-Wiki snapshot path</td></tr>
-  <tr><td><code>DB_PATH</code></td><td>data/causality.duckdb</td><td>PonderDB file path</td></tr>
+  <tr><td><code>DB_PATH</code></td><td>data/causality.duckdb</td><td>PonderDB file path (deprecated alias of <code>ASSESSMENTS_DB_PATH</code>)</td></tr>
+  <tr><td><code>ASSESSMENTS_DB_PATH</code></td><td>(DB_PATH)</td><td>Main (assessments) file; wins over <code>DB_PATH</code></td></tr>
+  <tr><td><code>STATEMENTS_DB_PATH</code>, <code>USERS_DB_PATH</code></td><td>derived from the main file's name</td><td>Sibling files, used unless <code>PONDER_SPLIT_DB=0</code></td></tr>
+  <tr><td><code>PONDER_SPLIT_DB</code></td><td>on</td><td>Three attached database files by default. 0 = single-file escape hatch for one release (a legacy single file is migrated first with 0, then split on the next start without it; once split, 0 is refused)</td></tr>
 </table>
 
 <h3>Retrieval caps (Settings panel / saved settings)</h3>
@@ -2568,6 +2652,7 @@ def _build_html_report(record) -> str:
     refs_html = ""
     for i, pmcid in enumerate(ordered, 1):
         m = meta_by_pmcid.get(pmcid)
+        lic = _esc(f" [{for_source_paper(pmcid, record.articles_metadata).label}]")
         if m and m.get("apa7"):
             apa_raw = m["apa7"]
             # make DOI clickable
@@ -2576,12 +2661,12 @@ def _build_html_report(record) -> str:
                 r'<a href="\1" target="_blank" style="color:#3b82f6">\1</a>',
                 _esc(apa_raw),
             )
-            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569;line-height:1.6">{apa_html}{_pubmed_link(m, pmcid)}</li>\n'
+            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569;line-height:1.6">{apa_html}{_pubmed_link(m, pmcid)}{lic}</li>\n'
         elif m:
             auth = "; ".join((m.get("authors") or [])[:3])
-            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569">{_esc(auth)} ({m.get("year","n.d.")}). {_esc(m.get("title",""))}. <em>{_esc(m.get("journal",""))}</em>.{_pubmed_link(m, pmcid)}</li>\n'
+            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569">{_esc(auth)} ({m.get("year","n.d.")}). {_esc(m.get("title",""))}. <em>{_esc(m.get("journal",""))}</em>.{_pubmed_link(m, pmcid)}{lic}</li>\n'
         else:
-            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569">{_esc(pmcid)}</li>\n'
+            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569">{_esc(pmcid)}{lic}</li>\n'
 
     # ── PRISMA counts (read from record.prisma_counts — single source of truth) ──
     pc = record.prisma_counts or {}
@@ -2661,7 +2746,7 @@ def _build_html_report(record) -> str:
             rows += (
                 f'<li style="margin-bottom:8px;font-size:13px;color:#475569;line-height:1.6">'
                 f'<strong>Override</strong> — {_esc(o.consideration_key)}: rated '
-                f'{_rating_pill(o.rating.value)} by {_esc(o.overridden_by)} '
+                f'{_rating_pill(o.rating.value)} by a reviewer '
                 f'({o.timestamp:%Y-%m-%d}). Rationale: {_esc(o.rationale)}{ref}</li>'
             )
         for s in rejected_stmts:
@@ -2914,6 +2999,8 @@ async def get_session_log(eval_id: str):
         "not_requested": "never requested \u2014 the cap was already met",
         "upstream_error": "upstream error from Europe PMC",
         "not_open_access": "no Open Access full text",
+        "not_open_licence": "licence not on the full-text allow list, not downloaded",
+        "licence_unknown": "licence could not be read, not downloaded",
         "rate_limited": "rate limited",
         "extraction_failed": "retrieved and indexed, but extraction failed",
     }
@@ -3036,7 +3123,7 @@ async def backfill_statement_ids():
 _BANK_PUBLIC_FIELDS = (
     "statement_id", "public_id", "claim", "quote", "section_xpath",
     "consideration", "supports", "study_type", "pmcid", "pmid", "doi",
-    "validation_status", "created_at",
+    "validation_status", "created_at", "source_licence", "source_licence_url",
 )
 
 #: Fields that name where a statement came from. Present for a member, absent
@@ -3101,50 +3188,25 @@ def _vote_summary(statement_id: str, *, named: bool) -> dict:
     way an identity leaks is a field somebody forgot to redact, and a field
     that is never constructed cannot be forgotten.
     """
+    # No JOIN on users: counts need no identity, and a path that serves
+    # non-members must not read the users table at all (step 5).
     rows = _store.conn.execute(
         "SELECT v.action, v.user_session, CAST(v.timestamp AS VARCHAR), "
-        "v.rationale, u.name, u.orcid FROM user_validations v "
-        "LEFT JOIN users u ON u.id = v.user_session "
+        "v.rationale FROM user_validations v "
         "WHERE v.statement_id = ? ORDER BY v.timestamp", [statement_id]
     ).fetchall()
-
-    # Most recent action per user. The rows arrive in timestamp order, so the
-    # last write for a user wins by overwriting.
-    latest: dict[str, tuple] = {}
-    for r in rows:
-        latest[r[1]] = r
-    decisions = [r for r in latest.values() if r[0] in ("accepted", "rejected")]
-    accepted = sum(1 for r in decisions if r[0] == "accepted")
-    rejected = sum(1 for r in decisions if r[0] == "rejected")
-
-    if accepted > rejected:
-        verdict = "accepted"
-    elif rejected > accepted:
-        verdict = "rejected"
-    elif accepted:            # equal and non-zero
-        verdict = "unresolved"
-    else:
-        verdict = "pending"
-
-    summary = {
-        "accepted": accepted,
-        "rejected": rejected,
-        "total": len(decisions),
-        "verdict": verdict,
-        # Votes on both sides, whatever the counts. This is what an
-        # administrator unties under NP-09, and it is not the same question as
-        # "is the tally unresolved": 2 accepts and 1 reject is a decided
-        # statement that was still contested.
-        "split": bool(accepted and rejected),
-        "withdrawn": sum(1 for r in latest.values() if r[0] == "pending"),
-    }
+    from backend.store.vote_tally import summarise
+    summary, latest = summarise(rows)
     if named:
-        # Attribution by name and iD (OD-06), inside the originating project
-        # only. The session identifier is never returned even here: it is an
-        # internal handle, and in older rows a browser session string that
-        # identifies a device.
+        # Attribution by name (OD-06), inside the originating project only,
+        # resolved from the voter's id. Legacy 'ui-user'/'anonymous' rows are
+        # not accounts and stay "a reader". The session identifier is never
+        # returned: in older rows it is a browser session string.
+        people = _store.display_names(list(latest))
         summary["votes"] = [
-            {"action": r[0], "by": r[4] or "a reader", "orcid": r[5] or "",
+            {"action": r[0],
+             "by": (people.get(r[1]) or {}).get("name") or "a reader",
+             "orcid": (people.get(r[1]) or {}).get("orcid") or "",
              "at": r[2], "rationale": r[3] or ""}
             for r in sorted(latest.values(), key=lambda r: r[2])
         ]
@@ -3171,6 +3233,9 @@ def _bank_projection(row: dict, *, member: bool) -> dict:
     if member:
         return row
     out = {k: row.get(k) for k in _BANK_PUBLIC_FIELDS if k in row}
+    # A non-member is outside the owning project: the quote leaves as a release
+    # quote, cut unless the paper's licence allows it in full (plan 7c).
+    out["quote"] = quote_for_release(row.get("quote"), row.get("source_licence"))
     out["validation"] = votes
     if _ker_id_is_from_aop_wiki(row.get("ker_id")):
         out["ker_id"] = row.get("ker_id")
@@ -3289,10 +3354,12 @@ async def bank_stats():
 
 
 @app.post("/statements/{statement_id}/validate")
-async def validate_bank_statement(statement_id: str, req: BankValidationRequest):
+async def validate_bank_statement(statement_id: str, req: BankValidationRequest,
+                                  request: Request):
     """Validate/reject a statement directly from the bank. Routes through the same
     validation path as the evaluation panel (updates grounded_statements +
     statement_bank, marks the source evaluation stale)."""
+    reviewer = _reviewer_id(request)
     entry = _store.get_bank_entry(statement_id)
     if not entry:
         raise HTTPException(404, "Statement not found in bank")
@@ -3304,7 +3371,7 @@ async def validate_bank_statement(statement_id: str, req: BankValidationRequest)
     v = UserValidation(
         id=str(uuid.uuid4()),
         evaluation_id=entry["evaluation_id"],
-        user_session=req.user_session,
+        user_session=reviewer,
         statement_id=statement_id,
         action=action,
         rationale=req.rationale,
@@ -3316,7 +3383,9 @@ async def validate_bank_statement(statement_id: str, req: BankValidationRequest)
 
 
 @app.post("/evaluation/{eval_id}/validate")
-async def validate_statement(eval_id: str, req: ValidationRequest):
+async def validate_statement(eval_id: str, req: ValidationRequest,
+                             request: Request):
+    reviewer = _reviewer_id(request)
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
@@ -3332,7 +3401,7 @@ async def validate_statement(eval_id: str, req: ValidationRequest):
     v = UserValidation(
         id=str(uuid.uuid4()),
         evaluation_id=eval_id,
-        user_session=req.user_session,
+        user_session=reviewer,
         statement_id=req.statement_id,
         action=action,
         rationale=req.rationale,
@@ -3351,7 +3420,6 @@ class OverrideRequest(BaseModel):
                             # tbh_empirical_support | overall
     rating: str             # High | Moderate | Low | Not Specified
     rationale: str
-    user_session: str = "anonymous"
     #: Free-form identifiers, one per line or comma-separated: DOI, PMID or
     #: PMCID in any mix. An override usually rests on a literature the run did
     #: not retrieve, and that is rarely a single paper.
@@ -3513,8 +3581,9 @@ def _lookup_apa7(doi: str | None = None, pmid: str | None = None,
 
 
 @app.post("/evaluation/{eval_id}/override")
-async def set_override(eval_id: str, req: OverrideRequest):
+async def set_override(eval_id: str, req: OverrideRequest, request: Request):
     """Record a sticky human override of a rating. Survives re-assessment."""
+    reviewer = _reviewer_id(request)
     from backend.models import RatingOverride, ConfidenceLevel
     record = _store.get_evaluation(eval_id)
     if not record:
@@ -3558,7 +3627,7 @@ async def set_override(eval_id: str, req: OverrideRequest):
         consideration_key=req.consideration_key,
         rating=rating,
         rationale=req.rationale,
-        overridden_by=req.user_session,
+        overridden_by=reviewer,
         timestamp=datetime.now(timezone.utc),
         references=references,
         # Mirrored from the first reference so stored overrides and any older
@@ -3969,6 +4038,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
                 "year": a.year, "doi": a.doi,
                 "apa7": a.apa7_citation(),
                 "pub_types": a.pub_types,
+                "licence": a.licence.value, "licence_url": a.licence_url,
             }
             for a in articles if a.pmcid
         ]
@@ -4062,7 +4132,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         step("search", "done")
         step("fulltext")
         progress(f"Fetching up to {target_ft} full texts (backfilling past any 404s)…")
-        epmc = EpmcClient(store=_store)
+        epmc = EpmcClient(cache=_job_cache(job_id))
         chunker = JatsChunker()
         all_paragraphs = []
         fetched = 0

@@ -318,7 +318,7 @@ def test_override_recorded_in_rollup():
     rec = _record(stmts, overrides=[_override(BP, ConfidenceLevel.LOW)])
     tbh = derive_ratings(rec, api_key="x", client=_FakeClient(_ratings(bp="High")))
     assert "OVERRIDE" in tbh.rollup_rationale.upper()
-    assert "user1" in tbh.rollup_rationale
+    assert "by a reviewer" in tbh.rollup_rationale   # step 5: no person in narrative text
 
 
 def test_released_override_does_not_apply():

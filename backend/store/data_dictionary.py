@@ -28,6 +28,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from backend.store import catalogue_map as cmap
+
 STORE_DIR = Path(__file__).resolve().parent
 
 #: ``CREATE TABLE IF NOT EXISTS <name> ( … );`` in any store module.
@@ -79,10 +81,10 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
     },
     "authored_entities": {
         "created_at": "When the entity was first written.",
-        "created_by": "Who wrote it.",
+        "created_by": "The user id of who wrote it (never a name); members see the name through the lookup.",
         "current_ver": "The version a read without a version returns.",
         "deleted_at": "When it was soft-deleted; null while live.",
-        "deleted_by": "Who deleted it.",
+        "deleted_by": "The user id of who deleted it.",
         "derived_from": "The AOP-Wiki entity this was forked from (NH-11, OD-14); null when authored outright.",
         "id": "The Ponder-minted identifier of an authored key event or relationship (NF-12).",
         "kind": "ke or ker.",
@@ -90,7 +92,7 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
     "authored_entity_versions": {
         "change_note": "What the author said changed.",
         "created_at": "When this version was written.",
-        "created_by": "Who wrote it.",
+        "created_by": "The user id of who wrote it (never a name); members see the name through the lookup.",
         "entity_id": "The authored entity this version is of.",
         "etag": "Concurrency token; an edit without a matching If-Match is refused.",
         "payload": "The stored structure for this version, as JSON.",
@@ -165,6 +167,9 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "evaluation_id": "The assessment whose corpus this row belongs to.",
         "fetched_at": "When the full text was fetched.",
         "jats_sha256": "Digest of the JATS body that was chunked.",
+        "licence": "Licence class the gate read for the candidate (UNKNOWN when unreadable).",
+        "licence_source": "Where the licence came from: search_result or batch_lookup.",
+        "licence_url": "Licence URL, when the metadata gave one.",
         "paragraph_count": "How many paragraphs the body yielded.",
         "pmcid": "Europe PMC id of the candidate.",
         "pmid": "PubMed id of the candidate.",
@@ -209,6 +214,12 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "id": "Primary key of one grounded statement.",
         "payload": "The full statement as JSON, including its spans.",
         "public_id": "The citable PS\u2026 code of the statement.",
+        "source_licence": "Licence of the source paper when the statement was grounded (CC0, PD, CC BY, ...); UNKNOWN for older rows. A full quote is released only for CC0, PD and CC BY.",
+        "source_licence_url": "The licence URL the metadata gave for the source paper, when there was one.",
+        "licence_checked_at": "When the licence was read.",
+        "quote_sha256": "SHA-256 of the normalised quote (NFC, whitespace collapsed), for re-checking it against the paper.",
+        "context_sha256": "SHA-256 of the normalised paragraph the quote sits in.",
+        "quote_offsets": "The quote's character offsets in that paragraph, as start:end.",
         "status": "pending, accepted or rejected.",
     },
     "ke_component": {
@@ -279,10 +290,6 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "label": "The term's label in this release.",
         "obsolete": "True when the release marks the term obsolete.",
         "release_id": "The release this row belongs to.",
-    },
-    "pmcid_cache": {
-        "fetched_at": "When the cached body was fetched.",
-        "pmcid": "The Europe PMC id cached.",
     },
     "ponder_snapshots": {
         "aopwiki_release": "The AOP-Wiki release the frozen assessment read.",
@@ -359,10 +366,43 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "ker_id": "The relationship the statement speaks to.",
         "pmcid": "The paper the statement was extracted from.",
         "statement_id": "The statement this bank row is about.",
+        "source_licence": "Licence of the source paper when the statement was grounded (CC0, PD, CC BY, ...); UNKNOWN for older rows. A full quote is released only for CC0, PD and CC BY.",
+        "source_licence_url": "The licence URL the metadata gave for the source paper, when there was one.",
+        "licence_checked_at": "When the licence was read.",
+        "quote_sha256": "SHA-256 of the normalised quote (NFC, whitespace collapsed), for re-checking it against the paper.",
+        "context_sha256": "SHA-256 of the normalised paragraph the quote sits in.",
+        "quote_offsets": "The quote's character offsets in that paragraph, as start:end.",
         "study_type": "The kind of study the passage comes from.",
         "supports": "Whether the passage supports or counters the claim.",
         "upstream_title": "Title of the upstream key event.",
         "validation_status": "Where the statement stands after review.",
+    },
+    # Split layout only (database separation, step 2): one allocator per file.
+    # Split layout only (rollout step 4).
+    "split_state": {
+        "key": "The name of the fact recorded ('split_complete').",
+        "value": "The JSON record of it: hashes, counts and the backup used.",
+        "written_at": "When it was written.",
+    },
+    "orphan_statements": {
+        "consideration": "The consideration the statement was filed under.",
+        "evaluation_id": "The assessment the statement used to belong to.",
+        "id": "Primary key of the parked statement.",
+        "moved_at": "When reconciliation parked it.",
+        "payload": "The full statement as it was stored.",
+        "public_id": "The readable statement code.",
+        "reason": "Why it was parked.",
+        "status": "The statement's status when it was parked.",
+        "subject_id": "The relationship or key event it was about.",
+        "subject_kind": "Whether the subject was a relationship or a key event.",
+    },
+    "public_id_seq": {
+        "next_value": "The next number that prefix will hand out.",
+        "prefix": "The identifier prefix being allocated.",
+    },
+    "project_id_seq": {
+        "next_value": "The next number that prefix will hand out.",
+        "prefix": "The identifier prefix being allocated.",
     },
     "statement_id_seq": {
         "next_value": "The next number that prefix will hand out.",
@@ -392,13 +432,15 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "rationale": "Why the voter decided as they did.",
         "statement_id": "The statement voted on.",
         "timestamp": "When the vote was cast.",
-        "user_session": "The session that cast the vote.",
+        "legacy_session": "Split layout only: the raw voter label when it is not a user id ('ui-user', 'anonymous'); empty for a real user.",
+        "user_session": "Who cast the vote: the voter's user id for a signed-in vote, never a name. A client-supplied label ('ui-user', 'anonymous') for legacy votes; legacy_session then holds the raw label when it is not a users.id.",
     },
     "users": {
         "affiliation": "The user's stated affiliation.",
         "approved_at": "When the account was admitted; null while it is still pending.",
         "approved_by": "The administrator who admitted the account (NS-04).",
         "created_at": "When the account was created.",
+        "deleted_at": "When the account was erased; the row then stays as a tombstone (id and this date only) so ids in records keep resolving to 'a deleted user'.",
         "disabled": "True when the account may not sign in.",
         "id": "Primary key of one user.",
         "must_change_password": "True until the user sets their own password.",
@@ -456,14 +498,20 @@ def entries(directory: Path | None = None) -> dict[str, dict[str, str]]:
 
 def schema_columns(conn) -> dict[str, list[tuple[str, str]]]:
     """Every base table's columns, read from the open database."""
+    # Joined on the catalogue and schema too, and DISTINCT: information_schema
+    # lists every attached file, and schema_meta exists in each of them, so a
+    # split store would otherwise list its columns three times.
     rows = conn.execute(
-        "SELECT t.table_name, c.column_name, c.data_type "
+        "SELECT DISTINCT t.table_name, c.column_name, c.data_type, "
+        "c.ordinal_position "
         "FROM information_schema.tables t "
         "JOIN information_schema.columns c ON c.table_name = t.table_name "
+        "AND c.table_catalog = t.table_catalog "
+        "AND c.table_schema = t.table_schema "
         "WHERE t.table_type = 'BASE TABLE' "
         "ORDER BY t.table_name, c.ordinal_position").fetchall()
     tables: dict[str, list[tuple[str, str]]] = {}
-    for table, column, data_type in rows:
+    for table, column, data_type, _position in rows:
         tables.setdefault(table, []).append((column, data_type))
     return tables
 
@@ -492,9 +540,23 @@ def stale_entries(conn, directory: Path | None = None) -> list[str]:
     described = {f"{table}.{column}"
                  for table, columns in entries(directory).items()
                  for column in columns}
-    views = set(VIEW_NOTES)
+    # The two per-file allocators exist only in a split store.
+    views = set(VIEW_NOTES) | set(cmap.SPLIT_ONLY_TABLES)
     return sorted(name for name in described - live
-                  if name.split(".")[0] not in views)
+                  if name.split(".")[0] not in views
+                  and name not in cmap.SPLIT_ONLY_COLUMNS)
+
+
+def _table_blocks(names, tables, known) -> list[str]:
+    lines: list[str] = []
+    for table in names:
+        lines += [f"### `{table}`", "", "| column | type | description |", "|---|---|---|"]
+        described = known.get(table, {})
+        for column, data_type in tables[table]:
+            text = (described.get(column) or "").strip() or "**no entry**"
+            lines.append(f"| `{column}` | {data_type} | {text} |")
+        lines.append("")
+    return lines
 
 
 def as_markdown(conn, directory: Path | None = None) -> str:
@@ -508,13 +570,39 @@ def as_markdown(conn, directory: Path | None = None) -> str:
         "from the module's supplement where there is not.",
         "",
     ]
-    for table, columns in sorted(schema_columns(conn).items()):
-        lines += [f"## `{table}`", "", "| column | type | description |", "|---|---|---|"]
-        described = known.get(table, {})
-        for column, data_type in columns:
-            text = (described.get(column) or "").strip() or "**no entry**"
-            lines.append(f"| `{column}` | {data_type} | {text} |")
-        lines.append("")
+    tables = schema_columns(conn)
+    # Rollout step 6: the document follows the split layout, one section per
+    # file. The map is static, so a table nobody has assigned still gets a
+    # section ("Unassigned") instead of being dropped.
+    sections = [
+        (cmap.ASSESSMENTS, "File: `assessments.duckdb`",
+         "Public-facing assessments, authored entities, ontology and catalogue "
+         "data. Shareable only through the filtered release export "
+         "(`POST /admin/release`), never as a file. No article text is stored "
+         "in any file: full text is held in memory for one login session only."),
+        (cmap.STATEMENTS, "File: `statements.duckdb`",
+         "Statements and the validation votes cast on them (`user_validations`). "
+         "Shareable only through the filtered release export; a vote is "
+         "attributed by user id, never by name."),
+        (cmap.USERS, "File: `users.duckdb`",
+         "Accounts, sessions, projects, memberships, rights and the admin audit. "
+         "Personal data. It never leaves the instance."),
+    ]
+    placed: set[str] = set()
+    for db, heading, blurb in sections:
+        mine = sorted(t for t in tables
+                      if cmap.TABLE_FILE.get(t) == db and t not in cmap.PER_FILE_TABLES)
+        placed.update(mine)
+        lines += [f"## {heading}", "", blurb, ""]
+        lines += _table_blocks(mine, tables, known)
+    lines += ["## In every file", "",
+              "Each file keeps its own migration history.", ""]
+    lines += _table_blocks(sorted(t for t in tables if t in cmap.PER_FILE_TABLES),
+                           tables, known)
+    rest = sorted(t for t in tables
+                  if t not in placed and t not in cmap.PER_FILE_TABLES)
+    if rest:
+        lines += ["## Unassigned", ""] + _table_blocks(rest, tables, known)
     if VIEW_NOTES:
         lines += ["## Views", "", "| view | what it is |", "|---|---|"]
         for view, note in sorted(VIEW_NOTES.items()):

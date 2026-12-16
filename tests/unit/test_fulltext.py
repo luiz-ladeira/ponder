@@ -8,9 +8,12 @@ import pytest
 
 from backend.retrieval.epmc import EpmcUnavailable, FullTextUnrenderable
 from backend.retrieval.fulltext import fetch_full_texts
+from backend.retrieval.licence import Licence
 
 
 class _Art:
+    licence = Licence.CC_BY
+
     def __init__(self, pmcid): self.pmcid = pmcid
 
 

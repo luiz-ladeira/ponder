@@ -108,9 +108,13 @@ def make_authored_router(get_store: Callable[[], object],
         return component_vocabulary(get_snapshot() if get_snapshot else None)
 
     def _who(request: Request) -> str:
+        # The caller's user id, never a name or e-mail (step 5): records carry
+        # ids; members see names through the membership-checked lookup.
         caller = getattr(request.state, "caller", None)
-        return (getattr(caller, "name", None) or getattr(caller, "email", None)
-                or getattr(caller, "user_id", None) or "a user")
+        uid = (getattr(caller, "user_id", None) or "").strip()
+        if not uid or uid.lower() == "anonymous":
+            raise HTTPException(401, "Sign in to author.")
+        return uid
 
     def _place_in_project(request: Request, kind: str, entity_id: str) -> None:
         """Put a new authored entity in the caller's active project (NA-05).

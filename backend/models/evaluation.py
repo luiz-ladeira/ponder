@@ -145,6 +145,20 @@ class GroundedStatement(BaseModel):
     #: precision is measured: excluding grounded evidence on an unmeasured
     #: classifier loses it invisibly.
     scope_excluded: bool = False
+    #: The licence of the SOURCE paper, as the gate read it when the statement
+    #: was grounded (full-text plan 7c). ``UNKNOWN`` on every row written before
+    #: it existed, and an ``UNKNOWN`` quote is the most restrictive tier on every
+    #: release surface (``export.source_licence.quote_for_release``).
+    source_licence: str = "UNKNOWN"
+    source_licence_url: str | None = None
+    licence_checked_at: datetime | None = None
+    #: The verification triple, so a reader holding the paper can re-check the
+    #: quote without Ponder keeping the article: SHA-256 of the normalised quote,
+    #: SHA-256 of the normalised paragraph around it, and the quote's offsets in
+    #: that paragraph as "start:end".
+    quote_sha256: str | None = None
+    context_sha256: str | None = None
+    quote_offsets: str | None = None
 
 
 
@@ -854,6 +868,8 @@ FAILURE_KINDS: tuple[str, ...] = (
     "no_fulltext",         # Europe PMC holds no open-access body (HTTP 404)
     "unrenderable",        # Europe PMC holds the record but will not serve a body (HTTP 500)
     "not_requested",       # the walk stopped before reaching it; never attempted
+    "not_open_licence",    # licence not on the full-text allow list; never downloaded
+    "licence_unknown",     # licence could not be read, so treated as not open; never downloaded
     "store_error",         # Ponder's own DuckDB store refused or failed (CS-03)
     "error",               # anything else, with exception_class recorded
 )

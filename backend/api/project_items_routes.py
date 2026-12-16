@@ -24,7 +24,7 @@ import json
 import logging
 from collections.abc import Callable
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from backend.assessment.aop_export_readiness import readiness_from_payload
 
@@ -61,7 +61,7 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
             raise HTTPException(404, "Not found")
 
     @router.get("/projects/{project_id}/aops")
-    async def project_aops(project_id: str):
+    async def project_aops(project_id: str, request: Request):
         """Every AOP in this project, with its counts and export readiness."""
         store = _store()
         _exists(store, project_id)
@@ -88,7 +88,7 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
                 "version": int(version),
                 "created_at": str(created_at),
                 "added_at": str(added_at),
-                "added_by": added_by or "",
+                "added_by": "" if getattr(request.state, "via_visibility", False) else (added_by or ""),
                 "n_kers": len(links),
                 "n_done": len(done),
                 "n_key_events": len(data.get("key_events", []) or []),
@@ -98,7 +98,7 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
         return {"project_id": project_id, "aops": out, "count": len(out)}
 
     @router.get("/projects/{project_id}/items")
-    async def project_items(project_id: str):
+    async def project_items(project_id: str, request: Request):
         """Everything in this project, by kind.
 
         One query for the join table and one per remaining kind, which is four
@@ -108,6 +108,9 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
         """
         store = _store()
         _exists(store, project_id)
+        # Who added an item is a person: members only (step 5). A non-member
+        # reading through the project's visibility gets the item, not the id.
+        outsider = bool(getattr(request.state, "via_visibility", False))
         rows = store.conn.execute(
             "SELECT item_kind, item_id, CAST(added_at AS VARCHAR), added_by "
             "FROM project_items WHERE project_id=? ORDER BY added_at DESC",
@@ -116,7 +119,7 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
         for kind, item_id, added_at, added_by in rows:
             by_kind.setdefault(kind, []).append(
                 {"id": item_id, "added_at": str(added_at),
-                 "added_by": added_by or ""})
+                 "added_by": "" if outsider else (added_by or "")})
         titles: dict[str, str] = {}
         aop_ids = [r["id"] for r in by_kind.get("aop_eval", [])]
         if aop_ids:

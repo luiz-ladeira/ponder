@@ -220,7 +220,7 @@ class JatsChunker:
         try:
             root = etree.fromstring(xml_text.encode("utf-8"))
         except etree.XMLSyntaxError as exc:
-            log.warning("JATS parse error for %s: %s", pmcid, exc)
+            log.warning("JATS parse error for %s: %s", pmcid, exc.__class__.__name__)
             return []
 
         paragraphs: list[Paragraph] = []
@@ -424,7 +424,7 @@ class JatsChunker:
         try:
             root = etree.fromstring(xml_text.encode("utf-8"))
         except etree.XMLSyntaxError as exc:
-            log.warning("JATS parse error for %s: %s", pmcid, exc)
+            log.warning("JATS parse error for %s: %s", pmcid, exc.__class__.__name__)
             return []
 
         chunks: list[QuotableChunk] = []

@@ -7,6 +7,11 @@
 ## Unreleased
 
 ### Changed
+- **The three-file database layout is the default** (database separation, step 6). `PONDER_SPLIT_DB=0` is the
+  one-release escape hatch to the single file; a legacy file is migrated once with `0`, then split on the next start.
+  The data dictionary is generated per file, the privacy notice now matches the code (keys encrypted at rest,
+  tombstone retention, ORCID sign-in not live), restore aside files and pre-split copies are mode-restricted, and
+  README gained a backup, restore and erasure-replay section.
 - **Withdrew statements that the system does not support** (revised plan, Phase 4). Exports
   are presented as submission proposals and the word "replica" is gone from the interface
   and from export prose (NA-22). The report topic order is described as Ponder's own

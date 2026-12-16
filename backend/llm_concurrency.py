@@ -580,7 +580,8 @@ def ledger_path() -> str:
     raw = (os.environ.get("LLM_LEDGER_PATH") or "").strip()
     if raw:
         return raw
-    db = os.getenv("DB_PATH", "data/causality.duckdb")
+    from backend.store.catalogue_map import primary_db_path
+    db = primary_db_path()
     return str(Path(db).parent / "llm_token_ledger.sqlite")
 
 

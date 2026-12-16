@@ -32,6 +32,9 @@ CURRENT_API_KEY: ContextVar[str] = ContextVar("ponder_caller_api_key", default="
 #: still exists. Without it a job record has no owner, and an owner check that
 #: cannot name an owner is not a check.
 CURRENT_USER_ID: ContextVar[str] = ContextVar("ponder_caller_user_id", default="")
+#: Digest of the login session making the request ("local" with auth disabled).
+#: Jobs are stamped with it so their full-text cache is the session's own.
+CURRENT_SESSION_DIGEST: ContextVar[str] = ContextVar("ponder_session_digest", default="")
 
 
 #: The model this caller's runs should use, or "" for the installation
@@ -74,6 +77,7 @@ def effective_api_key(store, user_id: str, session_token: str) -> str:
     and the admin's own runs.
     """
     from backend.store import accounts as acc
+    from backend.store.secrets_store import SecretsStoreError
     digest = acc.token_digest(session_token or "")
     try:
         row = store.conn.execute(
@@ -81,10 +85,11 @@ def effective_api_key(store, user_id: str, session_token: str) -> str:
             [digest]).fetchone()
         if row and row[0]:
             return acc.decrypt_secret(str(row[0]), aad="session:" + digest)
-        row = store.conn.execute(
-            "SELECT api_key_encrypted FROM users WHERE id=?", [user_id]).fetchone()
-        if row and row[0]:
-            return acc.decrypt_key(str(row[0]), aad=user_id)
+        # The saved key lives in the secrets store (rollout step 3); the
+        # users column is only a fallback for a row not yet moved.
+        saved = store.user_key_plain(user_id)
+        if saved:
+            return saved
     except acc.SecretUnreadable as exc:
         # Reported, not swallowed. The previous code returned "" here, so a key
         # that had been corrupted, or wrapped under a key that is now gone, was
@@ -94,6 +99,12 @@ def effective_api_key(store, user_id: str, session_token: str) -> str:
         # the log, naming the user and never the value.
         log.warning("stored provider key for user %s is unreadable (%s); "
                     "falling back to the installation key", user_id, exc)
+        return ""
+    except SecretsStoreError as exc:
+        # A corrupt or empty secrets file is not "no saved key". Say so.
+        log.warning("the secrets store is unreadable, so user %s's saved key "
+                    "could not be read (%s); falling back to the installation "
+                    "key", user_id, exc)
         return ""
     except Exception:       # noqa: BLE001 — a key lookup must never 500 a request
         return ""

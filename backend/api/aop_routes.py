@@ -142,8 +142,9 @@ def make_aop_router(get_store: Callable[[], object],
         return record
 
     def _placed_by(request: Request) -> str:
+        # An id, not a name or e-mail (step 5); names are resolved for members.
         caller = getattr(request.state, "caller", None)
-        return getattr(caller, "name", None) or getattr(caller, "email", None) or "a user"
+        return (getattr(caller, "user_id", None) or "").strip() or "unknown_user"
 
     # ── structure preview, no assessment ──────────────────────────────────────
 
@@ -548,9 +549,12 @@ def make_aop_router(get_store: Callable[[], object],
                 make_llm_rater,
             )
             from backend.assessment.topic_engine import _llm_json
+            from backend.retrieval.fulltext_cache import workspace_for
 
             collector = LiveEssentialityCollector(
-                store=store, client=client, progress_cb=progress)
+                store=store, client=client, progress_cb=progress,
+                cache=workspace_for(jobs[job_id].get("session_digest"),
+                                    jobs[job_id].get("owner_id")))
             record = orch.derive_aop_assessment(
                 record, store=store,
                 llm_json=lambda prompt: _llm_json(client, prompt),

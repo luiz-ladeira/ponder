@@ -80,7 +80,7 @@ def build_ke_record(ke_id: str, *, snapshot=None,
 def extract_for_field(record: KeEvaluationRecord, field: str, *,
                       client=None, store=None, progress_cb=None,
                       cancel_check=None, max_articles: int = 12,
-                      max_full_text: int = 6) -> list:
+                      max_full_text: int = 6, cache=None) -> list:
     """Run the grounded retrieval pass for one field. Returns new statements."""
     if policy_for(field) is not FieldPolicy.LLM_DRAFT_GROUNDED:
         raise ValueError(f"{field!r} is not a grounded field; nothing to extract.")
@@ -96,7 +96,7 @@ def extract_for_field(record: KeEvaluationRecord, field: str, *,
         claim=lambda raw: str(raw.get("claim") or raw.get("verbatim_quote") or "").strip(),
         store=store, client=client, max_articles=max_articles,
         max_full_text=max_full_text, progress_cb=progress_cb,
-        cancel_check=cancel_check)
+        cancel_check=cancel_check, cache=cache)
     try:
         extractor([subject], evaluation_id=record.id)
     except Exception as exc:  # noqa: BLE001
@@ -173,6 +173,7 @@ def assemble_references(record: KeEvaluationRecord) -> object:
     the record's statements, so it cannot reach this list by construction.
     """
     from backend.assessment.citations import reference_entry
+    from backend.export.source_licence import for_source_paper
 
     meta_by_pmcid = {m.get("pmcid"): m for m in (record.articles_metadata or [])}
     ordered = list(dict.fromkeys(
@@ -180,7 +181,7 @@ def assemble_references(record: KeEvaluationRecord) -> object:
     entries = []
     for pmcid in ordered:
         entry, _complete = reference_entry(meta_by_pmcid.get(pmcid), pmcid)
-        entries.append(entry)
+        entries.append(f"{entry} [{for_source_paper(pmcid, record.articles_metadata).label}]")
     text = "\n".join(f"{i}. {e}" for i, e in enumerate(entries, 1))
     return write_field(record, "references", text, author_kind=Author.SYSTEM,
                        authored_by="Ponder")
@@ -188,7 +189,7 @@ def assemble_references(record: KeEvaluationRecord) -> object:
 
 def complete_key_event(ke_id: str, *, snapshot=None, client=None, store=None,
                        drafter=None, progress_cb=None,
-                       cancel_check=None) -> KeEvaluationRecord:
+                       cancel_check=None, cache=None) -> KeEvaluationRecord:
     """The whole pass for one key event.
 
     ``drafter`` turns a record and a field into the row list
@@ -200,7 +201,8 @@ def complete_key_event(ke_id: str, *, snapshot=None, client=None, store=None,
     for field in ("description", "how_it_is_measured"):
         try:
             extract_for_field(record, field, client=client, store=store,
-                              progress_cb=progress_cb, cancel_check=cancel_check)
+                              progress_cb=progress_cb, cancel_check=cancel_check,
+                              cache=cache)
         except Exception as exc:  # noqa: BLE001
             log.warning("KE %s: retrieval for %s failed (%s)", ke_id, field, exc)
             continue

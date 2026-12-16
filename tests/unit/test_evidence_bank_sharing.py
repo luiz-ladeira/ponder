@@ -297,7 +297,8 @@ def test_deleting_the_evaluation_leaves_the_bank_entry_readable(world):
 
 def _vote(world, statement_id, user_id, action):
     world["app"]._store.conn.execute(
-        "INSERT INTO user_validations VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO user_validations "
+        "(id,evaluation_id,user_session,statement_id,action,rationale,timestamp) VALUES (?,?,?,?,?,?,?)",
         [acc.new_id(), "EVAL-PRIVATE-001", user_id, statement_id, action,
          "", datetime.now(timezone.utc)])
 

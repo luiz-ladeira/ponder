@@ -165,4 +165,4 @@ def test_sentence_reports_an_override_with_who_made_it():
     rec.completeness.accepted_as_complete_note = "remaining papers are off-topic"
     compute_completeness(rec, queued=60)
     s = completeness_sentence(rec)
-    assert "a.reviewer" in s and "off-topic" in s
+    assert "authorised reviewer" in s and "off-topic" in s   # step 5: no person in the sentence

@@ -30,6 +30,7 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
 import { apiError } from '../../session'
+import { usePersonNames } from '../../personNames'
 import { BIOLOGICAL_LEVELS, type BiologicalLevel } from '../../aop/types'
 
 const MUTED = '#6b7178'
@@ -146,6 +147,7 @@ export default function AopEditPanel({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [log, setLog] = useState<EditLogEntry[]>([])
+  const nameOf = usePersonNames(log.map((e) => e.created_by))
   const [dirty, setDirty] = useState(false)
 
   const isWiki = Boolean(wikiId)
@@ -258,7 +260,7 @@ export default function AopEditPanel({
               {log.map((e) => (
                 <li key={e.version} data-testid="edit-log-entry"
                   data-author={e.created_by}>
-                  v{e.version} \u2014 {e.change_note} \u2014 {e.created_by}
+                  v{e.version} \u2014 {e.change_note} \u2014 {nameOf(e.created_by)}
                   {' '}({e.created_at.slice(0, 10)})
                 </li>
               ))}

@@ -83,13 +83,15 @@ def _register_global_migrations() -> None:
     ``MIGRATION_MODULES``, and importing it eagerly would close that loop.
     """
     from backend.store.db import register_migration
+    from backend.store.catalogue_map import ASSESSMENTS
 
     for number, name, sql in MIGRATIONS:
         def _apply(conn, _sql: str = sql) -> None:
             conn.execute(_sql)
 
         register_migration(
-            _GLOBAL_MIGRATION_BASE + number, f"{name} (AOP layer)", _apply)
+            _GLOBAL_MIGRATION_BASE + number, f"{name} (AOP layer)", _apply,
+            dbs=(ASSESSMENTS,))
 
 
 _register_global_migrations()

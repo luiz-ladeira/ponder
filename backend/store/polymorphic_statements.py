@@ -176,7 +176,7 @@ def register_store_migrations() -> None:
 
     register_migration(
         13, "grounded_statements: polymorphic subject, no FK to evaluations (NA-09)",
-        _apply_migration_13)
+        _apply_migration_13, dbs=("statements",))
 
 
 register_store_migrations()

@@ -72,7 +72,8 @@ def _register_global_migrations() -> None:
         def _apply(conn, _sql: str = sql) -> None:
             conn.execute(_sql)
 
-        register_migration(number, f"{name} (NH-09)", _apply)
+        register_migration(number, f"{name} (NH-09)", _apply,
+                           dbs=("assessments",))
 
 
 _register_global_migrations()

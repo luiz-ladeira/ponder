@@ -1622,13 +1622,13 @@ def _apply_override(
         return cr
     notes.append(
         f"{axis_key}: {cr.rating.value} → {ov.rating.value} "
-        f"by {ov.overridden_by} ({ov.timestamp:%Y-%m-%d}): {ov.rationale}"
+        f"by a reviewer ({ov.timestamp:%Y-%m-%d}): {ov.rationale}"
     )
     return cr.model_copy(update={
         "rating": ov.rating,
         "uncertainties": (
             cr.uncertainties
-            + f"\n[Human override: rated {ov.rating.value} by {ov.overridden_by} — {ov.rationale}]"
+            + f"\n[Human override: rated {ov.rating.value} by a reviewer — {ov.rationale}]"
         ),
     })
 
@@ -1643,10 +1643,10 @@ def _apply_overall_override(
     if ov is None:
         return rating, note
     notes.append(
-        f"overall: {rating.value} → {ov.rating.value} by {ov.overridden_by} "
+        f"overall: {rating.value} → {ov.rating.value} by a reviewer "
         f"({ov.timestamp:%Y-%m-%d}): {ov.rationale}"
     )
-    return ov.rating, note + f" [Human override: {ov.rating.value} by {ov.overridden_by}.]"
+    return ov.rating, note + f" [Human override: {ov.rating.value} by a reviewer.]"
 
 
 def _active_override(record: EvaluationRecord, axis_key: str):

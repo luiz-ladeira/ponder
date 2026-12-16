@@ -6,6 +6,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from backend.retrieval.licence import Licence
+
 from backend.retrieval.epmc import (
     EpmcClient, EpmcUnavailable, _is_retryable, _parse_metadata, study_type_from_pubtypes,
 )
@@ -35,6 +37,7 @@ def test_search_raises_epmc_unavailable_on_persistent_503(monkeypatch):
 def test_fetch_raises_epmc_unavailable_on_persistent_failure(monkeypatch):
     import tenacity
     client = EpmcClient()
+    client._licences["PMC1"] = Licence.CC_BY
     monkeypatch.setattr(client, "_fetch_fulltext_xml",
                         lambda *a, **k: (_ for _ in ()).throw(tenacity.RetryError(last_attempt=None)))
     with pytest.raises(EpmcUnavailable):

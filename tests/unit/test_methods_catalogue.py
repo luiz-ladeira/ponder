@@ -221,10 +221,13 @@ def test_a_method_code_is_never_shaped_like_a_source_number():
             assert parse_method_id(code) is not None
 
 
-def test_the_allocator_is_the_banks_own_table(store):
+def test_the_allocator_is_the_banks_own_table(tmp_path, monkeypatch):
+    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # single-file layout: one allocator table
+    store = CausalityStore(str(tmp_path / "single.duckdb"))
     allocate_method_id(store.conn, "assay")
     prefixes = {r[0] for r in store.conn.execute(
         "SELECT prefix FROM statement_id_seq").fetchall()}
+    store.close()
     assert "PMA" in prefixes, "NF-12 contract C2: one allocator table, keyed by prefix"
 
 

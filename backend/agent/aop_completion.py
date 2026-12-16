@@ -181,6 +181,7 @@ def aop_references(record) -> list[dict]:
     into it.
     """
     from backend.assessment.citations import reference_entry
+    from backend.export.source_licence import SourcePaperLicence, as_licence
 
     wanted = cited_statement_ids(record)
     by_id = {s.id: s for s in (record.essentiality.statements or [])}
@@ -196,6 +197,10 @@ def aop_references(record) -> list[dict]:
             continue
         seen.add(pmcid)
         entry, complete = reference_entry(meta.get(pmcid), pmcid)
+        # The AOP record holds no article metadata; the statement carries the
+        # licence the gate read for its paper.
+        entry += " [" + SourcePaperLicence(
+            as_licence(stmt.source_licence), stmt.source_licence_url).label + "]"
         out.append({"pmcid": pmcid, "entry": entry, "complete": complete,
                     "statement_ids": [sid]})
     for row in out:

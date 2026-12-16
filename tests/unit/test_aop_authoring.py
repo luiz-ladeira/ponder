@@ -120,7 +120,7 @@ def test_a_two_ke_one_ker_aop_is_authored_end_to_end(store, snapshot):
     assert link.level_span == 4 and link.crosses_levels is True
     # The levels the author placed are theirs, and are attributed as such.
     assert all(ke.level_origin.value == "user" for ke in record.key_events)
-    assert "L. Ladeira" in record.key_events[0].level_annotation()
+    assert "placed by" in record.key_events[0].level_annotation()
 
 
 def test_the_authored_ker_id_matches_the_one_the_ker_route_would_use(store, snapshot):

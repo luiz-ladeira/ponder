@@ -39,6 +39,10 @@ services:
       PONDER_VERSION: ${PONDER_VERSION}
       PONDER_DATA_DIR: /data
       DB_PATH: /data/causality.duckdb
+      # Three database files by default (causality.duckdb, .statements.duckdb,
+      # .users.duckdb). 0 is the escape hatch to the single file for one
+      # release; it is refused once the split has run.
+      PONDER_SPLIT_DB: ${PONDER_SPLIT_DB:-1}
       AOPWIKI_DUMP_PATH: /data/aop-wiki-snapshot.xml
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Anthropic is the only provider until after the first release.
@@ -53,9 +57,12 @@ services:
       PONDER_SOURCE: ${PONDER_SOURCE:-aopwiki}
 
     volumes:
-      # The DuckDB file, the snapshot and secret.key. One writer: DuckDB holds
+      # The three DuckDB files, the snapshot, the saved-keys file (<name>.secrets), the
+      # erasure ledger (<name>.erasures), releases/ and backups/. One writer: DuckDB holds
       # the file lock, so this volume is mounted by exactly one container and
-      # `--workers 2` is not a configuration this file supports.
+      # `--workers 2` is not a configuration this file supports. The same holds for
+      # the full-text session cache: it is in-process memory, so a purge in one worker
+      # cannot empty another's. The dev version must run a single worker.
       - ponder-data:/data
       # The key-encryption key, mounted read-only from outside the data volume.
       # OD5-08 (b). Required, not defaulted to /dev/null: an encryption key

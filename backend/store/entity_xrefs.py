@@ -144,7 +144,7 @@ def register_store_migrations() -> None:
 
     register_migration(
         12, "entity_xrefs: cross-source identifier crosswalk (NA-24)",
-        _apply_migration_12)
+        _apply_migration_12, dbs=("assessments",))
 
 
 register_store_migrations()

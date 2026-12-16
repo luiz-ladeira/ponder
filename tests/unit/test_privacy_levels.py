@@ -138,8 +138,9 @@ def test_platform_lets_an_approved_non_member_read(world):
     r = c.patch(f"/projects/{world['pid']}/visibility", headers=world["owner"],
                 json={"visibility": vis.PLATFORM})
     assert r.status_code == 200, r.text
+    # Step 5: visibility shares the work, not the people; names stay with members.
     assert c.get(f"/projects/{world['pid']}/members",
-                 headers=world["outsider"]).status_code == 200
+                 headers=world["outsider"]).status_code == 404
 
 
 def test_platform_does_not_let_a_non_member_write(world):

@@ -126,6 +126,13 @@ def _is_localhost(uri: str) -> bool:
 
 
 def is_configured() -> bool:
+    """ORCID sign-in is off unless ``PONDER_ORCID=on`` (planned January 2027).
+
+    The routes exist and answer "not configured" until the owner switches it
+    on, even when the credentials are present in the environment.
+    """
+    if (os.getenv("PONDER_ORCID") or "").strip().lower() not in ("on", "1", "true", "yes"):
+        return False
     try:
         return bool(client_id() and client_secret() and redirect_uri())
     except OrcidNotConfigured:

@@ -20,9 +20,10 @@ Two rules hold throughout:
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from backend.api import throttle
 from backend.store import accounts as acc
@@ -106,7 +107,7 @@ def make_admin(store, current_caller, require_admin, public_user):
         # The admin set this password, so it is a credential two people know.
         store.conn.execute(
             "UPDATE users SET must_change_password=TRUE WHERE id=?", [user["id"]])
-        log.info("admin %s created %s (%s)", caller.email, user["email"], role)
+        log.info("admin %s created user %s (%s)", caller.user_id, user["id"], role)
         return _user_out(store.get_user(user["id"]))
 
     def _audit(caller, action, kind, subject_id, **kw):
@@ -229,8 +230,7 @@ def make_admin(store, current_caller, require_admin, public_user):
                     # A refused account keeps nothing it was granted while it
                     # was pending, and its live sessions end now.
                     _revoke_all_memberships(user_id, caller, "account rejected")
-                    store.conn.execute("DELETE FROM sessions WHERE user_id=?",
-                                       [user_id])
+                    store.revoke_user_sessions(user_id)
                     changes.append(("user.reject", "role", user["role"], role))
                 if user["role"] == acc.ADMIN and role != acc.ADMIN:
                     changes.append(("user.role", "admin", True, False))
@@ -245,8 +245,7 @@ def make_admin(store, current_caller, require_admin, public_user):
                     # Revoke live sessions AND memberships. Leaving either
                     # means a disabled account keeps working until its token
                     # expires, and regains its projects when re-enabled.
-                    store.conn.execute("DELETE FROM sessions WHERE user_id=?",
-                                       [user_id])
+                    store.revoke_user_sessions(user_id)
                     _revoke_all_memberships(user_id, caller,
                                             "account disabled")
 
@@ -269,8 +268,7 @@ def make_admin(store, current_caller, require_admin, public_user):
                     store.conn.execute(
                         "UPDATE users SET must_change_password=TRUE WHERE id=?",
                         [user_id])
-                    store.conn.execute(
-                        "DELETE FROM sessions WHERE user_id=?", [user_id])
+                    store.revoke_user_sessions(user_id)
 
             for action, field, before, after in changes:
                 _audit(caller, action, "user", user_id, field=field,
@@ -306,7 +304,7 @@ def make_admin(store, current_caller, require_admin, public_user):
             changes.append(("user.email", "email", user["email"], new_email))
 
         log.info("admin %s updated account %s (%d change(s))",
-                 caller.email, user["email"], len(changes))
+                 caller.user_id, user_id, len(changes))
         return _user_out(store.get_user(user_id))
 
     @router.post("/users/{user_id}/approve")
@@ -350,8 +348,7 @@ def make_admin(store, current_caller, require_admin, public_user):
                     [datetime.now(timezone.utc), caller.user_id, user_id])
             else:
                 _revoke_all_memberships(user_id, caller, f"role set to {role}")
-                store.conn.execute("DELETE FROM sessions WHERE user_id=?",
-                                   [user_id])
+                store.revoke_user_sessions(user_id)
             _audit(caller, action, "user", user_id, field="role",
                    before=user["role"], after=role)
             store.conn.commit()
@@ -552,20 +549,21 @@ def make_admin(store, current_caller, require_admin, public_user):
                      f"Delete them or transfer ownership before deleting the "
                      f"account \u2014 a project with no owner has nobody "
                      f"responsible for it.")
-        store.conn.execute("DELETE FROM sessions WHERE user_id=?", [user_id])
-        store.conn.execute("DELETE FROM project_members WHERE user_id=?", [user_id])
-        store.conn.execute("DELETE FROM users WHERE id=?", [user_id])
-        # Written AFTER the row is gone and deliberately not keyed to it: the
-        # trail records the iD and the name (owner decision), so a deleted
-        # account's history of administrative acts survives the account.
+        # Rollout step 5: a tombstone, not a hard delete. The row stays with
+        # its id and deleted_at; the person is cleared (see store/erasure.py).
+        from backend.store import erasure
+        erasure.tombstone_user(store, user_id)
+        # No personal data in the trail: the e-mail, name and ORCID that used
+        # to be written here are exactly what erasure removes.
         acc.record_audit(store.conn, actor=caller, action="user.delete",
                          subject_kind="user", subject_id=user_id,
-                         field="email", before=user["email"], after=None,
-                         note=f"{user['name']} "
-                              f"({user.get('orcid') or 'no ORCID iD'})")
-        log.info("admin %s DELETED account %s", caller.email, user["email"])
-        return {"ok": True, "deleted": user["email"],
-                "note": ("The account is gone. Its review history on existing "
+                         field=None, before=None, after=None,
+                         note="account erased (tombstone)")
+        log.info("admin %s ERASED account %s", caller.user_id, user_id)
+        return {"ok": True, "deleted": user_id,
+                "note": ("The account is erased: name, e-mail, ORCID, password "
+                         "and sessions are gone and the id now reads as 'a "
+                         "deleted user'. Its review history on existing "
                          "assessments is kept, because that is part of the "
                          "assessment record.")}
 
@@ -602,7 +600,7 @@ def make_admin(store, current_caller, require_admin, public_user):
         store.conn.execute("DELETE FROM project_members WHERE project_id=?",
                            [project_id])
         store.conn.execute("DELETE FROM projects WHERE id=?", [project_id])
-        log.info("admin %s DELETED project %s", caller.email, row[0])
+        log.info("admin %s DELETED project %s", caller.user_id, row[0])
         return {"ok": True, "deleted": row[0]}
 
     def _check_projects(ids: list[str]) -> list[str]:
@@ -671,13 +669,19 @@ def make_admin(store, current_caller, require_admin, public_user):
         if not rows:
             raise HTTPException(404, "No assessments for that relationship")
         for (eid,) in rows:
+            # CHILD FIRST (database separation, step 4): the users-file link,
+            # then the statements-file copies, then the assessment itself, so a
+            # crash part-way leaves an assessment missing some children (which
+            # reconcile reports) and never a child of nothing.
             store.conn.execute(
                 "DELETE FROM evaluation_projects WHERE evaluation_id=?", [eid])
             store.conn.execute(
                 "DELETE FROM grounded_statements WHERE evaluation_id=?", [eid])
+            store.conn.execute(
+                "DELETE FROM corpus_manifest WHERE evaluation_id=?", [eid])
             store.conn.execute("DELETE FROM evaluations WHERE id=?", [eid])
         log.info("admin %s DELETED all %d versions of KER %s",
-                 caller.email, len(rows), ker_id)
+                 caller.user_id, len(rows), ker_id)
         return {"ok": True, "ker_id": ker_id, "deleted_versions": len(rows),
                 "note": ("Every version is gone. The statements extracted for "
                          "them remain in the bank.")}
@@ -718,14 +722,18 @@ def make_admin(store, current_caller, require_admin, public_user):
                 "SELECT COUNT(*) FROM user_validations WHERE evaluation_id=?",
                 [eval_id]).fetchone()[0],
         }
+        # CHILD FIRST (database separation, step 4): link (users file), then
+        # statements (statements file), then the assessment (assessments file).
         store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id=?",
                            [eval_id])
         store.conn.execute("DELETE FROM grounded_statements WHERE evaluation_id=?",
                            [eval_id])
+        store.conn.execute("DELETE FROM corpus_manifest WHERE evaluation_id=?",
+                           [eval_id])
         store.conn.execute("DELETE FROM evaluations WHERE id=?", [eval_id])
         log.info("admin %s DELETED assessment %s (KER %s v%s); kept %d bank "
                  "statements and %d validations",
-                 caller.email, eval_id, row[0], row[1],
+                 caller.user_id, eval_id, row[0], row[1],
                  kept["bank_statements"], kept["validations"])
         return {"ok": True, "deleted": eval_id, "ker_id": row[0],
                 "version": row[1], "kept": kept,
@@ -750,7 +758,7 @@ def make_admin(store, current_caller, require_admin, public_user):
             raise HTTPException(404, "No such statement in the bank")
         store.conn.execute("DELETE FROM statement_bank WHERE statement_id=?",
                            [statement_id])
-        log.info("admin %s removed bank statement %s", caller.email, statement_id)
+        log.info("admin %s removed bank statement %s", caller.user_id, statement_id)
         return {"ok": True, "deleted": statement_id,
                 "note": ("Removed from the bank, so it will not be reused. The "
                          "assessment it was extracted for is unchanged.")}
@@ -886,7 +894,7 @@ def make_admin(store, current_caller, require_admin, public_user):
         if payload.get("dry_run"):
             return {"ok": True, "saved": False, "warnings": warnings}
         saved = store.set_capability_matrix(draft, updated_by=caller.user_id)
-        log.info("admin %s changed the capability matrix", caller.email)
+        log.info("admin %s changed the capability matrix", caller.user_id)
         return {"ok": True, "saved": True, "matrix": saved, "warnings": warnings}
 
     # ── the signed-in view of the same data ───────────────────────────────
@@ -1006,19 +1014,136 @@ def make_admin(store, current_caller, require_admin, public_user):
                          "are shared through the Evidence bank whatever this "
                          "is set to.")}
 
+    def _members_only(request: Request) -> None:
+        """404 (the middleware's own body) unless the caller is a real member
+        of this project or an administrator. A project that is public or
+        platform-visible lets any signed-in user READ it, but people are not
+        part of what visibility shares: names go to members only."""
+        if (getattr(request.state, "via_visibility", False)
+                or (getattr(request.state, "rights", None) is None
+                    and not request.state.caller.is_admin)):
+            raise HTTPException(404, "Not found")
+
     @plain.get("/projects/{project_id}/members")
-    async def project_members(project_id: str):
+    async def project_members(project_id: str, request: Request):
         """Who else is on this project, and at what rights.
 
         Readable by any member, not just an administrator: people sharing a
         project need to know who they are sharing it with, and the list
         carries no credential — name, email, affiliation and rights level.
         The policy middleware has already established membership from the
-        project_id in the path.
+        project_id in the path; ``_members_only`` closes the visibility route
+        through which a non-member could otherwise reach it (step 5).
         """
+        _members_only(request)
         if not store.conn.execute("SELECT 1 FROM projects WHERE id=?",
                                   [project_id]).fetchone():
             raise HTTPException(404, "No such project")
         return {"members": store.list_members(project_id)}
+
+    @plain.get("/projects/{project_id}/people")
+    async def project_people(project_id: str, request: Request,
+                             ids: list[str] = Query(default=[])):
+        """Names for user ids, for members of this project only.
+
+        Names are shown to members of the project only. Every requested id
+        gets the same shape; an id that is unknown, not a current member of
+        THIS project, former or erased answers ``name: null``, so the lookup
+        is no directory and no oracle for who has an account. A non-member
+        gets the middleware's uniform 404 (see ``_members_only``).
+        """
+        _members_only(request)
+        wanted = list(dict.fromkeys((ids or [])[:50]))
+        known: dict[str, str] = {}
+        if wanted:
+            rows = store.conn.execute(
+                "SELECT user_id FROM project_members WHERE project_id=? "
+                "AND user_id IN (%s)" % ",".join("?" * len(wanted)),
+                [project_id, *wanted]).fetchall()
+            members = {r[0] for r in rows}
+            names = store.display_names(list(members))
+            known = {i: n["name"] for i, n in names.items()
+                     if n["name"] and n["name"] != "a deleted user"}
+        return {"people": [{"id": i, "name": known.get(i)} for i in wanted]}
+
+    # ── cross-file consistency (database separation, step 4) ──────────────
+
+    @router.get("/reconcile")
+    async def reconcile_report(min_age_s: int = 300):
+        """Report only: what the files disagree about. Changes nothing.
+
+        Gated by the ``integrity`` tier in the route policy (administrators
+        only, with a named refusal); see backend/store/reconcile.py for each
+        kind of finding.
+        """
+        from backend.store import reconcile as rec
+        return rec.reconcile(store, min_age_s=max(0, int(min_age_s))).as_dict()
+
+    @router.post("/reconcile/repair")
+    async def reconcile_repair(payload: dict | None = None,
+                               caller: acc.Caller = Depends(current_caller)):
+        """Explicit repair. Each rule is opt-in; assessments and bank rows are
+        never deleted. Written to the audit trail once per run."""
+        from backend.store import reconcile as rec
+        body = payload or {}
+        rules = set(body.get("repair") or ["dangling_links"])
+        try:
+            out = rec.reconcile(
+                store, min_age_s=max(0, int(body.get("min_age_s", 300))),
+                mode="repair", repair=rules,
+                move_orphans=bool(body.get("move_orphans", False)),
+                actor=caller)
+        except (ValueError, rec.ReconcileError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        log.info("admin %s ran a reconcile repair: %d change(s)",
+                 caller.user_id, out.repaired)
+        return out.as_dict()
+
+    @router.post("/backup")
+    def backup_now(payload: dict | None = None,
+                   caller: acc.Caller = Depends(current_caller)):
+        """Take a backup of the whole database set (all files, any .wal and the
+        secrets file) as one hashed set under one timestamp, with writers
+        blocked meanwhile (rollout step 4). Gated by the ``integrity`` tier.
+        A plain ``def``: the wait for the write gate must not block the event
+        loop. 409 when writers do not drain in time."""
+        from backend.store import backup_set as bs
+        body = payload or {}
+        try:
+            res = bs.backup_set(store, dest_dir=None, label="manual",
+                                gate_timeout=float(body.get("timeout_s", 60)))
+        except bs.BackupBusy as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except bs.BackupError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        log.info("admin %s took a database backup (%d files)", caller.user_id,
+                 len(res.manifest["files"]))
+        return {"directory": os.path.basename(res.directory),
+                "files": [e["name"] for e in res.manifest["files"]],
+                "created_at": res.manifest.get("created_at")}
+
+    @router.post("/release")
+    def release_now(caller: acc.Caller = Depends(current_caller)):
+        """Write a filtered deposit of the public assessments and statements
+        (rollout step 5; see backend/export/release.py). Gated by the
+        ``integrity`` tier. 409 when the databases are inconsistent or the
+        personal-data scan blocks it; the response then names the place, never
+        the value. A plain ``def``: it reads a lot."""
+        from backend.export import release
+        from backend.store import reconcile as rec
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        base = os.path.dirname(os.path.abspath(
+            store._paths.assessments if getattr(store, "_split", False)
+            else store._path))
+        try:
+            manifest = release.build_release(
+                store, os.path.join(base, "releases", stamp))
+        except rec.ReconcileFailed as exc:
+            raise HTTPException(409, {"detail": str(exc), "kinds": exc.kinds}) from exc
+        except release.ReleaseBlocked as exc:
+            raise HTTPException(409, str(exc)) from exc
+        log.info("admin %s wrote a release export (%d files)", caller.user_id,
+                 len(manifest["files"]))
+        return {"directory": f"releases/{stamp}", "manifest": manifest}
 
     return router, plain

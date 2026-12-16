@@ -766,6 +766,7 @@ class KERAssessor:
                 "authors": a.authors, "journal": a.journal, "year": a.year,
                 "doi": a.doi, "apa7": a.apa7_citation(),
                 "pub_types": a.pub_types,
+                "licence": a.licence.value, "licence_url": a.licence_url,
             })
         if progress_cb and found:
             progress_cb(
@@ -1903,6 +1904,7 @@ class KERAssessor:
         # LLM vocabulary lacks these and defaults them to "Observational". Prefer
         # EPMC when it is specific; keep the LLM's guess (in vitro/vivo/silico) when
         # EPMC gives only a generic tag (e.g. "Journal Article").
+        from backend.assessment.source_stamp import stamp_statement
         from backend.retrieval.epmc import study_type_from_pubtypes
         _llm_study_type = str(inp.get("study_type", "")).strip()
         _meta = next((m for m in (record.articles_metadata or []) if m.get("pmcid") == pmcid), None)
@@ -1918,6 +1920,9 @@ class KERAssessor:
             supports=bool(inp["supports"]),
             status=StatementStatus.PENDING,
         )
+        stamp_statement(stmt, licence=(_meta or {}).get("licence"),
+                        licence_url=(_meta or {}).get("licence_url"),
+                        paragraph_text=_para_text)
         statements.append(stmt)
         record.statements.append(stmt)
         if diagnostics:

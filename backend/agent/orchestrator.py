@@ -23,6 +23,7 @@ from backend.retrieval.epmc import (
     _DATE_WINDOW_YEARS, FullTextUnrenderable, resolve_date_range,
 )
 from backend.retrieval.fulltext import FetchResult, build_manifest_rows
+from backend.retrieval.licence import LicenceRefused, partition_by_licence
 from backend.retrieval.passage_store import PassageStore
 from backend.retrieval.spec import SOURCE_MAIN, spec_from_resolved
 from backend.store import CausalityStore
@@ -43,6 +44,8 @@ def run_ker_assessment(
     progress_cb: Callable[[str], None] | None = None,
     topics_selected: list[str] | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    store: CausalityStore | None = None,
+    fulltext_cache=None,
 ) -> EvaluationRecord:
     """Run one KER assessment end to end.
 
@@ -63,7 +66,12 @@ def run_ker_assessment(
     def _stop() -> None:
         raise_if_cancelled(cancel_check)
 
-    store = CausalityStore(db_path)
+    # A caller that already holds the process store passes it in: with
+    # PONDER_SPLIT_DB a second store on the same files cannot ATTACH them
+    # (rollout step 2 review). A store passed in is the caller's to close.
+    owns_store = store is None
+    if owns_store:
+        store = CausalityStore(db_path)
     existing = store.list_evaluations_for_ker(ker_id)
     if existing and not force_new:
         _log(f"{len(existing)} existing evaluation(s) found for KER {ker_id}. Loading latest.")
@@ -133,18 +141,25 @@ def run_ker_assessment(
             "pmcid": a.pmcid, "pmid": a.pmid, "title": a.title,
             "authors": a.authors, "journal": a.journal,
             "year": a.year, "doi": a.doi, "apa7": a.apa7_citation(),
+            "licence": a.licence.value, "licence_url": a.licence_url,
         }
         for a in articles if a.pmcid
     ]
     _log(f"Found {len(articles)} articles. Fetching full texts…")
-    epmc = EpmcClient(store=store)
+    epmc = EpmcClient(cache=fulltext_cache)
     chunker = JatsChunker()
     all_paragraphs = []
     # The same accounting the API path keeps, so the corpus manifest can be built
     # from one definition rather than two (R-05/R-08).
     ftres = FetchResult()
     candidates = [a for a in articles if a.pmcid]
-    for art in candidates:
+    # Licence gate before any download; refused papers are recorded, not fetched.
+    allowed, refused = partition_by_licence(candidates)
+    for art, status in refused:
+        ftres.failures[art.pmcid] = (
+            status, f"Licence {art.licence.value} is not on the full-text allow list.")
+    epmc.register_licences(allowed)
+    for art in allowed:
         # Between papers, not inside one: the fetch in flight is allowed to
         # return and the next one is never started.
         if cancel_check is not None and cancel_check():
@@ -153,6 +168,10 @@ def run_ker_assessment(
         ftres.attempted += 1
         try:
             xml_text = epmc.fetch_fulltext_xml(art.pmcid)
+        except LicenceRefused as exc:
+            ftres.failures[art.pmcid] = (exc.status, str(exc))
+            _log(f"  \u26a0 {exc}")
+            continue
         except FullTextUnrenderable as exc:
             # Europe PMC holds no servable full text for this record; the walk
             # reads the rest rather than ending on one unreadable paper.
@@ -225,5 +244,6 @@ def run_ker_assessment(
     else:
         _log(f"XML exported to {xml_path}")
 
-    store.close()
+    if owns_store:
+        store.close()
     return record

@@ -7,6 +7,7 @@ import { type NavIconName } from './NavIcon'
 import axios from 'axios'
 import { useAopWikiExportGate, type AopWikiExportGate } from './useAopWikiExportGate'
 import { openStream } from '../session'
+import { usePersonNames } from '../personNames'
 import StatementCard from './StatementCard'
 import BoundNarrative from './BoundNarrative'
 import { useAnchorContext } from './EvidencePanel'
@@ -283,7 +284,6 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
     await axios.post(`/api/evaluation/${evalId}/validate`, {
       statement_id: statementId,
       action,
-      user_session: 'ui-user',
     })
     // The verdict is now stale — re-fetch so the stale banner appears.
     // Ratings are NOT recomputed until the user presses Re-assess.
@@ -349,7 +349,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
     const references = (ref || '')
       .split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)
     await axios.post(`/api/evaluation/${evalId}/override`, {
-      consideration_key, rating, rationale, user_session: 'ui-user', references,
+      consideration_key, rating, rationale, references,
     })
     load()
   }
@@ -1037,6 +1037,7 @@ function OverrideControl({
   const [rating, setRating] = useState(currentRating)
   const [rationale, setRationale] = useState('')
   const [reference, setReference] = useState('')
+  const nameOf = usePersonNames([override?.overridden_by])
 
   if (override) {
     const refs = (override.references && override.references.length)
@@ -1056,7 +1057,7 @@ function OverrideControl({
                       letterSpacing: '0.04em', marginBottom: 3 }}>
           Human override
         </div>
-        Overridden to <strong>{override.rating}</strong> by {override.overridden_by} — {override.rationale}
+        Overridden to <strong>{override.rating}</strong> by {nameOf(override.overridden_by)} — {override.rationale}
         {refs.length > 0 && (
           <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
             {refs.map((r, i) => (
@@ -1453,6 +1454,7 @@ function StatementsPanel({
  */
 function CompletenessPanel({ eval_ }: { eval_: EvalData }) {
   const comp = eval_.completeness
+  const nameOf = usePersonNames([comp?.accepted_as_complete_by])
   const unread = eval_.unread_papers || []
   if (!comp && unread.length === 0) return null
   return (
@@ -1484,7 +1486,7 @@ function CompletenessPanel({ eval_ }: { eval_: EvalData }) {
           )}
           {comp.accepted_as_complete_by ? (
             <>
-              {' '}Declared complete by <strong>{comp.accepted_as_complete_by}</strong> with{' '}
+              {' '}Declared complete by <strong>{nameOf(comp.accepted_as_complete_by)}</strong> with{' '}
               {comp.unread} paper(s) still unread
               {comp.accepted_as_complete_note ? <> — {comp.accepted_as_complete_note}</> : null}.
             </>

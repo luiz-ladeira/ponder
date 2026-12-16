@@ -25,6 +25,12 @@ log = logging.getLogger(__name__)
 #: Europe PMC article page, for a hand check of an unread paper.
 _EPMC_ARTICLE_URL = "https://europepmc.org/article/PMC/{pmcid}"
 
+#: Papers refused on licence grounds, never downloaded.
+LICENCE_KINDS = ("not_open_licence", "licence_unknown")
+#: Kinds that mean "never attempted": a paper in one of them is not a retrieval
+#: failure, and is not retried on every retry.
+NOT_ATTEMPTED_KINDS = ("not_requested", *LICENCE_KINDS)
+
 
 def _is_store_error(exc: BaseException) -> bool:
     """True when ``exc`` came from Ponder's own embedded store.
@@ -212,14 +218,14 @@ def compute_completeness(record, *, queued: int | None = None,
                      if getattr(u, "kind", "") == "not_requested")
     # Requested and not retrieved. These ARE gaps in what the run intended to read.
     retrieval_failed = sum(1 for u in (record.unread_papers or [])
-                           if getattr(u, "kind", "") not in ("not_requested", ""))
+                           if getattr(u, "kind", "") not in ("", *NOT_ATTEMPTED_KINDS))
 
     # Unread counts only what the run was ASKED to read and did not: the target
     # minus what it indexed, floored at zero, plus papers it read but could not
     # extract from.
     unread = max(0, target - indexed) + sum(
         1 for f in (record.failures or [])
-        if f.stage in ("extraction", "study_records") and f.kind != "not_requested"
+        if f.stage in ("extraction", "study_records") and f.kind not in NOT_ATTEMPTED_KINDS
         and f.target in {str(p) for p in (record.pmcids_retrieved or [])}
     )
     prior = record.completeness
@@ -250,7 +256,7 @@ def completeness_sentence(record) -> str:
     accepted = ""
     if c.accepted_as_complete_by:
         accepted = (
-            f" Declared complete by {c.accepted_as_complete_by} with "
+            f" Declared complete by an authorised reviewer with "
             f"{c.unread} paper(s) still unread"
             + (f": {c.accepted_as_complete_note}" if c.accepted_as_complete_note else "")
             + "."
@@ -274,6 +280,10 @@ def completeness_sentence(record) -> str:
             f"contributed at least one statement)"
         )
         tail = ""
+    refused = sum(1 for u in (record.unread_papers or []) if u.kind in LICENCE_KINDS)
+    if refused:
+        tail += (f" {refused} candidate(s) were not downloaded because their licence "
+                 "is not on the full-text allow list or could not be read.")
     return (
         f"{head}; {c.unread} unread. Run state: {state} "
         f"(threshold {c.threshold_fraction:.0%} of what the run was asked to read)."

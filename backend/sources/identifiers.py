@@ -194,12 +194,17 @@ def next_local_id(conn, kind: EntityKind) -> str:
     prefix = ALLOCATED_KINDS.get(kind)
     if prefix is None:
         raise MalformedPonderId(f"{kind.value} is derived, not allocated")
+    # Imported here: backend.store imports backend.models, which imports this
+    # package, so a module-level import would be circular.
+    from backend.store.catalogue_map import allocator_table
+    # A project's code (PJ) is owned by the users file; the others by assessments.
+    table = allocator_table("project" if kind is EntityKind.PROJECT else "assessment")
     row = conn.execute(
-        "INSERT INTO statement_id_seq (prefix, next_value) VALUES (?, 2) "
+        f"INSERT INTO {table} (prefix, next_value) VALUES (?, 2) "
         "ON CONFLICT (prefix) DO UPDATE SET next_value = next_value + 1 "
         "RETURNING next_value", [prefix]).fetchone()
     stored = conn.execute(
-        "SELECT next_value FROM statement_id_seq WHERE prefix=?", [prefix]).fetchone()
+        f"SELECT next_value FROM {table} WHERE prefix=?", [prefix]).fetchone()
     allocated = 1 if (row[0] == 2 and stored and stored[0] == 2) else row[0] - 1
     return format_local_id(kind, allocated)
 

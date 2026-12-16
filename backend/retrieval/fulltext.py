@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from backend.retrieval.epmc import EpmcUnavailable, FullTextUnrenderable
+from backend.retrieval.licence import Licence, LicenceRefused, partition_by_licence
 from backend.store.digest import jats_digest
 
 #: Consecutive unservable records that stop meaning "these papers" and start
@@ -84,6 +85,19 @@ async def fetch_full_texts(
             progress(msg)
 
     res = FetchResult()
+    # The licence gate: refused papers never reach the network, take no walk slot
+    # and add nothing to the failure counters below, so a run of them cannot end
+    # the walk. They are recorded so the manifest can say why.
+    candidates, refused = partition_by_licence(candidates)
+    for cand, status in refused:
+        lic = getattr(cand, "licence", Licence.UNKNOWN)
+        res.failures[getattr(cand, "pmcid", "") or ""] = (
+            status, f"Licence {getattr(lic, 'value', lic)} is not on the full-text allow list.")
+    if refused:
+        _log(f"  {len(refused)} candidate(s) skipped: licence not on the full-text allow list.")
+    register = getattr(epmc, "register_licences", None)
+    if register is not None:
+        register(candidates)
     sem = asyncio.Semaphore(max(1, concurrency))
     consecutive_unavailable = 0
     consecutive_unrenderable = 0
@@ -116,6 +130,12 @@ async def fetch_full_texts(
         for pmcid, xml_text, exc in results:  # ranked order within the wave
             if res.fetched >= target_ft:
                 break
+            if isinstance(exc, LicenceRefused):
+                # Refused after the gate (the JATS stated a different licence): same
+                # treatment as a paper refused before it, so no counter moves.
+                res.failures[pmcid] = (exc.status, str(exc))
+                _log(f"  \u26a0 {exc}")
+                continue
             res.attempted += 1
             if isinstance(exc, FullTextUnrenderable):
                 # Handled as a 404 is: this paper has no full text to read, so
@@ -141,8 +161,9 @@ async def fetch_full_texts(
                 continue
             if exc is not None:
                 consecutive_unavailable += 1
-                res.failures[pmcid] = ("upstream_error", str(exc))
-                _log(f"  \u26a0 full-text fetch failed for {pmcid} ({exc}).")
+                # The class only: an exception's text can carry part of a body.
+                res.failures[pmcid] = ("upstream_error", exc.__class__.__name__)
+                _log(f"  \u26a0 full-text fetch failed for {pmcid} ({exc.__class__.__name__}).")
                 if consecutive_unavailable >= 5:
                     bail = exc
                     break
@@ -239,6 +260,8 @@ def reserve_secondary_slots(
 
 #: fetch-failure kind (``FetchResult.failures``) -> manifest fulltext_status.
 _FAILURE_STATUS = {
+    "not_open_licence": "not_open_licence",
+    "licence_unknown": "licence_unknown",
     "no_fulltext": "no_fulltext",
     "unrenderable": "unrenderable",
     "upstream_error": "upstream_error",
@@ -274,6 +297,9 @@ def build_manifest_rows(
             "pmcid": pmcid or None,
             "pmid": getattr(cand, "pmid", None) or None,
             "doi": getattr(cand, "doi", None) or None,
+            "licence": getattr(getattr(cand, "licence", None), "value", None),
+            "licence_url": getattr(cand, "licence_url", None),
+            "licence_source": getattr(cand, "licence_source", None),
             "fulltext_status": status,
             "fetched_at": result.fetched_at.get(pmcid),
             "jats_sha256": result.body_digests.get(pmcid),

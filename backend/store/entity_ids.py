@@ -52,6 +52,8 @@ import re
 import uuid
 from datetime import datetime, timezone
 
+from backend.store.catalogue_map import allocator_table
+
 #: Internal prefixes. Lower case, colon-separated, never shown to a reader.
 KE_PREFIX = "uke:"
 KER_PREFIX = "uker:"
@@ -234,7 +236,7 @@ def next_public_id(conn, kind: str) -> str:
     if kind not in ENTITY_KINDS:
         raise ValueError(f"unknown entity kind {kind!r}; expected one of {ENTITY_KINDS}")
     row = conn.execute(
-        "INSERT INTO statement_id_seq (prefix, next_value) VALUES (?, 2) "
+        f"INSERT INTO {allocator_table('assessment')} (prefix, next_value) VALUES (?, 2) "
         "ON CONFLICT (prefix) DO UPDATE SET next_value = next_value + 1 "
         "RETURNING next_value", [prefix]).fetchone()
     # On the first insert the stored next_value is 2 and the number just
@@ -246,7 +248,8 @@ def next_public_id(conn, kind: str) -> str:
 def _is_first(conn, prefix: str) -> bool:
     """True when this prefix had no row before the allocating statement ran."""
     row = conn.execute(
-        "SELECT next_value FROM statement_id_seq WHERE prefix=?", [prefix]).fetchone()
+        f"SELECT next_value FROM {allocator_table('assessment')} WHERE prefix=?",
+        [prefix]).fetchone()
     return bool(row and row[0] == 2)
 
 
@@ -395,7 +398,7 @@ def register_store_migrations() -> None:
 
     register_migration(
         7, "entity_aliases: legacy custom ids resolve to authored uuids (NA-04)",
-        _apply_migration_7)
+        _apply_migration_7, dbs=("assessments",))
 
 
 register_store_migrations()

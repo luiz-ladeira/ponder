@@ -361,7 +361,8 @@ def test_deleting_a_user_removes_the_account_but_keeps_the_audit_trail(client):
                            rights=acc.CURATOR, project_id=pid)
     # A review they performed, recorded against the assessment.
     client.store.conn.execute(
-        "INSERT INTO user_validations VALUES (?,?,?,?,?,?,now())",
+        "INSERT INTO user_validations "
+        "(id,evaluation_id,user_session,statement_id,action,rationale,timestamp) VALUES (?,?,?,?,?,?,now())",
         ["v1", "e-any", uid, "s1", "accepted", "looks right"])
 
     assert client.delete(f"/admin/users/{uid}", headers=admin).status_code == 200
@@ -549,7 +550,8 @@ def test_deleting_an_assessment_keeps_its_statements(client):
         "VALUES ('s-keep',?,'302','biological_plausibility','a claim',TRUE,"
         "'accepted','{}',now())", [eid])
     client.store.conn.execute(
-        "INSERT INTO user_validations VALUES ('v-keep',?,'u','s-keep',"
+        "INSERT INTO user_validations "
+        "(id,evaluation_id,user_session,statement_id,action,rationale,timestamp) VALUES ('v-keep',?,'u','s-keep',"
         "'accepted',NULL,now())", [eid])
 
     r = client.delete(f"/admin/evaluations/{eid}", headers=admin)

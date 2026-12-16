@@ -21,6 +21,8 @@ first one.
 """
 from __future__ import annotations
 
+from backend.store.catalogue_map import allocator_table
+
 #: The prefix the sequence is allocated under.
 SEQ_PREFIX = "PJ"
 
@@ -38,8 +40,10 @@ def next_project_id(conn) -> str:
     and the RETURNING clause gives back the value that was actually stored
     rather than what a prior SELECT thought it would be.
     """
+    # statement_id_seq in single-file mode, the users file's own allocator
+    # (project_id_seq) when the layout is split.
     row = conn.execute(
-        "INSERT INTO statement_id_seq (prefix, next_value) VALUES (?, 2) "
+        f"INSERT INTO {allocator_table('project')} (prefix, next_value) VALUES (?, 2) "
         "ON CONFLICT (prefix) DO UPDATE SET next_value = next_value + 1 "
         "RETURNING next_value", [SEQ_PREFIX]).fetchone()
     # On the first insert the stored next_value is 2 and the number just
@@ -51,6 +55,6 @@ def next_project_id(conn) -> str:
 def _is_first(conn) -> bool:
     """True when this prefix had no row before the statement above ran."""
     row = conn.execute(
-        "SELECT next_value FROM statement_id_seq WHERE prefix=?",
+        f"SELECT next_value FROM {allocator_table('project')} WHERE prefix=?",
         [SEQ_PREFIX]).fetchone()
     return bool(row and row[0] == 2)

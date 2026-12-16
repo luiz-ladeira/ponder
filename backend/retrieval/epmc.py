@@ -13,6 +13,7 @@ import random
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote, urlparse
 
 import httpx
 from tenacity import (
@@ -23,20 +24,36 @@ from tenacity import (
     wait_random_exponential,
 )
 
+from backend.retrieval.licence import (
+    ALLOWED_FOR_FULLTEXT, MAX_FULLTEXT_BYTES, Licence, LicenceRefused,
+    classify, jats_licence, licence_url as _licence_url, valid_pmcid,
+)
+from backend.store.digest import jats_digest
+
 log = logging.getLogger(__name__)
 
 
-class ReplayCacheMiss(RuntimeError):
-    """A replay asked for a body the JATS cache does not hold."""
+class DigestChanged(RuntimeError):
+    """A replay refetched a paper and the body no longer has the digest the
+    original run recorded. The named state is ``digest_changed``."""
+
+    status = "digest_changed"
+
+    def __init__(self, pmcid: str, expected: str, got: str) -> None:
+        self.pmcid, self.expected, self.got = pmcid, expected, got
+        super().__init__(
+            f"{pmcid}: the body now has digest {got[:12]}, the original run read "
+            f"{expected[:12]}.")
 
 
 def replay_mode() -> bool:
     """Whether this process is replaying a stored run (``PONDER_REPLAY=1``).
 
-    In replay mode the JATS cache is treated as the authoritative corpus: a hit is
-    served, a miss raises. Routine runs are unaffected, which is the point — the
-    cache never expires, so without an explicit mode a routine run and a replay are
-    indistinguishable and both quietly depend on an unversioned cache.
+    Ponder keeps no copy of an article, so a replay cannot read one. In replay
+    mode (and whenever a digest is pinned) the body is refetched through the
+    licence gate, never read from the session cache, and compared with the digest
+    the original run recorded. A paper that fails the gate or whose digest changed
+    gives a named state (``not_open_licence``, ``digest_changed``).
     """
     import os as _os
     return (_os.environ.get("PONDER_REPLAY") or "").strip().lower() in ("1", "true", "yes", "on")
@@ -62,7 +79,29 @@ class FullTextUnrenderable(RuntimeError):
     exist in servable form.
     """
 
-_EPMC_BASE = os.getenv("EPMC_API_BASE", "https://www.ebi.ac.uk/europepmc/webservices/rest")
+_DEFAULT_EPMC_BASE = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+_ALLOWED_EPMC_HOSTS = frozenset({"www.ebi.ac.uk"})
+
+
+def checked_epmc_base(raw: str | None) -> str:
+    """The Europe PMC base URL, which must be https on an allowlisted host.
+
+    ``PONDER_DEV_EPMC_BASE=1`` lifts the rule for local development, with a
+    warning. Without the rule a spoofed base would point full-text requests at an
+    arbitrary server, and the licence gate would then be reading its answers.
+    """
+    base = (raw or _DEFAULT_EPMC_BASE).rstrip("/")
+    parsed = urlparse(base)
+    if parsed.scheme == "https" and parsed.hostname in _ALLOWED_EPMC_HOSTS:
+        return base
+    if os.getenv("PONDER_DEV_EPMC_BASE") == "1":
+        log.warning("EPMC_API_BASE %r is outside the allowlist (PONDER_DEV_EPMC_BASE=1).", base)
+        return base
+    raise RuntimeError(
+        f"EPMC_API_BASE {base!r} must be https on one of {sorted(_ALLOWED_EPMC_HOSTS)}.")
+
+
+_EPMC_BASE = checked_epmc_base(os.getenv("EPMC_API_BASE"))
 _SEARCH_URL = f"{_EPMC_BASE}/search"
 _FT_URL = f"{_EPMC_BASE}/{{pmcid}}/fullTextXML"
 import re as _re
@@ -164,11 +203,18 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 class ArticleMetadata:
-    __slots__ = ("pmcid", "pmid", "title", "authors", "journal", "year", "doi", "abstract", "pub_types")
+    __slots__ = ("pmcid", "pmid", "title", "authors", "journal", "year", "doi", "abstract",
+                 "pub_types", "licence", "licence_url", "licence_source")
 
     def __init__(self, pmcid: str, pmid: str, title: str, authors: list[str],
                  journal: str, year: str | None, doi: str | None,
-                 abstract: str | None = None, pub_types: list[str] | None = None) -> None:
+                 abstract: str | None = None, pub_types: list[str] | None = None,
+                 licence: Licence = Licence.UNKNOWN, licence_url: str | None = None,
+                 licence_source: str | None = None) -> None:
+        self.licence = licence
+        self.licence_url = licence_url
+        #: "search_result" or "batch_lookup"; None while the licence is UNKNOWN.
+        self.licence_source = licence_source
         self.pmcid = pmcid
         self.pmid = pmid
         self.title = title
@@ -252,9 +298,14 @@ def date_clause(date_range: tuple[int, int] | None) -> str:
 
 
 class EpmcClient:
-    def __init__(self, store=None) -> None:
-        self._store = store
+    def __init__(self, cache=None) -> None:
+        #: A session ``Workspace`` (``backend.retrieval.fulltext_cache``) or None
+        #: for no caching. Full text is read and written nowhere else.
+        self._cache = cache
         self._last_request = 0.0
+        #: pmcid -> licence the metadata gave it. Anything not registered is UNKNOWN
+        #: and refused by ``fetch_fulltext_xml``.
+        self._licences: dict[str, Licence] = {}
         # Raw EPMC totalHitCount from the most recent search() call (PRISMA "identified").
         self.last_total_hit_count: int = 0
         #: The query string as actually sent, and the date clause inside it. Only
@@ -405,15 +456,32 @@ class EpmcClient:
         log.info("EPMC search returned %d articles", len(results))
         return results[:max_results]
 
+    def register_licences(self, articles) -> None:
+        """Record the licence of each article (anything with ``pmcid`` and
+        ``licence``) so the defensive check in ``fetch_fulltext_xml`` can see it."""
+        for a in articles:
+            pmcid = valid_pmcid(getattr(a, "pmcid", None))
+            if pmcid:
+                self._licences[pmcid] = getattr(a, "licence", Licence.UNKNOWN)
+
     def fetch_fulltext_xml(self, pmcid: str, *, pinned_sha: str | None = None) -> str | None:
         """Fetch full-text JATS XML. Returns raw XML string or None (404). Raises
-        ``EpmcUnavailable`` when the source is persistently down.
+        ``EpmcUnavailable`` when the source is persistently down, and
+        ``LicenceRefused`` when the paper's registered licence is not on the
+        full-text allow list (checked before the cache, replay and the network, and
+        outside the retry, so a pinned digest never authorises a download).
 
-        ``pinned_sha`` asks the cache for ONE named revision of the body rather
-        than the newest one. A replay of a stored run passes the digest that run
-        recorded (``EvaluationRecord.corpus_digest``), which is what makes the
-        replay a reproduction rather than a re-run against today's text.
+        ``pinned_sha`` is the digest a replay of a stored run recorded
+        (``EvaluationRecord.corpus_digest``). The body is refetched, never read
+        from the cache, and ``DigestChanged`` is raised when it differs.
         """
+        clean = valid_pmcid(pmcid)
+        if clean is None:
+            raise ValueError(f"not a valid PMCID: {pmcid!r}")
+        pmcid = clean
+        lic = self._licences.get(pmcid, Licence.UNKNOWN)
+        if lic not in ALLOWED_FOR_FULLTEXT:
+            raise LicenceRefused(pmcid, lic)
         try:
             return self._fetch_fulltext_xml(pmcid, pinned_sha=pinned_sha)
         except RetryError as exc:
@@ -426,57 +494,51 @@ class EpmcClient:
            retry=retry_if_exception(_is_retryable))
     def _fetch_fulltext_xml(self, pmcid: str, *, pinned_sha: str | None = None) -> str | None:
         """Fetch full-text JATS XML. Returns raw XML string or None."""
-        if self._store:
-            # Only pass the sha when one is pinned: a store may legitimately
-            # implement the single-argument accessor (several test doubles do),
-            # and a routine run wants the newest revision anyway.
-            cached = (self._store.get_cached_jats(pmcid, pinned_sha) if pinned_sha
-                      else self._store.get_cached_jats(pmcid))
+        replaying = bool(pinned_sha) or replay_mode()
+        if self._cache is not None and not replaying:
+            cached = self._cache.get(pmcid)
             if cached:
-                log.debug("JATS cache hit: %s", pmcid)
+                log.debug("session cache hit: %s", pmcid)
                 return cached
-            if pinned_sha and replay_mode():
-                raise ReplayCacheMiss(
-                    f"{pmcid} revision {pinned_sha[:12]} is not in the JATS cache and "
-                    "PONDER_REPLAY is set. The cache holds this paper under a "
-                    "different digest, so the body the original run read is gone; "
-                    "replaying against the stored one would report a different text "
-                    "as a faithful reproduction."
-                )
-        if replay_mode():
-            # A replay must read the frozen text or fail loudly. Without this a
-            # cache miss would silently fetch today's body — which may be a
-            # corrected or re-typeset version of the same PMCID — and the replay
-            # would report itself as a faithful reproduction of the original run.
-            raise ReplayCacheMiss(
-                f"{pmcid} is not in the JATS cache and PONDER_REPLAY is set, so it "
-                f"cannot be fetched: a replay must read the text the original run read. "
-                f"Clear PONDER_REPLAY to fetch it, accepting that the body may differ "
-                f"from the one the original run was grounded in."
-            )
-        url = _FT_URL.format(pmcid=pmcid)
+        url = _FT_URL.format(pmcid=quote(pmcid, safe=""))
         self._throttle()
         log.info("Fetching full text: %s", url)
-        with httpx.Client(timeout=90) as client:
-            r = client.get(url)
-        if r.status_code == 429:
-            log.warning("EPMC rate limit hit for %s — backing off", pmcid)
-            r.raise_for_status()   # triggers tenacity retry
-        if r.status_code == 404:
-            log.warning("Full text not found for %s", pmcid)
-            return None
-        if r.status_code == 500:
-            # A record-level miss wearing a server error's clothes — see
-            # FullTextUnrenderable. Raised, not returned as None, so the caller
-            # can report it as what it is rather than folding it into the 404s.
-            log.warning("Full text not servable for %s (Europe PMC 500)", pmcid)
-            raise FullTextUnrenderable(
-                f"Europe PMC has no servable full text for {pmcid} (HTTP 500)."
-            )
-        r.raise_for_status()
-        xml_text = r.text
-        if self._store:
-            self._store.cache_jats(pmcid, xml_text, datetime.now(timezone.utc))
+        with httpx.Client(timeout=90) as client, client.stream("GET", url) as r:
+            if r.status_code == 429:
+                log.warning("EPMC rate limit hit for %s — backing off", pmcid)
+                r.raise_for_status()   # triggers tenacity retry
+            if r.status_code == 404:
+                log.warning("Full text not found for %s", pmcid)
+                return None
+            if r.status_code == 500:
+                # A record-level miss wearing a server error's clothes — see
+                # FullTextUnrenderable. Raised, not returned as None, so the caller
+                # can report it as what it is rather than folding it into the 404s.
+                log.warning("Full text not servable for %s (Europe PMC 500)", pmcid)
+                raise FullTextUnrenderable(
+                    f"Europe PMC has no servable full text for {pmcid} (HTTP 500)."
+                )
+            r.raise_for_status()
+            body = bytearray()
+            for chunk in r.iter_bytes():
+                body += chunk
+                if len(body) > MAX_FULLTEXT_BYTES:
+                    raise FullTextUnrenderable(
+                        f"Full text for {pmcid} exceeds the {MAX_FULLTEXT_BYTES} byte cap.")
+            xml_text = body.decode(r.encoding or "utf-8", errors="replace")
+        # Defence in depth: the body must state an allowed licence itself. A
+        # refused body is neither cached nor returned.
+        jats_lic = jats_licence(xml_text)
+        if jats_lic not in ALLOWED_FOR_FULLTEXT:
+            raise LicenceRefused(pmcid, jats_lic, "licence stated in the JATS body")
+        if pinned_sha and jats_digest(xml_text) != pinned_sha:
+            raise DigestChanged(pmcid, pinned_sha, jats_digest(xml_text))
+        meta_lic = self._licences.get(pmcid, Licence.UNKNOWN)
+        if jats_lic is not meta_lic:
+            log.warning("licence metadata defect for %s: metadata %s, JATS %s",
+                        pmcid, meta_lic.value, jats_lic.value)
+        if self._cache is not None:
+            self._cache.put(pmcid, xml_text, jats_lic, source="fulltext")
         return xml_text
 
 
@@ -522,7 +584,7 @@ def search_articles(
     each needs its own destination — module state would record whichever pass
     finished last.
     """
-    client = EpmcClient(store=store)
+    client = EpmcClient()
     expanded_terms = [query]
     articles = client.search(query, max_results=max_results, date_window_years=date_window_years,
                              article_types=article_types, date_range=date_range)
@@ -533,10 +595,13 @@ def search_articles(
     return articles, expanded_terms, client.last_total_hit_count
 
 
-def _parse_metadata(h: dict[str, Any]) -> ArticleMetadata | None:
-    pmcid = h.get("pmcid") or h.get("id", "")
+def _parse_metadata(h: dict[str, Any], source: str = "search_result") -> ArticleMetadata | None:
+    # Only a real PMCID counts: ``id`` can be a PMID or a preprint id.
+    pmcid = valid_pmcid(h.get("pmcid"))
     if not pmcid:
         return None
+    licence_text = h.get("license")
+    licence = classify(licence_text)
     authors = []
     for a in h.get("authorList", {}).get("author", []):
         first = a.get("firstName", "").strip()
@@ -564,6 +629,9 @@ def _parse_metadata(h: dict[str, Any]) -> ArticleMetadata | None:
         doi=h.get("doi"),
         abstract=abstract,
         pub_types=pub_types,
+        licence=licence,
+        licence_url=_licence_url(licence_text),
+        licence_source=source if licence is not Licence.UNKNOWN else None,
     )
 
 
@@ -578,7 +646,7 @@ def fetch_metadata_for_pmcids(pmcids: list[str], timeout: int = 60) -> list[Arti
     Batched into OR-joined queries; a batch that fails is skipped rather than
     raised, because a missing citation label must never end an assessment.
     """
-    wanted = [p for p in dict.fromkeys(pmcids) if p]
+    wanted = [p for p in dict.fromkeys(valid_pmcid(p) for p in pmcids) if p]
     out: list[ArticleMetadata] = []
     for i in range(0, len(wanted), 25):
         batch = wanted[i:i + 25]
@@ -595,8 +663,8 @@ def fetch_metadata_for_pmcids(pmcids: list[str], timeout: int = 60) -> list[Arti
             log.warning("PMCID metadata lookup failed for %d record(s): %s", len(batch), exc)
             continue
         for h in hits:
-            meta = _parse_metadata(h)
-            if meta:
+            meta = _parse_metadata(h, source="batch_lookup")
+            if meta and meta.pmcid in batch:   # an answer for an id nobody asked about is dropped
                 out.append(meta)
     log.info("PMCID metadata lookup: %d of %d record(s) resolved", len(out), len(wanted))
     return out

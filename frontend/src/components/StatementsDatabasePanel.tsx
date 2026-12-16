@@ -161,7 +161,7 @@ export default function StatementsDatabasePanel({
   // undoes it. A control that is already in the state you are asking for should
   // take you out of it, not sit inert.
   const validate = (id: string, action: 'accepted' | 'rejected' | 'pending') => {
-    axios.post(`/api/statements/${id}/validate`, { action, user_session: 'anonymous' })
+    axios.post(`/api/statements/${id}/validate`, { action })
       .then(() => load())
   }
 

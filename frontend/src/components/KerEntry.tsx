@@ -169,7 +169,6 @@ export default function KerEntry({ onJobStarted, onExisting }: Props) {
         // the panel the reader had already clicked through — the run never
         // started and nothing said why.
         force_new: forceNew || newRunChosen,
-        user_session: 'user-' + Math.random().toString(36).slice(2, 8),
         topics_selected,
         article_types,
         date_window_years,

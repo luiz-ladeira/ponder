@@ -15,6 +15,11 @@ settings.json
 /test_runs/
 *.duckdb
 *.duckdb.wal
+*.secrets
+*.secrets.lock
+*.erasures
+*.replaced-*
+*.pre-split-backup-*/
 *.sqlite
 *.sqlite-journal
 /tmp/

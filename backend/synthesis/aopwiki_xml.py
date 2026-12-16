@@ -33,6 +33,8 @@ Ponder never writes to AOP-Wiki. Nothing in this module contacts it.
 
 from __future__ import annotations
 
+from backend.export.source_licence import quote_for_release
+
 import logging
 import uuid
 from datetime import datetime
@@ -441,7 +443,9 @@ def _ke_evaluation_block(record) -> etree._Element:
         span.set("pmcid", s.span.pmcid)
         span.set("char-start", str(s.span.char_start))
         span.set("char-end", str(s.span.char_end))
-        etree.SubElement(s_el, "verbatim-quote").text = s.span.verbatim_quote
+        quote_el = etree.SubElement(s_el, "verbatim-quote")
+        quote_el.set("source-licence", s.source_licence)
+        quote_el.text = quote_for_release(s.span.verbatim_quote, s.source_licence)
     return el
 
 
