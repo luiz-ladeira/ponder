@@ -173,3 +173,49 @@ describe('starting and joining projects', () => {
     expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
   })
 })
+
+describe('the console gives its controls names and confirms Disable', () => {
+  it('names the role select and the invite fields', async () => {
+    const user = userEvent.setup()
+    renderConsole()
+    await user.click(screen.getByRole('button', { name: 'Users' }))
+    expect(await screen.findByRole('combobox', { name: 'Role of M. Example' })).toBeDefined()
+    expect(screen.getByLabelText('Initial password')).toBeDefined()
+    expect(screen.getByLabelText('Email')).toBeDefined()
+  })
+
+  it('does not disable an account on the first click, and says what it does', async () => {
+    const user = userEvent.setup()
+    const patch = axios.patch as unknown as ReturnType<typeof vi.fn>
+    patch.mockReset()
+    patch.mockResolvedValue({ data: {} })
+    renderConsole()
+    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(await screen.findByRole('button', { name: 'Disable the account of M. Example' }))
+    expect(patch).not.toHaveBeenCalled()
+    expect(screen.getByText(/memberships? is revoked|membership is revoked/i)).toBeDefined()
+    await user.click(screen.getByRole('button', { name: 'Yes, disable' }))
+    expect(patch).toHaveBeenCalledWith('/api/admin/users/u-7', { disabled: true })
+  })
+
+  it('labels every Rights checkbox with the level and the capability', async () => {
+    get.mockImplementation((url: string) => {
+      if (url === '/api/admin/overview') {
+        return Promise.resolve({ data: { users: [ADMIN], projects: [], evaluations: [] } })
+      }
+      if (url === '/api/admin/rights') {
+        return Promise.resolve({ data: {
+          rights: ['full', 'curator'], capabilities: [{ key: 'run', label: 'Run an assessment' }],
+          matrix: { run: ['full'] }, defaults: { run: ['full'] },
+        } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    ;(axios.put as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { warnings: [] } })
+    const user = userEvent.setup()
+    renderConsole()
+    await user.click(screen.getByRole('button', { name: 'Rights' }))
+    expect(await screen.findByRole('checkbox', { name: 'Curator may: Run an assessment' })).toBeDefined()
+    expect(screen.getByRole('checkbox', { name: 'Full access may: Run an assessment' })).toBeDefined()
+  })
+})

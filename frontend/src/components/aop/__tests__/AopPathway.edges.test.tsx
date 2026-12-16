@@ -31,6 +31,7 @@ import AopPathway from '../AopPathway'
 import fixtureRecord from '../../../fixtures/shape/aop_evaluation_record.json'
 import { type AopEvaluationRecord } from '../../../aop/types'
 import { PATHWAY } from '../../../design/tokens'
+import { placeLabels, routeEdges, type Rect } from '../../../aop/lanes'
 
 function record(): AopEvaluationRecord {
   return JSON.parse(JSON.stringify(fixtureRecord)) as AopEvaluationRecord
@@ -221,5 +222,106 @@ describe('the legend and the toggle', () => {
       expect(screen.getByTestId(`ker-row-${link.ker_id}`)).toBeDefined()
     }
     expect(edgePaths().length).toBe(rec.ker_links.length - nonAdjacent.length)
+  })
+})
+
+/* The routing. A card layout shaped like KER 31 and KER 302: a source in the
+   top lane, two cards in a row in the middle lane with a card between them and
+   the target in the lane below, and a within-lane pair. */
+describe('the routes keep clear of the cards', () => {
+  const cards: Record<string, Rect> = {
+    mie: { left: 120, right: 420, top: 8, bottom: 90 },
+    c1: { left: 120, right: 420, top: 200, bottom: 290 },
+    c2: { left: 444, right: 744, top: 200, bottom: 290 },
+    c3: { left: 120, right: 420, top: 312, bottom: 400 },
+    tissue: { left: 120, right: 420, top: 520, bottom: 610 },
+  }
+  const reqs = [
+    { id: 'down', from: 'mie', to: 'tissue' },
+    { id: 'up', from: 'tissue', to: 'c3' },
+    { id: 'within', from: 'c1', to: 'c2' },
+  ]
+  const routes = () => routeEdges(cards, reqs, { w: 900, h: 700 }, { gutter: 112 })
+  const segs = (pts: [number, number][]) => pts.slice(1).map((p, i) => [pts[i], p])
+  const cuts = (a: [number, number], b: [number, number], r: Rect) => {
+    const l = Math.min(a[0], b[0]), rr = Math.max(a[0], b[0])
+    const t = Math.min(a[1], b[1]), bt = Math.max(a[1], b[1])
+    return l < r.right && rr > r.left && t < r.bottom && bt > r.top
+  }
+
+  it('routes every relationship, none by the straight fallback', () => {
+    const rs = routes()
+    expect(rs.map((r) => r.id).sort()).toEqual(['down', 'up', 'within'])
+    for (const r of rs) expect(r.routed, r.id).toBe(true)
+  })
+
+  it('never runs through a card other than its own two ends', () => {
+    for (const r of routes()) {
+      const req = reqs.find((q) => q.id === r.id)!
+      for (const [a, b] of segs(r.points)) {
+        for (const [name, rect] of Object.entries(cards)) {
+          if (name === req.from || name === req.to) continue
+          expect(cuts(a as [number, number], b as [number, number], rect), `${r.id} through ${name}`)
+            .toBe(false)
+        }
+      }
+    }
+  })
+
+  it('points the arrowhead the way the edge flows', () => {
+    const by = Object.fromEntries(routes().map((r) => [r.id, r]))
+    expect([by.down.exit, by.down.entry]).toEqual(['bottom', 'top'])
+    expect([by.up.exit, by.up.entry]).toEqual(['top', 'bottom'])
+    expect([by.within.exit, by.within.entry]).toEqual(['top', 'top'])
+  })
+
+  it('gives a within-lane edge a visible length, not a stub between two cards', () => {
+    const w = routes().find((r) => r.id === 'within')!
+    const xs = w.points.map((p) => p[0])
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(100)
+    // and it arcs over the tops, into the headroom
+    expect(Math.min(...w.points.map((p) => p[1]))).toBeLessThan(cards.c1.top)
+  })
+
+  it('lands each edge on its own port', () => {
+    const rs = routeEdges(cards, [
+      { id: 'a', from: 'mie', to: 'tissue' }, { id: 'b', from: 'c1', to: 'tissue' },
+    ], { w: 900, h: 700 })
+    const ends = rs.map((r) => r.points[r.points.length - 1][0])
+    expect(new Set(ends).size).toBe(2)
+  })
+
+  it('keeps every plate off the cards and off the other plates', () => {
+    const rs = routes()
+    const labels = rs.map((r) => ({ key: r.id, routeId: r.id, w: 80, h: 18 }))
+    const at = placeLabels(rs, labels, Object.values(cards), { w: 900, h: 700 })
+    const boxes = labels.map((l) => ({
+      left: at[l.key][0] - 40, right: at[l.key][0] + 40,
+      top: at[l.key][1] - 9, bottom: at[l.key][1] + 9,
+    }))
+    for (const b of boxes) {
+      for (const c of Object.values(cards)) {
+        expect(b.left < c.right && b.right > c.left && b.top < c.bottom && b.bottom > c.top).toBe(false)
+      }
+    }
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j]
+      expect(a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top).toBe(false)
+    }
+  })
+})
+
+describe('every relationship has a plate, and an empty AOP says so', () => {
+  it('draws a plate naming each relationship', () => {
+    const { rec } = renderPathway()
+    for (const l of rec.ker_links) {
+      expect(screen.getByTestId(`ker-plate-${l.ker_id}`).textContent).toContain(`KER ${l.ker_id}`)
+    }
+  })
+
+  it('shows a message instead of a legend and an empty table', () => {
+    renderPathway({ key_events: [], ker_links: [] })
+    expect(screen.getByTestId('pathway-empty').textContent).toContain('no key events')
+    expect(screen.queryByLabelText('How to read the pathway diagram')).toBeNull()
   })
 })

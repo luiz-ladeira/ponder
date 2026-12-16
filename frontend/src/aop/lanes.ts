@@ -305,3 +305,398 @@ export function edgeClearance(lanes: LaneLayout[], i: number): number {
   if (!here || !next) return 0
   return here.corridor + next.headroom
 }
+
+/* ───────────────────────── where an edge is drawn ─────────────────────────
+ *
+ * The edges used to run card-centre to card-centre as one bezier, which put
+ * an edge straight through every card between its two ends (KER 31 dropped
+ * through two Cellular cards), landed three edges on one point, and crushed a
+ * within-lane edge into the 8px gap between two neighbours (KER 302 simply was
+ * not there). A curve cannot be asked to avoid cards it does not know about,
+ * so the edges are routed: an orthogonal path on a coarse grid in which every
+ * card is an obstacle, found per edge with a penalty for bending and a larger
+ * one for lying on a track another edge already uses. The corridors and the
+ * headroom that `laneLayout` reserves are exactly the free channels this
+ * router finds; it measures nothing the layout did not already make room for.
+ *
+ * Direction follows the flow. An edge that runs down leaves the bottom of its
+ * source and enters the top of its target; one that runs UP leaves the top and
+ * enters the bottom, so the arrowhead always points the way the edge goes.
+ * Two cards in the same row are joined over their tops, into the headroom.
+ * Each card side hands its edges separate ports, so no two edges share a
+ * landing point.
+ */
+
+export interface Rect { left: number; right: number; top: number; bottom: number }
+export interface RouteRequest { id: string; from: string; to: string }
+export type Side = 'top' | 'bottom'
+export type Point = [number, number]
+
+export interface EdgeRoute {
+  id: string
+  /** From the source card's edge to the target card's edge, corners only. */
+  points: Point[]
+  exit: Side
+  entry: Side
+  /** False when no clear path existed and a straight run was drawn instead. */
+  routed: boolean
+}
+
+export const ROUTE_GRID = {
+  /** Track pitch. Two parallel edges are never closer than this. */
+  step: 6,
+  /** Clearance kept between a track and a card. */
+  clearance: 4,
+  /** The straight run left before the first bend, and into the arrowhead. */
+  stubOut: 6,
+  stubIn: 12,
+  /** Cells of free space kept beyond the measured box on every side. */
+  margin: 3,
+  /** Above this many cells the grid is not built and edges are drawn straight. */
+  maxCells: 320000,
+} as const
+
+const DIRS: Point[] = [[0, -1], [1, 0], [0, 1], [-1, 0]] // up, right, down, left
+
+class MinHeap {
+  private f: number[] = []
+  private v: number[] = []
+  get size() { return this.f.length }
+  push(f: number, v: number) {
+    const F = this.f, V = this.v
+    let i = F.length
+    F.push(f); V.push(v)
+    while (i > 0) {
+      const p = (i - 1) >> 1
+      if (F[p] <= F[i]) break
+      ;[F[p], F[i]] = [F[i], F[p]]; [V[p], V[i]] = [V[i], V[p]]
+      i = p
+    }
+  }
+  pop(): number {
+    const F = this.f, V = this.v
+    const top = V[0]
+    const lf = F.pop()!, lv = V.pop()!
+    if (F.length > 0) {
+      F[0] = lf; V[0] = lv
+      let i = 0
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1
+        let m = i
+        if (l < F.length && F[l] < F[m]) m = l
+        if (r < F.length && F[r] < F[m]) m = r
+        if (m === i) break
+        ;[F[m], F[i]] = [F[i], F[m]]; [V[m], V[i]] = [V[i], V[m]]
+        i = m
+      }
+    }
+    return top
+  }
+}
+
+/** Drop interior points that lie on a straight run. */
+function simplify(pts: Point[]): Point[] {
+  const out: Point[] = []
+  for (const p of pts) {
+    const n = out.length
+    if (n > 0 && out[n - 1][0] === p[0] && out[n - 1][1] === p[1]) continue
+    if (n > 1) {
+      const a = out[n - 2], b = out[n - 1]
+      if ((a[0] === b[0] && b[0] === p[0]) || (a[1] === b[1] && b[1] === p[1])) out[n - 1] = p
+      else out.push(p)
+    } else out.push(p)
+  }
+  return out
+}
+
+/**
+ * Route every relationship between the cards it joins.
+ *
+ * `cards` are rectangles in the same coordinate space as `bounds`. Requests
+ * whose cards are not both measured are skipped. `gutter` is the width of the
+ * lane-label column, which tracks avoid crossing because it holds text.
+ */
+export function routeEdges(
+  cards: Record<string, Rect>,
+  requests: RouteRequest[],
+  bounds: { w: number; h: number },
+  { gutter = 0 }: { gutter?: number } = {},
+): EdgeRoute[] {
+  const G = ROUTE_GRID
+  const S = G.step, M = G.margin
+  const usable = requests.filter((r) => cards[r.from] && cards[r.to])
+  if (usable.length === 0) return []
+
+  // --- which side each end of each edge uses, from the flow ---------------
+  const plans = usable.map((req) => {
+    const a = cards[req.from], b = cards[req.to]
+    const dy = (b.top + b.bottom) / 2 - (a.top + a.bottom) / 2
+    const half = Math.max(1, Math.min(a.bottom - a.top, b.bottom - b.top) / 2)
+    const sameRow = Math.abs(dy) < half
+    // Down: out of the bottom, into the top. Up: out of the top, into the
+    // bottom. Same row: over the tops. The arrowhead always points the way
+    // the edge goes.
+    const exit: Side = !sameRow && dy > 0 ? 'bottom' : 'top'
+    const entry: Side = !sameRow && dy < 0 ? 'bottom' : 'top'
+    return { req, exit, entry }
+  })
+
+  // --- ports: each card side shares its width out among its edges ----------
+  const groups = new Map<string, { plan: number; end: 'out' | 'in'; other: number }[]>()
+  plans.forEach((p, i) => {
+    const a = cards[p.req.from], b = cards[p.req.to]
+    const add = (key: string, end: 'out' | 'in', other: number) => {
+      const list = groups.get(key) ?? []
+      list.push({ plan: i, end, other })
+      groups.set(key, list)
+    }
+    add(`${p.req.from}|${p.exit}`, 'out', (b.left + b.right) / 2)
+    add(`${p.req.to}|${p.entry}`, 'in', (a.left + a.right) / 2)
+  })
+  const port = new Map<string, number>() // `${plan}|out` / `${plan}|in`
+  groups.forEach((list, key) => {
+    const r = cards[key.split('|')[0]]
+    const inset = Math.min(10, (r.right - r.left) / 4)
+    const lo = r.left + inset, hi = r.right - inset
+    list.sort((p, q) => p.other - q.other || p.plan - q.plan)
+    let last = -Infinity
+    list.forEach((e, k) => {
+      let x = list.length === 1 ? (r.left + r.right) / 2 : lo + ((hi - lo) * (k + 0.5)) / list.length
+      const snapped = Math.round(x / S) * S
+      if (snapped >= lo && snapped <= hi) x = snapped
+      if (x - last < S && last > -Infinity) x = Math.min(hi, last + S)
+      last = x
+      port.set(`${e.plan}|${e.end}`, x)
+    })
+  })
+
+  const straight = (i: number): EdgeRoute => {
+    const p = plans[i], a = cards[p.req.from], b = cards[p.req.to]
+    const xo = port.get(`${i}|out`)!, xi = port.get(`${i}|in`)!
+    const yo = p.exit === 'bottom' ? a.bottom : a.top
+    const yi = p.entry === 'bottom' ? b.bottom : b.top
+    return { id: p.req.id, points: simplify([[xo, yo], [xi, yi]]), exit: p.exit, entry: p.entry, routed: false }
+  }
+
+  const W = Math.ceil(bounds.w / S) + 1 + 2 * M
+  const Hh = Math.ceil(bounds.h / S) + 1 + 2 * M
+  if (!(bounds.w > 0 && bounds.h > 0) || W * Hh > G.maxCells) return plans.map((_, i) => straight(i))
+  const px = (i: number) => (i - M) * S
+  const py = (j: number) => (j - M) * S
+  const ix = (x: number) => Math.round(x / S) + M
+  const jy = (y: number) => Math.round(y / S) + M
+
+  const blockFor = (pad: number) => {
+    const blocked = new Uint8Array(W * Hh)
+    for (const id of Object.keys(cards)) {
+      const r = cards[id]
+      for (let j = Math.max(0, jy(r.top - pad) - 1); j <= Math.min(Hh - 1, jy(r.bottom + pad) + 1); j++) {
+        const y = py(j)
+        if (!(y > r.top - pad && y < r.bottom + pad)) continue
+        for (let i = Math.max(0, ix(r.left - pad) - 1); i <= Math.min(W - 1, ix(r.right + pad) + 1); i++) {
+          const x = px(i)
+          if (x > r.left - pad && x < r.right + pad) blocked[j * W + i] = 1
+        }
+      }
+    }
+    return blocked
+  }
+  const blockedTight = blockFor(G.clearance)
+  const blockedLoose = blockFor(1)
+  const occ = new Uint8Array(W * Hh) // bit 1 horizontal track, bit 2 vertical
+  // The first and last cell of every edge belong to that edge alone. Without
+  // this a track runs up the column another edge leaves its card by, and the
+  // two read as one line.
+  const owner = new Int32Array(W * Hh).fill(-1)
+  const endpoints = plans.map((p, i) => {
+    const a = cards[p.req.from], b = cards[p.req.to]
+    const yo = p.exit === 'bottom' ? a.bottom : a.top
+    const yi = p.entry === 'bottom' ? b.bottom : b.top
+    const sy = p.exit === 'bottom' ? Math.ceil((yo + G.stubOut) / S) * S : Math.floor((yo - G.stubOut) / S) * S
+    const gy = p.entry === 'top' ? Math.floor((yi - G.stubIn) / S) * S : Math.ceil((yi + G.stubIn) / S) * S
+    const cI = (v: number) => Math.min(W - 1, Math.max(0, v))
+    const cJ = (v: number) => Math.min(Hh - 1, Math.max(0, v))
+    const sNode = cJ(jy(sy)) * W + cI(ix(port.get(`${i}|out`)!))
+    const gNode = cJ(jy(gy)) * W + cI(ix(port.get(`${i}|in`)!))
+    owner[sNode] = i; owner[gNode] = i
+    return { sNode, gNode }
+  })
+  const dist = new Float32Array(W * Hh * 4)
+  const parent = new Int32Array(W * Hh * 4)
+
+  const search = (
+    sNode: number, sDir: number, gNode: number, gDir: number, blocked: Uint8Array, me: number,
+  ): number[] | null => {
+    dist.fill(Infinity)
+    parent.fill(-1)
+    const gi = gNode % W, gj = (gNode / W) | 0
+    const heap = new MinHeap()
+    const s0 = sNode * 4 + sDir
+    dist[s0] = 0
+    heap.push(0, s0)
+    let goal = -1
+    let guard = 0
+    while (heap.size > 0 && guard++ < 2_000_000) {
+      const s = heap.pop()
+      const node = (s / 4) | 0, dir = s & 3
+      if (node === gNode && dir === gDir) { goal = s; break }
+      const ci = node % W, cj = (node / W) | 0
+      const here = dist[s]
+      for (let nd = 0; nd < 4; nd++) {
+        if (nd === ((dir + 2) & 3)) continue
+        const ni = ci + DIRS[nd][0], nj = cj + DIRS[nd][1]
+        if (ni < 0 || nj < 0 || ni >= W || nj >= Hh) continue
+        const nn = nj * W + ni
+        if (blocked[nn] && nn !== gNode) continue
+        if (owner[nn] >= 0 && owner[nn] !== me) continue
+        const horiz = nd === 1 || nd === 3
+        const o = occ[nn]
+        let c = 1 + (nd !== dir ? 4 : 0)
+        if (o & (horiz ? 1 : 2)) c += 10
+        else if (o & (horiz ? 2 : 1)) c += 6
+        if (px(ni) < gutter) c += 3
+        const ns = nn * 4 + nd
+        const nd2 = here + c
+        if (nd2 < dist[ns]) {
+          dist[ns] = nd2
+          parent[ns] = s
+          heap.push(nd2 + Math.abs(ni - gi) + Math.abs(nj - gj), ns)
+        }
+      }
+    }
+    if (goal < 0) return null
+    const nodes: number[] = []
+    for (let s = goal; s >= 0; s = parent[s]) nodes.push((s / 4) | 0)
+    return nodes.reverse()
+  }
+
+  // Short edges first: they have the least choice, and the long ones then
+  // route around them instead of through them.
+  const order = plans.map((_, i) => i).sort((p, q) => {
+    const len = (i: number) => Math.abs(
+      (cards[plans[i].req.from].top - cards[plans[i].req.to].top)) + Math.abs(
+      (cards[plans[i].req.from].left - cards[plans[i].req.to].left))
+    return len(p) - len(q) || p - q
+  })
+  const result: EdgeRoute[] = new Array(plans.length)
+  for (const i of order) {
+    const p = plans[i], a = cards[p.req.from], b = cards[p.req.to]
+    const yo = p.exit === 'bottom' ? a.bottom : a.top
+    const yi = p.entry === 'bottom' ? b.bottom : b.top
+    const { sNode, gNode } = endpoints[i]
+    const sDir = p.exit === 'bottom' ? 2 : 0, gDir = p.entry === 'top' ? 2 : 0
+    const nodes = search(sNode, sDir, gNode, gDir, blockedTight, i)
+      ?? search(sNode, sDir, gNode, gDir, blockedLoose, i)
+    if (!nodes) { result[i] = straight(i); continue }
+    for (let k = 1; k < nodes.length; k++) {
+      const horiz = ((nodes[k] / W) | 0) === ((nodes[k - 1] / W) | 0)
+      occ[nodes[k]] |= horiz ? 1 : 2
+      occ[nodes[k - 1]] |= horiz ? 1 : 2
+    }
+    // The stubs run straight out of and into the card, in the column of the
+    // grid cell they meet, so there is never a kink where the route begins.
+    const pts: Point[] = [[px(sNode % W), yo]]
+    for (const n of nodes) pts.push([px(n % W), py((n / W) | 0)])
+    pts.push([px(gNode % W), yi])
+    result[i] = {
+      id: p.req.id, points: simplify(pts), exit: p.exit, entry: p.entry, routed: true,
+    }
+  }
+  return result
+}
+
+export interface LabelRequest { key: string; routeId: string; w: number; h: number }
+
+const overlaps = (a: Rect, b: Rect, pad = 0) =>
+  a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad
+
+/**
+ * Where each label plate goes: on its own route, clear of the cards, of the
+ * plates already placed and, where there is a choice, of the other edges.
+ *
+ * A plate laid over a card hides the card, and one laid over another edge
+ * reads as that edge's label; both are penalised so a candidate with neither
+ * wins, and the least bad is taken when none is clean. Returns the centre of
+ * each plate by its request key.
+ */
+export function placeLabels(
+  routes: EdgeRoute[], labels: LabelRequest[], cards: Rect[], bounds: { w: number; h: number },
+): Record<string, Point> {
+  const byId = new Map(routes.map((r) => [r.id, r]))
+  const placed: Rect[] = []
+  const out: Record<string, Point> = {}
+  const segs = (r: EdgeRoute) => r.points.slice(1).map((p, i) => [r.points[i], p] as [Point, Point])
+  for (const lab of labels) {
+    const own = byId.get(lab.routeId)
+    if (!own) continue
+    let best: { score: number; at: Point } | null = null
+    for (const [p, q] of segs(own)) {
+      const len = Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1])
+      if (len < 10) continue
+      const horizontal = p[1] === q[1]
+      for (const f of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+        const at: Point = [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]
+        const box: Rect = {
+          left: at[0] - lab.w / 2, right: at[0] + lab.w / 2,
+          top: at[1] - lab.h / 2, bottom: at[1] + lab.h / 2,
+        }
+        let score = (horizontal ? (len >= lab.w ? 0 : 1) : 2) + Math.abs(f - 0.5) * 0.5 - len / 4000
+        if (box.left < 0 || box.top < 0 || box.right > bounds.w || box.bottom > bounds.h) score += 20
+        for (const c of cards) if (overlaps(box, c, 2)) score += 30
+        for (const o of placed) if (overlaps(box, o, 2)) score += 30
+        for (const r of routes) {
+          if (r === own) continue
+          for (const [a, b] of segs(r)) {
+            const sr: Rect = {
+              left: Math.min(a[0], b[0]), right: Math.max(a[0], b[0]),
+              top: Math.min(a[1], b[1]), bottom: Math.max(a[1], b[1]),
+            }
+            if (overlaps(box, sr, 1)) score += 4
+          }
+        }
+        if (!best || score < best.score) best = { score, at }
+      }
+    }
+    if (!best) {
+      const mid = own.points[Math.floor(own.points.length / 2)]
+      best = { score: 0, at: mid }
+    }
+    out[lab.key] = best.at
+    placed.push({
+      left: best.at[0] - lab.w / 2, right: best.at[0] + lab.w / 2,
+      top: best.at[1] - lab.h / 2, bottom: best.at[1] + lab.h / 2,
+    })
+  }
+  return out
+}
+
+/** A polyline as an SVG path with softened corners. */
+export function roundedPath(pts: Point[], radius = 5): string {
+  if (pts.length === 0) return ''
+  let d = `M ${pts[0][0]} ${pts[0][1]}`
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i - 1], c = pts[i], n = pts[i + 1]
+    const l1 = Math.hypot(c[0] - p[0], c[1] - p[1]), l2 = Math.hypot(n[0] - c[0], n[1] - c[1])
+    const r = Math.min(radius, l1 / 2, l2 / 2)
+    const a: Point = [c[0] - ((c[0] - p[0]) / l1) * r, c[1] - ((c[1] - p[1]) / l1) * r]
+    const b: Point = [c[0] + ((n[0] - c[0]) / l2) * r, c[1] + ((n[1] - c[1]) / l2) * r]
+    d += ` L ${a[0]} ${a[1]} Q ${c[0]} ${c[1]} ${b[0]} ${b[1]}`
+  }
+  const last = pts[pts.length - 1]
+  return `${d} L ${last[0]} ${last[1]}`
+}
+
+/** A point part-way along a polyline, by length. */
+export function pointAlong(pts: Point[], f: number): Point {
+  const lens = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]))
+  const total = lens.reduce((s, l) => s + l, 0)
+  let want = total * f
+  for (let i = 0; i < lens.length; i++) {
+    if (want <= lens[i] || i === lens.length - 1) {
+      const t = lens[i] === 0 ? 0 : Math.min(1, want / lens[i])
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]
+    }
+    want -= lens[i]
+  }
+  return pts[0]
+}

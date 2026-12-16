@@ -19,9 +19,9 @@
  * read inside sandboxed frames, where a bare hash href is a frame navigation.
  */
 import axios from 'axios'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { APP_NAME, CONTACT_EMAIL } from '../appInfo'
-import { apiError, setToken, type User } from '../session'
+import { apiError, clearToken, setToken, type User } from '../session'
 import { navigate } from '../useHashRoute'
 import Footer from './Footer'
 import PonderMark from './PonderMark'
@@ -38,6 +38,13 @@ const input: React.CSSProperties = {
 }
 const label: React.CSSProperties = {
   fontSize: 12, fontWeight: 600, color: '#3b4147', marginBottom: 5, display: 'block',
+}
+
+/** An inline link or link-like button with a 24px hit area (WCAG 2.5.8). The
+ *  padding is cancelled by an equal negative margin so the line it sits in does
+ *  not grow and the link looks exactly as it did before. */
+const inlineLink: React.CSSProperties = {
+  display: 'inline-block', padding: '4px 2px', margin: '-4px -2px',
 }
 
 /** Where Ponder is developed. One definition, in `links.ts` (D-8). */
@@ -73,7 +80,15 @@ const CSS = `
 .pl a.pl-brand,.pl a.pl-brand .name{color:#1f2328}
 .pl-hero{padding:76px 0 68px}
 .pl-hero-grid{display:grid;grid-template-columns:1.12fr .88fr;gap:76px;align-items:start}
-.pl-eyebrow{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
+/* One visible keyboard ring for the whole page (WCAG 2.4.7 / 2.4.11). Dark ink
+   at 2px with a 2px gap reads on the white page and, because the gap shows the
+   page colour, also on the dark buttons, whose own fill would swallow a ring
+   drawn flush against it. The footer is dark and sets its own light ring. */
+.pl :focus-visible{outline:2px solid #1f2328;outline-offset:2px}
+.pl input[aria-invalid="true"]{border-color:#8d3621}
+.pl-btn:focus-visible,.pl-submit:focus-visible{outline:2px solid #1f2328;outline-offset:3px;
+ box-shadow:0 0 0 2px #fff}
+.pl-eyebrow{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
  color:#3f464c;margin:0 0 16px}
 .pl-hero h1{font-size:3.05rem;line-height:1.07;font-weight:700;letter-spacing:-.032em;
  margin:0 0 18px;max-width:17ch}
@@ -93,10 +108,21 @@ const CSS = `
 .pl-logos a:hover{opacity:1}
 .pl-logos img{display:block;width:auto}
 @media (max-width:900px){
-  .pl-hero-grid{grid-template-columns:1fr;gap:44px}
-  .pl-hero h1{font-size:2.4rem;max-width:18ch}
+  /* On a phone the sign-in card used to sit under the whole lede, below the
+     fold. The copy column dissolves into the grid so the card can slot in
+     between the headline and the prose: proposition first, way in next. */
+  .pl-hero{padding:36px 0 44px}
+  .pl-hero-grid{grid-template-columns:1fr;gap:0}
+  .pl-hero-copy{display:contents}
+  .pl-hero-copy>*{order:1}
+  .pl-hero-copy>.pl-lede{order:3;margin-top:36px}
+  .pl-hero-grid>aside{order:2;margin-top:8px}
+  .pl-hero h1{font-size:2.1rem;max-width:18ch}
   .pl-logos{grid-template-columns:1fr;gap:34px}
-  .pl-nav a:not(.pl-btn){display:none}
+  /* About is the next section down and the brand link already goes to the top;
+     Explorer and Contact have no other way in from here, so they stay. */
+  .pl-nav{gap:16px}
+  .pl-nav a[href="#pl-about"]{display:none}
 }
 `
 
@@ -157,7 +183,7 @@ export default function LandingPage({ onSignedIn }: { onSignedIn: () => void }) 
       <main id="pl-top">
         <section className="pl-hero">
           <div className="shell pl-hero-grid">
-            <div>
+            <div className="pl-hero-copy">
               <p className="pl-eyebrow">AOP causality assessment</p>
               <h1>Weight of evidence for every link in a pathway.</h1>
               <div className="pl-trio" aria-hidden="true">
@@ -219,25 +245,65 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
   const [mustChange, setMustChange] = useState<User | null>(null)
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [confirmTouched, setConfirmTouched] = useState(false)
+  const [showNew, setShowNew] = useState(false)
+  // Which fields the current error is about. A wrong email/password is about
+  // both; a refused network call or a mismatch is not (or is about one field),
+  // and marking fields invalid for the wrong reason would misdirect the reader.
+  const [badCreds, setBadCreds] = useState(false)
+  // Bumped on every new error so an identical message still moves focus again.
+  const [errorTick, setErrorTick] = useState(0)
+  const errorRef = useRef<HTMLDivElement>(null)
+  const confirmRef = useRef<HTMLInputElement>(null)
+  const focusConfirm = useRef(false)
+  const emailId = useId()
+  const passwordId = useId()
+  const newId = useId()
+  const confirmId = useId()
+  const errorId = useId()
+  const confirmMsgId = useId()
+
+  // Hand focus to the failure: a role="alert" region is announced when it
+  // appears, but a keyboard user whose focus is on the Sign in button would
+  // otherwise be left looking at nothing. A mismatch goes to the field that
+  // has to change; everything else to the message itself.
+  useEffect(() => {
+    if (!error) return
+    if (focusConfirm.current) { focusConfirm.current = false; confirmRef.current?.focus() }
+    else errorRef.current?.focus()
+  }, [errorTick]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  function fail(message: string, opts: { creds?: boolean; confirm?: boolean } = {}) {
+    setBadCreds(!!opts.creds)
+    focusConfirm.current = !!opts.confirm
+    setError(message)
+    setErrorTick((t) => t + 1)
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setBadCreds(false)
     try {
       const r = await axios.post('/api/auth/login', {
         email: email.trim(), password,
       })
+      // Stored now because the password call below is authenticated with it.
+      // "Use a different account" on the next screen clears it again.
       setToken(r.data.token)
       if (r.data.user?.must_change_password) { setMustChange(r.data.user); return }
       onSignedIn()
     } catch (err) {
-      setError(apiError(err, 'Sign-in failed.'))
+      fail(apiError(err, 'Sign-in failed.'),
+           { creds: axios.isAxiosError(err) && err.response?.status === 401 })
     } finally { setBusy(false) }
   }
 
   async function changePassword(e: React.FormEvent) {
     e.preventDefault()
-    if (next !== confirm) { setError('The two passwords do not match.'); return }
+    if (next !== confirm) {
+      setConfirmTouched(true)
+      fail('The two passwords do not match.', { confirm: true }); return
+    }
     setBusy(true); setError('')
     try {
       await axios.post('/api/auth/password', {
@@ -245,8 +311,18 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
       })
       onSignedIn()
     } catch (err) {
-      setError(apiError(err, 'Could not change the password.'))
+      fail(apiError(err, 'Could not change the password.'))
     } finally { setBusy(false) }
+  }
+
+  /** Leave the forced-change screen: drop the token stored at sign-in so a
+   *  reload does not carry on as an account that has not chosen a password. */
+  function switchAccount() {
+    clearToken()
+    setMustChange(null)
+    setPassword(''); setNext(''); setConfirm(''); setConfirmTouched(false)
+    setShowNew(false); setShow(false)
+    setError(''); setBadCreds(false)
   }
 
   const card: React.CSSProperties = {
@@ -254,14 +330,26 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
     boxShadow: '0 18px 50px rgba(31,35,40,0.08)', padding: '28px 28px 24px',
   }
   const errorBox = error ? (
-    <div style={{
+    <div ref={errorRef} id={errorId} role="alert" tabIndex={-1} style={{
       background: '#f3d0c3', border: '1px solid #f3cdbd', color: '#8d3621',
       borderRadius: 8, padding: '9px 12px', fontSize: 13, marginBottom: 14,
       lineHeight: 1.5,
-    }}>{error}</div>
+    }}>
+      {error}
+      {badCreds && (
+        <>
+          {' '}Ponder is by invitation: check the address you were invited with, or ask
+          your administrator to reset the password. No account yet?{' '}
+          <a href={`mailto:${CONTACT_EMAIL}`} style={{ ...inlineLink, color: '#8d3621' }}>
+            Get in touch
+          </a>.
+        </>
+      )}
+    </div>
   ) : null
 
   if (mustChange) {
+    const mismatch = confirmTouched && confirm !== '' && next !== confirm
     return (
       <div style={card}>
         <form onSubmit={changePassword}>
@@ -272,19 +360,36 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
           </p>
           {errorBox}
           <div style={{ marginBottom: 13 }}>
-            <label style={label}>New password</label>
-            <PasswordField value={next} onChange={setNext} autoFocus
-                           autoComplete="new-password" minLength={10} />
-            <div style={{ fontSize: 11.5, color: MUTED, marginTop: 5 }}>
+            <label htmlFor={newId} style={label}>New password</label>
+            <PasswordField id={newId} value={next} onChange={setNext} autoFocus
+                           autoComplete="new-password" minLength={10}
+                           show={showNew} onToggle={() => setShowNew(!showNew)}
+                           describedBy={`${newId}-hint`} />
+            <div id={`${newId}-hint`} style={{ fontSize: 12, color: MUTED, marginTop: 5 }}>
               At least 10 characters.
             </div>
           </div>
           <div style={{ marginBottom: 18 }}>
-            <label style={label}>Repeat it</label>
-            <PasswordField value={confirm} onChange={setConfirm}
-                           autoComplete="new-password" />
+            <label htmlFor={confirmId} style={label}>Repeat it</label>
+            {/* Shares the New password toggle: two switches for one decision
+                left one box readable and the other dots. */}
+            <PasswordField id={confirmId} value={confirm} onChange={setConfirm}
+                           autoComplete="new-password" inputRef={confirmRef}
+                           show={showNew} onToggle={() => setShowNew(!showNew)}
+                           onBlur={() => setConfirmTouched(true)}
+                           invalid={mismatch}
+                           describedBy={mismatch ? confirmMsgId : undefined} />
+            {mismatch && (
+              <div id={confirmMsgId} style={{ fontSize: 12, color: '#8d3621', marginTop: 5 }}>
+                The two passwords do not match.
+              </div>
+            )}
           </div>
           <PrimaryButton busy={busy} label="Save and continue" busyLabel="Saving…" />
+          <button type="button" onClick={switchAccount} style={{
+            ...inlineLink, display: 'block', margin: '12px auto 0', background: 'none',
+            border: 'none', cursor: 'pointer', fontSize: 13, color: PRIMARY, padding: '5px 8px',
+          }}>Use a different account</button>
         </form>
       </div>
     )
@@ -304,15 +409,18 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
         </p>
         {errorBox}
         <div style={{ marginBottom: 14 }}>
-          <label style={label}>Email</label>
-          <input style={input} type="email" value={email} required autoFocus
+          <label htmlFor={emailId} style={label}>Email</label>
+          <input id={emailId} style={input} type="email" value={email} required autoFocus
                  autoComplete="username"
+                 aria-invalid={badCreds || undefined}
+                 aria-describedby={badCreds ? errorId : undefined}
                  onChange={(e) => setEmail(e.target.value)} />
         </div>
         <div style={{ marginBottom: 20 }}>
-          <label style={label}>Password</label>
-          <PasswordField value={password} onChange={setPassword}
+          <label htmlFor={passwordId} style={label}>Password</label>
+          <PasswordField id={passwordId} value={password} onChange={setPassword}
                          autoComplete="current-password"
+                         invalid={badCreds} describedBy={badCreds ? errorId : undefined}
                          show={show} onToggle={() => setShow(!show)} />
         </div>
         <PrimaryButton busy={busy} label="Sign in" busyLabel="Signing in…" />
@@ -323,7 +431,7 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
         paddingTop: 15, borderTop: '1px solid #eceee9',
       }}>
         Are you an AOP developer and would like to test {APP_NAME}?{' '}
-        <a href={`mailto:${CONTACT_EMAIL}`} style={{ color: PRIMARY }}>Get in touch!</a>
+        <a href={`mailto:${CONTACT_EMAIL}`} style={{ ...inlineLink, color: PRIMARY }}>Get in touch!</a>
       </p>
     </div>
   )
@@ -336,11 +444,20 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
  * end up choosing short ones. The eye is a button, not an icon: it is
  * reachable by keyboard and says what it does.
  */
-function PasswordField({ value, onChange, show: showProp, onToggle, ...rest }: {
+function PasswordField({
+  id, value, onChange, show: showProp, onToggle, invalid, describedBy, inputRef, onBlur,
+  ...rest
+}: {
+  /** Bound to the caller's <label htmlFor>. */
+  id: string
   value: string
   onChange: (v: string) => void
   show?: boolean
   onToggle?: () => void
+  invalid?: boolean
+  describedBy?: string
+  inputRef?: React.Ref<HTMLInputElement>
+  onBlur?: () => void
   autoFocus?: boolean
   autoComplete?: string
   minLength?: number
@@ -352,7 +469,12 @@ function PasswordField({ value, onChange, show: showProp, onToggle, ...rest }: {
     <div style={{ position: 'relative' }}>
       <input
         {...rest}
-        style={{ ...input, paddingRight: 54 }}
+        id={id}
+        ref={inputRef}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        onBlur={onBlur}
+        style={{ ...input, paddingRight: 64 }}
         type={visible ? 'text' : 'password'}
         value={value}
         required
@@ -364,8 +486,9 @@ function PasswordField({ value, onChange, show: showProp, onToggle, ...rest }: {
         aria-label={visible ? 'Hide password' : 'Show password'}
         style={{
           position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
-          background: 'none', border: 'none', cursor: 'pointer', padding: '4px 7px',
-          fontSize: 11.5, fontWeight: 600, color: MUTED, borderRadius: 6,
+          background: 'none', border: 'none', cursor: 'pointer', padding: '7px 10px',
+          minWidth: 44, minHeight: 28,
+          fontSize: 12, fontWeight: 600, color: MUTED, borderRadius: 6,
         }}
       >
         {visible ? 'Hide' : 'Show'}
@@ -378,7 +501,7 @@ function PrimaryButton({ busy, label, busyLabel }: {
   busy: boolean; label: string; busyLabel: string
 }) {
   return (
-    <button type="submit" disabled={busy} style={{
+    <button type="submit" disabled={busy} className="pl-submit" style={{
       width: '100%', fontSize: 14.5, fontWeight: 600, padding: '11px 16px',
       borderRadius: 9, border: 'none', background: busy ? '#6b7178' : PRIMARY,
       color: 'white', cursor: busy ? 'default' : 'pointer',

@@ -79,9 +79,13 @@ function StatementPills({ ids, topicKey, cards }: {
       onClick={() => focusEvidence({ statementIds: ids, topicKey })}
       style={{
         all: 'unset', cursor: 'pointer', verticalAlign: 'super',
-        fontSize: '0.68em', fontWeight: 700, color: tone.fg,
+        // 11px floor: at 0.68em the digits were 8.8px. Padding and a minimum
+        // width enlarge the hit area; line-height 1 keeps the line height.
+        fontSize: 'max(11px, 0.68em)', fontWeight: 700, color: tone.fg,
+        display: 'inline-block', minWidth: 18, textAlign: 'center',
+        boxSizing: 'border-box',
         background: tone.bg, border: `1px solid ${tone.border}`,
-        borderRadius: 4, padding: '0 3px', marginLeft: 2, lineHeight: 1.4,
+        borderRadius: 4, padding: '2px 4px', marginLeft: 2, lineHeight: 1,
       }}
     >
       {n}
@@ -190,7 +194,7 @@ export default function BoundNarrative({
             title={g.unresolved_reason || 'No admitted statement matches this citation.'}
             aria-label={`${label}: not tied to evidence in this assessment`}
             style={{
-              verticalAlign: 'super', fontSize: '0.68em', fontWeight: 700,
+              verticalAlign: 'super', fontSize: 'max(11px, 0.68em)', fontWeight: 700,
               color: '#7d5200', background: '#f8eabe', border: '1px solid #f6e1a2',
               borderRadius: 4, padding: '0 3px', marginLeft: 2, cursor: 'help',
             }}
@@ -223,8 +227,8 @@ function ClaimMarker({ anchor: a, topicKey, cards }: {
         title={a.unresolved_reason}
         aria-label="This claim rests on no statement in the evidence"
         style={{
-          verticalAlign: 'super', fontSize: '0.68em', fontWeight: 700,
-          color: '#7d857c', background: '#f6f7f4', border: '1px dashed #d7d9d3',
+          verticalAlign: 'super', fontSize: 'max(11px, 0.68em)', fontWeight: 700,
+          color: '#4b5157', background: '#f6f7f4', border: '1px dashed #d7d9d3',
           borderRadius: 4, padding: '0 3px', marginLeft: 2, cursor: 'help',
         }}
       >

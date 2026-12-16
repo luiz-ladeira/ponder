@@ -7,9 +7,10 @@
  * concluding the app is broken.
  */
 import axios from 'axios'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { apiError, type SessionState } from '../session'
 import { navigate } from '../useHashRoute'
+import { useDialog } from './useDialog'
 
 const RIGHTS_LABEL: Record<string, string> = {
   full: 'Full access — run, re-run, override, export',
@@ -38,6 +39,13 @@ export default function AccountMenu({ session, onAdmin }: {
   const [next, setNext] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const projectId = useId()
+  // UX-08: the menu is a small modal popover. Escape closes it, focus moves in
+  // and is trapped, and focus returns to the trigger. Closing it also unmounts
+  // the full-screen backdrop below, which is what used to keep swallowing
+  // clicks when the menu could not be dismissed from the keyboard. These hooks
+  // sit above the early returns so their order never changes.
+  const dialog = useDialog<HTMLDivElement>({ onDismiss: () => setOpen(false), active: open })
 
   const { user, projects, activeProject, rights, authEnabled } = session
 
@@ -74,19 +82,22 @@ export default function AccountMenu({ session, onAdmin }: {
   return (
     <div style={{ position: 'relative' }}>
       <button onClick={() => setOpen(!open)} style={btn}
+              aria-haspopup="dialog" aria-expanded={open}
               title={rights ? RIGHTS_LABEL[rights] : 'No project selected'}>
         {user.name}{user.role === 'admin' ? ' · admin' : ''} ▾
       </button>
 
       {open && (
         <>
-          <div onClick={() => setOpen(false)}
+          <div onClick={() => setOpen(false)} aria-hidden="true"
                style={{ position: 'fixed', inset: 0, zIndex: 1400 }} />
-          <div style={{
+          <div ref={dialog.ref} onKeyDown={dialog.onKeyDown} tabIndex={-1}
+               role="dialog" aria-modal="true" aria-label={`Account: ${user.name}`}
+               style={{
             position: 'absolute', right: 0, top: '110%', zIndex: 1401, width: 320,
             background: 'white', color: '#1f2328', borderRadius: 11,
             border: '1px solid #e4e5e0', boxShadow: '0 16px 48px rgba(31,35,40,0.25)',
-            padding: '14px 16px', textAlign: 'left',
+            padding: '14px 16px', textAlign: 'left', outline: 'none',
           }}>
             <div style={{ fontSize: 13.5, fontWeight: 600 }}>{user.name}</div>
             <div style={{ fontSize: 12, color: '#6b7178' }}>{user.email}</div>
@@ -96,7 +107,7 @@ export default function AccountMenu({ session, onAdmin }: {
 
             <div style={{ borderTop: '1px solid #f6f7f4', margin: '11px 0 9px' }} />
 
-            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#6b7178',
+            <label htmlFor={projectId} style={{ fontSize: 11.5, fontWeight: 700, color: '#6b7178',
                             textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Project
             </label>
@@ -108,7 +119,7 @@ export default function AccountMenu({ session, onAdmin }: {
               </div>
             ) : (
               <>
-                <select value={activeProject?.id || ''} style={{ ...field, marginTop: 5 }}
+                <select id={projectId} value={activeProject?.id || ''} style={{ ...field, marginTop: 5 }}
                         onChange={(e) => { session.setProject(e.target.value); navigate('project', [e.target.value]) }}>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
@@ -138,7 +149,7 @@ export default function AccountMenu({ session, onAdmin }: {
 
             {panel === 'key' && (
               <div style={{ marginTop: 10 }}>
-                <input style={field} type="password" placeholder="sk-ant-… (empty to clear)"
+                <input style={field} type="password" placeholder="sk-ant-… (empty to clear)" aria-label="API key (empty to clear)"
                        value={apiKey} autoComplete="off"
                        onChange={(e) => setApiKey(e.target.value)} />
                 <label style={{ display: 'flex', gap: 6, alignItems: 'flex-start',
@@ -155,9 +166,9 @@ export default function AccountMenu({ session, onAdmin }: {
 
             {panel === 'password' && (
               <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 7 }}>
-                <input style={field} type="password" placeholder="Current password"
+                <input style={field} type="password" placeholder="Current password" aria-label="Current password" autoComplete="current-password"
                        value={current} onChange={(e) => setCurrent(e.target.value)} />
-                <input style={field} type="password" placeholder="New password (10+ characters)"
+                <input style={field} type="password" placeholder="New password (10+ characters)" aria-label="New password (10 or more characters)" autoComplete="new-password"
                        value={next} onChange={(e) => setNext(e.target.value)} />
                 <button style={smallBtn} disabled={busy} onClick={savePassword}>
                   {busy ? 'Saving…' : 'Change password'}
@@ -166,7 +177,7 @@ export default function AccountMenu({ session, onAdmin }: {
             )}
 
             {msg && (
-              <div style={{ fontSize: 12, color: '#3f464c', marginTop: 9 }}>{msg}</div>
+              <div role="status" style={{ fontSize: 12, color: '#3f464c', marginTop: 9 }}>{msg}</div>
             )}
 
             <div style={{ borderTop: '1px solid #f6f7f4', margin: '11px 0 9px' }} />

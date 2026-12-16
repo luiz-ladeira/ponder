@@ -108,10 +108,58 @@ export async function fetchAopPreview(aopId: string): Promise<AopPreview> {
   }
 }
 
-/** `POST /aop/evaluate` — creates the record with every KER link pending. */
-export async function createAopEvaluation(aopId: string): Promise<AopEvaluationRecord> {
-  const r = await axios.post('/api/aop/evaluate', { aop_id: aopId })
-  return normaliseRecord(r.data)
+/** One earlier assembly of the same AOP that the caller may open. */
+export interface ExistingAopVersion {
+  id: string
+  version: number
+  created_at: string
+}
+
+/**
+ * The two outcomes of `POST /aop/evaluate`.
+ *
+ * A discriminated union, not a record, because the old return type was the
+ * bug: a repeat assembly came back as an envelope with no `id`, was typed as
+ * a record, and `record.id` was `undefined` at the call site with nothing to
+ * say so. Here `.id` exists only after `kind` has been narrowed to
+ * 'created'; reading it off the 'existing' case does not compile.
+ */
+export type AssembleOutcome =
+  | { kind: 'created'; record: AopEvaluationRecord }
+  | { kind: 'existing'; aopId: string; message: string; versions: ExistingAopVersion[] }
+
+/**
+ * `POST /aop/evaluate` — creates the record with every KER link pending, or
+ * reports the versions the caller already has (409 `aop_already_assembled`).
+ * `forceNew` is the explicit "assemble as a new version" the 409 offers; the
+ * new version starts from the AOP-Wiki structure, not from the earlier one's
+ * placements.
+ */
+export async function createAopEvaluation(
+  aopId: string, opts: { forceNew?: boolean } = {},
+): Promise<AssembleOutcome> {
+  try {
+    const r = await axios.post('/api/aop/evaluate', {
+      aop_id: aopId, ...(opts.forceNew ? { force_new: true } : {}),
+    })
+    return { kind: 'created', record: normaliseRecord(r.data) }
+  } catch (e) {
+    const resp = (e as { response?: { status?: number; data?: { detail?: unknown } } })?.response
+    const d = resp?.data?.detail as
+      { code?: string; message?: string; aop_id?: string; evaluations?: unknown } | undefined
+    if (resp?.status === 409 && d && typeof d === 'object'
+        && d.code === 'aop_already_assembled' && Array.isArray(d.evaluations)) {
+      return {
+        kind: 'existing',
+        aopId: String(d.aop_id ?? aopId),
+        message: String(d.message ?? ''),
+        versions: (d.evaluations as ExistingAopVersion[]).map((v) => ({
+          id: String(v.id), version: Number(v.version), created_at: String(v.created_at),
+        })),
+      }
+    }
+    throw e
+  }
 }
 
 /** `GET /aop/{aop_eval_id}` — the full record. */

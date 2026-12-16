@@ -26,6 +26,24 @@ const STEPS = [
 
 const DEVELOPER_EMAIL = 'lcladeira@uliege.be'
 
+/**
+ * A rejected credential cannot be cured by running the same job again, so the
+ * "Many failures are transient ... try again" advice is wrong for it and costs
+ * the reader a second futile attempt before the "contact the developer" text.
+ * Provider wording varies, so this matches the status and the usual phrases.
+ */
+export function isAuthFailure(message: string): boolean {
+  return /\b(401|403)\b|unauthori[sz]ed|authentication|invalid[_ ]api[_ ]key|incorrect api key|api key.{0,30}(invalid|rejected|not valid)|permission denied/i
+    .test(message)
+}
+
+// The steps that do work; 'done' is the terminal marker, not a stage, so it is
+// not counted in "step N of M". No time estimate is ever announced: the
+// stages vary from seconds to many minutes with the number of papers, and a
+// guess would be a claim the code cannot back.
+const WORK_STEPS = STEPS.filter((s) => s.key !== 'done')
+const HEARTBEAT_MS = 60_000
+
 type StepStatus = 'pending' | 'active' | 'done' | 'failed'
 
 export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
@@ -48,6 +66,13 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
   const [stepStatus, setStepStatus] = useState<Record<string, StepStatus>>({})
   const esRef = useRef<EventSource | null>(null)
   const doneRef = useRef(false)
+  // P-14: a run lasts minutes and a screen-reader user otherwise hears nothing
+  // from start to finish. `announcement` feeds one polite live region; the
+  // step ref and start time let the heartbeat read current values rather than
+  // the ones captured when the interval was created.
+  const [announcement, setAnnouncement] = useState('Assessment started.')
+  const currentStepRef = useRef<string | null>(null)
+  const startedAtRef = useRef(Date.now())
 
   // The step the run was on when it failed, so the ladder shows WHERE it broke
   // instead of freezing mid-spinner.
@@ -63,6 +88,18 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
     doneRef.current = false
     setLines([]); setDone(false); setError(null); setCancelled(false)
     setStepStatus({}); setReconnecting(false)
+    currentStepRef.current = null
+    startedAtRef.current = Date.now()
+    setAnnouncement('Assessment started.')
+    const heartbeat = window.setInterval(() => {
+      if (doneRef.current) return
+      const mins = Math.floor((Date.now() - startedAtRef.current) / 60_000)
+      const idx = WORK_STEPS.findIndex((w) => w.key === currentStepRef.current)
+      const where = idx >= 0
+        ? `step ${idx + 1} of ${WORK_STEPS.length}, ${WORK_STEPS[idx].label}`
+        : 'waiting for the first step'
+      setAnnouncement(`Still running — ${where}. ${mins} ${mins === 1 ? 'minute' : 'minutes'} elapsed.`)
+    }, HEARTBEAT_MS)
     // Opened asynchronously: the stream needs a ticket before it can be
     // authorised, because EventSource cannot send a header. `cancelled`
     // guards the gap — the effect can be torn down while the ticket is in
@@ -88,6 +125,11 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
       if (stepEvent) {
         const [, key, state] = stepEvent
         setStepStatus((prev) => ({ ...prev, [key]: state === 'done' ? 'done' : 'active' }))
+        const idx = WORK_STEPS.findIndex((w) => w.key === key)
+        if (state === 'running') currentStepRef.current = key
+        if (idx >= 0) {
+          setAnnouncement(`Step ${idx + 1} of ${WORK_STEPS.length}: ${WORK_STEPS[idx].label} ${state === 'running' ? 'started' : 'finished'}.`)
+        }
         return
       }
 
@@ -95,6 +137,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
 
       if (msg.startsWith('[DONE]')) {
         const eid = msg.replace('[DONE] ', '').trim()
+        setAnnouncement('Assessment complete.')
         setStepStatus(() => Object.fromEntries(STEPS.map(st => [st.key, 'done' as StepStatus])))
         finish()
         if (eid && eid !== 'None') onDone(eid)
@@ -102,6 +145,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
       }
       if (msg.startsWith('[CANCELLED]')) {
         setCancelled(true)
+        setAnnouncement('Assessment cancelled.')
         finish()
       }
       if (msg.startsWith('[ERROR]')) {
@@ -148,6 +192,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
     return () => {
       doneRef.current = true
       cancelled = true
+      window.clearInterval(heartbeat)
       es?.close()
     }
   }, [jobId, onDone])
@@ -239,6 +284,12 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
 
   return (
     <div style={{ padding: '2rem', maxWidth: 680, margin: '0 auto' }}>
+      {/* The one live region for the run. Failures are not announced here:
+          the failure card below is role="alert" and carries the server's text. */}
+      <div role="status" aria-live="polite" data-testid="job-live-region"
+        style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>
+        {error ? '' : announcement}
+      </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12 }}>
         <h2 style={{ margin: 0, fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: 12 }}>
           {!done && <span className={styles.spinner} style={{ width: 22, height: 22, borderWidth: 2 }} />}
@@ -302,7 +353,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
       )}
 
       {/* Log */}
-      <div style={{ fontFamily: 'monospace', fontSize: 11, background: '#2b3136', color: '#9aa0a6', padding: 16, borderRadius: 8, minHeight: 160, maxHeight: 320, overflowY: 'auto' }}>
+      <div style={{ fontFamily: 'monospace', fontSize: 12, background: '#2b3136', color: '#c9ccc6', padding: 16, borderRadius: 8, minHeight: 160, maxHeight: 320, overflowY: 'auto' }}>
         {lines.map((l, i) => (
           <div key={i} style={{ color: l.startsWith('  [+]') ? '#c9ccc6' : l.startsWith('  [−]') ? '#e8b89a' : l.startsWith('⚠') ? '#e4e5e0' : undefined }}>
             {l}
@@ -312,7 +363,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
       </div>
 
       {error && (
-        <div style={{ marginTop: 12, padding: '14px 16px', background: '#f3d0c3', border: '1px solid #e8b89a', borderRadius: 8, color: '#8d3621', fontSize: 13 }}>
+        <div role="alert" style={{ marginTop: 12, padding: '14px 16px', background: '#f3d0c3', border: '1px solid #e8b89a', borderRadius: 8, color: '#8d3621', fontSize: 13 }}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>
             The assessment failed{attempt > 1 ? ` (attempt ${attempt})` : ''} — nothing was saved.
           </div>
@@ -320,7 +371,23 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
             {error}
           </div>
 
-          {attempt < 2 ? (
+          {isAuthFailure(error) ? (
+            <>
+              <p style={{ margin: '0 0 10px' }} data-testid="auth-failure-advice">
+                <strong>The model provider rejected the API key.</strong> Running it again
+                will fail the same way. Update the key (in your account, or in Settings
+                if you administer this installation), then start the assessment again.
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <a href="#/console" style={btn('#8d3621', 'white', '#7d3122')}>
+                  Open the console to update the key
+                </a>
+                <button onClick={downloadLog} style={btn('white', '#8d3621', '#e8b89a')}>
+                  Download session log
+                </button>
+              </div>
+            </>
+          ) : attempt < 2 ? (
             <>
               <p style={{ margin: '0 0 10px' }}>
                 Many failures are transient — a source that did not answer, a model call that

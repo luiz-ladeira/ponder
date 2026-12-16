@@ -47,7 +47,16 @@ const cell: React.CSSProperties = {
 
 const head: React.CSSProperties = {
   ...cell, fontWeight: 650, color: MUTED, fontSize: 12, textAlign: 'left',
-  cursor: 'pointer', background: '#fbfbfa',
+  background: '#fbfbfa',
+}
+
+const sortButton: React.CSSProperties = {
+  font: 'inherit', fontWeight: 650, color: MUTED, background: 'none',
+  border: 'none', padding: '2px 0', cursor: 'pointer', minHeight: 24,
+}
+
+const SORT_LABEL: Record<SortKey, string> = {
+  title: 'AOP', progress: 'Relationships', created_at: 'Started',
 }
 
 /** The words a chip carries, which are the chip's meaning. */
@@ -62,6 +71,41 @@ export function readinessLabel(row: AopRow): string {
   if (row.export_ready === true) return 'export ready'
   if (row.export_ready === false) return 'not export ready'
   return 'readiness not reported'
+}
+
+/**
+ * What the Export cell shows: the chip words and the reasons behind them.
+ *
+ * GET /api/aops (the console's list, which spans projects) returns summary
+ * rows WITHOUT export_ready or export_blockers; only the per-project route
+ * computes them (backend/api/project_items_routes.py). So on this screen the
+ * server's verdict is normally absent and the cells used to read "readiness
+ * not reported" for every row, which answers nothing. What the row DOES carry
+ * is n_kers and n_done, and two of the server's blockers follow from those
+ * alone: no relationships, and relationships not yet assessed. Those are
+ * stated as fact. The remaining checks (key events, MIE, AO) need the payload,
+ * so a row that passes the counts says "all assessed; open to check the rest"
+ * rather than claiming it is ready. When the server does send its verdict, it
+ * wins.
+ */
+export function readinessState(row: AopRow): {
+  label: string; blockers: string[]; tone: 'done' | 'part' | 'none'
+} {
+  if (row.export_ready === true) {
+    return { label: 'export ready', blockers: [], tone: 'done' }
+  }
+  if (row.export_ready === false) {
+    return { label: 'not export ready', blockers: row.export_blockers ?? [], tone: 'none' }
+  }
+  if (row.n_kers === 0) {
+    return { label: 'not export ready', blockers: ['It has no relationships.'], tone: 'none' }
+  }
+  if (row.n_done < row.n_kers) {
+    const left = row.n_kers - row.n_done
+    return { label: 'not export ready',
+      blockers: [`${left} relationship(s) are not assessed.`], tone: 'none' }
+  }
+  return { label: 'all assessed; open to check the rest', blockers: [], tone: 'part' }
 }
 
 function Chip({ text, tone }: { text: string; tone: 'done' | 'part' | 'none' }) {
@@ -122,6 +166,11 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
 
   return (
     <div>
+      <h2 style={{ fontSize: 16, margin: '0 0 4px', color: INK }}>AOP assessments</h2>
+      <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 12px', lineHeight: 1.5 }}>
+        Every AOP assembled in a project you can open. The Export column says
+        whether the AOP can be exported yet and, if not, what is missing.
+      </p>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center',
         marginBottom: 10, flexWrap: 'wrap' }}>
         <input
@@ -141,10 +190,20 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
         background: 'white' }}>
         <thead>
           <tr>
-            <th style={head} onClick={() => setSort('title')}>AOP</th>
-            <th style={head} onClick={() => setSort('progress')}>Relationships</th>
-            <th style={head}>Export</th>
-            <th style={head} onClick={() => setSort('created_at')}>Started</th>
+            {(['title', 'progress'] as SortKey[]).map((k) => (
+              <th key={k} style={head}
+                  aria-sort={sort === k ? (k === 'title' ? 'ascending' : 'descending') : 'none'}>
+                <button type="button" style={sortButton} onClick={() => setSort(k)}>
+                  {SORT_LABEL[k]}{sort === k ? (k === 'title' ? ' \u25B2' : ' \u25BC') : ''}
+                </button>
+              </th>
+            )).concat([<th key="export" style={head}>Export</th>])}
+            <th style={head}
+                aria-sort={sort === 'created_at' ? 'descending' : 'none'}>
+              <button type="button" style={sortButton} onClick={() => setSort('created_at')}>
+                Started{sort === 'created_at' ? ' \u25BC' : ''}
+              </button>
+            </th>
             <th style={{ ...head, cursor: 'default' }}>&nbsp;</th>
           </tr>
         </thead>
@@ -153,7 +212,8 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
             <tr key={row.id} data-testid="aop-row">
               <td style={cell}>
                 <span style={{ fontFamily: 'ui-monospace, monospace' }}>
-                  {row.origin === 'user' ? 'Authored here' : `AOP ${row.aop_id}`}
+                  {row.origin === 'user' || String(row.aop_id).startsWith('user:')
+                    ? 'Authored here' : `AOP ${row.aop_id}`}
                 </span>
                 {' · '}{row.title || '(untitled)'}
                 <div style={{ color: MUTED, fontSize: 11.5 }}>
@@ -168,12 +228,22 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
                 />
               </td>
               <td style={cell}>
-                <Chip
-                  text={readinessLabel(row)}
-                  tone={row.export_ready ? 'done' : 'none'}
-                />
+                {(() => {
+                  const r = readinessState(row)
+                  return (
+                    <>
+                      <Chip text={r.label} tone={r.tone} />
+                      {r.blockers.length > 0 && (
+                        <ul data-testid="aop-blockers" style={{ margin: '4px 0 0',
+                          paddingLeft: 16, color: MUTED, fontSize: 12, lineHeight: 1.45 }}>
+                          {r.blockers.map((b) => <li key={b}>{b}</li>)}
+                        </ul>
+                      )}
+                    </>
+                  )
+                })()}
               </td>
-              <td style={{ ...cell, color: MUTED, fontSize: 12 }}>
+              <td style={{ ...cell, color: MUTED, fontSize: 12, whiteSpace: 'nowrap' }}>
                 {(row.created_at ?? '').slice(0, 10)}
               </td>
               <td style={cell}>
@@ -188,7 +258,7 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
           {shown.length === 0 && (
             <tr><td style={{ ...cell, color: MUTED }} colSpan={5}>
               {all.length === 0
-                ? 'No AOP has been assembled in a project you can open.'
+                ? 'No AOP has been assembled in a project you can open. Use \u201CAssemble an AOP\u201D inside a project; it will appear here with its progress and export readiness.'
                 : 'No AOP matches this filter.'}
             </td></tr>
           )}

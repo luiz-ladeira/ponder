@@ -180,10 +180,11 @@ describe('the three refusals', () => {
     await user.type(name, 'M. Changed')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
     const alert = await screen.findByTestId('save-error')
-    expect(alert.textContent).toContain('The account changed since it was read.')
+    expect(alert.textContent).toContain(
+      'This account was changed by someone else since you opened it. Reload to see the current values.')
     expect(alert.textContent).toContain('Nothing was written')
     expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true)
-    expect(screen.getByRole('button', { name: 'Re-read the account' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Reload the account' })).toBeDefined()
   })
 
   it('tells a non-admin that accounts are administrators` business', async () => {

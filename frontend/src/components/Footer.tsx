@@ -12,7 +12,13 @@ export default function Footer({ position = 'fixed' }: {
    *  22->16 px, which takes 22+22+14.4 (12px text) from 58.4 to 46.4. */
   position?: 'fixed' | 'static'
 } = {}) {
-  const linkStyle: CSSProperties = { color: '#c9ccc6', textDecoration: 'none' }
+  // 24px hit area (WCAG 2.5.8) on a 12px line: the padding is cancelled by an
+  // equal negative margin, so the footer keeps its height and the links their
+  // place and look.
+  const linkStyle: CSSProperties = {
+    color: '#c9ccc6', textDecoration: 'none', display: 'inline-block',
+    lineHeight: '14px', padding: '5px 4px', margin: '-5px -4px',
+  }
   return (
     <footer style={{
       ...(position === 'fixed'
@@ -23,13 +29,15 @@ export default function Footer({ position = 'fixed' }: {
       fontSize: 12, display: 'flex', alignItems: 'center',
       justifyContent: 'center', gap: 16, flexWrap: 'wrap',
     }}>
+      {/* The footer is dark, so the page-wide dark ring would vanish here. */}
+      <style>{`.pf-link:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:2px}`}</style>
       <span>{APP_NAME} v{APP_VERSION}</span>
       <span style={{ color: '#3f464c' }}>·</span>
-      <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" style={linkStyle}>
+      <a className="pf-link" href={GITHUB_URL} target="_blank" rel="noopener noreferrer" style={linkStyle}>
         GitHub ↗
       </a>
       <span style={{ color: '#3f464c' }}>·</span>
-      <a href={`mailto:${CONTACT_EMAIL}`} style={linkStyle}>
+      <a className="pf-link" href={`mailto:${CONTACT_EMAIL}`} style={linkStyle}>
         Contact
       </a>
     </footer>

@@ -50,7 +50,7 @@ export default function AopRail({
   })
 
   const groupLabel: React.CSSProperties = {
-    fontSize: 10.5, letterSpacing: '0.07em', color: '#9aa0a6', fontWeight: 700,
+    fontSize: 11.5, letterSpacing: '0.07em', color: '#6b7178', fontWeight: 700,
     padding: '10px 10px 4px', textTransform: 'uppercase',
   }
 
@@ -61,7 +61,11 @@ export default function AopRail({
     <nav
       aria-label="AOP workspace"
       style={{
-        width, flexShrink: 0, borderRight: '1px solid #e4e5e0', background: '#fcfcfb',
+        // The rail never takes more than 42% of the window: at 390px a fixed
+        // 250px left the pathway 142px, which is not a column anyone can read.
+        // Wide screens are unaffected (42vw is far above the rail's width).
+        width, maxWidth: '42vw', flexShrink: 0, borderRight: '1px solid #e4e5e0',
+        background: '#fcfcfb',
         height: '100%', display: 'flex', flexDirection: 'column',
         padding: '1rem 0.75rem', boxSizing: 'border-box', overflowX: 'hidden',
       }}
@@ -75,7 +79,7 @@ export default function AopRail({
           flexShrink: 0, padding: '2px 10px 9px', marginBottom: 6,
           borderBottom: '1px solid #e4e5e0',
         }}>
-          <div style={{ fontSize: 10.5, color: '#9aa0a6', fontFamily: 'ui-monospace, monospace' }}>
+          <div style={{ fontSize: 11.5, color: '#6b7178', fontFamily: 'ui-monospace, monospace' }}>
             AOP {record.aop_id}
           </div>
           <div style={{ fontSize: 13, fontWeight: 700, color: '#1f2328', lineHeight: 1.35 }}>
@@ -110,8 +114,8 @@ export default function AopRail({
           KER level{links.length > 0 ? ` (${links.length})` : ''}
         </div>
         {links.length === 0 && (
-          <p style={{ fontSize: 11.5, color: '#9aa0a6', padding: '0 10px', lineHeight: 1.6 }}>
-            No relationships yet. Load an AOP to list them.
+          <p style={{ fontSize: 11.5, color: '#6b7178', padding: '0 10px', lineHeight: 1.6 }}>
+            {record ? 'This AOP has no relationships yet.' : 'Load an AOP to list its relationships.'}
           </p>
         )}
         {links.map((l) => {

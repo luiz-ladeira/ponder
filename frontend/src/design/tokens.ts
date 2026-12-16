@@ -21,8 +21,9 @@
  * a whole — and a reader who sees the same green in both reads a connection
  * that is not there.
  *
- * What is NOT in here: the rating ramp (VZ-05) and the alevel/klevel bar
- * series. The second is owner decision OD-01 B — the assessment-level bars
+ * The rating ramp (VZ-05) is further down, in its own namespace sourced from
+ * `rating.tokens.json`. What is NOT in here: the alevel/klevel bar
+ * series. That is owner decision OD-01 B: the assessment-level bars
  * keep their donut colours, because those bars and the donut above them are
  * the same categories counted the same way, and separating them would break a
  * correspondence the reader uses.
@@ -146,3 +147,76 @@ export const PATHWAY_HEXES = Object.values(PATHWAY) as string[]
 
 /** The panel the pathway is drawn on, which its edges are measured against. */
 export const PATHWAY_BACKGROUND = '#fcfcfb'
+
+/**
+ * The rating ramp (VZ-05), read from `rating.tokens.json` so that one file is
+ * the definition and nothing else is allowed to restate it.
+ *
+ * Six states, and the split between them is the point. HIGH, MODERATE and LOW
+ * are ordinal and share one blue ramp. NO_RATING ("Not Specified"),
+ * NOT_ASSESSED and NOT_RATED_BY_POLICY are ABSENCE states: none has a fill,
+ * none has a rung. "Not Specified" used to sit at the bottom of the width ramp
+ * as if it were a weaker rating; it is not weaker than Low, it is no rating at
+ * all, and the encoding says so by drawing it hollow and off the ramp.
+ *
+ * Colour is the weakest channel here and is never alone. Every state also
+ * carries a line width, a pip or mark glyph, a pattern and its word, which is
+ * what lets the figure survive greyscale and colour-vision deficiency. The
+ * measured separations are asserted in `__tests__/rating.test.ts`.
+ *
+ * Only `RatingMark`, `ratingState` and `edgeStrokes` may turn these into
+ * pixels; a component that restates one of these hexes is defining a second
+ * meaning for it.
+ */
+import ratingTokens from './rating.tokens.json'
+
+export type RatingStateId =
+  | 'high' | 'moderate' | 'low' | 'no_rating' | 'not_assessed' | 'not_rated_by_policy'
+
+export type RatingMarkSpec =
+  | { kind: 'pips'; filled: number }
+  | { kind: 'dash' }
+  | { kind: 'null-circle' }
+  | { kind: 'barred-circle' }
+
+export type RatingPattern = 'solid' | 'dotted' | 'hatch' | 'crosshatch'
+
+export interface RatingState {
+  label: string
+  /** 1 to 3 for the ordinal states; null for an absence state. */
+  order: number | null
+  fill: string | null
+  ink: string
+  edge: string
+  edgeWidth: number
+  mark: RatingMarkSpec
+  pattern: RatingPattern
+}
+
+export const RATING_ORDER: readonly RatingStateId[] = [
+  'high', 'moderate', 'low', 'no_rating', 'not_assessed', 'not_rated_by_policy',
+]
+/** The three that are ranked. Absence is never in this list. */
+export const RATING_ORDINAL: readonly RatingStateId[] = ['high', 'moderate', 'low']
+
+export const RATING: Record<RatingStateId, RatingState> =
+  ratingTokens.states as unknown as Record<RatingStateId, RatingState>
+
+export const RATING_GROUND: string = ratingTokens.ground
+export const RATING_PANEL: string = ratingTokens.panel
+
+/** Every hex the rating encoding owns, for the disjointness check. */
+export const RATING_HEXES: string[] = Array.from(new Set(
+  Object.values(RATING).flatMap((s) => [s.fill, s.ink, s.edge].filter((h): h is string => !!h)),
+))
+
+/** Dash and tick constants shared by every figure that draws a relationship. */
+export const DASH = {
+  /** Non-adjacent ("indirect") relationship: a dash on the core stroke. */
+  indirect: ratingTokens.dash.indirect,
+  /** Stale rating: perpendicular ticks in a second layer, never a dash. */
+  staleTicks: ratingTokens.dash.staleTicks,
+  staleExtraWidth: ratingTokens.dash.staleExtraWidth,
+  /** Width of the ground-coloured core that hollows out a no-rating stroke. */
+  hollowCore: ratingTokens.hollowCore,
+} as const

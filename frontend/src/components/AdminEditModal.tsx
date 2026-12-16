@@ -2,13 +2,20 @@
  * The edit dialog used by the two database screens in the console.
  *
  * Deliberately modal, and deliberately hard to leave by accident: no
- * backdrop click, no Escape. It closes on Save or on Cancel, because the
- * things edited here — which project an assessment belongs to, whether a
- * statement may be reused — are not the kind of change to lose to a stray
- * click outside the box. Removal lives in the same dialog, below a divider,
- * behind its own two-step confirmation.
+ * backdrop click. It closes on Save or on Cancel, because the things edited
+ * here — which project an assessment belongs to, whether a statement may be
+ * reused — are not the kind of change to lose to a stray click outside the
+ * box. Removal lives in the same dialog, below a divider, behind its own
+ * two-step confirmation.
+ *
+ * Keyboard (UX-08, through `useDialog`): focus moves in on open, Tab cycles
+ * inside, focus returns to the opener. Escape is the keyboard's Cancel, so it
+ * cancels only when the caller has said nothing changed (`dirty === false`)
+ * and is ignored while saving or when there may be unsaved edits; Cancel is
+ * then the explicit way out, which keeps the no-stray-loss rule above.
  */
 import { useState } from 'react'
+import { useDialog } from './useDialog'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
@@ -40,14 +47,21 @@ export default function AdminEditModal({
   error?: string
 }) {
   const [armed, setArmed] = useState(false)
+  const dialog = useDialog<HTMLDivElement>({
+    onDismiss: () => { if (dirty === false && !saving) onCancel() },
+  })
   return (
     <div
+      ref={dialog.ref}
+      onKeyDown={dialog.onKeyDown}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={title}
       style={{
         position: 'fixed', inset: 0, zIndex: 2200, background: 'rgba(31,35,40,0.55)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2rem',
+        outline: 'none',
       }}
     >
       <div style={{

@@ -117,26 +117,32 @@ function EndpointEditor({
 
           {candidates && candidates.length > 0 && (
             <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 11.5, color: '#4b5157', marginBottom: 4 }}>
-                {candidates.length} existing key event{candidates.length === 1 ? '' : 's'} in AOP-Wiki may be
-                the same event. Adopting one keeps this relationship comparable with the wiki.
+              {/* Short lead, aria-live so the count is announced as results arrive.
+                  The reason for adopting (comparability with the wiki) lives in the
+                  disclosure beside the custom-event checkbox, where the choice is made. */}
+              <div aria-live="polite" style={{ fontSize: 12, color: '#4b5157', marginBottom: 4 }}>
+                {candidates.length} possible match{candidates.length === 1 ? '' : 'es'} in AOP-Wiki.
+                Adopt one if it is the same event.
               </div>
+              <div role="list" style={{ maxHeight: 280, overflowY: 'auto', marginBottom: 6 }}>
               {candidates.map((c) => (
-                <div key={c.guid} style={{
+                <div key={c.guid} role="listitem" style={{
                   display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
                   gap: 10, borderTop: '1px solid #f6f7f4', padding: '6px 0',
                 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 12.5, color: '#2b3136' }}>{c.title}</div>
-                    <div style={{ fontSize: 11, color: '#6b7178', marginTop: 1 }}>
+                    <div style={{ fontSize: 12, color: '#5a6168', marginTop: 1 }}>
                       {c.aop_wiki_id ? `KE ${c.aop_wiki_id}` : 'no numeric id in snapshot'}
                       {c.biological_organization_level ? ` · ${c.biological_organization_level}` : ''}
                       {c.organ_term ? ` · ${c.organ_term}` : ''}
                       {c.cell_term ? ` · ${c.cell_term}` : ''}
                     </div>
-                    <div style={{ fontSize: 11, color: '#9aa0a6', fontStyle: 'italic', marginTop: 1 }}>
-                      {c.match_reason}
-                    </div>
+                    {c.match_reason && !/(textually similar|contains the text entered)/i.test(c.match_reason.trim()) && (
+                      <div style={{ fontSize: 12, color: '#5a6168', fontStyle: 'italic', marginTop: 1 }}>
+                        {c.match_reason}
+                      </div>
+                    )}
                   </div>
                   <span
                     title={c.aop_wiki_id
@@ -155,15 +161,17 @@ function EndpointEditor({
                       custom_justification: null,
                     })}
                     style={{
-                      flexShrink: 0, fontSize: 11.5, padding: '3px 9px', borderRadius: 5,
+                      flexShrink: 0, fontSize: 12, padding: '4px 10px', borderRadius: 5,
+                      minHeight: 28,
                       background: c.aop_wiki_id ? '#3f464c' : '#f6f7f4',
-                      border: 'none', color: c.aop_wiki_id ? 'white' : '#9aa0a6',
+                      border: 'none', color: c.aop_wiki_id ? 'white' : '#6b7178',
                       cursor: c.aop_wiki_id ? 'pointer' : 'not-allowed',
                     }}
                   >Use this one</button>
                   </span>
                 </div>
               ))}
+              </div>
             </div>
           )}
 
@@ -188,6 +196,14 @@ function EndpointEditor({
             />
             <span>This key event is not in AOP-Wiki and I am defining it here.</span>
           </label>
+          <details style={{ fontSize: 12, color: '#4b5157', marginTop: 4, marginLeft: 22 }}>
+            <summary style={{ cursor: 'pointer' }}>Why adopt an existing key event?</summary>
+            <p style={{ margin: '4px 0 0', lineHeight: 1.5 }}>
+              Adopting a wiki key event keeps this relationship comparable with the wiki, exportable
+              against the authored page, and matched by the evidence bank to the same event assessed
+              earlier. A re-typed copy becomes a second entity that none of that applies to.
+            </p>
+          </details>
 
           {custom && (
             <div style={{ marginTop: 8 }}>
@@ -217,6 +233,16 @@ function EndpointEditor({
       )}
     </div>
   )
+}
+
+/** What one endpoint still lacks, in the words of the control that fixes it. */
+function missingFor(ke: KeSpec): string {
+  if (ke.origin === 'custom') {
+    return !ke.title.trim() ? 'enter a title' : 'give the reason for defining it here'
+  }
+  return ke.title.trim().length >= 3
+    ? 'choose a match with \u201CUse this one\u201D, or tick \u201Cnot in AOP-Wiki\u201D'
+    : 'type at least 3 letters of the title to search AOP-Wiki'
 }
 
 /**
@@ -305,6 +331,7 @@ export default function CustomKerBuilder({
       )}
 
       <button
+        aria-describedby={!bothReady ? 'custom-ker-missing' : undefined}
         onClick={() => onRun({
           upstream, downstream, relationship_title: '', description: '',
         })}
@@ -312,16 +339,17 @@ export default function CustomKerBuilder({
         style={{
           padding: '0.55rem 1rem', borderRadius: 6, fontSize: 13.5, fontWeight: 600,
           background: bothReady && !running ? '#1f2328' : '#f6f7f4',
-          color: bothReady && !running ? 'white' : '#9aa0a6',
+          color: bothReady && !running ? 'white' : '#6b7178',
           border: 'none', cursor: bothReady && !running ? 'pointer' : 'not-allowed',
         }}
       >
         {running ? '…' : 'Build search strategy for this relationship'}
       </button>
       {!bothReady && (
-        <p style={{ fontSize: 11.5, color: '#6b7178', marginTop: 6 }}>
-          Each endpoint needs either an adopted AOP-Wiki key event, or a title and a reason for
-          defining it here.
+        <p id="custom-ker-missing" style={{ fontSize: 12, color: '#4b5157', marginTop: 6, lineHeight: 1.5 }}>
+          {[['Upstream', upstream], ['Downstream', downstream]]
+            .filter(([, ke]) => !ready(ke as KeSpec))
+            .map(([name, ke]) => `${name}: ${missingFor(ke as KeSpec)}`).join(' · ')}
         </p>
       )}
     </div>

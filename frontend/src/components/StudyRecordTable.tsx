@@ -106,13 +106,23 @@ export default function StudyRecordTable({
       why="No statement in this assessment carried a species, stressor, dose, time and incidence that could be read into a study row."
     />
   )
+  // The header is sticky inside the table's own scroll box (see maxHeight on the
+  // wrapper): with 12+ rows of three-line cells a reader loses which column is
+  // "Upstream" and which "Downstream" after the first screenful.
   const th: React.CSSProperties = {
     textAlign: 'left', padding: '5px 8px', background: '#3f464c', color: '#ffffff',
     fontWeight: 600, fontSize: 11.5, borderBottom: '1px solid #d7d9d3',
+    position: 'sticky', top: 0, zIndex: 2,
   }
   const td: React.CSSProperties = {
-    padding: '5px 8px', borderBottom: '1px solid #f6f7f4', fontSize: 11.5,
-    color: '#2b3136', verticalAlign: 'top',
+    padding: '5px 8px', borderBottom: '1px solid #e4e5e0', fontSize: 11.5,
+    color: '#2b3136', verticalAlign: 'top', background: '#ffffff',
+  }
+  // Source is the way from a row to its paper, so it stays pinned to the right
+  // edge when the table is wider than its container instead of scrolling out of
+  // sight behind an invisible scrollbar.
+  const pinRight: React.CSSProperties = {
+    position: 'sticky', right: 0, boxShadow: '-6px 0 6px -6px rgba(31,35,40,0.35)',
   }
   const dash = (v?: string | null) => (v && v.trim() ? v : '—')
   const measured = (
@@ -145,8 +155,13 @@ export default function StudyRecordTable({
   const nScoped = records.filter((r) => r.domain_scope && r.domain_scope !== 'undetermined').length
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 680 }}>
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Study records table; scroll to see more"
+        style={{ overflow: 'auto', maxHeight: '70vh', border: '1px solid #e4e5e0', borderRadius: 4 }}
+      >
+        <table style={{ borderCollapse: 'separate', borderSpacing: 0, width: '100%', minWidth: 560 }}>
           <thead>
             <tr>
               <th style={th}>Test system</th>
@@ -154,7 +169,7 @@ export default function StudyRecordTable({
               <th style={th}>Upstream event</th>
               <th style={th}>Downstream event</th>
               <th style={th}>Concordance unit</th>
-              <th style={th}>Source</th>
+              <th style={{ ...th, ...pinRight, zIndex: 3 }}>Source</th>
             </tr>
           </thead>
           <tbody>
@@ -176,7 +191,7 @@ export default function StudyRecordTable({
                       >{scope.label}</div>
                     )}
                   </td>
-                  <td style={td}>{dash(r.stressor)}</td>
+                  <td style={{ ...td, overflowWrap: 'break-word' }}>{dash(r.stressor)}</td>
                   <td style={td}>{measured(r.up_effect, r.up_dose, r.up_time, r.up_incidence, r.up_arm)}</td>
                   <td style={td}>{measured(r.dn_effect, r.dn_dose, r.dn_time, r.dn_incidence, r.dn_arm)}</td>
                   <td style={td}>
@@ -198,10 +213,10 @@ export default function StudyRecordTable({
                             arms not matched
                           </span>}
                     {r.n_subjects && (
-                      <div style={{ color: '#6b7178', fontSize: 10.5, marginTop: 2 }}>n = {r.n_subjects}</div>
+                      <div style={{ color: '#6b7178', fontSize: 10.5, marginTop: 2 }}>n = {r.n_subjects.replace(/^\s*n\s*=\s*/i, '')}</div>
                     )}
                   </td>
-                  <td style={td}>
+                  <td style={{ ...td, ...pinRight }}>
                     {href
                       ? <a href={href} target="_blank" rel="noreferrer"
                            title={r.pmcid}

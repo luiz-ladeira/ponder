@@ -13,6 +13,7 @@
 import axios from 'axios'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { notifyStatementsChanged, onFocusEvidence } from './evidenceBus'
+import { sectionLabel } from './StatementCard'
 
 /**
  * Card background by validation status.
@@ -127,6 +128,7 @@ export default function EvidencePanel({
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [flash, setFlash] = useState<string | null>(null)
+  const [showWhy, setShowWhy] = useState(false)
 
   // ONE list, in the order the narrative cites them. Not subdivided by topic:
   // the panel answers "what is the evidence on this page", and a reader moving
@@ -262,6 +264,13 @@ export default function EvidencePanel({
     return ordered.filter((sid) => !lifted.has(sid))
   }, [ordered, selectedCards])
 
+  // Name the clicked citation in the header when every selected card comes from
+  // one paper, so the reader sees WHICH citation the group answers.
+  const selectedLabel = (() => {
+    const labels = new Set(selectedCards.map((sid) => data?.cards[sid]?.citation).filter(Boolean))
+    return labels.size === 1 ? Array.from(labels)[0] : ''
+  })()
+
   const unresolved = data
     ? Object.values(data.report).reduce((n, r) => n + r.citations_unresolved, 0)
     : 0
@@ -294,7 +303,7 @@ export default function EvidencePanel({
         </p>
 
         {!data && (
-          <div style={{ fontSize: 12, color: '#9aa0a6' }}>Loading evidence…</div>
+          <div style={{ fontSize: 12, color: '#6b7178' }}>Loading evidence…</div>
         )}
 
         {data && !ordered.length && !orphans.length && (
@@ -309,16 +318,37 @@ export default function EvidencePanel({
         {unresolved > 0 && (
           <div style={{
             fontSize: 11.5, color: '#7d5200', background: '#f8eabe',
-            border: '1px solid #f6e1a2', borderRadius: 6, padding: '6px 9px',
+            border: '1px solid #f6e1a2', borderRadius: 6, padding: '5px 9px',
             marginBottom: 12, lineHeight: 1.55,
           }}>
-            {unresolved} citation{unresolved === 1 ? '' : 's'} in this assessment
-            could not be matched to a statement the rating read, so {unresolved === 1
-              ? 'it has' : 'they have'} no card here.
-            {rejectedCount > 0 && (
-              <> {rejectedCount} of {unresolved === rejectedCount ? 'those' : `those ${unresolved}`} name
-              a source whose statements were all rejected during validation —
-              the prose still cites evidence the assessment no longer admits.</>
+            {/* One line by default: the banner used to put ~90px of amber text
+                above the first card. The explanation is one click away. */}
+            <button
+              type="button"
+              onClick={() => setShowWhy((v) => !v)}
+              aria-expanded={showWhy}
+              style={{
+                all: 'unset', cursor: 'pointer', display: 'block', width: '100%',
+                fontSize: 11.5, color: '#7d5200',
+              }}
+            >
+              {showWhy ? '▾' : '▸'} {unresolved} citation{unresolved === 1 ? '' : 's'} without a card
+              <span style={{ textDecoration: 'underline', marginLeft: 6 }}>
+                {showWhy ? 'hide' : 'why?'}
+              </span>
+            </button>
+            {showWhy && (
+              <div style={{ marginTop: 4 }}>
+                {unresolved} citation{unresolved === 1 ? '' : 's'} in this assessment
+                could not be matched to a statement the rating read, so {unresolved === 1
+                  ? 'it has' : 'they have'} no card here. In the text they are
+                marked with a “?” — hover one for the reason.
+                {rejectedCount > 0 && (
+                  <> {rejectedCount} of {unresolved === rejectedCount ? 'those' : `those ${unresolved}`} name
+                  a source whose statements were all rejected during validation —
+                  the prose still cites evidence the assessment no longer admits.</>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -332,15 +362,15 @@ export default function EvidencePanel({
             border: '1px solid #d7d9d3', background: '#f0f1ee',
             borderRadius: 10, padding: '8px 8px 2px', marginBottom: 16,
           }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8,
-                          marginBottom: 7, padding: '0 3px' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '2px 8px',
+                          flexWrap: 'wrap', marginBottom: 7, padding: '0 3px' }}>
               <span style={{ fontSize: 11, fontWeight: 700, color: '#3f464c',
                              textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 Selected evidence
               </span>
               <span style={{ fontSize: 11, color: '#3f464c' }}>
                 {selectedCards.length} statement{selectedCards.length === 1 ? '' : 's'}
-                {' '}behind the citation you clicked
+                {' '}behind {selectedLabel ? <strong>{selectedLabel}</strong> : 'the citation you clicked'}
               </span>
               <button
                 type="button"
@@ -479,9 +509,18 @@ function Card({ card: c, flash, pending, onValidate }: {
                         ♻ bank · {BANK_LABEL[c.bank_validation_status || ''] || 'not yet validated'}
                       </span>
                     )}
+                    {sectionLabel(c.section) && (
+                      <span
+                        title={`Where in the paper the quote was found (${c.section})`}
+                        style={{ fontSize: 11, color: '#4b5157' }}
+                      >
+                        {sectionLabel(c.section)}{c.paragraph_index != null && c.paragraph_index >= 0
+                          ? ` ¶${c.paragraph_index + 1}` : ''}
+                      </span>
+                    )}
                     {c.public_id && (
                       <code style={{
-                        fontSize: 10.5, color: '#6b7178', background: '#f6f7f4',
+                        fontSize: 10.5, color: '#4b5157', background: '#f6f7f4',
                         border: '1px solid #e4e5e0', borderRadius: 4,
                         padding: '0 4px', fontFamily: 'ui-monospace, monospace',
                       }}>
@@ -551,7 +590,7 @@ function Card({ card: c, flash, pending, onValidate }: {
                       </span>
                     )}
                     {status !== 'accepted' && !rejected && (
-                      <span style={{ fontSize: 10.5, color: '#6b7178' }}>
+                      <span style={{ fontSize: 10.5, color: '#4b5157' }}>
                         not yet reviewed
                       </span>
                     )}

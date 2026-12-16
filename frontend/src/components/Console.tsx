@@ -11,13 +11,15 @@
  * so a second near-identical screen would only be two places to fix a bug.
  */
 import axios from 'axios'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { APP_NAME } from '../appInfo'
 import { apiError, type Project, type Rights, type SessionState, type User } from '../session'
 import { navigate, useHashRoute } from '../useHashRoute'
 import Footer from './Footer'
 import AopAssessmentsPanel from './AopAssessmentsPanel'
-import DatabasePanel from './DatabasePanel'
+// The narrow-viewport hook lives beside the panel that shares the console's
+// breakpoint; this file imports it so there is one definition (P-20).
+import DatabasePanel, { useNarrow } from './DatabasePanel'
 import StatementsDatabasePanel from './StatementsDatabasePanel'
 import UserEditDrawer from './UserEditDrawer'
 import EvidenceBankNotice from './EvidenceBankNotice'
@@ -59,6 +61,18 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string }[] = [
     hint: 'The statement bank across all assessments' },
 ]
 
+/** A soft shadow on whichever edge of a scrolling box has more behind it, so a
+ *  table that is wider than its column says so (the standard background-
+ *  attachment technique; no script). */
+const SCROLL_CUE: React.CSSProperties = {
+  background: 'linear-gradient(to right, #fcfcfb 30%, rgba(252,252,251,0)) 0 0 / 28px 100% no-repeat local, '
+    + 'linear-gradient(to left, #fcfcfb 30%, rgba(252,252,251,0)) 100% 0 / 28px 100% no-repeat local, '
+    + 'linear-gradient(to right, rgba(31,35,40,.18), rgba(31,35,40,0)) 0 0 / 10px 100% no-repeat scroll, '
+    + 'linear-gradient(to left, rgba(31,35,40,.18), rgba(31,35,40,0)) 100% 0 / 10px 100% no-repeat scroll',
+}
+
+const KEY_NOTE = 'API keys are never shown anywhere in this app — only whether one is saved.'
+
 const RIGHTS: { value: Rights; label: string; hint: string }[] = [
   { value: 'full', label: 'Full access', hint: 'Run, re-run, override, export' },
   { value: 'curator', label: 'Curator', hint: 'Accept and reject evidence only' },
@@ -71,7 +85,7 @@ const cell: React.CSSProperties = {
 }
 const th: React.CSSProperties = {
   padding: '8px 11px', borderBottom: '2px solid #d7d9d3', textAlign: 'left',
-  background: '#3f464c', fontSize: 11, fontWeight: 700, color: '#ffffff', textTransform: 'uppercase',
+  background: '#3f464c', fontSize: 12, fontWeight: 700, color: '#ffffff', textTransform: 'uppercase',
   letterSpacing: '0.05em',
 }
 const btn: React.CSSProperties = {
@@ -93,6 +107,35 @@ const srOnlyLabel: React.CSSProperties = {
   overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
 }
 
+/**
+ * A form control with a real, visible label bound by id.
+ *
+ * A placeholder is not a name: it vanishes when the field is filled and is not
+ * reliably announced. The label is on screen, so a person who has typed into
+ * the box still sees what the box is. `width` is the width on a wide screen;
+ * on a narrow one the control takes the whole row.
+ */
+function Labeled({ label, width, hint, children }: {
+  label: string
+  width?: number
+  hint?: string
+  children: (id: string, style: React.CSSProperties) => React.ReactNode
+}) {
+  const id = useId()
+  const narrow = useNarrow()
+  const w: React.CSSProperties = narrow || !width
+    ? { width: '100%', maxWidth: '100%' } : { width, maxWidth: '100%' }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3,
+                  minWidth: 0, ...(narrow ? { flex: '1 1 100%' } : { flex: '0 1 auto' }),
+                  ...(narrow || !width ? {} : { width }) }}>
+      <label htmlFor={id} style={{ fontSize: 12, color: MUTED, fontWeight: 600 }}>{label}</label>
+      {children(id, { ...field, ...w })}
+      {hint && <span style={{ fontSize: 12, color: MUTED }}>{hint}</span>}
+    </div>
+  )
+}
+
 export default function Console({ session, onOpenProject, onOpenEvaluation }: {
   session: SessionState
   /** Enter the assessment app with this project active. */
@@ -100,6 +143,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
   onOpenEvaluation: (evalId: string) => void
 }) {
   const isAdmin = session.user?.role === 'admin' || !session.authEnabled
+  const narrow = useNarrow()
   const [tab, setTab] = useState<Tab>('projects')
   // NU-04. The console's deep links live in the hash: `#/console/users/<id>`
   // opens that account's drawer. The drawer is therefore a place and not a
@@ -177,56 +221,71 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
   }, [evaluations])
 
   return (
+    // paddingBottom: the page footer is fixed (33px) and reserves no room of
+    // its own, so without this the last lines of the rail and of the panel sit
+    // underneath it (CP-01).
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column',
-                  background: '#fcfcfb' }}>
+                  background: '#fcfcfb', paddingBottom: 33, boxSizing: 'border-box' }}>
       <header style={{
-        background: INK, color: 'white', padding: '0 22px', height: 52,
+        background: INK, color: 'white', padding: narrow ? '0 14px' : '0 22px', height: 52,
         display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0,
       }}>
         <strong style={{ fontSize: 16, letterSpacing: '-0.01em' }}>{APP_NAME}</strong>
         <span style={{ fontSize: 12.5, color: '#9aa0a6' }}>Projects</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ fontSize: 12.5, color: '#c9ccc6' }}>
-            {session.user ? `${session.user.name}${isAdmin ? ' · administrator' : ''}`
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12,
+                      minWidth: 0 }}>
+          <span style={{ fontSize: 12.5, color: '#c9ccc6', overflow: 'hidden',
+                         textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}
+                title={session.user ? `${session.user.name}${isAdmin ? ' · administrator' : ''}` : undefined}>
+            {session.user ? (narrow ? session.user.name
+                              : `${session.user.name}${isAdmin ? ' · administrator' : ''}`)
                           : 'local mode · no sign-in'}
           </span>
           {session.user && (
             <button onClick={() => void session.signOut()} style={{
               ...btn, background: 'transparent', color: '#9aa0a6',
-              borderColor: '#3f464c',
+              borderColor: '#3f464c', whiteSpace: 'nowrap', flexShrink: 0,
             }}>Sign out</button>
           )}
         </div>
       </header>
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <div style={{ flex: 1, display: 'flex', minHeight: 0,
+                    flexDirection: narrow ? 'column' : 'row' }}>
         {/* ── the console's own left bar ──────────────────────────────── */}
-        <nav style={{
+        {/* Below the breakpoint it is a wrapping strip of sections above the
+            content, so the content gets the whole width. The footnote leaves
+            the strip and is shown at the foot of the panel instead. */}
+        <nav aria-label="Console sections" style={narrow ? {
+          background: 'white', borderBottom: '1px solid #e4e5e0', padding: '8px 10px',
+          display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 4, flexShrink: 0,
+        } : {
           width: 212, flexShrink: 0, background: 'white',
           borderRight: '1px solid #e4e5e0', padding: '16px 10px',
           display: 'flex', flexDirection: 'column', gap: 2,
         }}>
           {visible.map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)} title={t.hint} style={{
+            <button key={t.id} onClick={() => setTab(t.id)} title={t.hint}
+              aria-current={tab === t.id ? 'page' : undefined} style={{
               textAlign: 'left', fontSize: 13.5, padding: '9px 12px', borderRadius: 8,
               border: 'none', cursor: 'pointer', fontWeight: tab === t.id ? 650 : 500,
               background: tab === t.id ? '#f0f1ee' : 'transparent',
               color: tab === t.id ? PRIMARY : '#3f464c',
             }}>{t.label}</button>
           ))}
-          {isAdmin && (
+          {isAdmin && !narrow && (
             <div style={{
-              marginTop: 'auto', fontSize: 11.5, color: MUTED, lineHeight: 1.5,
-              padding: '10px 12px', borderTop: '1px solid #f6f7f4',
+              marginTop: 'auto', fontSize: 12, color: MUTED, lineHeight: 1.5,
+              padding: '10px 12px 12px', borderTop: '1px solid #f6f7f4',
             }}>
-              API keys are never shown anywhere in this app — only whether
-              one is saved.
+              {KEY_NOTE}
             </div>
           )}
         </nav>
 
         {/* ── the panel ───────────────────────────────────────────────── */}
-        <main style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '24px 28px 40px' }}>
+        <main style={{ flex: 1, minWidth: 0, overflowY: 'auto',
+                       padding: narrow ? '18px 14px 32px' : '24px 28px 40px' }}>
           {/* Full width. There is no evidence panel on the right in the
               console, so capping the content leaves a dead margin and squeezes
               the tables for no reason. */}
@@ -263,6 +322,10 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
             {tab === 'statements' && (
               <StatementsDatabasePanel embedded onClose={() => setTab('projects')}
                                        onOpenEvaluation={onOpenEvaluation} />
+            )}
+            {isAdmin && narrow && (
+              <p style={{ fontSize: 12, color: MUTED, lineHeight: 1.5, marginTop: 24,
+                          borderTop: '1px solid #f0f1ee', paddingTop: 10 }}>{KEY_NOTE}</p>
             )}
           </div>
         </main>
@@ -305,6 +368,12 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
   onOpenProject: (id: string) => void
   onOpenEvaluation: (id: string) => void
 }) {
+  const narrow = useNarrow()
+  // The project whose Exclude has been pressed. Its confirmation is a row of
+  // its own under the card header rather than a fragment of the button group:
+  // armed inline it pushed Open project sideways and, at phone width, off the
+  // card (CP-03, CP-04).
+  const [excluding, setExcluding] = useState<string | null>(null)
   // Collapsed by default past a handful: a console with twenty projects is a
   // list to scan, not twenty member tables to scroll past. The one project a
   // person has is open, because collapsing a list of one helps nobody.
@@ -332,24 +401,34 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
             padding: '16px 18px', marginBottom: 14,
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              {/* The arrow and the name are one button: a 12px arrow was the
+                  only keyboard target, and its name was a tooltip (CP-08). */}
               <button onClick={() => toggle(p.id)}
                 aria-expanded={open.has(p.id)}
+                aria-label={`${open.has(p.id) ? 'Collapse' : 'Expand'} ${p.name}`}
                 title={open.has(p.id) ? 'Collapse' : 'Expand'}
                 style={{ background: 'none', border: 'none', cursor: 'pointer',
-                         padding: 0, fontSize: 12, color: MUTED, width: 12 }}>
-                {open.has(p.id) ? '▾' : '▸'}
+                         padding: '4px 6px', margin: '-4px -6px', minHeight: 24,
+                         display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left',
+                         minWidth: 24 }}>
+                <span aria-hidden style={{ fontSize: 13, color: MUTED, width: 14 }}>
+                  {open.has(p.id) ? '▾' : '▸'}
+                </span>
+                <h3 style={{ fontSize: 16, margin: 0, color: INK, overflowWrap: 'anywhere' }}>
+                  {p.name}
+                </h3>
               </button>
               {p.public_id && (
                 <span title="This project's permanent code — quote it in an email"
-                      style={{ fontSize: 11.5, color: MUTED, fontFamily: 'ui-monospace, monospace' }}>
+                      style={{ fontSize: 12, color: MUTED, fontFamily: 'ui-monospace, monospace' }}>
                   {p.public_id}
                 </span>
               )}
-              <h3 style={{ fontSize: 16, margin: 0, color: INK, cursor: 'pointer' }}
-                  onClick={() => toggle(p.id)}>{p.name}</h3>
               {p.rights && (
-                <span style={{
-                  fontSize: 11, fontWeight: 700, textTransform: 'uppercase',
+                <span title="Your rights level in this project"
+                      aria-label={`Your access: ${RIGHTS.find((r) => r.value === p.rights)?.label || p.rights}`}
+                      style={{
+                  fontSize: 12, fontWeight: 700, textTransform: 'uppercase',
                   letterSpacing: '0.04em', color: PRIMARY, background: '#f0f1ee',
                   borderRadius: 999, padding: '2px 9px',
                 }}>{RIGHTS.find((r) => r.value === p.rights)?.label || p.rights}</span>
@@ -357,21 +436,33 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
               <span style={{ fontSize: 12.5, color: MUTED }}>
                 {kers.length} assessment{kers.length === 1 ? '' : 's'}
               </span>
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: 7 }}>
+              <div style={{ marginLeft: narrow ? 0 : 'auto', display: 'flex', gap: 7,
+                            flexWrap: 'wrap' }}>
                 <button style={primaryBtn} onClick={() => onOpenProject(p.id)}>
                   Open project →
                 </button>
                 {isAdmin && (
-                  <ConfirmDelete
-                    label="Exclude"
-                    what={`the project “${p.name}”`}
-                    consequence="Its members lose access to it. Assessments inside it must be moved first."
-                    busy={busy}
-                    onConfirm={() => act(() => axios.delete(`/api/admin/projects/${p.id}`))}
-                  />
+                  <button style={{ ...btn, color: '#8d3621', borderColor: '#f3cdbd' }}
+                          disabled={busy || excluding === p.id}
+                          aria-label={`Exclude the project ${p.name}`}
+                          onClick={() => setExcluding(p.id)}>Exclude</button>
                 )}
               </div>
             </div>
+            {isAdmin && excluding === p.id && (
+              <div style={{ marginTop: 10 }}>
+                <ConfirmPanel
+                  question={`Permanently remove the project “${p.name}”?`}
+                  consequence="Its members lose access to it. Assessments inside it must be moved first."
+                  confirmLabel="Yes, remove" busy={busy} block
+                  onCancel={() => setExcluding(null)}
+                  onConfirm={() => {
+                    setExcluding(null)
+                    act(() => axios.delete(`/api/admin/projects/${p.id}`))
+                  }}
+                />
+              </div>
+            )}
             {p.description && (
               <p style={{ fontSize: 13, color: MUTED, margin: '6px 0 0' }}>{p.description}</p>
             )}
@@ -380,19 +471,31 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
             {open.has(p.id) && (
             <div style={{ marginTop: 14 }}>
               <SubHeading text="Members" />
+              <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead><tr>
+                  <th style={th}>Member</th>
+                  {!narrow && <th style={th}>Affiliation</th>}
+                  <th style={th}>Rights</th>
+                  <th style={th}><span style={srOnlyLabel}>Actions</span></th>
+                </tr></thead>
                 <tbody>
                   {(p.members || []).map((m) => (
                     <tr key={m.user_id}>
-                      <td style={{ ...cell, width: '45%' }}>
+                      <td style={{ ...cell, width: narrow ? undefined : '45%',
+                                   overflowWrap: 'anywhere' }}>
                         {m.name}
-                        <span style={{ color: MUTED }}> · {m.email}</span>
                         {m.user_id === p.owner_id && (
-                          <span style={{ color: '#3f464c', fontSize: 11.5 }}> · owner</span>
+                          <span style={{ color: '#3f464c', fontSize: 12 }}
+                                title="The owner's access cannot be revoked"> · owner</span>
                         )}
+                        <span style={{ color: MUTED, display: 'block', fontSize: 12.5 }}>
+                          {m.email}
+                          {narrow && m.affiliation ? ` · ${m.affiliation}` : ''}
+                        </span>
                       </td>
-                      <td style={cell}>{m.affiliation || '—'}</td>
-                      <td style={{ ...cell, width: 170 }}>
+                      {!narrow && <td style={cell}>{m.affiliation || ''}</td>}
+                      <td style={{ ...cell, width: narrow ? undefined : 170 }}>
                         {/* Phase 2 removed `POST /projects/{id}/members`:
                             granting access is an administrator's act now, and
                             the route a project administrator used is gone.
@@ -417,9 +520,10 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                           </span>
                         )}
                       </td>
-                      <td style={{ ...cell, width: 110 }}>
+                      <td style={{ ...cell, width: narrow ? undefined : 110 }}>
                         {isAdmin && m.user_id !== p.owner_id && (
                           <button style={btn} disabled={busy}
+                            aria-label={`Revoke ${m.name} from ${p.name}`}
                             onClick={() => act(() => axios.delete(
                               `/api/admin/projects/${p.id}/members/${m.user_id}`))}>
                             Revoke
@@ -430,6 +534,7 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                   ))}
                 </tbody>
               </table>
+              </div>
               {isAdmin ? (
                 <GrantRow users={users} members={p.members || []} busy={busy}
                   onGrant={(uid, rights) => act(() => axios.post(
@@ -504,15 +609,25 @@ function UsersTab({ users, meId, busy, act, editingUserId, onEdit }: {
   /** Open that account's drawer, which is a navigation (NU-04). */
   onEdit: (id: string) => void
 }) {
+  const narrow = useNarrow()
   const [draft, setDraft] = useState({
     name: '', email: '', password: '', affiliation: '', role: 'user',
   })
   return (
     <>
       <Heading title="Users"
-               sub="Accounts are created here; there is no public sign-up. Disabling is reversible — excluding is not." />
-      <table style={{ width: '100%', borderCollapse: 'collapse', background: 'white',
-                      border: '1px solid #e4e5e0', borderRadius: 10, marginBottom: 26 }}>
+               sub="Accounts are created here; there is no public sign-up. Disabling an account ends its sessions and revokes every project membership it holds, and enabling it again does not give the memberships back. Excluding removes the account for good." />
+      {/* The table has eight columns and a phone has one screen's width: it
+          scrolls inside its own box instead of being cut off after Email. */}
+      {narrow && (
+        <p style={{ fontSize: 12, color: MUTED, margin: '0 0 6px' }}>
+          Scroll sideways for the other columns.
+        </p>
+      )}
+      <div style={{ overflowX: 'auto', marginBottom: 26, ...SCROLL_CUE }}>
+      <table style={{ width: '100%', minWidth: 880,
+                      borderCollapse: 'collapse', background: 'white',
+                      border: '1px solid #e4e5e0', borderRadius: 10 }}>
         <thead><tr>
           <th style={th}>Name</th><th style={th}>Email</th><th style={th}>Affiliation</th>
           <th style={th}>Role</th><th style={th}>Projects</th>
@@ -528,6 +643,7 @@ function UsersTab({ users, meId, busy, act, editingUserId, onEdit }: {
               <td style={cell}>{u.affiliation || '—'}</td>
               <td style={cell}>
                 <select value={u.role} disabled={busy || u.id === meId}
+                  aria-label={`Role of ${u.name}`}
                   title={u.id === meId ? 'You cannot change your own role' : ''}
                   onChange={(e) => act(() => axios.patch(
                     `/api/admin/users/${u.id}`, { role: e.target.value }))}
@@ -561,15 +677,35 @@ function UsersTab({ users, meId, busy, act, editingUserId, onEdit }: {
                 >
                   Edit
                 </a>{' '}
-                <button style={btn} disabled={busy || u.id === meId}
-                  title={u.id === meId ? 'You cannot disable your own account' : ''}
-                  onClick={() => act(() => axios.patch(
-                    `/api/admin/users/${u.id}`, { disabled: !u.disabled }))}>
-                  {u.disabled ? 'Enable' : 'Disable'}
-                </button>{' '}
+                {u.disabled ? (
+                  <button style={btn} disabled={busy}
+                    aria-label={`Enable the account of ${u.name}`}
+                    onClick={() => act(() => axios.patch(
+                      `/api/admin/users/${u.id}`, { disabled: false }))}>
+                    Enable
+                  </button>
+                ) : u.id === meId ? (
+                  <button style={btn} disabled
+                    title="You cannot disable your own account">Disable</button>
+                ) : (
+                  // Disabling ends sessions and deletes memberships (see
+                  // `update_user` in backend/api/admin.py), so it is armed
+                  // first like Exclude. It was one click.
+                  <ConfirmDelete
+                    label="Disable"
+                    ariaLabel={`Disable the account of ${u.name}`}
+                    question={`Disable ${u.name} (${u.email})?`}
+                    consequence="They cannot sign in, their sessions end and every project membership is revoked. Enabling the account again does not restore the memberships."
+                    confirmLabel="Yes, disable"
+                    busy={busy}
+                    onConfirm={() => act(() => axios.patch(
+                      `/api/admin/users/${u.id}`, { disabled: true }))}
+                  />
+                )}{' '}
                 {u.id !== meId && (
                   <ConfirmDelete
                     label="Exclude"
+                    ariaLabel={`Exclude the account of ${u.name}`}
                     what={`${u.name} (${u.email})`}
                     consequence="The account is removed and its sessions end. Their review history on existing assessments is kept."
                     busy={busy}
@@ -581,28 +717,48 @@ function UsersTab({ users, meId, busy, act, editingUserId, onEdit }: {
           ))}
         </tbody>
       </table>
+      </div>
 
       <SubHeading text="Invite someone" />
       <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 10px', lineHeight: 1.55 }}>
         You set the first password and pass it on out of band. They must change
         it at first sign-in, so it stops being a credential you also hold.
       </p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <input style={{ ...field, width: 150 }} placeholder="Name" value={draft.name}
-               onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-        <input style={{ ...field, width: 210 }} placeholder="Email" value={draft.email}
-               onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
-        <input style={{ ...field, width: 170 }} placeholder="Affiliation"
-               value={draft.affiliation}
-               onChange={(e) => setDraft({ ...draft, affiliation: e.target.value })} />
-        <input style={{ ...field, width: 180 }} type="password"
-               placeholder="Initial password" value={draft.password}
-               onChange={(e) => setDraft({ ...draft, password: e.target.value })} />
-        <select style={field} value={draft.role}
-                onChange={(e) => setDraft({ ...draft, role: e.target.value })}>
-          <option value="user">user</option>
-          <option value="admin">admin</option>
-        </select>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <Labeled label="Name" width={150}>
+          {(id, st) => (
+            <input id={id} style={st} value={draft.name}
+                   onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          )}
+        </Labeled>
+        <Labeled label="Email" width={210}>
+          {(id, st) => (
+            <input id={id} style={st} type="email" value={draft.email}
+                   onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
+          )}
+        </Labeled>
+        <Labeled label="Affiliation" width={170}>
+          {(id, st) => (
+            <input id={id} style={st} value={draft.affiliation}
+                   onChange={(e) => setDraft({ ...draft, affiliation: e.target.value })} />
+          )}
+        </Labeled>
+        <Labeled label="Initial password" width={180}>
+          {(id, st) => (
+            <input id={id} style={st} type="password" autoComplete="new-password"
+                   value={draft.password}
+                   onChange={(e) => setDraft({ ...draft, password: e.target.value })} />
+          )}
+        </Labeled>
+        <Labeled label="Role">
+          {(id, st) => (
+            <select id={id} style={{ ...st, width: narrow ? '100%' : 'auto' }} value={draft.role}
+                    onChange={(e) => setDraft({ ...draft, role: e.target.value })}>
+              <option value="user">user</option>
+              <option value="admin">admin</option>
+            </select>
+          )}
+        </Labeled>
         <button style={primaryBtn} disabled={busy}
           onClick={() => act(async () => {
             await axios.post('/api/admin/users', draft)
@@ -654,6 +810,7 @@ function RightsTab({ onSaved }: { onSaved: () => void }) {
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
   const [warnings, setWarnings] = useState<string[]>([])
+  const narrow = useNarrow()
 
   const load = useCallback(async () => {
     try {
@@ -709,12 +866,14 @@ function RightsTab({ onSaved }: { onSaved: () => void }) {
                       fontSize: 13, marginBottom: 14 }}>{error}</div>
       )}
 
+      <div style={{ overflowX: 'auto', ...SCROLL_CUE }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', background: 'white',
                       border: '1px solid #e4e5e0', borderRadius: 10 }}>
         <thead><tr>
           <th style={th}>Can…</th>
           {data.rights.map((r) => (
-            <th key={r} style={{ ...th, textAlign: 'center', width: 130 }}>
+            <th key={r} style={{ ...th, textAlign: 'center', width: narrow ? 74 : 130,
+                                 padding: narrow ? '8px 4px' : th.padding }}>
               {LEVEL_LABEL[r] || r}
             </th>
           ))}
@@ -724,7 +883,7 @@ function RightsTab({ onSaved }: { onSaved: () => void }) {
             <tr key={c.key}>
               <td style={cell}>
                 {c.label}
-                <div style={{ fontSize: 11, color: MUTED,
+                <div style={{ fontSize: 12, color: MUTED, overflowWrap: 'anywhere',
                               fontFamily: 'ui-monospace, monospace' }}>{c.key}</div>
               </td>
               {data.rights.map((r) => {
@@ -733,6 +892,7 @@ function RightsTab({ onSaved }: { onSaved: () => void }) {
                   <td key={r} style={{ ...cell, textAlign: 'center' }}>
                     <input
                       type="checkbox"
+                      aria-label={`${LEVEL_LABEL[r] || r} may: ${c.label}`}
                       checked={on}
                       disabled={busy}
                       onChange={() => toggle(c.key, r)}
@@ -744,6 +904,7 @@ function RightsTab({ onSaved }: { onSaved: () => void }) {
           ))}
         </tbody>
       </table>
+      </div>
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 14,
                     flexWrap: 'wrap' }}>
@@ -818,11 +979,16 @@ function AccountTab({ session }: { session: SessionState }) {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function run(fn: () => Promise<string>) {
-    setBusy(true); setMsg('')
+  // `card` names the card the action belongs to, so its answer is printed
+  // inside that card and not at the foot of a page that may be a screen away.
+  const [msgCard, setMsgCard] = useState('')
+  async function run(card: string, fn: () => Promise<string>) {
+    setBusy(true); setMsg(''); setMsgCard(card)
     try { setMsg(await fn()); await session.refresh() }
     catch (e) { setMsg(apiError(e)) } finally { setBusy(false) }
   }
+
+  const statusFor = (card: string) => (msgCard === card ? msg : '')
 
   useEffect(() => {
     axios.get('/api/auth/models').then((r) => setModels(r.data)).catch(() => {})
@@ -834,47 +1000,58 @@ function AccountTab({ session }: { session: SessionState }) {
     <>
       <Heading title="Account" sub="Your details, your password and the key your runs are charged to." />
 
-      <Card title="Your details"
+      <Card title="Your details" status={statusFor('details')}
             note="The email address is your login handle; only the system administrator can change it, so a mistyped address cannot lock you out with nobody able to help.">
         <Row k="Email" v={u.email} />
         <Row k="Role" v={u.role === 'admin' ? 'System administrator' : 'User'} />
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap',
-                      alignItems: 'center', marginTop: 10 }}>
-          <input style={{ ...field, width: 200 }} value={name} placeholder="Name"
-                 onChange={(e) => setName(e.target.value)} />
-          <input style={{ ...field, width: 220 }} value={affiliation}
-                 placeholder="Affiliation"
-                 onChange={(e) => setAffiliation(e.target.value)} />
+                      alignItems: 'flex-end', marginTop: 10 }}>
+          <Labeled label="Name" width={200}>
+            {(id, st) => (
+              <input id={id} style={st} value={name}
+                     onChange={(e) => setName(e.target.value)} />
+            )}
+          </Labeled>
+          <Labeled label="Affiliation" width={220}>
+            {(id, st) => (
+              <input id={id} style={st} value={affiliation}
+                     onChange={(e) => setAffiliation(e.target.value)} />
+            )}
+          </Labeled>
           <button style={primaryBtn} disabled={busy || !name.trim()
                     || (name === u.name && affiliation === (u.affiliation || ''))}
-            onClick={() => run(async () => {
+            onClick={() => run('details', async () => {
               await axios.patch('/api/auth/profile', { name, affiliation })
               return 'Your details are saved.'
             })}>Save details</button>
         </div>
       </Card>
 
-      <Card title="How much your runs do"
+      <Card title="How much your runs do" status={statusFor('preset')}
             note={'The preset decides how far an assessment reads: how many '
                 + 'full texts, how many statements each consideration keeps. '
                 + 'It is charged to your key, so it is yours to set.'}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select style={{ ...field, width: 240 }} value={preset}
-                  onChange={(e) => setPreset(e.target.value)}>
-            <option value="">Installation default</option>
-            {Object.keys(models?.presets || {}).map((name) => (
-              <option key={name} value={name}>{name}</option>
-            ))}
-          </select>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <Labeled label="Preset" width={240}>
+            {(id, st) => (
+              <select id={id} style={st} value={preset}
+                      onChange={(e) => setPreset(e.target.value)}>
+                <option value="">Installation default</option>
+                {Object.keys(models?.presets || {}).map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            )}
+          </Labeled>
           <button style={primaryBtn}
                   disabled={busy || preset === (u.preferred_preset || '')}
-            onClick={() => run(async () => {
+            onClick={() => run('preset', async () => {
               await axios.patch('/api/auth/profile', { preferred_preset: preset })
               return preset ? `Your runs will use the ${preset} preset.`
                             : "Your runs will use the installation's caps."
             })}>Save preset</button>
           {preset && models?.presets?.[preset] && (
-            <span style={{ fontSize: 11.5, color: MUTED }}>
+            <span style={{ fontSize: 12, color: MUTED }}>
               {Object.entries(models.presets[preset])
                 .map(([k, v]) => `${k.replace(/_/g, ' ').toLowerCase()} ${v}`)
                 .join(' · ')}
@@ -883,20 +1060,24 @@ function AccountTab({ session }: { session: SessionState }) {
         </div>
       </Card>
 
-      <Card title="Model"
+      <Card title="Model" status={statusFor('model')}
             note={models?.note || 'Which Claude model your assessments run on.'}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select style={{ ...field, width: 240 }} value={model}
-                  onChange={(e) => setModel(e.target.value)}>
-            <option value="">
-              Installation default{models?.installation_default
-                ? ` (${models.installation_default})` : ''}
-            </option>
-            {(models?.choices || []).map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <Labeled label="Model" width={320}>
+            {(id, st) => (
+              <select id={id} style={st} value={model}
+                      onChange={(e) => setModel(e.target.value)}>
+                <option value="">
+                  Installation default{models?.installation_default
+                    ? ` (${models.installation_default})` : ''}
+                </option>
+                {(models?.choices || []).map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            )}
+          </Labeled>
           <button style={primaryBtn}
                   disabled={busy || model === (u.preferred_model || '')}
-            onClick={() => run(async () => {
+            onClick={() => run('model', async () => {
               await axios.patch('/api/auth/profile', { preferred_model: model })
               return model ? `Your runs will use ${model}.`
                            : 'Your runs will use the installation default.'
@@ -904,25 +1085,32 @@ function AccountTab({ session }: { session: SessionState }) {
         </div>
       </Card>
 
-      <Card title="Anthropic API key"
+      <Card title="Anthropic API key" status={statusFor('key')}
             note="Runs are charged to the key that starts them. Saved keys are obfuscated at rest and never shown again — not here, not in the admin console. Leave the box empty and save to remove a stored key.">
         <div style={{ fontSize: 12.5, color: MUTED, marginBottom: 10 }}>
           Currently: <strong style={{ color: INK }}>
             {u.has_saved_api_key ? 'a key is saved for this account' : 'no key saved'}
           </strong>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input style={{ ...field, width: 320 }} type="password" value={apiKey}
-                 placeholder="sk-ant-…" autoComplete="off"
-                 onChange={(e) => setApiKey(e.target.value)} />
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <Labeled label="API key" width={320}>
+            {(id, st) => (
+              <input id={id} style={st} type="password" value={apiKey}
+                     placeholder="sk-ant-…" autoComplete="off"
+                     onChange={(e) => setApiKey(e.target.value)} />
+            )}
+          </Labeled>
           <label style={{ display: 'flex', gap: 6, alignItems: 'center',
                           fontSize: 12.5, color: '#3f464c' }}>
             <input type="checkbox" checked={remember}
                    onChange={(e) => setRemember(e.target.checked)} />
             Keep it for next time
           </label>
-          <button style={primaryBtn} disabled={busy}
-            onClick={() => run(async () => {
+          {/* An empty box and a saved key means this button removes the key.
+              It is named for that, so the one click that deletes a credential
+              does not say "Save". */}
+          <button style={primaryBtn} disabled={busy || (!apiKey && !u.has_saved_api_key)}
+            onClick={() => run('key', async () => {
               const r = await axios.post('/api/auth/api-key',
                                          { api_key: apiKey, remember })
               setApiKey('')
@@ -930,20 +1118,26 @@ function AccountTab({ session }: { session: SessionState }) {
                 ? (r.data?.stored ? 'Key saved for future sessions.'
                                   : 'Key set for this session only.')
                 : 'Key cleared.'
-            })}>Save key</button>
+            })}>{!apiKey && u.has_saved_api_key ? 'Remove saved key' : 'Save key'}</button>
         </div>
       </Card>
 
-      <Card title="Password">
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input style={{ ...field, width: 210 }} type="password" value={current}
-                 placeholder="Current password"
-                 onChange={(e) => setCurrent(e.target.value)} />
-          <input style={{ ...field, width: 240 }} type="password" value={next}
-                 placeholder="New password (10+ characters)"
-                 onChange={(e) => setNext(e.target.value)} />
+      <Card title="Password" status={statusFor('password')}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <Labeled label="Current password" width={210}>
+            {(id, st) => (
+              <input id={id} style={st} type="password" autoComplete="current-password"
+                     value={current} onChange={(e) => setCurrent(e.target.value)} />
+            )}
+          </Labeled>
+          <Labeled label="New password (10+ characters)" width={260}>
+            {(id, st) => (
+              <input id={id} style={st} type="password" autoComplete="new-password"
+                     value={next} onChange={(e) => setNext(e.target.value)} />
+            )}
+          </Labeled>
           <button style={primaryBtn} disabled={busy}
-            onClick={() => run(async () => {
+            onClick={() => run('password', async () => {
               await axios.post('/api/auth/password',
                                { current_password: current, new_password: next })
               setCurrent(''); setNext('')
@@ -951,8 +1145,6 @@ function AccountTab({ session }: { session: SessionState }) {
             })}>Change password</button>
         </div>
       </Card>
-
-      {msg && <div style={{ fontSize: 13, color: '#3f464c', marginTop: 4 }}>{msg}</div>}
     </>
   )
 }
@@ -966,10 +1158,15 @@ function AccountTab({ session }: { session: SessionState }) {
  * A single red button next to a dropdown is a mis-click away from removing
  * someone's access, and a browser confirm() cannot say which row it refers to.
  */
-function ConfirmDelete({ label, what, consequence, busy, onConfirm }: {
+function ConfirmDelete({ label, ariaLabel, what, question, consequence, confirmLabel = 'Yes, remove',
+                         busy, onConfirm }: {
   label: string
-  what: string
+  /** The button's accessible name, when the visible word is not enough on its own. */
+  ariaLabel?: string
+  what?: string
+  question?: string
   consequence: string
+  confirmLabel?: string
   busy: boolean
   onConfirm: () => void
 }) {
@@ -977,27 +1174,56 @@ function ConfirmDelete({ label, what, consequence, busy, onConfirm }: {
   if (!armed) {
     return (
       <button style={{ ...btn, color: '#8d3621', borderColor: '#f3cdbd' }}
+              aria-label={ariaLabel}
               disabled={busy} onClick={() => setArmed(true)}>{label}</button>
     )
   }
   return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+    <ConfirmPanel
+      question={question || `Permanently remove ${what}?`}
+      consequence={consequence} confirmLabel={confirmLabel} busy={busy}
+      onCancel={() => setArmed(false)}
+      onConfirm={() => { setArmed(false); onConfirm() }}
+    />
+  )
+}
+
+/** The armed half of a destructive action: what will happen, Cancel, confirm.
+ *  `block` makes it a full-width row; otherwise it sits inline where the
+ *  button was. It never exceeds the width of its container, so on a phone the
+ *  buttons wrap under the text instead of leaving the card (CP-03). */
+function ConfirmPanel({ question, consequence, confirmLabel, busy, block, onCancel, onConfirm }: {
+  question: string
+  consequence: string
+  confirmLabel: string
+  busy: boolean
+  block?: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <div role="alertdialog" aria-label={question} style={{
+      display: block ? 'flex' : 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
       background: '#f3d0c3', border: '1px solid #f3cdbd', borderRadius: 8,
-      padding: '6px 10px',
+      padding: '6px 10px', boxSizing: 'border-box', maxWidth: '100%',
+      // Inline (inside a table cell) it is a fixed-width note with the buttons
+      // wrapped beneath; left to size itself it stretched the whole row.
+      width: block ? undefined : 300, whiteSpace: 'normal', verticalAlign: 'top',
     }}>
-      <span style={{ fontSize: 12, color: '#8d3621', maxWidth: 420, lineHeight: 1.45 }}>
-        Permanently remove {what}? {consequence}
+      <span style={{ fontSize: 12.5, color: '#8d3621', maxWidth: block ? 560 : 420,
+                     lineHeight: 1.45, flex: '1 1 220px', minWidth: 0 }}>
+        {question} {consequence}
       </span>
-      <button style={{ ...btn, borderColor: '#c9ccc6' }} disabled={busy}
-              onClick={() => setArmed(false)}>Cancel</button>
-      <button style={{ ...btn, background: '#8d3621', color: 'white',
-                       borderColor: '#8d3621', fontWeight: 600 }}
-              disabled={busy}
-              onClick={() => { setArmed(false); onConfirm() }}>
-        Yes, remove
-      </button>
-    </span>
+      <span style={{ display: 'inline-flex', gap: 8 }}>
+        <button style={{ ...btn, borderColor: '#c9ccc6' }} disabled={busy}
+                onClick={onCancel}>Cancel</button>
+        <button style={{ ...btn, background: '#8d3621', color: 'white',
+                         borderColor: '#8d3621', fontWeight: 600 }}
+                disabled={busy} onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+      </span>
+    </div>
   )
 }
 
@@ -1015,7 +1241,8 @@ function GrantRow({ users, members, busy, onGrant }: {
   return (
     <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center',
                   flexWrap: 'wrap' }}>
-      <select style={{ ...field, fontSize: 12.5 }} value={userId}
+      <select style={{ ...field, fontSize: 12.5, maxWidth: '100%' }} value={userId}
+              aria-label="Person to give access to"
               onChange={(e) => setUserId(e.target.value)}>
         <option value="">Give someone access…</option>
         {candidates.map((u) => (
@@ -1023,12 +1250,13 @@ function GrantRow({ users, members, busy, onGrant }: {
         ))}
       </select>
       <select style={{ ...field, fontSize: 12.5 }} value={rights}
+              aria-label="Rights level to give"
               onChange={(e) => setRights(e.target.value as Rights)}>
         {RIGHTS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
       </select>
       <button style={btn} disabled={busy || !userId}
               onClick={() => { onGrant(userId, rights); setUserId('') }}>Grant</button>
-      <span style={{ fontSize: 11.5, color: MUTED }}>
+      <span style={{ fontSize: 12, color: MUTED }}>
         {RIGHTS.find((r) => r.value === rights)?.hint}
       </span>
     </div>
@@ -1102,14 +1330,17 @@ function Heading({ title, sub }: { title: string; sub: string }) {
 function SubHeading({ text }: { text: string }) {
   return (
     <div style={{
-      fontSize: 11, fontWeight: 700, color: MUTED, textTransform: 'uppercase',
+      fontSize: 12, fontWeight: 700, color: MUTED, textTransform: 'uppercase',
       letterSpacing: '0.05em', marginBottom: 7,
     }}>{text}</div>
   )
 }
 
-function Card({ title, note, children }: {
-  title?: string; note?: string; children: React.ReactNode
+function Card({ title, note, status, children }: {
+  title?: string; note?: string
+  /** The answer to the last action taken in THIS card. */
+  status?: string
+  children: React.ReactNode
 }) {
   return (
     <section style={{
@@ -1123,6 +1354,9 @@ function Card({ title, note, children }: {
         </p>
       )}
       {children}
+      {status && (
+        <div role="status" style={{ fontSize: 13, color: '#3f464c', marginTop: 10 }}>{status}</div>
+      )}
     </section>
   )
 }
@@ -1130,8 +1364,8 @@ function Card({ title, note, children }: {
 function Row({ k, v }: { k: string; v: string }) {
   return (
     <div style={{ display: 'flex', gap: 14, fontSize: 13.5, padding: '4px 0' }}>
-      <span style={{ width: 110, color: MUTED }}>{k}</span>
-      <span style={{ color: INK }}>{v}</span>
+      <span style={{ width: 110, flexShrink: 0, color: MUTED }}>{k}</span>
+      <span style={{ color: INK, minWidth: 0, overflowWrap: 'anywhere' }}>{v}</span>
     </div>
   )
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
+import RatingMark from '../design/RatingMark'
+import { ratingState } from '../design/ratingState'
 
 /**
  * How the overall call is formed — the two modes, and the card that explains them.
@@ -18,10 +20,28 @@ export type RollupMode = 'handbook' | 'matrix'
 
 const STORAGE_KEY = 'ponder.rollupMode'
 
+// Every component that calls the hook holds its own copy of the mode. The page
+// header and the roll-up block are two such components on one screen, and
+// changing the mode in one used to leave the other showing the old one until it
+// remounted. A window event keeps all of them in step.
+const MODE_EVENT = 'ponder:rollup-mode'
+
+function storedMode(): RollupMode {
+  return localStorage.getItem(STORAGE_KEY) === 'matrix' ? 'matrix' : 'handbook'
+}
+
 export function useRollupMode(): [RollupMode, (m: RollupMode) => void] {
-  const [mode, setMode] = useState<RollupMode>(() =>
-    (localStorage.getItem(STORAGE_KEY) as RollupMode) || 'handbook')
-  const set = (m: RollupMode) => { setMode(m); localStorage.setItem(STORAGE_KEY, m) }
+  const [mode, setMode] = useState<RollupMode>(storedMode)
+  useEffect(() => {
+    const onChange = () => setMode(storedMode())
+    window.addEventListener(MODE_EVENT, onChange)
+    return () => window.removeEventListener(MODE_EVENT, onChange)
+  }, [])
+  const set = (m: RollupMode) => {
+    localStorage.setItem(STORAGE_KEY, m)
+    setMode(m)
+    window.dispatchEvent(new Event(MODE_EVENT))
+  }
   return [mode, set]
 }
 
@@ -36,13 +56,6 @@ interface ModesPayload {
       columns: string[]; rows: MatrixRow[]; guardrails: string[]; qu_note: string
     }
   }
-}
-
-const WOE_BG: Record<string, string> = {
-  High: '#d9e8cf', Moderate: '#f8eabe', Low: '#f3d0c3', 'Not Specified': '#d9dbde',
-}
-const WOE_COLOR: Record<string, string> = {
-  High: '#35611f', Moderate: '#7d5200', Low: '#8d3621', 'Not Specified': '#3f464c',
 }
 
 export function WoeModeSwitch({ mode, onChange }: { mode: RollupMode; onChange: (m: RollupMode) => void }) {
@@ -168,11 +181,9 @@ export function WoeExplainerCard({ mode, bp, empirical, qu, overall, onClose, on
                   border: '1px solid #e4e5e0', borderRadius: 8, padding: '8px 10px', background: 'white', minWidth: 150,
                 }}>
                   <div style={{ fontSize: 10.5, color: '#6b7178', marginBottom: 4 }}>{label}</div>
-                  <span style={{
-                    background: WOE_BG[rating as string] || '#f6f7f4',
-                    color: WOE_COLOR[rating as string] || '#4b5157',
-                    padding: '1px 9px', borderRadius: 10, fontSize: 11.5, fontWeight: 600,
-                  }}>{(rating as string) || '—'}</span>
+                  {rating
+                    ? <RatingMark state={ratingState(rating as string)} variant="pill" />
+                    : <span>{'\u2014'}</span>}
                 </div>
               ))}
             <div style={{ fontSize: 11.5, color: '#9aa0a6', maxWidth: 160, lineHeight: 1.45 }}>
@@ -220,13 +231,10 @@ export function WoeExplainerCard({ mode, bp, empirical, qu, overall, onClose, on
                           title={here ? 'This evaluation landed here' : undefined}
                           style={{
                             border: here ? '2px solid #1f2328' : '1px solid #e4e5e0',
-                            background: WOE_BG[cell.result] || '#f6f7f4',
-                            color: WOE_COLOR[cell.result] || '#4b5157',
-                            padding: '7px 14px', fontSize: 12, fontWeight: here ? 700 : 600,
-                            textAlign: 'center',
+                            padding: '5px 10px', textAlign: 'center',
                           }}
                         >
-                          {cell.result}
+                          <RatingMark state={ratingState(cell.result)} variant="cell" />
                           {here && <div style={{ fontSize: 9.5, fontWeight: 600, color: '#1f2328' }}>this KER</div>}
                         </td>
                       )

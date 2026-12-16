@@ -34,9 +34,11 @@ import ProjectSettings from './components/ProjectSettings'
 import JobProgress from './components/JobProgress'
 import AopWorkspace, { aopOpenKey } from './components/aop/AopWorkspace'
 import AccountMenu from './components/AccountMenu'
-import { useSession } from './session'
+import { useSession, apiError } from './session'
 import { APP_NAME, APP_TAGLINE } from './appInfo'
 import styles from './app.module.css'
+
+const PROBE_MAX_RETRIES = 4
 
 // 'console' is the screen you land on after signing in: projects, account
 // and — for an administrator — users, assessments and the statement bank. The
@@ -119,11 +121,22 @@ export default function App() {
   // Label of the open evaluation, shown at the top of the left panel.
   const [evalTitle, setEvalTitle] = useState<{ title: string; subtitle?: string; wikiUrl?: string | null } | null>(null)
 
+  // P-12: the probe used to answer a failure with window.location.reload()
+  // after two seconds. A reload re-fires the probe, so a slow or down API made
+  // an endless reload loop that looked like the page freezing. Now it retries
+  // a bounded number of times with growing delays, then says what failed.
+  const [probeError, setProbeError] = useState<string | null>(null)
+  const [probeTry, setProbeTry] = useState(0)
+
   useEffect(() => {
     // Wait for the session: /settings/status needs one, and firing it while
     // signed out produced the 401 that looked like a broken backend.
     if (session.loading || !session.signedIn) return
+    let stopped = false
+    let timer: number | undefined
     axios.get('/api/settings/status').then((r) => {
+      if (stopped) return
+      setProbeError(null)
       setSettingsStatus(r.data)
       // Only decide the opening screen if nothing else has navigated yet.
       //
@@ -136,11 +149,17 @@ export default function App() {
       setView((current) => (current === 'loading'
         ? (r.data.is_configured ? 'console' : 'setup')
         : current))
-    }).catch(() => {
-      // API not ready yet — retry after short delay
-      setTimeout(() => window.location.reload(), 2000)
+    }).catch((e) => {
+      if (stopped) return
+      if (probeTry < PROBE_MAX_RETRIES) {
+        // API not ready yet: wait 2s, 4s, 8s, 16s, then give up.
+        timer = window.setTimeout(() => setProbeTry((n) => n + 1), 2000 * 2 ** probeTry)
+      } else {
+        setProbeError(apiError(e, 'No response from the server.'))
+      }
     })
-  }, [session.loading, session.signedIn])
+    return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer) }
+  }, [session.loading, session.signedIn, probeTry])
 
   // The AOP-Wiki explorer is a public page. It reads one static release file
   // and needs no session, so it renders ahead of both the connecting gate and
@@ -169,8 +188,20 @@ export default function App() {
   if (view === 'loading') {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#1f2328', color: '#9aa0a6', fontSize: 14 }}>
+        {probeError && (
+          <div role="alert" data-testid="probe-error" style={{ maxWidth: 460, padding: '14px 16px', background: '#f3d0c3', border: '1px solid #e8b89a', borderRadius: 8, color: '#8d3621', fontSize: 13 }}>
+            <div style={{ fontWeight: 700, marginBottom: 6 }}>Cannot reach the Ponder API</div>
+            <div style={{ marginBottom: 10 }}>
+              The status check (GET /api/settings/status) failed after {PROBE_MAX_RETRIES + 1} attempts: {probeError}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button onClick={() => { setProbeError(null); setProbeTry(0) }}>Try again</button>
+              <button onClick={() => { setProbeError(null); setView((c) => (c === 'loading' ? 'console' : c)) }}>Dismiss</button>
+            </div>
+          </div>
+        )}
         <div className={styles.spinner} />
-        <span className={styles.pulse}>Connecting…</span>
+        <span className={styles.pulse}>{probeError ? 'Not connected' : 'Connecting…'}</span>
       </div>
     )
   }

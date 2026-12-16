@@ -1,4 +1,5 @@
 import { FEATURES, UNBUILT } from '../features'
+import { useDialog } from './useDialog'
 
 /**
  * What is built and what is not, answerable inside the running application
@@ -18,11 +19,15 @@ import { FEATURES, UNBUILT } from '../features'
  */
 export default function PlatformPanel({ onClose }: { onClose: () => void }) {
   const built = Object.keys(FEATURES).length - UNBUILT.length
+  // UX-08: Escape, focus in, focus trapped, focus returned (see useDialog).
+  const dialog = useDialog<HTMLDivElement>({ onDismiss: onClose })
   return (
-    <div style={{
+    <div ref={dialog.ref} onKeyDown={dialog.onKeyDown} tabIndex={-1}
+         role="dialog" aria-modal="true" aria-labelledby="platform-panel-title"
+         style={{
       position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.5)',
       display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-      padding: '2rem 1rem', overflowY: 'auto',
+      padding: '2rem 1rem', overflowY: 'auto', outline: 'none',
     }} onClick={onClose}>
       <div style={{
         background: 'white', borderRadius: 12, padding: '1.75rem',
@@ -32,11 +37,15 @@ export default function PlatformPanel({ onClose }: { onClose: () => void }) {
           position: 'absolute', top: 16, right: 16, background: '#f6f7f4', border: 'none',
           borderRadius: 6, padding: '4px 12px', cursor: 'pointer', fontSize: 13, color: '#4b5157',
         }}>✕ Close</button>
-        <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: 4 }}>Build status</h2>
-        <p style={{ fontSize: 12.5, color: '#4b5157', lineHeight: 1.6, marginBottom: 14 }}>
+        <h2 id="platform-panel-title" style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: 4 }}>Platform: build status</h2>
+        <p style={{ fontSize: 12.5, color: '#4b5157', lineHeight: 1.6, marginBottom: 8 }}>
           Every surface still waiting on a backend contract or a decision.
           <strong style={{ color: '#3f464c' }}> {built} of {Object.keys(FEATURES).length} are built</strong>,
           including accounts, per-user projects and the admin console.
+        </p>
+        <p style={{ fontSize: 12, color: '#4b5157', lineHeight: 1.6, marginBottom: 14 }}>
+          <strong>shell</strong>: the screen exists but is not yet wired to a verified backend.{' '}
+          <strong>blocked</strong>: it cannot be built until a backend contract or a decision arrives.
         </p>
         {(
           <div style={{ display: 'grid', gap: 6 }}>

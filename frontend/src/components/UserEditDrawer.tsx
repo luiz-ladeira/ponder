@@ -63,6 +63,9 @@ const field: React.CSSProperties = {
   boxSizing: 'border-box', background: 'white', width: '100%',
 }
 
+const STALE_MESSAGE = 'This account was changed by someone else since you opened it. '
+  + 'Reload to see the current values.'
+
 /** The account record, as the admin route returns it. */
 export interface AdminUserRecord {
   id: string
@@ -198,7 +201,8 @@ export default function UserEditDrawer({
       const status = (e as { response?: { status?: number } })?.response?.status
       if (status === 409) {
         setStale(true)
-        setSaveError(apiError(e, 'This account changed while the panel was open.'))
+        // Fixed sentence rather than the server's: it names the next step.
+        setSaveError(STALE_MESSAGE)
       } else {
         setSaveError(apiError(e, 'The change was not saved.'))
       }
@@ -262,7 +266,7 @@ export default function UserEditDrawer({
           <button style={btn} disabled={busy} onClick={onClose}>Cancel</button>
           {stale && (
             <button style={btn} disabled={busy} onClick={() => void load()}>
-              Re-read the account
+              Reload the account
             </button>
           )}
           {nothingToDo && !stale && (
@@ -280,8 +284,7 @@ export default function UserEditDrawer({
           color: stale ? '#5b4a0f' : '#8d3621',
         }}>
           {stale
-            ? `${saveError} Nothing was written. Re-read the account to see what it says now, `
-              + 'then make the change again.'
+            ? `${saveError} Nothing was written.`
             : saveError}
         </div>
       )}

@@ -8,7 +8,13 @@
  * touch user could not close the dropdowns at all.
  *
  * `aria-modal="true"` is a promise to assistive technology that the rest of
- * the page is inert. This hook is what makes the promise true:
+ * the page is inert. This hook is what makes the promise true. It is applied
+ * by SidePanel, AboutPanel, PlatformPanel, AccountMenu and AdminEditModal;
+ * a new overlay is not finished until it uses it. (The export dropdowns are
+ * not dialogs and use `useMenuDismiss` below.) Attach `ref` and `onKeyDown`
+ * to the element with `role="dialog"` and give that element `tabIndex={-1}`:
+ * a click on inert text inside the overlay then leaves focus in it, so Escape
+ * still reaches the handler instead of going to <body>.
  *
  *  - focus moves into the overlay when it opens;
  *  - Tab and Shift+Tab cycle inside it and never reach the page behind;

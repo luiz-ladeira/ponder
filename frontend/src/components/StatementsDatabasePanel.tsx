@@ -91,6 +91,13 @@ export default function StatementsDatabasePanel({
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [coding, setCoding] = useState(false)
+  // The bank holds hundreds of statements; drawing them all made a page tens of
+  // thousands of pixels tall. Rows are drawn in pages, and the page resets
+  // whenever the filter or the search changes what is listed.
+  const PAGE = 50
+  const [shownCount, setShownCount] = useState(PAGE)
+  const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
   // Cards read one statement at a time; the table compares many at a glance.
   const [view, setView] = useState<'cards' | 'table'>('cards')
   // Table sorting. Each column sorts on the value a reader would sort by, which
@@ -114,6 +121,7 @@ export default function StatementsDatabasePanel({
   const load = useCallback(() => {
     const seq = ++requestSeq.current
     setLoading(true)
+    setLoadError('')
     const f = FILTERS.find(x => x.key === filter)
     const params: Record<string, string> = {}
     if (f?.status) params.status = f.status
@@ -127,12 +135,18 @@ export default function StatementsDatabasePanel({
         setRows(r.data)
         setStats(s.data)
       })
+      .catch((e) => {
+        if (seq === requestSeq.current) {
+          setLoadError(e?.response?.data?.detail || e?.message || 'The statement bank could not be loaded.')
+        }
+      })
       .finally(() => {
         if (seq === requestSeq.current) setLoading(false)
       })
   }, [filter, query])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => { setShownCount(PAGE) }, [filter, query])
 
   // Rows predating the code scheme, among those currently listed.
   const uncoded = rows.filter((r) => !r.public_id).length
@@ -162,7 +176,9 @@ export default function StatementsDatabasePanel({
   // take you out of it, not sit inert.
   const validate = (id: string, action: 'accepted' | 'rejected' | 'pending') => {
     axios.post(`/api/statements/${id}/validate`, { action })
-      .then(() => load())
+      .then(() => { setActionError(''); load() })
+      .catch((e) => setActionError(
+        `The change was not saved: ${e?.response?.data?.detail || e?.message || 'unknown error'}`))
   }
 
   return (
@@ -186,14 +202,14 @@ export default function StatementsDatabasePanel({
         }}>✕ Close</button>}
 
         <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>
-          PonderDB — Statement Bank
+          Evidence bank
         </h2>
-        <p style={{ fontSize: 13, color: '#6b7178', marginBottom: 12 }}>
-          Grounded statements reused across assessments by mechanism similarity (validated
+        <p style={{ fontSize: 13, color: '#5a6168', marginBottom: 12 }}>
+          Statements: the shared bank. Grounded statements reused across assessments by mechanism similarity (validated
           preferred). {stats && (
             <>
               <b>{stats.total}</b> stored · <b style={{ color: '#35611f' }}>{stats.validated}</b> validated
-              {' · '}<b>{stats.unvalidated}</b> unvalidated · {stats.distinct_kers} KER(s).
+              {' · '}<b>{stats.unvalidated}</b> unvalidated · {stats.distinct_kers} relationship{stats.distinct_kers === 1 ? '' : 's'}.
             </>
           )}
         </p>
@@ -274,18 +290,31 @@ export default function StatementsDatabasePanel({
           </div>
         </div>
 
-        {loading && <p style={{ color: '#6b7178', fontSize: 13 }}>Searching…</p>}
-        {!loading && rows.length === 0 && (
-          <p style={{ color: '#9aa0a6', fontSize: 13 }}>
+        {loading && <p role="status" style={{ color: '#5a6168', fontSize: 13 }}>
+          {rows.length > 0 ? 'Updating the list…' : 'Loading statements…'}</p>}
+        {loadError && (
+          <div role="alert" style={{ background: '#f3d0c3', border: '1px solid #e8b89a', color: '#8d3621',
+            borderRadius: 8, padding: '9px 12px', fontSize: 13, marginBottom: 12 }}>
+            {loadError}{' '}
+            <button onClick={load} style={{ fontSize: 12, padding: '3px 10px', borderRadius: 5,
+              border: '1px solid #e8b89a', background: 'white', color: '#8d3621', cursor: 'pointer' }}>Retry</button>
+          </div>
+        )}
+        {actionError && (
+          <div role="alert" style={{ background: '#f3d0c3', border: '1px solid #e8b89a', color: '#8d3621',
+            borderRadius: 8, padding: '9px 12px', fontSize: 13, marginBottom: 12 }}>{actionError}</div>
+        )}
+        {!loading && !loadError && rows.length === 0 && (
+          <p style={{ color: '#5a6168', fontSize: 13, lineHeight: 1.55 }}>
             {query
               ? <>Nothing matches “{query}”. The search covers claim text, key-event titles, the
                   statement code, the PMCID, the topic and the KER id.</>
-              : 'No statements stored yet.'}
+              : 'No statements stored yet. Statements appear here after a relationship has been assessed.'}
           </p>
         )}
 
-        {!loading && view === 'table' && rows.length > 0 && (
-          <div style={{ overflowX: 'auto', marginBottom: 12 }}>
+        {view === 'table' && rows.length > 0 && (
+          <div style={{ overflowX: 'auto', marginBottom: 12, opacity: loading ? 0.5 : 1 }}>
             <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 940 }}>
               <thead>
                 <tr>
@@ -299,13 +328,13 @@ export default function StatementsDatabasePanel({
                         title={`${col.hint} (click again to reverse)`}
                         style={{
                           width: '100%', textAlign: 'left', padding: '6px 8px', border: 'none',
-                          background: 'transparent', cursor: 'pointer', fontSize: 11.5,
+                          background: 'transparent', cursor: 'pointer', fontSize: 12,
                           fontWeight: 600, color: sortKey === col.key ? '#ffffff' : '#e4e5e0',
                           display: 'flex', alignItems: 'center', gap: 4,
                         }}
                       >
                         {col.label}
-                        <span style={{ fontSize: 9, color: sortKey === col.key ? '#ffffff' : '#9aa0a6' }}>
+                        <span style={{ fontSize: 10, color: sortKey === col.key ? '#ffffff' : '#c9ccc6' }}>
                           {sortKey === col.key ? (sortAsc ? '▲' : '▼') : '▲▼'}
                         </span>
                       </button>
@@ -318,10 +347,10 @@ export default function StatementsDatabasePanel({
                 </tr>
               </thead>
               <tbody>
-                {sortedRows.map((r) => {
+                {sortedRows.slice(0, shownCount).map((r) => {
                   const st = STATUS_STYLE[r.validation_status] || STATUS_STYLE.pending
                   const td: React.CSSProperties = {
-                    padding: '6px 8px', borderBottom: '1px solid #f6f7f4', fontSize: 11.5,
+                    padding: '6px 8px', borderBottom: '1px solid #f6f7f4', fontSize: 12,
                     color: '#2b3136', verticalAlign: 'top',
                   }
                   const kers = r.appears_in_kers && r.appears_in_kers.length > 0
@@ -420,7 +449,7 @@ export default function StatementsDatabasePanel({
           </div>
         )}
 
-        {view === 'cards' && rows.map(r => {
+        {view === 'cards' && rows.slice(0, shownCount).map(r => {
           const st = STATUS_STYLE[r.validation_status] || STATUS_STYLE.pending
           return (
             <div key={r.statement_id} style={{
@@ -523,6 +552,19 @@ export default function StatementsDatabasePanel({
             </div>
           )
         })}
+
+        {rows.length > shownCount && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '12px 0' }}>
+            <span style={{ fontSize: 12.5, color: '#5a6168' }} data-testid="statements-shown">
+              Showing {shownCount} of {rows.length}
+            </span>
+            <button onClick={() => setShownCount((n) => n + PAGE)}
+              style={{ fontSize: 12.5, padding: '5px 12px', borderRadius: 6, border: '1px solid #c9ccc6',
+                background: 'white', color: '#3f464c', cursor: 'pointer' }}>
+              Show {Math.min(PAGE, rows.length - shownCount)} more
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -19,6 +19,8 @@
  * presenting them as output would be the one thing this tool exists not to do.
  */
 import { useEffect, useState } from 'react'
+import RatingMark from '../design/RatingMark'
+import { ratingState } from '../design/ratingState'
 
 const PRIMARY = '#3f464c'
 const MUTED = '#6b7178'
@@ -48,13 +50,6 @@ const LINKS: Link[] = [
               { axis: 'Empirical support', grade: 'Low' },
               { axis: 'Quantitative understanding', grade: 'Low' }] },
 ]
-
-/** The agreed palette: Okabe-Ito hues, legible at small sizes. */
-const GRADE: Record<string, { fg: string; bg: string }> = {
-  High: { fg: '#35611f', bg: '#d9e8cf' },
-  Moderate: { fg: '#7d5200', bg: '#f8eabe' },
-  Low: { fg: '#8d3621', bg: '#f3d0c3' },
-}
 
 const KIND_LABEL: Record<Node['kind'], string> = {
   MIE: 'Molecular initiating event',
@@ -128,12 +123,9 @@ export default function AopChain() {
         </div>
         <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
           {LINKS[active].ratings.map((r) => (
-            <span key={r.axis} style={{
-              fontSize: 11.5, borderRadius: 999, padding: '3px 10px',
-              color: GRADE[r.grade].fg, background: GRADE[r.grade].bg,
-              fontWeight: 600,
-            }}>
-              {r.axis}: {r.grade}
+            <span key={r.axis} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
+              <span style={{ color: INK }}>{r.axis}:</span>
+              <RatingMark state={ratingState(r.grade)} variant="pill" />
             </span>
           ))}
         </div>
@@ -162,8 +154,8 @@ function NodeAndLink({ node, index, active, onPick }: {
           display: 'flex', flexDirection: 'column', justifyContent: 'center',
         }}>
           <div style={{
-            fontSize: 9.5, fontWeight: 700, letterSpacing: '0.04em',
-            color: lit ? PRIMARY : '#9aa0a6', marginBottom: 3,
+            fontSize: 11, fontWeight: 700, letterSpacing: '0.04em',
+            color: lit ? PRIMARY : '#6b7178', marginBottom: 3,
           }} title={KIND_LABEL[node.kind]}>{node.kind}</div>
           <div style={{
             fontSize: 11, lineHeight: 1.35, color: lit ? INK : '#6b7178',
@@ -181,7 +173,7 @@ function NodeAndLink({ node, index, active, onPick }: {
           style={{ justifyContent: 'center' }}
         >
           <div style={{
-            fontSize: 9.5, fontWeight: 700, letterSpacing: '0.04em',
+            fontSize: 11, fontWeight: 700, letterSpacing: '0.04em',
             color: index === active ? PRIMARY : '#c9ccc6', marginBottom: 4,
           }}>KER</div>
           <div className="ponder-rail" style={{

@@ -199,8 +199,19 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
             >
               <span style={{ fontFamily: 'ui-monospace, monospace' }}>KER {l.ker_id}</span>
               <StatusPill status={l.status} raw={l.status_raw} />
-              {l.ratings && <ConfidencePill rating={l.ratings.biological_plausibility} title="Biological plausibility" />}
-              {l.ratings && <ConfidencePill rating={l.ratings.empirical_support} title="Empirical support" />}
+              {/* All three Handbook considerations, each with its abbreviation spelled out in the
+                  title: the strip used to show two, so a reader could not tell that the third had
+                  been rated or left out. A snapshot with no quantitative call reads "Not assessed". */}
+              {l.ratings && ([
+                ['BP', 'Biological plausibility', l.ratings.biological_plausibility],
+                ['ES', 'Empirical support', l.ratings.empirical_support],
+                ['QU', 'Quantitative understanding', l.ratings.quantitative_understanding],
+              ] as const).map(([abbr, name, value]) => (
+                <span key={abbr} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  <abbr title={name} style={{ fontSize: 10, color: '#4b5157', textDecoration: 'none' }}>{abbr}</abbr>
+                  <ConfidencePill rating={value} title={name} />
+                </span>
+              ))}
               {l.adjacency === 'non-adjacent' && (
                 <span style={{ fontSize: 10.5, color: '#7d6212' }}>non-adjacent</span>
               )}

@@ -1,0 +1,37 @@
+{
+  "_comment": "The single definition of what a rating looks like. Three ordinal states on one blue ramp; three ABSENCE states entirely off it, because 'Not Specified' means no rating was issued and is not a low rating. Every state is encoded redundantly (fill, ink, edge colour, line width, pips or mark, pattern, and the word) so the figure survives greyscale printing and colour-vision deficiency. fill is null where the state has no fill. The measured luminance, contrast and Delta-E figures are asserted in __tests__/rating.test.ts, not here.",
+  "ground": "#ffffff",
+  "panel": "#fcfcfb",
+  "states": {
+    "high": {
+      "label": "High", "order": 3, "fill": "#1f3f5c", "ink": "#ffffff", "edge": "#1f3f5c",
+      "edgeWidth": 7, "mark": {"kind": "pips", "filled": 3}, "pattern": "solid"
+    },
+    "moderate": {
+      "label": "Moderate", "order": 2, "fill": "#7ba0bf", "ink": "#1f2328", "edge": "#4c6880",
+      "edgeWidth": 4.5, "mark": {"kind": "pips", "filled": 2}, "pattern": "solid"
+    },
+    "low": {
+      "label": "Low", "order": 1, "fill": "#b9ccdb", "ink": "#1f2328", "edge": "#7c92a6",
+      "edgeWidth": 3, "mark": {"kind": "pips", "filled": 1}, "pattern": "solid"
+    },
+    "no_rating": {
+      "label": "Not Specified", "order": null, "fill": null, "ink": "#1f2328", "edge": "#59616a",
+      "edgeWidth": 4, "mark": {"kind": "dash"}, "pattern": "dotted"
+    },
+    "not_assessed": {
+      "label": "Not assessed", "order": null, "fill": null, "ink": "#1f2328", "edge": "#59616a",
+      "edgeWidth": 1.25, "mark": {"kind": "null-circle"}, "pattern": "hatch"
+    },
+    "not_rated_by_policy": {
+      "label": "Not rated by policy", "order": null, "fill": null, "ink": "#1f2328", "edge": "#59616a",
+      "edgeWidth": 1.25, "mark": {"kind": "barred-circle"}, "pattern": "crosshatch"
+    }
+  },
+  "dash": {
+    "indirect": "6 4",
+    "staleTicks": "2 12",
+    "staleExtraWidth": 8
+  },
+  "hollowCore": 2
+}

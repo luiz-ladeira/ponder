@@ -5,8 +5,8 @@ import StudyRecordTable, { type StudyEvidenceRecord } from './StudyRecordTable'
 import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
 import { type NavIconName } from './NavIcon'
 import axios from 'axios'
-import { useAopWikiExportGate, type AopWikiExportGate } from './useAopWikiExportGate'
-import { openStream } from '../session'
+import { useAopWikiExportGate, type AopWikiExportGate, type GateReason } from './useAopWikiExportGate'
+import { openStream, detailText } from '../session'
 import { usePersonNames } from '../personNames'
 import StatementCard from './StatementCard'
 import BoundNarrative from './BoundNarrative'
@@ -41,7 +41,10 @@ interface Consideration {
   counter_search_attempted?: boolean | null   // V-01
   n_accepted?: number | null                  // V-08
   n_admissible?: number | null                // V-08
-  empty_reason?: 'not_searched' | 'searched_not_found' | 'counter_only' | null  // V-06
+  // V-06. The backend writes this as a finished sentence for the reader and has more
+  // reasons than a closed union could list (for example, no Open Access full text was
+  // indexed for the relationship). It is rendered verbatim and never switched on.
+  empty_reason?: string | null
   contradiction?: { narrative: string; statement_ids: string[] } | null         // V-07
 }
 
@@ -81,6 +84,7 @@ interface RatingOverride {
 
 interface Statement {
   id: string
+  public_id?: string | null
   consideration_key: string
   claim: string
   status: string
@@ -137,6 +141,11 @@ interface EvalData {
     scope: string
     model: string
     no_findings: boolean
+    /** How many model calls the review made and how many of those failed.
+        Not stored yet (backend/assessment/reviewers.py swallows a failed call
+        and returns {}); read here so the all-clear is withheld once it is. */
+    calls_attempted?: number | null
+    calls_failed?: number | null
     created_at: string
     findings: { question: string; subject: string; finding: string; quote: string;
                 severity: string }[]
@@ -234,6 +243,20 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   const [statements, setStatements] = useState<Statement[]>([])
   const tab = section
   const [exportOpen, setExportOpen] = useState(false)
+  // EFE-08: the hand-built menu ignored Escape and an outside click.
+  useEffect(() => {
+    if (!exportOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setExportOpen(false) }
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as Element | null)?.closest?.('[data-export-menu]')) setExportOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [exportOpen])
   // UX-02: the server's own answer about whether this run may leave as an
   // AOP-Wiki submission export, read once per evaluation.
   const aopwikiGate = useAopWikiExportGate(evalId)
@@ -307,7 +330,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
       await load()
     } catch (err: any) {
       setReviewError(
-        err?.response?.data?.detail ||
+        detailText(err?.response?.data?.detail) ||
         'The review could not run. The assessment is unchanged.',
       )
     } finally {
@@ -388,11 +411,15 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
             </a>
           </p>
         </div>
-        <div style={{ position: 'relative' }}>
+        <div style={{ position: 'relative' }} data-export-menu>
           <button
             onClick={() => setExportOpen(o => !o)}
-            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: '#1f2328', color: 'white', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap',
-                     display: mayExport ? undefined : 'none' }}
+            aria-haspopup="true"
+            aria-expanded={exportOpen}
+            disabled={!mayExport}
+            title={mayExport ? undefined : 'Exporting needs export rights in this project.'}
+            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: mayExport ? '#1f2328' : '#6b7178', color: 'white', border: 'none',
+                     cursor: mayExport ? 'pointer' : 'not-allowed', whiteSpace: 'nowrap' }}
           >
             ⬇ Export ▾
           </button>
@@ -400,8 +427,14 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
             <div style={{
               position: 'absolute', right: 0, top: '100%', marginTop: 4, zIndex: 100,
               background: 'white', border: '1px solid #e4e5e0', borderRadius: 8,
-              boxShadow: '0 8px 24px rgba(0,0,0,0.12)', minWidth: 180, overflow: 'hidden',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.12)', minWidth: 300, overflow: 'hidden',
             }} onMouseLeave={() => setExportOpen(false)}>
+              {/* This dropdown is a separate consumer from ExportMenu, so it carried none of
+                  ExportMenu's statement that exports are proposals (audit 15.9). Same words. */}
+              <p style={{ margin: '8px 14px', fontSize: 11, lineHeight: 1.5, color: '#6b7178' }}>
+                Exports are proposals for a person to submit. Ponder does not write
+                to AOP-Wiki.
+              </p>
               <a
                 href={`/api/evaluation/${evalId}/report`}
                 download={`KER-report-${evalId.slice(0,8)}.txt`}
@@ -555,6 +588,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
       {tab === 'findings' && (
         <ReviewFindingsPage
           reviews={eval_.reviews ?? []}
+          statements={statements}
           reviewing={reviewing}
           error={reviewError}
           onRun={handleReview}
@@ -602,7 +636,11 @@ function RollupRationale({ text, parts }: { text: string; parts?: RollupParts | 
       )}
 
       {/* rating strip — the axes, then the indicator they roll up into */}
-      {(p.axes.length > 0 || p.indicator) && (
+      {/* ESW-02: the page header honours the mode and this strip did not. In
+          Handbook mode no combined per-KER value is asserted, so the indicator
+          row is withheld here too; in Matrix mode it is shown and labelled as
+          what it is. */}
+      {(p.axes.length > 0 || (p.indicator && mode === 'matrix')) && (
         <div style={{
           margin: '10px 0', border: '1px solid #e4e5e0', borderRadius: 8,
           background: 'white', overflow: 'hidden', maxWidth: 520,
@@ -624,12 +662,18 @@ function RollupRationale({ text, parts }: { text: string; parts?: RollupParts | 
               }}>{a.rating}</span>
             </div>
           ))}
-          {p.indicator && (
+          {p.indicator && mode === 'matrix' && (
             <div style={{
               display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
               padding: '8px 12px', background: '#fcfcfb',
             }}>
-              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f2328' }}>{p.indicator.label}</span>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f2328' }}>
+                {p.indicator.label}
+                <span style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase',
+                               letterSpacing: '0.04em', color: '#3f464c', background: '#f6f7f4',
+                               border: '1px solid #d7d9d3', borderRadius: 4, padding: '1px 5px',
+                               marginLeft: 6 }}>not a Handbook element</span>
+              </span>
               <span style={{
                 background: WOE_BG[p.indicator.rating] || '#f6f7f4',
                 color: WOE_COLOR[p.indicator.rating] || '#4b5157',
@@ -739,11 +783,20 @@ export function AopWikiMenuItem({ evalId, gate, onChoose }: {
         data-testid="aopwiki-export-refused"
         aria-disabled="true"
         title={gate.reason}
-        style={{ ...base, color: '#9aa0a6', cursor: 'not-allowed' }}
+        style={{ ...base, color: '#6b7178', cursor: 'not-allowed' }}
       >
         🌐 Formatted webpage / HTML (.zip)
-        <span style={{ display: 'block', fontSize: 11, lineHeight: 1.5, marginTop: 3 }}>
-          {gate.reason}
+        {/* The server's own reasons, each with what would clear it. The menu is
+            narrow, so the lead sentence and the action only; the caveat text
+            is on the Export page. */}
+        <span style={{ display: 'block', fontSize: 11.5, lineHeight: 1.5, marginTop: 3,
+                       color: '#7d5200', whiteSpace: 'normal', maxWidth: 300 }}>
+          {gate.reasons.map((r, i) => (
+            <span key={i} style={{ display: 'block', marginTop: i ? 4 : 0 }}>
+              {r.headline}
+              {r.action && <span style={{ display: 'block', color: '#4b5157' }}>{r.action}</span>}
+            </span>
+          ))}
         </span>
       </span>
     )
@@ -769,7 +822,7 @@ export function ExportPanel({ evalId, gate }: {
   const items: {
     href: string; download?: string; blank?: boolean; title: string; note: string
     /** UX-02: refused, with the reason the server gives. */
-    refusedBecause?: string
+    refusedBecause?: GateReason[]
   }[] = [
     {
       href: `/api/evaluation/${evalId}/report`,
@@ -784,13 +837,16 @@ export function ExportPanel({ evalId, gate }: {
       note: 'The same content laid out for reading and printing; open and use the browser print dialogue for PDF.',
     },
     {
-      // UX-11: no `download` here. The server sets the filename from the
-      // relationship and its version; a literal overrode that header and gave
-      // three different exports the same name.
+      // UX-11: no `download` here, so the browser uses the filename in the
+      // response's Content-Disposition header when the server sends one. This
+      // client cannot see that header before the click, so it asserts nothing about
+      // the name; if the server omits the header the browser picks its own. Do not
+      // restore a literal `download`: it overrode the header and gave three
+      // different exports the same name.
       href: `/api/evaluation/${evalId}/aopwiki.zip`,
       title: 'Submission proposal (.zip)',
       note: 'A standalone page of this assessment, laid out for a person to read, check and submit to AOP-Wiki through the wiki\'s own author interface. Ponder never writes to AOP-Wiki.',
-      refusedBecause: gate.allowed ? undefined : gate.reason,
+      refusedBecause: gate.allowed ? undefined : gate.reasons,
     },
     {
       href: `/api/evaluation/${evalId}/session-log`,
@@ -812,6 +868,7 @@ export function ExportPanel({ evalId, gate }: {
           borderRadius: 8, padding: '10px 14px', marginBottom: 8, background: 'white',
         }
         if (it.refusedBecause) {
+          const why = it.refusedBecause
           return (
             <div
               key={it.href}
@@ -824,7 +881,16 @@ export function ExportPanel({ evalId, gate }: {
                 {it.note}
               </div>
               <div style={{ fontSize: 12, color: '#7d5200', marginTop: 6, lineHeight: 1.55 }}>
-                {it.refusedBecause}
+                <strong>Not available yet.</strong>
+                {why.map((r, i) => (
+                  <div key={i} style={{ marginTop: 6 }}>
+                    <div>{r.headline}</div>
+                    {r.detail && <div style={{ color: '#4b5157' }}>{r.detail}</div>}
+                    {r.action && (
+                      <div style={{ color: '#1f2328' }}><strong>To unblock:</strong> {r.action}</div>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           )
@@ -846,7 +912,7 @@ export function ExportPanel({ evalId, gate }: {
   )
 }
 
-function TailoredPanel({
+export function TailoredPanel({
   tbh, stale, studyRecords, metaByPmcid, overrideFor, onSetOverride, onReleaseOverride,
   mayAssess = true,
 }: {
@@ -975,16 +1041,17 @@ function TailoredPanel({
                   : null}
               </em>
             </p>
-            {/* FE-14 / V-06: absence of evidence is not evidence of absence. */}
+            {/* FE-14 / V-06: absence of evidence is not evidence of absence. The text is the
+                backend's own sentence. A three-way ternary here used to label every axis
+                with any other reason as "counter-evidence only", which was false for an
+                axis whose reason was that no Open Access full text was indexed. */}
             {cr.empty_reason && (
               <p style={{ fontSize: 12, marginBottom: 8, maxWidth: PROSE_MAX }}>
                 <span style={{
                   background: '#f6f7f4', color: '#4b5157', border: '1px solid #c9ccc6',
                   borderRadius: 10, padding: '2px 8px', fontSize: 11.5,
                 }}>
-                  {cr.empty_reason === 'not_searched' ? 'this axis was not searched'
-                    : cr.empty_reason === 'searched_not_found' ? 'searched — no admissible evidence found'
-                    : 'counter-evidence only'}
+                  {cr.empty_reason}
                 </span>
               </p>
             )}
@@ -1781,8 +1848,9 @@ function Chip({ label, bg, color }: { label: string; bg: string; color: string }
  * legible: nothing here was produced by the assessment, and nothing here changed
  * it.
  */
-function ReviewFindingsPage({ reviews, reviewing, error, onRun }: {
+function ReviewFindingsPage({ reviews, statements, reviewing, error, onRun }: {
   reviews: NonNullable<EvalData['reviews']>
+  statements: Statement[]
   reviewing: boolean
   error: string | null
   onRun: () => void
@@ -1850,58 +1918,213 @@ function ReviewFindingsPage({ reviews, reviewing, error, onRun }: {
           assessment exactly as it is and records what the reviewer found.
         </div>
       ) : ordered.map((review) => (
-        <section key={review.id} style={{
-          marginBottom: 16, padding: '14px 16px', borderRadius: 10,
-          border: '1px solid #e4e5e0', background: '#fcfcfb',
-        }}>
-          <div style={{ fontSize: 12, color: '#4b5157', marginBottom: 8 }}>
-            <strong>{new Date(review.created_at).toLocaleString()}</strong>
-            {' · scope: '}{review.scope}
-            {review.model ? ` · ${review.model}` : ''}
-          </div>
-          {review.no_findings || review.findings.length === 0 ? (
-            <div style={{ fontSize: 13, color: '#35611f', lineHeight: 1.7 }}>
-              No findings. The reviewer examined the rated narratives and the
-              admitted statements and raised nothing. That is a complete answer,
-              not an empty one.
-            </div>
-          ) : (
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {review.findings.map((f, i) => (
-                <li key={i} style={{ fontSize: 13, color: '#3f464c',
-                                     lineHeight: 1.65, marginBottom: 8 }}>
-                  <span style={{
-                    fontSize: 11, fontWeight: 700, textTransform: 'uppercase',
-                    color: f.severity === 'blocking' ? '#8d3621' : '#7d5200',
-                    background: f.severity === 'blocking' ? '#f3d0c3' : '#f8eabe',
-                    border: '1px solid',
-                    borderColor: f.severity === 'blocking' ? '#f3cdbd' : '#f6e1a2',
-                    borderRadius: 4, padding: '1px 5px', marginRight: 6,
-                  }}>
-                    {f.question || 'finding'}
-                  </span>
-                  {f.subject && (
-                    <span style={{ color: '#6b7178' }}>
-                      {f.subject.replace(/_/g, ' ')}:{' '}
-                    </span>
-                  )}
-                  {f.finding}
-                  {f.quote && (
-                    <div style={{
-                      fontSize: 12, color: '#4b5157', fontStyle: 'italic',
-                      marginTop: 4, paddingLeft: 10,
-                      borderLeft: '2px solid #c9ccc6',
-                    }}>
-                      “{f.quote}”
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <ReviewCard key={review.id} review={review} statements={statements} />
       ))}
     </div>
   )
 }
 
+
+type ReviewT = NonNullable<EvalData['reviews']>[number]
+
+const FINDINGS_PAGE = 25
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Plain-language names for the review's question codes. */
+function questionLabel(q: string): string {
+  if (q === 'scope') return 'Scope (statement is about this relationship?)'
+  return (q || 'finding').replace(/_/g, ' ')
+}
+
+/**
+ * One stored review.
+ *
+ * A review can carry hundreds of findings (KER 1388 has 489, of which 12 are
+ * blocking), nearly all of them one-per-statement scope notes. Stored order put
+ * the blocking ones at positions 468-487 of a flat list. So: the count and the
+ * severity split come first, blocking findings sort ahead of advisory ones, the
+ * list can be narrowed by severity and by question, and it shows a page at a
+ * time. Sorting is stable, so within a severity the reviewer's own order holds.
+ */
+export function ReviewCard({ review, statements }: { review: ReviewT; statements: Statement[] }) {
+  const [severity, setSeverity] = useState<'all' | 'blocking' | 'advisory'>('all')
+  const [question, setQuestion] = useState<string>('all')
+  const [limit, setLimit] = useState(FINDINGS_PAGE)
+
+  const findings = review.findings
+  const blocking = findings.filter((f) => f.severity === 'blocking').length
+  const advisory = findings.length - blocking
+  const questions = React.useMemo(() => {
+    const m = new Map<string, number>()
+    for (const f of findings) m.set(f.question || 'finding', (m.get(f.question || 'finding') || 0) + 1)
+    return [...m.entries()].sort((a, b) => b[1] - a[1])
+  }, [findings])
+  const byId = React.useMemo(
+    () => new Map(statements.map((st) => [st.id, st])), [statements])
+
+  const visible = React.useMemo(() => {
+    const keep = findings.filter((f) =>
+      (severity === 'all' || (severity === 'blocking') === (f.severity === 'blocking'))
+      && (question === 'all' || (f.question || 'finding') === question))
+    // Array.prototype.sort is stable.
+    return [...keep].sort((a, b) =>
+      Number(b.severity === 'blocking') - Number(a.severity === 'blocking'))
+  }, [findings, severity, question])
+  const shown = visible.slice(0, limit)
+
+  const failed = review.calls_failed ?? 0
+  const attempted = review.calls_attempted ?? null
+  const nothing = review.no_findings || findings.length === 0
+
+  const chip = (active: boolean): React.CSSProperties => ({
+    fontSize: 12, padding: '3px 10px', minHeight: 24, borderRadius: 14, cursor: 'pointer',
+    border: '1px solid ' + (active ? '#3f464c' : '#c9ccc6'),
+    background: active ? '#3f464c' : 'white', color: active ? 'white' : '#3f464c',
+  })
+
+  return (
+    <section style={{
+      marginBottom: 16, padding: '14px 16px', borderRadius: 10,
+      border: '1px solid #e4e5e0', background: '#fcfcfb',
+    }}>
+      <div style={{ fontSize: 12, color: '#4b5157', marginBottom: 8 }}>
+        <strong>{new Date(review.created_at).toLocaleString()}</strong>
+        {' · scope: '}{review.scope}
+        {review.model ? ` · ${review.model}` : ''}
+      </div>
+
+      {failed > 0 && (
+        <div role="alert" style={{
+          marginBottom: 10, padding: '8px 12px', borderRadius: 8, fontSize: 13,
+          background: '#f8eabe', border: '1px solid #e0b73f', color: '#2b3136', lineHeight: 1.6,
+        }}>
+          <strong>Review incomplete:</strong> {failed}
+          {attempted ? ` of ${attempted}` : ''} check{failed === 1 ? '' : 's'} did not run
+          (the model call failed). {nothing
+            ? 'The absence of findings below says nothing about the assessment.'
+            : 'Findings below come only from the checks that did run.'}
+        </div>
+      )}
+
+      {nothing ? (
+        failed > 0 ? null : (
+          <div style={{ fontSize: 13, color: '#35611f', lineHeight: 1.7 }}>
+            No findings were recorded.
+            {attempted
+              ? ` All ${attempted} reviewer checks ran.`
+              : ' This record does not state how many of the reviewer\u2019s checks completed.'}
+          </div>
+        )
+      ) : (
+        <>
+          <div data-testid="review-summary" style={{
+            display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 10,
+            fontSize: 13, color: '#1f2328',
+          }}>
+            <strong>{findings.length} finding{findings.length === 1 ? '' : 's'}:</strong>
+            <span style={{ color: '#8d3621', fontWeight: 700 }}>{blocking} blocking</span>
+            <span>,</span>
+            <span style={{ color: '#7d5200', fontWeight: 700 }}>{advisory} advisory</span>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}
+               role="group" aria-label="Filter findings by severity">
+            {([['all', `All (${findings.length})`], ['blocking', `Blocking (${blocking})`],
+               ['advisory', `Advisory (${advisory})`]] as const).map(([k, label]) => (
+              <button key={k} type="button" aria-pressed={severity === k}
+                      onClick={() => { setSeverity(k); setLimit(FINDINGS_PAGE) }}
+                      style={chip(severity === k)}>{label}</button>
+            ))}
+          </div>
+          {questions.length > 1 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}
+                 role="group" aria-label="Filter findings by question">
+              <button type="button" aria-pressed={question === 'all'}
+                      onClick={() => { setQuestion('all'); setLimit(FINDINGS_PAGE) }}
+                      style={chip(question === 'all')}>Every question</button>
+              {questions.map(([q, n]) => (
+                <button key={q} type="button" aria-pressed={question === q}
+                        onClick={() => { setQuestion(q); setLimit(FINDINGS_PAGE) }}
+                        style={chip(question === q)}>{questionLabel(q)} ({n})</button>
+              ))}
+            </div>
+          )}
+
+          {visible.length === 0 ? (
+            <div style={{ fontSize: 13, color: '#6b7178' }}>
+              No findings match this filter.
+            </div>
+          ) : (
+            <ul style={{ margin: 0, padding: 0, listStyle: 'none' }}>
+              {shown.map((f, i) => {
+                const isBlocking = f.severity === 'blocking'
+                const startsGroup = i === 0
+                  || (shown[i - 1].severity === 'blocking') !== isBlocking
+                const st = UUID_RE.test(f.subject || '') ? byId.get(f.subject) : undefined
+                return (
+                  <React.Fragment key={i}>
+                    {startsGroup && (
+                      <li role="presentation" style={{
+                        fontSize: 12, fontWeight: 700, textTransform: 'uppercase',
+                        letterSpacing: '0.04em', margin: i ? '14px 0 6px' : '0 0 6px',
+                        color: isBlocking ? '#8d3621' : '#7d5200',
+                      }}>
+                        {isBlocking ? 'Blocking' : 'Advisory'} ({visible.filter((v) => (v.severity === 'blocking') === isBlocking).length})
+                      </li>
+                    )}
+                    <li style={{ fontSize: 13, color: '#3f464c', lineHeight: 1.65, marginBottom: 8,
+                                 paddingLeft: 10,
+                                 borderLeft: '3px solid ' + (isBlocking ? '#d98b73' : '#e0b73f') }}>
+                      <span style={{
+                        fontSize: 12, fontWeight: 700, textTransform: 'uppercase',
+                        color: isBlocking ? '#8d3621' : '#7d5200',
+                        background: isBlocking ? '#f3d0c3' : '#f8eabe',
+                        border: '1px solid',
+                        borderColor: isBlocking ? '#f3cdbd' : '#f6e1a2',
+                        borderRadius: 4, padding: '1px 5px', marginRight: 6,
+                      }}>
+                        {isBlocking ? 'Blocking' : 'Advisory'} · {f.question || 'finding'}
+                      </span>
+                      {f.subject && (
+                        <span style={{ color: '#6b7178' }}>
+                          {st
+                            ? <>statement <code>{st.public_id || st.id.slice(0, 8)}</code></>
+                            : UUID_RE.test(f.subject)
+                              ? <>statement <code>{f.subject.slice(0, 8)}</code></>
+                              : f.subject.replace(/_/g, ' ')}:{' '}
+                        </span>
+                      )}
+                      {f.finding}
+                      {f.quote && (
+                        <div style={{
+                          fontSize: 12, color: '#4b5157', fontStyle: 'italic',
+                          marginTop: 4, paddingLeft: 10,
+                          borderLeft: '2px solid #c9ccc6',
+                        }}>
+                          “{f.quote}”
+                        </div>
+                      )}
+                    </li>
+                  </React.Fragment>
+                )
+              })}
+            </ul>
+          )}
+          {visible.length > shown.length && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
+              <span style={{ fontSize: 12.5, color: '#4b5157' }}>
+                Showing {shown.length} of {visible.length}
+              </span>
+              <button type="button" style={chip(false)}
+                      onClick={() => setLimit((l) => l + FINDINGS_PAGE)}>
+                Show {Math.min(FINDINGS_PAGE, visible.length - shown.length)} more
+              </button>
+              <button type="button" style={chip(false)}
+                      onClick={() => setLimit(visible.length)}>Show all</button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}

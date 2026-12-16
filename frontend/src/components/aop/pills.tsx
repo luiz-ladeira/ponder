@@ -12,25 +12,36 @@ import {
   type Confidence, type EntityOrigin, type KerLinkStatus, type LevelOrigin, type TopicKind,
 } from '../../aop/types'
 import { NO_WIKI_PAGE_REASON } from '../../links'
+import RatingMark from '../../design/RatingMark'
+import { ratingState } from '../../design/ratingState'
 
-const CONFIDENCE_COLOURS: Record<string, { bg: string; fg: string; border: string }> = {
-  High:            { bg: '#dcebd1', fg: '#35611f', border: '#8cba6e' },
-  Moderate:        { bg: '#fbeec2', fg: '#7d6212', border: '#f0cf6a' },
-  Low:             { bg: '#f7d7cb', fg: '#8d3621', border: '#eebcaa' },
-  'Not Specified': { bg: '#f0f1ee', fg: '#4b5157', border: '#d7d9d3' },
-}
-
-export function ConfidencePill({ rating, title }: { rating: Confidence | string; title?: string }) {
-  const c = CONFIDENCE_COLOURS[rating] || CONFIDENCE_COLOURS['Not Specified']
+/**
+ * A confidence rating. The painting is `RatingMark`'s, so a pill here, a cell
+ * in the explainer and a line in the relationship graph agree about what
+ * "Low" and "Not Specified" look like. This file used to hold its own
+ * green/amber/red palette with no mark or pattern, so a greyscale print could
+ * not tell the states apart by anything but a small lightness difference.
+ *
+ * `abstention` and `assessed` let a caller that knows say "Not assessed" for a
+ * call that never happened, instead of "Not Specified" for a finding that
+ * there was no rating. Callers that cannot say get the finding reading.
+ */
+export function ConfidencePill({ rating, title, abstention, assessed }: {
+  rating: Confidence | string
+  title?: string
+  abstention?: string | null
+  assessed?: boolean
+}) {
+  // A word this interface does not recognise is shown as sent, on the
+  // no-rating encoding, so it is reportable instead of being quietly renamed.
+  const known = rating === 'High' || rating === 'Moderate' || rating === 'Low' || rating === 'Not Specified'
   return (
-    <span
+    <RatingMark
+      state={ratingState(rating, abstention, assessed)}
+      variant="pill"
       title={title}
-      style={{
-        display: 'inline-block', fontSize: 11, fontWeight: 600, padding: '1px 7px',
-        borderRadius: 999, background: c.bg, color: c.fg, border: `1px solid ${c.border}`,
-        whiteSpace: 'nowrap',
-      }}
-    >{rating}</span>
+      word={!known && rating ? String(rating) : undefined}
+    />
   )
 }
 
@@ -67,7 +78,9 @@ const STATUS_WORDS: Record<KerLinkStatus, {
     explain: 'The run stopped on an error. Nothing was produced; the error is reported.',
   },
   cancelled: {
-    label: 'cancelled', bg: '#e8eef5', fg: '#2d4a66', border: '#a9c0d6',
+    // Neutral grey, not blue: blue is the rating ramp now (design/rating.tokens.json) and a
+    // stopped run is not a rating. It was a pale blue on #2d4a66, in the ramp's own family.
+    label: 'cancelled', bg: '#eceeea', fg: '#3f464c', border: '#c9ccc6',
     explain: 'The run was stopped before it finished. Nothing was produced, and nothing went '
       + 'wrong: assessing it again starts a fresh run.',
   },

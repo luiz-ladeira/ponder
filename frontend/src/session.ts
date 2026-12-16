@@ -177,13 +177,43 @@ function filenameFrom(disposition: string | undefined, path: string): string {
   return path.split('?')[0].split('/').filter(Boolean).slice(-1)[0] || 'download'
 }
 
+/**
+ * A FastAPI `detail` is a string for most refusals and an object for the
+ * structured ones (the AOP-Wiki export refusal is
+ * `{error, reasons: string[], export_fitness, page_block}`). `String(object)`
+ * is how the toast came to read "[object Object]".
+ */
+export function detailText(detail: unknown): string {
+  if (detail == null) return ''
+  if (typeof detail === 'string') return detail.trim()
+  if (Array.isArray(detail)) {
+    // Validation errors arrive as [{msg, loc, ...}]; plain strings also occur.
+    return detail.map((d) => detailText(
+      typeof d === 'object' && d && 'msg' in d ? (d as { msg: unknown }).msg : d,
+    )).filter(Boolean).join(' ')
+  }
+  if (typeof detail === 'object') {
+    const d = detail as Record<string, unknown>
+    if (Array.isArray(d.reasons)) {
+      const joined = d.reasons.map((r) => detailText(r)).filter(Boolean).join(' ')
+      if (joined) return joined
+    }
+    for (const k of ['message', 'msg', 'error']) {
+      const t = detailText(d[k])
+      if (t) return t
+    }
+  }
+  return ''
+}
+
 /** The server's words for a failed blob request: the body is a Blob, not JSON. */
 async function blobError(e: unknown): Promise<string> {
   const res = (e as { response?: { status?: number; data?: unknown } })?.response
   if (res?.data instanceof Blob) {
     try {
       const body = JSON.parse(await res.data.text())
-      if (body?.detail) return String(body.detail)
+      const text = detailText(body?.detail)
+      if (text) return text
     } catch { /* not JSON */ }
   }
   if (res?.status === 401) return 'Your session has ended. Sign in again, then retry the export.'

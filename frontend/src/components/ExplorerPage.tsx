@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Footer from './Footer'
 import { CONTACT_EMAIL } from '../appInfo'
+import { getToken } from '../session'
 import { EXPLORER_CSS, EXPLORER_DATA_URL, mountExplorer } from '../explorer/engine'
 
 /**
@@ -8,7 +9,7 @@ import { EXPLORER_CSS, EXPLORER_DATA_URL, mountExplorer } from '../explorer/engi
  *
  * Deliberately header-less: the explorer draws its OWN header (Ponder mark as a
  * link home, title, release line, counts, Network/Clusters switch and the
- * About / Explorer / Contact nav). An earlier version also rendered the landing
+ * About / Explorer / Contact / Sign in nav). An earlier version also rendered the landing
  * page's header above it, which stacked two bars and pushed the canvas down.
  *
  * The footbar is Ponder's own, laid statically at the end rather than pinned, so
@@ -39,6 +40,11 @@ export default function ExplorerPage() {
         unmount = mountExplorer(host.current, data, {
           homeHref: '#/landing',
           contactEmail: CONTACT_EMAIL,
+          // SI-10: the page is public, so a visitor needs a way into the product
+          // from here. A visitor who already holds a session is sent to the
+          // console instead, under a label that says so.
+          signInHref: getToken() ? '#/console' : '#/landing',
+          signInLabel: getToken() ? 'Open Ponder' : 'Sign in',
         })
         setState('ready')
       })

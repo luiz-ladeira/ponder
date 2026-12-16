@@ -57,3 +57,30 @@ describe('the two routes in', () => {
     expect(await screen.findByLabelText('AOP-Wiki identifier')).toBeTruthy()
   })
 })
+
+describe('assembling an AOP that the caller already has (UX-06)', () => {
+  it('offers the existing versions instead of doing nothing, and opens one', async () => {
+    const user = userEvent.setup()
+    const post = axios.post as unknown as ReturnType<typeof vi.fn>
+    get.mockImplementation((url: string) =>
+      url.includes('/preview')
+        ? Promise.resolve({ data: { aop_id: '3', title: 'T', key_events: [], ker_links: [] } })
+        : Promise.resolve({ data: { aops: [] } }))
+    post.mockRejectedValue({
+      response: { status: 409, data: { detail: {
+        code: 'aop_already_assembled', message: 'm', aop_id: '3',
+        evaluations: [{ id: 'eval-1', version: 1, created_at: '2026-12-01T00:00:00Z' }],
+      } } },
+    })
+    const onOpen = vi.fn()
+    render(<AopEntry onOpen={onOpen} canAssess />)
+    await user.type(screen.getByLabelText('AOP-Wiki identifier'), '3')
+    await user.click(screen.getByText('Preview'))
+    await user.click(await screen.findByText('Start this AOP'))
+    expect(await screen.findByText(/1 existing assembly of this AOP/)).toBeTruthy()
+    expect(screen.getByText(/assemble explicitly as a new version/)).toBeTruthy()
+    expect(onOpen).not.toHaveBeenCalled()
+    await user.click(screen.getByText('Open'))
+    expect(onOpen).toHaveBeenCalledWith('eval-1')
+  })
+})

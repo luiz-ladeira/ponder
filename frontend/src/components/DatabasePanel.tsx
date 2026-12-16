@@ -2,6 +2,33 @@ import { useEffect, useMemo, useState } from 'react'
 import axios from 'axios'
 import AdminEditModal, { ProjectChecklist } from './AdminEditModal'
 
+/**
+ * Narrow-viewport layout (P-20, CP-02).
+ *
+ * The console is styled inline, and an inline style cannot carry a media
+ * query, so the one breakpoint lives here as a hook rather than in a
+ * stylesheet. Below it the left rail becomes a strip of sections above the
+ * content and every control row is allowed the full width. 720px is where the
+ * 212px rail starts costing more than a quarter of the screen; a tablet in
+ * portrait (768px) keeps the rail. Where `matchMedia` does not exist (a test
+ * DOM) the wide layout is used, which is what the tests were written against.
+ */
+const NARROW_QUERY = '(max-width: 719px)'
+export function useNarrow(): boolean {
+  const read = () => typeof window !== 'undefined' && !!window.matchMedia
+    && window.matchMedia(NARROW_QUERY).matches
+  const [narrow, setNarrow] = useState(read)
+  useEffect(() => {
+    if (!window.matchMedia) return
+    const mq = window.matchMedia(NARROW_QUERY)
+    const on = () => setNarrow(mq.matches)
+    on()
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
+  return narrow
+}
+
 interface EvalSummary {
   id: string
   ker_id: string
@@ -25,6 +52,8 @@ const WOE_BG: Record<string, string> = {
 const WOE_COLOR: Record<string, string> = {
   High: '#35611f', Moderate: '#7d5200', Low: '#8d3621', 'Not Specified': '#3f464c',
 }
+
+const WOE_RANK: Record<string, number> = { High: 3, Moderate: 2, Low: 1, 'Not Specified': 0 }
 
 /** How the card list is ordered: by relationship number, or by when it was last run. */
 type CardSort = 'recent' | 'ker'
@@ -57,7 +86,9 @@ function sortValue(e: EvalSummary, key: SortKey): string {
     case 'relationship': return `${e.upstream_title} ${e.downstream_title}`.toLowerCase()
     // Numeric fields are padded so the alphabetical comparison orders them as numbers.
     case 'version':      return String(e.version).padStart(6, '0')
-    case 'overall_woe':  return (e.overall_woe || '').toLowerCase()
+    // By strength, not by spelling: alphabetically "Low" sorted between "High"
+    // and "Moderate" (CK-04). Unknown values sort with Not Specified.
+    case 'overall_woe':  return String(WOE_RANK[e.overall_woe] ?? 0)
     case 'n_statements': return String(e.n_statements).padStart(8, '0')
     case 'created_at':   return e.created_at || ''
   }
@@ -111,6 +142,7 @@ export default function DatabasePanel({
   admin?: boolean
   projects?: { id: string; name: string }[]
 }) {
+  const narrow = useNarrow()
   const [evals, setEvals] = useState<EvalSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -143,6 +175,12 @@ export default function DatabasePanel({
     for (const list of Object.values(acc)) list.sort((a, b) => b.version - a.version)
     return acc
   }, [filtered])
+
+  const groupedAll = useMemo(() => {
+    const acc: Record<string, true> = {}
+    for (const e of evals) acc[e.ker_aop_wiki_id || e.ker_id] = true
+    return acc
+  }, [evals])
 
   // Card order: either the relationship number, or the most recent run in the
   // group — the two ways a reader looks for a KER they have assessed before.
@@ -195,7 +233,7 @@ export default function DatabasePanel({
   }
 
   const actionLink = (e: EvalSummary, kerId: string) => (
-    <div style={{ display: 'flex', gap: 6 }}>
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
       {admin && (
         <button
           onClick={() => setEditing(e)}
@@ -260,7 +298,8 @@ export default function DatabasePanel({
       />
     )}
     <div style={embedded
-      ? { height: '100%', overflowY: 'auto', padding: '1.5rem', background: 'white' }
+      ? { height: '100%', overflowY: 'auto', padding: narrow ? '0.75rem' : '1.5rem',
+          background: 'white', boxSizing: 'border-box' }
       : {
         position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.5)',
         display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
@@ -281,16 +320,17 @@ export default function DatabasePanel({
 
         <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>PonderDB — Evaluated KERs</h2>
         <p style={{ fontSize: 13, color: '#6b7178', marginBottom: 12 }}>
-          {evals.length} evaluation{evals.length !== 1 ? 's' : ''} stored locally in PonderDB.
+          {evals.length} evaluation{evals.length !== 1 ? 's' : ''} in {Object.keys(groupedAll).length} relationship{Object.keys(groupedAll).length !== 1 ? 's' : ''}, stored locally in PonderDB.
           {search.trim() && ` ${filtered.length} match${filtered.length === 1 ? 'es' : ''} the search.`}
         </p>
 
-        <div style={{ display: 'flex', gap: 8, marginBottom: 16, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <input
             value={search}
+            aria-label="Search the stored evaluations"
             onChange={e => setSearch(e.target.value)}
             placeholder="Search KER id, evaluation code, key-event id or title, weight of evidence…"
-            style={{ flex: 1, padding: '8px 12px', borderRadius: 6, border: '1px solid #c9ccc6', fontSize: 13 }}
+            style={{ flex: '1 1 220px', minWidth: 0, padding: '8px 12px', borderRadius: 6, border: '1px solid #c9ccc6', fontSize: 13 }}
           />
           {search && (
             <button
@@ -356,7 +396,7 @@ export default function DatabasePanel({
         {loading && <p style={{ color: '#6b7178', fontSize: 13 }}>Loading…</p>}
 
         {!loading && filtered.length === 0 && (
-          <p style={{ color: '#9aa0a6', fontSize: 13 }}>
+          <p style={{ color: '#6b7178', fontSize: 13 }}>
             {search.trim()
               ? <>Nothing matches “{search.trim()}”. The search covers the KER id, the evaluation
                   code, key-event ids and titles, the weight of evidence and the run date.</>
@@ -394,13 +434,13 @@ export default function DatabasePanel({
                   {' → '}
                   KE {latest.downstream_aop_wiki_id ?? '?'}: {latest.downstream_title}
                 </span>
-                <span style={{ fontSize: 12, color: '#9aa0a6', marginLeft: 'auto' }}>
+                <span style={{ fontSize: 12, color: '#6b7178', marginLeft: 'auto' }}>
                   {versions.length} version{versions.length !== 1 ? 's' : ''}
                 </span>
                 <span style={{
                   background: WOE_BG[latest.overall_woe] || '#f6f7f4',
                   color: WOE_COLOR[latest.overall_woe] || '#4b5157',
-                  padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 600,
+                  padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600,
                 }}>
                   latest: {latest.overall_woe}
                 </span>
@@ -420,7 +460,7 @@ export default function DatabasePanel({
               )}
               </div>
               {isOpen && versions.map(e => (
-                <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid #f6f7f4', flexWrap: 'wrap' }}>
+                <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: narrow ? '10px 10px' : '10px 16px', borderBottom: '1px solid #f6f7f4', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 13, color: '#4b5157', minWidth: 32 }}>v{e.version}</span>
                   <span
                     title="Evaluation code — this version's citable identity"
@@ -436,12 +476,15 @@ export default function DatabasePanel({
                     {e.overall_woe}
                   </span>
                   {e.ratings_stale && (
-                    <span style={{ background: '#f8eabe', color: '#7d5200', padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 600 }}>
+                    <span title="The ratings were made before the statements last changed; re-run to refresh them."
+                          style={{ background: '#f8eabe', color: '#7d5200', padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600 }}>
                       ⚠ stale
                     </span>
                   )}
-                  <span style={{ fontSize: 12, color: '#9aa0a6' }}>{e.n_statements} statements</span>
-                  <span style={{ fontSize: 12, color: '#9aa0a6', marginLeft: 'auto' }}>
+                  <span style={{ fontSize: 12, color: '#6b7178' }}>
+                    {e.n_statements === 0 ? '0 statements' : `${e.n_statements} statements`}
+                  </span>
+                  <span style={{ fontSize: 12, color: '#6b7178', marginLeft: 'auto' }}>
                     {new Date(e.created_at).toLocaleString()}
                   </span>
                   {actionLink(e, kerId)}
@@ -467,13 +510,13 @@ export default function DatabasePanel({
                         title={`${col.hint} (click again to reverse)`}
                         style={{
                           width: '100%', textAlign: 'left', padding: '6px 8px', border: 'none',
-                          background: 'transparent', cursor: 'pointer', fontSize: 11.5,
+                          background: 'transparent', cursor: 'pointer', fontSize: 12,
                           fontWeight: 600, color: sortKey === col.key ? '#ffffff' : '#e4e5e0',
                           display: 'flex', alignItems: 'center', gap: 4,
                         }}
                       >
                         {col.label}
-                        <span style={{ fontSize: 9, color: sortKey === col.key ? '#ffffff' : '#9aa0a6' }}>
+                        <span aria-hidden style={{ fontSize: 11, color: sortKey === col.key ? '#ffffff' : '#c9ccc6' }}>
                           {sortKey === col.key ? (sortAsc ? '▲' : '▼') : '▲▼'}
                         </span>
                       </button>
@@ -488,14 +531,14 @@ export default function DatabasePanel({
               <tbody>
                 {sortedRows.map((e) => {
                   const td: React.CSSProperties = {
-                    padding: '6px 8px', borderBottom: '1px solid #f6f7f4', fontSize: 11.5,
+                    padding: '6px 8px', borderBottom: '1px solid #f6f7f4', fontSize: 12,
                     color: '#2b3136', verticalAlign: 'middle',
                   }
                   const kerId = e.ker_aop_wiki_id || e.ker_id
                   return (
                     <tr key={e.id}>
                       <td style={{ ...td, whiteSpace: 'nowrap', fontFamily: 'ui-monospace, monospace' }}>
-                        {e.public_id || <span style={{ color: '#c9ccc6' }}>—</span>}
+                        {e.public_id || <span style={{ color: '#6b7178' }}>—</span>}
                       </td>
                       <td style={{ ...td, whiteSpace: 'nowrap', fontWeight: 600 }}>KER {kerId}</td>
                       <td style={td}>
@@ -506,7 +549,8 @@ export default function DatabasePanel({
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>
                         v{e.version}
                         {e.ratings_stale && (
-                          <span style={{ marginLeft: 6, background: '#f8eabe', color: '#7d5200', padding: '1px 6px', borderRadius: 8, fontSize: 10, fontWeight: 600 }}>
+                          <span title="The ratings were made before the statements last changed; re-run to refresh them."
+                                style={{ marginLeft: 6, background: '#f8eabe', color: '#7d5200', padding: '1px 6px', borderRadius: 8, fontSize: 12, fontWeight: 600 }}>
                             ⚠ stale
                           </span>
                         )}
@@ -515,7 +559,7 @@ export default function DatabasePanel({
                         <span style={{
                           background: WOE_BG[e.overall_woe] || '#f6f7f4',
                           color: WOE_COLOR[e.overall_woe] || '#4b5157',
-                          padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 600,
+                          padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600,
                         }}>
                           {e.overall_woe}
                         </span>
@@ -530,7 +574,7 @@ export default function DatabasePanel({
                 })}
               </tbody>
             </table>
-            <p style={{ fontSize: 11, color: '#9aa0a6', marginTop: 8 }}>
+            <p style={{ fontSize: 12, color: '#6b7178', marginTop: 8 }}>
               Click any column heading to sort by it, and again to reverse. Sorting reorders only
               what the search has already loaded.
             </p>

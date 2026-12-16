@@ -20,7 +20,7 @@ vi.mock('axios', () => {
   return { default: instance }
 })
 
-import AopAssessmentsPanel, { progressLabel, readinessLabel } from '../AopAssessmentsPanel'
+import AopAssessmentsPanel, { progressLabel, readinessLabel, readinessState } from '../AopAssessmentsPanel'
 
 const ROWS = [
   { id: 'aop-eval-1', aop_id: '42', title: 'CYP17 inhibition leading to infertility',
@@ -101,6 +101,19 @@ describe('the status chip is not colour-only', () => {
     const row = { ...ROWS[0], export_ready: undefined }
     expect(readinessLabel(row as never)).toBe('readiness not reported')
     expect(progressLabel({ ...ROWS[0], n_done: 0 })).toBe('0/6 assessed')
+  })
+})
+
+describe('readiness when the list route sends no verdict', () => {
+  const base = { ...ROWS[0], export_ready: undefined, export_blockers: undefined } as never
+  it('derives the blocker the counts prove', () => {
+    const r = readinessState({ ...(base as object), n_kers: 6, n_done: 4 } as never)
+    expect(r.label).toBe('not export ready')
+    expect(r.blockers[0]).toMatch(/2 relationship/)
+  })
+  it('does not claim ready when only the counts pass', () => {
+    const r = readinessState({ ...(base as object), n_kers: 3, n_done: 3 } as never)
+    expect(r.label).not.toBe('export ready')
   })
 })
 

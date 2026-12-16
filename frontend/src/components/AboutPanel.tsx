@@ -1,4 +1,5 @@
 import { APP_NAME, APP_VERSION, CONTACT_EMAIL } from '../appInfo'
+import { useDialog } from './useDialog'
 
 /**
  * About card.
@@ -18,6 +19,7 @@ const CSS = `
 .pab-wrap{position:fixed;inset:0;z-index:1000;display:flex;justify-content:center;align-items:flex-start;
   padding:28px 16px;overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
   color:#1f2328}
+.pab-wrap:focus{outline:none}
 .pab-card *{box-sizing:border-box}
 
 .pab-scrim{position:fixed;inset:0;background:rgba(31,35,40,.42)}
@@ -62,13 +64,16 @@ a.pab-doc{display:inline-block;margin-top:10px;font-size:12.5px;color:#1f2328;fo
 `
 
 export default function AboutPanel({ onClose }: { onClose: () => void }) {
+  // UX-08: Escape, focus in, focus trapped, focus returned (see useDialog).
+  const dialog = useDialog<HTMLDivElement>({ onDismiss: onClose })
   return (
-    <div className="pab-wrap" onClick={onClose} role="dialog" aria-modal="true" aria-label={`About ${APP_NAME}`}>
+    <div className="pab-wrap" onClick={onClose} role="dialog" aria-modal="true" aria-label={`About ${APP_NAME}`}
+         ref={dialog.ref} onKeyDown={dialog.onKeyDown} tabIndex={-1}>
       <style>{CSS}</style>
       <div className="pab-scrim" />
       <div className="pab-card" onClick={(e) => e.stopPropagation()}>
 
-  <button className="pab-x" onClick={onClose}>× Close</button>
+  <button className="pab-x" onClick={onClose} aria-label={`Close About ${APP_NAME}`}>× Close</button>
 
   <div className="pab-brand">
     <svg className="pab-pmark" viewBox="0 0 100 100" width="30" height="30" role="img" aria-label="Ponder">
@@ -164,8 +169,15 @@ export default function AboutPanel({ onClose }: { onClose: () => void }) {
   <div className="pab-foot">
     Developed by <strong>Luiz Ladeira</strong>, University of Li&egrave;ge &mdash;{' '}
     <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL.replace('@', '[at]')}</a><br />
-    Built with Python, FastAPI, DuckDB, React and TypeScript, the Europe PMC API, and a configurable
-    LLM provider &mdash; and developed using <a href="https://claude.ai/code" target="_blank"
+    {/* NA-29: this read "a configurable LLM provider" until the provider stopped being
+        configurable. Anthropic Claude is the only registered adapter (backend/llm_provider.py:
+        PROVIDERS is a one-element tuple, and a stored LLM_PROVIDER=gemini resolves to Anthropic
+        with a warning), so "configurable" told a reader they could point Ponder at a model of
+        their choosing, which no setting can do. The provider is named instead of generalised:
+        which model house read the evidence is part of what an assessment was produced by. */}
+    Built with Python, FastAPI, DuckDB, React and TypeScript, the Europe PMC API, and the Anthropic
+    Claude API &mdash; the only LLM provider Ponder calls &mdash; and developed using{' '}
+    <a href="https://claude.ai/code" target="_blank"
     rel="noreferrer">Claude</a> (Anthropic).<br /><br />
     Ponder is a helper tool. <strong>Human validation is required before any usage of outputs.</strong>
   </div>

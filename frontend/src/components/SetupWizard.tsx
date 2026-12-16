@@ -178,7 +178,7 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
             </h1>
             <p style={{ fontSize: 14, color: '#6b7178' }}>
               {embedded
-                ? 'Model provider, API key and AOP-Wiki snapshot.'
+                ? 'Model provider, API key and AOP-Wiki snapshot. These settings apply to every user of this installation.'
                 : 'Causal relationship assessment helper for adverse outcome pathways'}
             </p>
           </div>

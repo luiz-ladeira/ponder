@@ -16,7 +16,7 @@
 import { useEffect, useState } from 'react'
 import { apiError } from '../../session'
 import {
-  createAopEvaluation, fetchAopPreview, listAopEvaluations,
+  createAopEvaluation, fetchAopPreview, listAopEvaluations, type ExistingAopVersion,
 } from '../../aop/api'
 import { type AopEvaluationSummary, type AopPreview } from '../../aop/types'
 import { buildLanes, kerGeometry, unplacedEvents } from '../../aop/lanes'
@@ -44,6 +44,8 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
   const [error, setError] = useState<string | null>(null)
   const [stored, setStored] = useState<AopEvaluationSummary[]>([])
   const [authoring, setAuthoring] = useState(false)
+  // Versions of this AOP the caller already has, offered instead of a silent no-op.
+  const [existing, setExisting] = useState<ExistingAopVersion[] | null>(null)
 
   useEffect(() => {
     listAopEvaluations().then(setStored).catch(() => setStored([]))
@@ -52,7 +54,7 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
   const loadPreview = async () => {
     const id = aopId.trim()
     if (!id) return
-    setLoading(true); setError(null); setPreview(null)
+    setLoading(true); setError(null); setPreview(null); setExisting(null)
     try {
       setPreview(await fetchAopPreview(id))
     } catch (e) {
@@ -62,12 +64,19 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
     }
   }
 
-  const start = async () => {
+  const start = async (forceNew = false) => {
     if (!preview) return
     setStarting(true); setError(null)
     try {
-      const record = await createAopEvaluation(preview.aop_id)
-      onOpen(record.id)
+      const out = await createAopEvaluation(preview.aop_id, { forceNew })
+      if (out.kind === 'existing') {
+        // Repeat assembly: say so and offer the versions, rather than opening
+        // nothing. This used to re-render the screen unchanged with no message.
+        setExisting(out.versions)
+      } else {
+        setExisting(null)
+        onOpen(out.record.id)
+      }
     } catch (e) {
       setError(apiError(e, 'The AOP evaluation could not be created.'))
     } finally {
@@ -116,7 +125,7 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
         <input
           id="aop-id-input"
           value={aopId}
-          onChange={(e) => { setAopId(e.target.value); setPreview(null); setError(null) }}
+          onChange={(e) => { setAopId(e.target.value); setPreview(null); setError(null); setExisting(null) }}
           onKeyDown={(e) => { if (e.key === 'Enter') void loadPreview() }}
           placeholder="AOP-Wiki ID (e.g. 3)"
           aria-label="AOP-Wiki identifier"
@@ -225,6 +234,47 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
               })}
             </ol>
           </details>
+
+          {existing && (
+            <div role="status" style={{
+              marginTop: 14, border: '1px solid #e4e5e0', borderRadius: 8,
+              padding: '1rem', background: '#fcfcfb',
+            }}>
+              <p style={{ marginBottom: 4, fontWeight: 600 }}>
+                {existing.length} existing assembl{existing.length === 1 ? 'y' : 'ies'} of this AOP
+              </p>
+              <p style={{ marginTop: 0, marginBottom: 12, fontSize: 12.5, color: '#6b7178', lineHeight: 1.55 }}>
+                Open one, or assemble explicitly as a new version. A new version starts
+                from the AOP-Wiki structure; it does not copy the levels placed on an earlier one.
+              </p>
+              {existing.map((v) => (
+                <div key={v.id} style={{
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8,
+                }}>
+                  <span style={{ fontSize: 13, color: '#4b5157' }}>
+                    v{v.version} · {new Date(v.created_at).toLocaleDateString()}
+                  </span>
+                  <button
+                    onClick={() => onOpen(v.id)}
+                    style={{
+                      fontSize: 13, padding: '0.3rem 0.8rem', borderRadius: 4, background: '#3f464c',
+                      color: 'white', border: 'none', cursor: 'pointer',
+                    }}
+                  >Open</button>
+                </div>
+              ))}
+              <button
+                onClick={() => void start(true)}
+                disabled={starting || !canAssess}
+                title={canAssess ? undefined : 'Starting a run needs assessment rights in this project'}
+                style={{
+                  marginTop: 8, width: '100%', padding: '0.5rem', borderRadius: 6,
+                  background: '#f6f7f4', border: '1px solid #c9ccc6',
+                  cursor: canAssess ? 'pointer' : 'not-allowed', fontSize: 14,
+                }}
+              >Assemble as a new version</button>
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
             <button
