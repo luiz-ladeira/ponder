@@ -21,6 +21,7 @@ import html as _html
 from backend.assessment.citations import short_citation
 from backend.assessment.ke_topics import FIELD_POLICY, FieldPolicy
 from backend.assessment.modularity_lint import lint_key_event
+from backend.export.source_licence import for_source_paper, quote_for_release
 from backend.models.ke import KeFieldValue
 
 #: (label, KeyEventStructure attribute, ke_topics field key) for AOP-Wiki values.
@@ -96,6 +97,20 @@ def _attributed_references(record, side: str) -> list[str]:
     return [f"{short_citation(meta.get(p), p)} [{p}]" for p in pmcids]
 
 
+def _releasable_measurements(content, articles_metadata) -> list[dict]:
+    """Measurement items with each quote cut to what its paper's licence allows.
+
+    The block is printed in the report and the KER page, which leave Ponder, so
+    the stored quote is never used as is (``quote_for_release``).
+    """
+    out = []
+    for m in (content.measurements if content else []):
+        paper = for_source_paper(m.get("pmcid"), articles_metadata)
+        out.append({**m, "quote": quote_for_release(m.get("quote"), paper.licence),
+                    "licence": paper.label})
+    return out
+
+
 def ke_block_data(record, snapshot: str) -> list[dict]:
     """One dict per end, in a shape both the HTML and Markdown renderers read."""
     blocks = []
@@ -109,6 +124,8 @@ def ke_block_data(record, snapshot: str) -> list[dict]:
             "wiki": [row for row in wiki if row[1]],
             "aops": _aops_containing(ke),
             "content": (record.ke_content or {}).get(side),
+            "measurements": _releasable_measurements(
+                (record.ke_content or {}).get(side), record.articles_metadata),
             "lint": [f"{f.message} (\"{f.quote}\")" for f in lint.flags],
             "references": _attributed_references(record, side),
         })
@@ -146,10 +163,11 @@ def ke_block_md(blocks: list[dict]) -> list[str]:
             lines += [f"**Uncertainties:** {c.uncertainties}"]
         for g in (c.groups if c else []):
             lines += [f"- {g.get('dimension')}: {g.get('term')} ({g.get('evidence') or 'no call'})"]
-        if c and c.measurements:
+        if b["measurements"]:
             lines += ["", "**Measurement items named in the papers (quotes verified):**"]
             lines += [f"- {m['assay']} / {m['endpoint']} / {m['test_system']} "
-                      f"[{m['pmcid']}]: \"{m['quote']}\"" for m in c.measurements]
+                      f"[{m['pmcid']}] ({m['licence']}): \"{m['quote']}\""
+                      for m in b["measurements"]]
         if b["references"]:
             lines += ["", "**Papers with statements about this event alone:** "
                       + "; ".join(b["references"])]
@@ -187,11 +205,12 @@ def ke_block_html(blocks: list[dict]) -> str:
                 f'<li>{esc(g.get("dimension"))}: {esc(g.get("term"))} '
                 f'({esc(g.get("evidence") or "no call")})</li>' for g in c.groups) + "</ul>")
         out.append("</dd>")
-        if c and c.measurements:
+        if b["measurements"]:
             out.append("<dt>Measurement items named in the papers (quotes verified)</dt><dd><ul>"
                        + "".join(f'<li>{esc(m["assay"])} / {esc(m["endpoint"])} / '
-                                 f'{esc(m["test_system"])} [{esc(m["pmcid"])}]: '
-                                 f'&ldquo;{esc(m["quote"])}&rdquo;</li>' for m in c.measurements)
+                                 f'{esc(m["test_system"])} [{esc(m["pmcid"])}] '
+                                 f'({esc(m["licence"])}): '
+                                 f'&ldquo;{esc(m["quote"])}&rdquo;</li>' for m in b["measurements"])
                        + "</ul></dd>")
         if b["references"]:
             out.append("<dt>Papers with statements about this event alone</dt><dd>"

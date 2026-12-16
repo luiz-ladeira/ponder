@@ -255,8 +255,13 @@ def anonymise_body(body: bytes, content_type: str, conn) -> bytes | None:
     """
     ctype = (content_type or "").lower()
     if "json" in ctype:
-        return json.dumps(anonymise(json.loads(body), conn),
-                          default=str).encode()
+        from backend.export.source_licence import release_quotes
+        data = json.loads(body)
+        # Quotes are third-party text: a reader outside the project gets them cut
+        # to what each paper's licence allows, as in every export.
+        data = release_quotes(data, data.get("articles_metadata")
+                              if isinstance(data, dict) else None)
+        return json.dumps(anonymise(data, conn), default=str).encode()
     if ctype.startswith("text/") and "event-stream" not in ctype or "xml" in ctype:
         return scrub_text(body.decode("utf-8", "replace"),
                           _known_people(conn)).encode()

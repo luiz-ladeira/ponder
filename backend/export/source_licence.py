@@ -64,7 +64,8 @@ def release_quotes(node, articles_metadata: Iterable[dict] | None = None,
     Walks dicts and lists. A span (any dict with ``verbatim_quote``) takes the
     licence of the statement around it, or of its own paper from
     ``articles_metadata``; ``model_quote`` is third-party text too and is cut
-    the same way. For the release export, which carries stored payloads.
+    the same way, and so is the ``quote`` of a key-event measurement item
+    (``pmcid`` and ``quote`` side by side). For the release export, which carries stored payloads.
     """
     metadata = list(articles_metadata or [])
     if isinstance(node, list):
@@ -73,6 +74,10 @@ def release_quotes(node, articles_metadata: Iterable[dict] | None = None,
         return node
     licence = node.get("source_licence", _licence) if "span" in node else _licence
     out = {k: release_quotes(v, metadata, licence) for k, v in node.items()}
+    if isinstance(node.get("quote"), str) and "pmcid" in node:
+        # A measurement item of a key-event block: its own paper, its own licence.
+        out["quote"] = quote_for_release(
+            node["quote"], for_source_paper(node.get("pmcid"), metadata).licence)
     if "verbatim_quote" in node:
         if licence is None:
             licence = for_source_paper(node.get("pmcid"), metadata).licence
