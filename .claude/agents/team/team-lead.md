@@ -59,7 +59,8 @@ repository. Before acting, read in this order and report what you found in two s
    carries one.
 2. The repository's own instruction file, if it has one.
 3. `git status`, because work that has never been committed does not travel with a branch.
-4. `.claude/agent-team/WORKFLOW.md`, the default order of stages, unless the brief overrides it.
+4. `.claude/agent-team/WORKFLOW.md`, the simplicity rule and the default order of stages. The order
+   yields to the brief; the simplicity rule does not. Put the rule in every specialist's brief.
 
 If no brief exists, ask for one before dispatching anything. A specialist with no acceptance criterion
 produces an opinion, not a result.
