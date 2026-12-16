@@ -287,6 +287,21 @@ never contacts it to deposit anything.
 |---|---|
 {rows}
 
+## How these files are named
+
+The ZIP you downloaded, and the renditions inside it whose names carry a
+version and a date, follow one grammar:
+
+    ponder_<subject>_<kind>_v<version>_<stamp>.<ext>
+
+`<stamp>` is when the assessment last changed, not when you downloaded it, so
+downloading this bundle again without re-assessing gives you a file with the
+same name, and re-assessing gives you a different one. The fixed names —
+`proposal.htm`, `AOP-Wiki.htm`, `README.md`, `PROVENANCE.txt`, `origins.csv`,
+`prov.jsonld`, `fields.csv` and the `AOP-Wiki_files/` assets — do **not** follow
+the grammar and will not change: a script that reads one of them out of the ZIP
+keeps working. The convention in full is in `docs/EXPORTS.md`.
+
 ## Where each value came from
 
 | Field | Value |
@@ -448,6 +463,13 @@ def attach_bundle_files(bundle: dict[str, Any], record, *,
 
     One function, called by both ZIP builders, so NA-22's "every ZIP contains
     the README" cannot be true of one export and false of the other.
+
+    UX-11: the four names this function adds are fixed and stay fixed. They are
+    the entries a script is likeliest to have hardcoded, and the export naming
+    grammar in :mod:`backend.synthesis.export_names` deliberately governs only
+    the names that leave Ponder and the renditions that already carried a
+    version-dependent stem. ``docs/EXPORTS.md`` says which is which, so the next
+    person does not have to infer it from this docstring.
     """
     contents = dict(descriptions or {})
     for path in bundle:
