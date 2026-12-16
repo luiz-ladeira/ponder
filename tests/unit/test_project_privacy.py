@@ -403,7 +403,7 @@ def test_the_filter_drops_person_fields_and_scrubs_known_values(world):
 def test_a_body_that_cannot_be_scanned_is_not_served_publicly(world):
     conn = world["store"].conn
     assert vis.anonymise_body(b"PK\x03\x04", "application/zip", conn) is None
-    assert vis.anonymise_body(b'{"a": 1}', "application/json", conn) == b'{"a": 1}'
+    assert vis.anonymise_body(b'{"a": 1}', "application/json", conn) == b'{"a":1}'
 
 
 # ── a private entry is not discoverable from another project (PC-8) ─────────

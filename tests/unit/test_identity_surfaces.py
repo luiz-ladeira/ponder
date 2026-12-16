@@ -135,7 +135,8 @@ def test_authored_entities_store_the_caller_id(client):
     admin, pid, uid, cur = _world(client)
     me = client.get("/auth/me", headers=admin).json()["id"]
     from tests.unit.test_authored_crud import _ke_body
-    r = client.post("/authored/ke", headers=admin, json=_ke_body())
+    r = client.post("/authored/ke", headers={**admin, "X-Ponder-Project": pid},
+                     json=_ke_body())
     assert r.status_code in (200, 201), r.text
     rows = client.store.conn.execute(
         "SELECT created_by FROM authored_entities").fetchall()

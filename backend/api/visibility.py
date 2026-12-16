@@ -261,7 +261,10 @@ def anonymise_body(body: bytes, content_type: str, conn) -> bytes | None:
         # to what each paper's licence allows, as in every export.
         data = release_quotes(data, data.get("articles_metadata")
                               if isinstance(data, dict) else None)
-        return json.dumps(anonymise(data, conn), default=str).encode()
+        # Same bytes as a FastAPI JSON body, so a public read of a refusal cannot
+        # be told from a private one by its formatting.
+        return json.dumps(anonymise(data, conn), default=str, ensure_ascii=False,
+                          separators=(",", ":")).encode()
     if ctype.startswith("text/") and "event-stream" not in ctype or "xml" in ctype:
         return scrub_text(body.decode("utf-8", "replace"),
                           _known_people(conn)).encode()

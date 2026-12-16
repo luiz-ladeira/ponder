@@ -521,14 +521,14 @@ def _seq_rows(store, table):
 
 def test_allocators_write_one_catalogue_each(tmp_path, split_on):
     from backend.catalogue.method_ids import allocate_method_id
-    from backend.store.entity_ids import next_public_id
+    from backend.store.entity_ids import mint_canonical_id
     from backend.store.project_ids import next_project_id
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         conn = store.conn
         next_project_id(conn)
         allocate_method_id(conn, "assay")
-        next_public_id(conn, "ke")
+        mint_canonical_id(conn, "ke")
         store._next_public_id("PSXYZ")
         assert "PJ" in _seq_rows(store, "usr.main.project_id_seq")
         assert not any(p.startswith("PJ") for p in
@@ -545,13 +545,13 @@ def test_allocators_write_one_catalogue_each(tmp_path, split_on):
 def test_flag_off_allocators_still_use_statement_id_seq(tmp_path, monkeypatch):
     monkeypatch.setenv("PONDER_SPLIT_DB", "0")
     from backend.catalogue.method_ids import allocate_method_id
-    from backend.store.entity_ids import next_public_id
+    from backend.store.entity_ids import mint_canonical_id
     from backend.store.project_ids import next_project_id
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         next_project_id(store.conn)
         allocate_method_id(store.conn, "assay")
-        next_public_id(store.conn, "ker")
+        mint_canonical_id(store.conn, "ker")
         assert len(_seq_rows(store, "statement_id_seq")) == 3
     finally:
         store.close()
