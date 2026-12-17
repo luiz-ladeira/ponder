@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,8 +103,15 @@ class _JobRegistry(dict):
     def __setitem__(self, key, value):
         if isinstance(value, dict) and "owner_id" not in value:
             from backend.api.caller_key import CURRENT_SESSION_DIGEST, CURRENT_USER_ID
+            if "aop_eval_id" in value:
+                kind = "aop_ker" if "ker_id" in value else "aop_derive"
+            elif value.get("evaluation_id"):
+                kind = "reassess"
+            else:
+                kind = "ker"
             value = {**value, "owner_id": CURRENT_USER_ID.get() or None,
-                     "session_digest": CURRENT_SESSION_DIGEST.get() or None}
+                     "session_digest": CURRENT_SESSION_DIGEST.get() or None,
+                     "kind": kind, "started_at": time.time()}
         super().__setitem__(key, value)
 
 
@@ -117,7 +125,7 @@ _jobs: _JobRegistry = _JobRegistry()  # job_id → {status, progress, …, owner
 #: and expects it not to appear.
 _JOB_PUBLIC_FIELDS = (
     "status", "progress", "evaluation_id", "error", "cancelled",
-    "aop_eval_id", "ker_id", "project_id",
+    "aop_eval_id", "ker_id", "project_id", "kind", "started_at",
 )
 
 
@@ -1235,6 +1243,55 @@ async def stream_job(job_id: str, request: Request):
             await asyncio.sleep(0.5)
 
     return EventSourceResponse(event_gen())
+
+
+@app.get("/jobs")
+async def list_my_jobs(request: Request):
+    """Recent jobs in the caller's projects, newest first, for the platform status.
+
+    A run belongs to its project, so every member sees it, with the name of the
+    person who started it. Progress lines are left out: this is polled, and the
+    stream (owner only) carries them.
+    """
+    from backend.store import entities_db
+    caller = getattr(request.state, "caller", None)
+    if caller is None:
+        return {"jobs": []}
+    visible = _store.visible_project_ids(caller)      # None means all (admin)
+    aop_projects = entities_db.item_projects(_store.conn, "aop_eval")
+    cutoff = time.time() - 24 * 3600
+    out = []
+    for jid, job in list(_jobs.items()):
+        if (job.get("started_at") or 0) < cutoff or "kind" not in job:
+            continue
+        pid = job.get("project_id")
+        if not pid and job.get("aop_eval_id"):
+            held = aop_projects.get(job["aop_eval_id"]) or []
+            pid = held[0]["id"] if held else None
+        elif not pid and job.get("evaluation_id"):
+            held = _store.projects_of_evaluation(job["evaluation_id"])
+            pid = held[0] if held else None
+        mine = job.get("owner_id") == caller.user_id
+        if not mine and (pid is None or (visible is not None and pid not in visible)):
+            continue
+        starter = _store.get_user(job["owner_id"]) if job.get("owner_id") else None
+        view = {k: v for k, v in _job_view(job).items() if k != "progress"}
+        view.update(id=jid, project_id=pid, project_name=_project_name(pid),
+                    started_by=(starter or {}).get("name") or "A project member",
+                    mine=mine)
+        if not mine:
+            view["error"] = None      # a colleague's failure text stays theirs
+        out.append(view)
+    out.sort(key=lambda j: j.get("started_at") or 0, reverse=True)
+    return {"jobs": out[:10]}
+
+
+def _project_name(project_id: str | None) -> str:
+    if not project_id:
+        return ""
+    row = _store.conn.execute("SELECT name FROM projects WHERE id=?",
+                              [project_id]).fetchone()
+    return row[0] if row else ""
 
 
 @app.get("/jobs/{job_id}")

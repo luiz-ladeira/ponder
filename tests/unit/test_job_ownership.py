@@ -183,3 +183,37 @@ def test_the_download_stream_is_owner_checked_too(world):
         "owner_id": world["one_id"]}
     r = world["c"].get("/aopwiki/download/D1/stream", headers=world["two"])
     assert r.status_code in (403, 404), r.status_code
+
+
+# ── the platform status list: a run belongs to its project ───────────────────
+
+def test_members_see_a_running_job_with_who_and_where_and_others_do_not(world):
+    c, admin = world["c"], world["admin"]
+    root = _uid(c, admin, "root@example.test")
+    two_id = _uid(c, admin, "two@example.test")
+    pid = c.post("/admin/projects", headers=admin,
+                 json={"name": "Liver AOPs", "owner_id": root}).json()["id"]
+    for uid in (world["one_id"], two_id):
+        c.post(f"/admin/projects/{pid}/members", headers=admin,
+               json={"user_id": uid, "rights": "full"})
+    # a third account that is in no project
+    c.post("/admin/users", headers=admin,
+           json={"name": "Three", "email": "three@example.test",
+                 "password": "memberpassword1", "role": "user"})
+    c.patch("/admin/users/" + _uid(c, admin, "three@example.test"), headers=admin,
+            json={"password": "memberpassword1"})
+    three = _login(c, "three@example.test", "memberpassword1")
+
+    jid = _job(world, world["one_id"])
+    world["app"]._jobs[jid].update(project_id=pid, kind="reassess",
+                                   started_at=__import__("time").time())
+
+    mine = c.get("/jobs", headers=world["one"]).json()["jobs"]
+    peer = c.get("/jobs", headers=world["two"]).json()["jobs"]
+    assert [j["id"] for j in mine] == [jid] and mine[0]["mine"] is True
+    assert [j["id"] for j in peer] == [jid]
+    assert peer[0]["mine"] is False
+    assert peer[0]["started_by"] == "One" and peer[0]["project_name"] == "Liver AOPs"
+    assert peer[0]["kind"] == "reassess"
+    assert CALLER_KEY not in str(peer) and "progress" not in peer[0]
+    assert c.get("/jobs", headers=three).json()["jobs"] == []

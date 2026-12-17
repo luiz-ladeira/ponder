@@ -102,6 +102,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/statements/stats"): "approved",
     # Job progress. Scoped by job ownership in the handler, not by project:
     # a job exists before its evaluation does.
+    ("GET", "/jobs"): "approved",           # the caller's own jobs only
     ("GET", "/jobs/{job_id}"): "approved",
     ("GET", "/jobs/{job_id}/stream"): "approved",
     ("POST", "/jobs/{job_id}/cancel"): "approved",

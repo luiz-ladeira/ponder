@@ -10,6 +10,7 @@
  * a user; they are the same tabs they would see anyway, over the same data,
  * so a second near-identical screen would only be two places to fix a bug.
  */
+import PlatformStatus, { type PlatformJob } from './PlatformStatus'
 import axios from 'axios'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { APP_NAME } from '../appInfo'
@@ -150,7 +151,7 @@ function Labeled({ label, width, hint, children }: {
   )
 }
 
-export default function Console({ session, onOpenProject, onOpenEvaluation, onOpenAop, onAbout }: {
+export default function Console({ session, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob }: {
   session: SessionState
   /** Enter the assessment app with this project active. */
   onOpenProject: (projectId: string) => void
@@ -158,6 +159,8 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
   /** Open an assembled AOP in the workspace of the project that holds it. */
   onOpenAop?: (row: AopRow) => void
   onAbout?: () => void
+  /** Open the page a finished run leads to (from the Platform button). */
+  onOpenJob?: (job: PlatformJob) => void
 }) {
   const isAdmin = session.user?.role === 'admin' || !session.authEnabled
   const narrow = useNarrow()
@@ -255,6 +258,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
         <strong style={{ fontSize: 16, letterSpacing: '-0.01em' }}>{APP_NAME}</strong>
         <nav aria-label="Site" style={{ marginLeft: 'auto', display: 'flex',
                                          alignItems: 'center', gap: 8, minWidth: 0 }}>
+          {onOpenJob && <PlatformStatus onOpenJob={onOpenJob} />}
           <button onClick={onAbout} style={HEADER_BTN}>About</button>
           <a href="/api/docs-page" target="_blank" rel="noreferrer"
              style={{ ...HEADER_BTN, textDecoration: 'none', display: 'inline-flex',

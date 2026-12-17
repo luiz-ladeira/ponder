@@ -33,6 +33,7 @@ import ProjectConsole from './components/ProjectConsole'
 import ProjectSettings from './components/ProjectSettings'
 import JobProgress from './components/JobProgress'
 import AopWorkspace, { aopOpenKey } from './components/aop/AopWorkspace'
+import PlatformStatus, { type PlatformJob } from './components/PlatformStatus'
 import AccountMenu from './components/AccountMenu'
 import { useSession, apiError } from './session'
 import { APP_NAME } from './appInfo'
@@ -237,6 +238,18 @@ export default function App() {
     navigate('ker')
   })
 
+  // The page a finished run leads to: a relationship opens its evaluation, an
+  // AOP run opens the AOP workspace, in the project that holds the work.
+  const openJob = (job: PlatformJob) => {
+    if (job.project_id) session.setProject(job.project_id)
+    if (job.kind === 'aop_ker' || job.kind === 'aop_derive') {
+      if (job.project_id && job.aop_eval_id) localStorage.setItem(aopOpenKey(job.project_id), job.aop_eval_id)
+      setView('entry'); navigate('aop')
+    } else if (job.evaluation_id) {
+      setEvalId(job.evaluation_id); setSection('review'); setView('evaluation'); navigate('ker')
+    }
+  }
+
   if (keyGate && settingsStatus) {
     const proceed = () => { const { go } = keyGate; setKeyGate(null); go() }
     return (
@@ -263,17 +276,30 @@ export default function App() {
   // settings and #/project/new the new-project form.
   if (route === 'project') {
     const pid = routeParams[0]
+    // The project pages have no navbar of their own; this bar keeps the
+    // Platform button on every page after sign-in.
+    const platformBar = (
+      <div style={{ background: '#1f2328', padding: '8px 22px', display: 'flex',
+                    alignItems: 'center', gap: 8 }}>
+        <strong style={{ color: 'white', cursor: 'pointer' }}
+                onClick={() => { setView('console'); navigate('console') }}>{APP_NAME}</strong>
+        <div style={{ marginLeft: 'auto' }}><PlatformStatus onOpenJob={openJob} /></div>
+      </div>
+    )
     if (pid === 'new' || routeParams[1] === 'settings') {
       return (
+        <>{platformBar}
         <ProjectSettings
           projectId={pid === 'new' ? undefined : pid}
           isAdmin={isAdmin}
           onDone={(id) => { void session.refresh(); navigate('project', [id]) }}
           onCancel={() => (pid === 'new' ? navigate('console') : navigate('project', [pid]))}
         />
+        </>
       )
     }
     return (
+      <>{platformBar}
       <ProjectConsole
         projectId={pid}
         session={session}
@@ -294,6 +320,7 @@ export default function App() {
         beforeStart={(go) => void withKeys(go)}
         onOpenMethod={(mid) => { setView('console'); navigate('console', ['methods', mid]) }}
       />
+      </>
     )
   }
 
@@ -324,6 +351,7 @@ export default function App() {
             setView('entry'); navigate('aop')
           }}
           onAbout={() => setShowAbout(true)}
+          onOpenJob={openJob}
         />
       </>
     )
@@ -349,6 +377,7 @@ export default function App() {
               Project: {session.activeProject.name}
             </a>
           )}
+          <PlatformStatus onOpenJob={openJob} />
           <AccountMenu session={session} onAdmin={() => setView('console')} />
           <button onClick={() => setShowAbout(true)}
             style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
