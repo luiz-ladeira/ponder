@@ -128,6 +128,24 @@ Each file has its own `schema_meta` and its own public-id allocator.
 - Reconciliation repairs orphans after a mid-save and a mid-split kill.
 - The backend and frontend suites pass.
 
+## December 2026: Statement engine
+
+Full plan: [PLAN_statement_engine.md](PLAN_statement_engine.md)
+
+Statements become short claims with one evidence item per paper, placed in a KER, KE or AOP by a
+use row that carries the topic, stance and counter reason. Votes are global per statement, study
+design is recorded per paper, similar claims are matched across papers, and papers that share a
+source are counted once. Phases P1 to P9 are built and merged; AOP 277 is the first assessment
+run on the new engine, and its results decide the remaining caps.
+
+## December 2026: Methods catalogue
+
+Full plan: [PLAN_methods_catalogue.md](PLAN_methods_catalogue.md)
+
+Methods are listed per KE, member-scoped, with limits of detection and quantification, controls and
+validation state. Phases 1 and 2 (Methods tab, member scoping) are built. Phases 3 to 5 (extraction
+from papers, KE coverage view, export) are not started.
+
 ## Third week of December 2026: Full text only for open licences, only for the session
 
 Full plan: [PLAN_fulltext_cache.md](PLAN_fulltext_cache.md)
