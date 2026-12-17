@@ -38,7 +38,9 @@ RECOMMENDED_CAPS: dict[str, int] = {
     # the same number as the rating ceiling (MAX_STMTS_PER_KEY). Conflating them
     # ANDed the disconfirming-search obligation to a target the quantitative axis
     # cannot reach, so that obligation fired in 0 of 20 runs of the study.
-    "GATHER_TARGET_PER_KEY": 6,
+    # Raised from 6 to 15 on the owner's instruction after the first AOP 277 run
+    # read only 4 to 6 papers per relationship.
+    "GATHER_TARGET_PER_KEY": 15,
     # How many papers the dossier read processes at once. It was reported in the
     # run fingerprint and hard-coded at 8 in the assessor, so a stored run
     # asserted a worker count the run had no way to honour — and the reference
