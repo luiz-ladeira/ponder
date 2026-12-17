@@ -419,6 +419,21 @@ def schema_to_json_schema(schema: Any) -> dict[str, Any]:
     return out
 
 
+def _closed_objects(node: Any) -> Any:
+    """Set ``additionalProperties: false`` on every object of a JSON schema.
+
+    The API refuses a structured-output schema whose objects leave it open.
+    """
+    if isinstance(node, dict):
+        out = {k: _closed_objects(v) for k, v in node.items()}
+        if out.get("type") == "object":
+            out.setdefault("additionalProperties", False)
+        return out
+    if isinstance(node, list):
+        return [_closed_objects(v) for v in node]
+    return node
+
+
 def tools_to_anthropic(tools: Any) -> list[dict[str, Any]]:
     """Convert :mod:`llm_types` ``Tool``/``FunctionDeclaration`` objects to Anthropic tools."""
     out: list[dict[str, Any]] = []
@@ -639,7 +654,8 @@ class _AnthropicModels:
             body["system"] = system
         if json_mode and response_schema is not None:
             output_config["format"] = {
-                "type": "json_schema", "schema": schema_to_json_schema(response_schema),
+                "type": "json_schema",
+                "schema": _closed_objects(schema_to_json_schema(response_schema)),
             }
         if output_config:
             body["output_config"] = output_config
