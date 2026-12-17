@@ -154,6 +154,21 @@ def _reuse_into(world, project_key, *, statement_id="S1",
         " status, payload, public_id) VALUES (?,?,?,?,?,?,?,?)",
         [payload["id"], evaluation_id, "ker", "1688",
          "biological_plausibility", "pending", json.dumps(payload), None])
+    # The statement model: a use row (the link ``bank_ids_reused_into`` reads)
+    # on a statement with its one evidence item.
+    sid = acc.new_id()
+    store.conn.execute(
+        "INSERT INTO statement (id, public_id, claim, created_at) "
+        "VALUES (?,?,?,now())",
+        [sid, "PS-" + sid[:6], payload["claim"]])
+    store.conn.execute(
+        "INSERT INTO evidence_item (id, statement_id, pmcid, quote, created_at) "
+        "VALUES (?,?,?,?,now())", [acc.new_id(), sid, "PMC777", "a quote"])
+    store.conn.execute(
+        "INSERT INTO statement_use (id, statement_id, evaluation_id, subject_kind, "
+        "subject_id, axis, origin, reused_from_use_id) VALUES (?,?,?,?,?,?,?,?)",
+        [payload["id"], sid, evaluation_id, "ker", "1688",
+         "biological_plausibility", "bank", statement_id])
     store.conn.execute(
         "INSERT OR REPLACE INTO evaluation_projects VALUES (?,?,?,?)",
         [evaluation_id, world[project_key], datetime.now(timezone.utc), None])

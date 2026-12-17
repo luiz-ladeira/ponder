@@ -403,7 +403,7 @@ class _Shim:
 
 
 #: Tables with foreign keys, parents first. Everything else follows, any order.
-_PARENTS_FIRST = ("users", "projects", "project_members", "sessions")
+_PARENTS_FIRST = ("users", "projects", "project_members", "sessions", "statement")
 
 #: Legacy columns of user_validations (the split adds legacy_session).
 _VALIDATION_COLS = ("id", "evaluation_id", "user_session", "statement_id",

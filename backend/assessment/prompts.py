@@ -1145,6 +1145,40 @@ def build_entailment_prompt(items: str) -> str:
     )
 
 
+CLAIM_MATCH_SYSTEM = (
+    "You decide whether two findings from different papers are the same finding. You "
+    "see each claim with the quote it rests on. The quote carries the conditions the "
+    "short claim leaves out, so read both. A false match is worse than a missed one."
+)
+
+
+def build_claim_match_prompt(new: str, candidates: str) -> str:
+    """One new claim against up to five candidate claims, one call.
+
+    ``new`` is the new claim and its quote; ``candidates`` is one numbered block per
+    candidate, ``[n] CLAIM: ...`` then ``QUOTE: ...``.
+    """
+    return (
+        "NEW FINDING\n" + new + "\n\nCANDIDATES\n" + candidates + "\n\n"
+        "For each candidate say how the NEW finding relates to it.\n"
+        "  SAME       each claim entails the other, including the species, the system\n"
+        "             (in vivo, in vitro, human), the direction of the effect, and the\n"
+        "             magnitude or dose where one is given. Two papers that report the\n"
+        "             same finding in the same conditions.\n"
+        "  NARROWER   the new finding holds for a narrower case than the candidate\n"
+        "             (one species, one dose, one cell type) and agrees with it there.\n"
+        "  BROADER    the new finding holds for a wider case than the candidate.\n"
+        "  CONFLICT   same subject and conditions, opposite or incompatible result.\n"
+        "  DIFFERENT  anything else.\n"
+        "conditions_match is true only when species, system, direction and magnitude all\n"
+        "agree. When they do not, SAME is the wrong answer: use NARROWER, BROADER or\n"
+        "DIFFERENT. confidence is low, medium or high.\n\n"
+        'Answer with JSON only, one entry per candidate:\n'
+        '{"pairs": [{"ref": <n>, "verdict": "SAME"|"NARROWER"|"BROADER"|"DIFFERENT"|"CONFLICT",\n'
+        '   "conditions_match": true|false, "confidence": "low"|"medium"|"high"}]}\n'
+    )
+
+
 STATEMENT_RETRY_SYSTEM = (
     "You correct statements that failed the length and fidelity checks. Work only from "
     "the passage shown with each one."

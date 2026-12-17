@@ -236,6 +236,7 @@ def run_ker_assessment(
     # Last boundary before anything is written.
     _stop()
     store.save_evaluation(record)
+    assessor.match_claims(store, record.id, _log)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     report_path = output_dir / f"ker_{ker_id}_v{version}_report.md"

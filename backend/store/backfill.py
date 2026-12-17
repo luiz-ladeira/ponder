@@ -69,6 +69,17 @@ def backfill_quote_hashes(conn, *, apply: bool = False) -> dict:
                 f"payload=CAST(? AS JSON) WHERE {key}=?",
                 [sha, offsets, json.dumps(data, ensure_ascii=False), row_id])
         report[table] = n
+    # The statement model's copy (``evidence_item``) carries the quote in a column.
+    items = conn.execute(
+        "SELECT id, quote, char_start, char_end FROM evidence_item "
+        "WHERE quote_sha256 IS NULL").fetchall()
+    report["evidence_item"] = len(items)
+    if apply:
+        for item_id, quote, start, end in items:
+            conn.execute(
+                "UPDATE evidence_item SET quote_sha256=?, "
+                "quote_offsets=COALESCE(quote_offsets, ?) WHERE id=?",
+                [sha256_normalised(quote), f"{start}:{end}", item_id])
     return report
 
 
@@ -141,6 +152,12 @@ def backfill_licences(conn, *, lookup: Callable[[list[str]], dict],
                     report["by_licence"].get(licence.value, 0) + len(rows))
             if not apply:
                 continue
+            if table == "grounded_statements":
+                conn.execute(
+                    "UPDATE evidence_item SET source_licence=?, source_licence_url=? "
+                    "WHERE pmcid=? AND source_licence='UNKNOWN'"
+                    + _in(evaluation_ids, "origin_evaluation_id"),
+                    [licence.value, url, pmcid, *(evaluation_ids or [])])
             for row_id, payload in rows:
                 data = json.loads(payload)
                 data["source_licence"] = licence.value
@@ -163,10 +180,10 @@ def backfill_licences(conn, *, lookup: Callable[[list[str]], dict],
     return report
 
 
-def _in(evaluation_ids) -> str:
+def _in(evaluation_ids, column: str = "evaluation_id") -> str:
     if not evaluation_ids:
         return ""
-    return " AND evaluation_id IN (" + ",".join("?" * len(evaluation_ids)) + ")"
+    return f" AND {column} IN (" + ",".join("?" * len(evaluation_ids)) + ")"
 
 
 def _stamp_evaluation(conn, eval_id: str, pmcid: str, licence: Licence,

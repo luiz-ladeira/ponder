@@ -125,6 +125,18 @@ _SPECS: tuple[PromptSpec, ...] = (
         builder="prompts.build_entailment_prompt",
     ),
     PromptSpec(
+        prompt_id="claim_match",
+        title="Same finding in another paper (claim matching)",
+        phase="extraction",
+        purpose=(
+            "Compares one new claim, with its quote, against the few stored claims whose "
+            "wording is closest, one call per new claim. The answer is SAME, NARROWER, "
+            "BROADER, DIFFERENT or CONFLICT, with a flag for matching conditions. A SAME "
+            "goes to a review queue and joins nothing until a person confirms it."
+        ),
+        builder="prompts.build_claim_match_prompt",
+    ),
+    PromptSpec(
         prompt_id="statement_retry",
         title="Statement retry (length and fidelity caps)",
         phase="extraction",
@@ -592,6 +604,7 @@ def prompt_text(prompt_id: str) -> tuple[str | None, str]:
         "full_paper_extraction": "build_paper_dossier_prompt",
         "stance_recheck": "build_stance_recheck_prompt",
         "entailment_check": "build_entailment_prompt",
+        "claim_match": "build_claim_match_prompt",
         "statement_retry": "build_statement_retry_prompt",
         "evidence_appraisal": "build_evidence_appraisal_prompt",
         "ke_content": "build_ke_content_prompt",

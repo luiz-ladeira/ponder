@@ -167,6 +167,8 @@ MIGRATION_MODULES: tuple[str, ...] = (
     "backend.store.methods_db",    # migrations 17-23: KE-to-methods catalogue (NM-03)
     "backend.store.annotations_db",  # migrations 24-26: terms, stressors, retired ids (7G)
     "backend.store.paper_db",      # migration 39: paper study design (statement engine P4)
+    "backend.store.statement_model",  # migration 40: statement, evidence_item, statement_use (P6)
+    "backend.store.claim_links",   # migration 41: claim_links, claim_judgement, statement_embedding (P7)
     # 27 is RESERVED for NRL-03's build-identity columns (owner decision D-10).
     # It was 6 until the merge: the owner's resolution gives 6 to the entities
     # layer, so the reservation moved to the end of the numbering rather than
@@ -1881,16 +1883,26 @@ class CausalityStore:
         # relationship one without a second table.
         from backend.store.polymorphic_statements import subject_of
         subject_kind, subject_id = subject_of(record)
+        from backend.store import statement_model
+        have_use: set[str] = set()
         have_stmt: set[str] = set()
         have_bank: set[str] = set()
         if only_missing:
+            have_use = statement_model.use_ids_of(self.conn, record.id)
             have_stmt = {r[0] for r in self.conn.execute(
                 "SELECT id FROM grounded_statements WHERE evaluation_id=?",
                 [record.id]).fetchall()}
             have_bank = {r[0] for r in self.conn.execute(
                 "SELECT statement_id FROM statement_bank WHERE evaluation_id=?",
                 [record.id]).fetchall()}
-        for stmt in record.statements:
+        for position, stmt in enumerate(record.statements):
+            # The statement model is the source of truth; the legacy copies
+            # below are written beside it until P9 retires them.
+            if stmt.id not in have_use:
+                self._ensure_public_id(stmt)
+                statement_model.write_use(
+                    self.conn, stmt, subject_kind=subject_kind,
+                    subject_id=subject_id, position=position)
             if stmt.id not in have_stmt:
                 self._upsert_statement(stmt, subject_kind=subject_kind,
                                        subject_id=subject_id)
@@ -1920,7 +1932,14 @@ class CausalityStore:
         row = self.conn.execute(
             "SELECT payload FROM evaluations WHERE id=?", [eval_id]
         ).fetchone()
-        return EvaluationRecord.model_validate_json(row[0]) if row else None
+        if not row:
+            return None
+        record = EvaluationRecord.model_validate_json(row[0])
+        # The statement model is the source of truth for the statements: the
+        # payload copy keeps the status and the paper design it was saved with.
+        loaded = {s.id: s for s in self.get_statements(eval_id)}
+        record.statements = [loaded.get(s.id, s) for s in record.statements]
+        return record
 
     def visible_project_ids(self, caller) -> list[str] | None:
         """Projects this caller may read. None means "all" (an admin).
@@ -2123,10 +2142,12 @@ class CausalityStore:
             return {}
         placeholders = ",".join("?" for _ in ids)
         rows = self.conn.execute(
-            f"""SELECT gs.public_id, e.ker_id, e.id, e.version
-                  FROM grounded_statements gs
-                  JOIN evaluations e ON e.id = gs.evaluation_id
-                 WHERE gs.public_id IN ({placeholders})
+            f"""SELECT s.public_id, e.ker_id, e.id, e.version
+                  FROM statement_use u
+                  JOIN statement m ON m.id = u.statement_id
+                  JOIN statement s ON s.id = COALESCE(m.merged_into, m.id)
+                  JOIN evaluations e ON e.id = u.evaluation_id
+                 WHERE s.public_id IN ({placeholders})
                  ORDER BY e.ker_id, e.version DESC""",
             ids,
         ).fetchall()
@@ -2240,21 +2261,25 @@ class CausalityStore:
         return done
 
     def get_statements(self, evaluation_id: str) -> list[GroundedStatement]:
-        rows = self.conn.execute(
-            "SELECT payload, status FROM grounded_statements WHERE evaluation_id=?",
-            [evaluation_id],
-        ).fetchall()
-        stmts = []
-        for payload_json, status_col in rows:
-            s = GroundedStatement.model_validate_json(payload_json)
-            # status column is the source of truth (updated by save_validation)
-            try:
-                s.status = StatementStatus(status_col)
-            except ValueError:
-                pass
-            stmts.append(s)
-        self._overlay_paper_design(stmts)
-        return stmts
+        """The use view of every statement of one assessment, built from
+        ``statement``, ``evidence_item`` and ``statement_use`` (P6). The status is
+        the use's own, kept current by ``save_validation``; the study design is
+        the paper's current one."""
+        from backend.store import statement_model
+        return statement_model.load_for_evaluation(self.conn, evaluation_id)
+
+    def get_subject_statements(self, subject_kind: str,
+                               subject_id: str) -> list[GroundedStatement]:
+        """Every use of every statement for one relationship, key event or AOP."""
+        from backend.store import statement_model
+        return statement_model.load_for_subject(self.conn, subject_kind, subject_id)
+
+    def statement_items(self, statement_id: str,
+                        project_ids: list[str] | None) -> list[dict]:
+        """The evidence items of one statement that a viewer in ``project_ids``
+        may see (``None``: an administrator, everything)."""
+        from backend.store import statement_model
+        return statement_model.visible_items(self.conn, statement_id, project_ids)
 
     # ── paper design (statement engine P4) ───────────────────────────────────
 
@@ -2280,20 +2305,12 @@ class CausalityStore:
     def _overlay_paper_design(self, stmts: list[GroundedStatement]) -> None:
         """Show each statement the CURRENT design of its paper: a person may have
         confirmed it since the statement was grounded. Derived display only."""
-        from backend.assessment.paper_design import compact, display
-        papers = self.papers_by_pmcid(s.span.pmcid for s in stmts if s.span)
-        for s in stmts:
-            row = papers.get(s.span.pmcid) if s.span else None
-            if row:
-                s.paper_design = compact(row)
-                s.study_type = display(s.paper_design)
+        from backend.store import statement_model
+        statement_model._overlay_paper_design(self.conn, stmts)
 
     def get_accepted_statements(self, evaluation_id: str) -> list[GroundedStatement]:
-        rows = self.conn.execute(
-            "SELECT payload FROM grounded_statements WHERE evaluation_id=? AND status='accepted'",
-            [evaluation_id],
-        ).fetchall()
-        return [GroundedStatement.model_validate_json(r[0]) for r in rows]
+        return [s for s in self.get_statements(evaluation_id)
+                if s.status is StatementStatus.ACCEPTED]
 
     # ── statement bank (cross-evaluation reuse) ─────────────────────────────────
 
@@ -2412,7 +2429,21 @@ class CausalityStore:
             "consideration", "claim", "supports", "study_type", "pmcid", "mechanism",
             "validation_status", "payload",
         ]
-        return [dict(zip(cols, r)) for r in rows]
+        out = [dict(zip(cols, r)) for r in rows]
+        self._use_view_payloads(out)
+        return out
+
+    def _use_view_payloads(self, rows: list[dict]) -> None:
+        """Replace each bank row's payload with the use view built from the
+        statement model, so the bank hands out the object everything else reads.
+        A bank row with no use row keeps the payload it was banked with."""
+        from backend.store import statement_model
+        views = statement_model.load_by_use_ids(
+            self.conn, (r["statement_id"] for r in rows))
+        for r in rows:
+            view = views.get(r["statement_id"])
+            if view is not None:
+                r["payload"] = view.model_dump_json()
 
     def bank_ids_reused_into(self, project_ids: list[str] | None) -> set[str]:
         """Bank statement ids that were REUSED into any of these projects.
@@ -2420,11 +2451,9 @@ class CausalityStore:
         The other half of the bank's visibility rule. A project sees what it
         generated and what it carried in; this answers the second half.
 
-        ``reused_from_statement_id`` lives inside the stored payload rather
-        than in a column, so this reads the JSON. Copies written before that
-        field existed carry no link and are therefore not matched, which keeps
-        the rule fail-closed on historical data: an unlinked copy leaves the
-        bank row visible only inside the project that generated it.
+        ``statement_use.reused_from_use_id`` is the link. A use with no link
+        is not matched, which keeps the rule fail-closed: an unlinked copy
+        leaves the bank row visible only inside the project that generated it.
 
         ``None`` (an administrator) returns an empty set: an admin reaches the
         whole bank through its own route, not by widening this one.
@@ -2433,10 +2462,8 @@ class CausalityStore:
             return set()
         marks = ",".join("?" * len(project_ids))
         rows = self.conn.execute(
-            "SELECT DISTINCT json_extract_string(s.payload, "
-            "'$.reused_from_statement_id') "
-            "FROM grounded_statements s "
-            "WHERE s.evaluation_id IN (SELECT evaluation_id FROM "
+            "SELECT DISTINCT u.reused_from_use_id FROM statement_use u "
+            "WHERE u.evaluation_id IN (SELECT evaluation_id FROM "
             f"evaluation_projects WHERE project_id IN ({marks}))",
             list(project_ids)).fetchall()
         return {r[0] for r in rows if r[0]}
@@ -2508,6 +2535,7 @@ class CausalityStore:
             "source_licence", "source_licence_url", "payload",
         ]
         out = [dict(zip(cols, r)) for r in rows]
+        self._use_view_payloads(out)
         # The study type is the paper's CURRENT design (a person may have confirmed
         # it since the statement was written), as ``get_statements`` shows it.
         from backend.assessment.paper_design import compact, display
@@ -2599,10 +2627,7 @@ class CausalityStore:
         action_val = v.action.value if hasattr(v.action, 'value') else v.action
         self._insert_vote(v.id, v.evaluation_id, v.user_session, v.statement_id,
                           action_val, v.rationale, v.reason_code, v.timestamp)
-        self.conn.execute(
-            "UPDATE grounded_statements SET status=? WHERE id=?",
-            [action_val, v.statement_id],
-        )
+        self._set_status(v.statement_id, action_val)
         origin = self._reused_from(v.statement_id)
         if origin and origin != v.statement_id:
             entry = self.get_bank_entry(origin)
@@ -2612,6 +2637,15 @@ class CausalityStore:
                                   v.rationale, v.reason_code, v.timestamp)
                 self.refresh_bank_status(origin)
         self.refresh_bank_status(v.statement_id)
+
+    def _set_status(self, statement_id: str, status: str) -> None:
+        """A statement's own status: its use row (the source of truth) and the
+        legacy copy beside it."""
+        from backend.store import statement_model
+        statement_model.set_status(self.conn, statement_id, status)
+        self.conn.execute(
+            "UPDATE grounded_statements SET status=? WHERE id=?",
+            [status, statement_id])
 
     def _insert_vote(self, vote_id, evaluation_id, user_session, statement_id,
                      action, rationale, reason_code, timestamp) -> None:
@@ -2625,10 +2659,8 @@ class CausalityStore:
         )
 
     def _reused_from(self, statement_id: str) -> str | None:
-        row = self.conn.execute(
-            "SELECT json_extract_string(payload, '$.reused_from_statement_id') "
-            "FROM grounded_statements WHERE id=?", [statement_id]).fetchone()
-        return (row[0] or None) if row else None
+        from backend.store import statement_model
+        return statement_model.reused_from(self.conn, statement_id)
 
     def bank_votes(self, statement_id: str) -> list[tuple]:
         """Every vote on a statement, oldest first, as
@@ -2666,11 +2698,9 @@ class CausalityStore:
             self.conn.execute(
                 "UPDATE statement_bank SET validation_status=? WHERE statement_id=?",
                 [status, statement_id])
-            self.conn.execute(
-                "UPDATE grounded_statements SET status=? WHERE id=?",
-                # The statement enum has no 'unresolved'; it reads as pending.
-                [status if status in ("accepted", "rejected") else "pending",
-                 statement_id])
+            # The statement enum has no 'unresolved'; it reads as pending.
+            self._set_status(statement_id,
+                             status if status in ("accepted", "rejected") else "pending")
         return status
 
     def set_bank_override(self, statement_id: str, status: str | None) -> str | None:

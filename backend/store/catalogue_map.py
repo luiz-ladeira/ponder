@@ -78,6 +78,8 @@ TABLE_FILE: dict[str, str] = {
     **dict.fromkeys((
         "grounded_statements", "statement_bank", "user_validations",
         "statement_id_seq", "orphan_statements", "paper",
+        "statement", "evidence_item", "statement_use",
+        "claim_links", "claim_judgement", "statement_embedding",
     ), STATEMENTS),
     **dict.fromkeys((
         "users", "sessions", "stream_tickets", "projects", "project_members",

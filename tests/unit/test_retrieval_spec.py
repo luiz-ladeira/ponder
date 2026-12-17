@@ -299,6 +299,9 @@ def test_orchestrator_path_carries_a_complete_fingerprint(tmp_path: Path, monkey
             _FakeAssessor.seen["cancel_check"] = cancel_check
             return record
 
+        def match_claims(self, store, evaluation_id, progress_cb=None):
+            return {}
+
     monkeypatch.setattr(orch, "search_articles", _fake_search)
     monkeypatch.setattr(orch, "EpmcClient", _FakeEpmc)
     monkeypatch.setattr(orch, "JatsChunker", _FakeChunker)

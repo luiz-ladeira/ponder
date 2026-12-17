@@ -20,7 +20,9 @@ from tests.unit.test_statement_bank import _record, _stmt
 
 TABLE_PROBE = ("users", "projects", "evaluations", "grounded_statements",
                "statement_bank", "user_validations", "evaluation_projects",
-               "statement_id_seq", "schema_meta", "sessions")
+               "statement_id_seq", "schema_meta", "sessions",
+               "statement", "evidence_item", "statement_use",
+               "claim_links", "claim_judgement", "statement_embedding")
 
 
 def build_legacy(tmp_path: Path, name: str = "causality.duckdb") -> dict:

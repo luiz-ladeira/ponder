@@ -26,6 +26,22 @@ describe('StatementCard', () => {
     expect(screen.getByText('§1.2')).toBeTruthy()
   })
 
+  it('shows an n papers chip, one row per paper with a secondary mark, and related statements', () => {
+    const papers = [
+      { pmcid: 'PMC999', quote: 'X was inhibited and Y fell.', section_xpath: 'body/sec[1]', key_start: 0, key_end: 1 },
+      { pmcid: 'PMC555', quote: 'A review of X.', section_xpath: 'body/sec[2]', secondary: true },
+    ]
+    render(<StatementCard
+      statement={{ ...stmt, n_papers: 2, papers, related: [{ public_id: 'PS9', claim: 'Broader.', kind: 'broader' }] }}
+      onValidate={vi.fn()} />)
+    expect(screen.getByText('2 papers')).toBeTruthy()
+    expect(screen.queryByTestId('paper-rows')).toBeNull()
+    fireEvent.click(screen.getByText('Details'))
+    expect(screen.getByTestId('paper-rows').querySelectorAll('li')).toHaveLength(2)
+    expect(screen.getByText('secondary')).toBeTruthy()
+    expect(screen.getByText(/broader PS9/)).toBeTruthy()
+  })
+
   it('shows one Context chip for a context stance', () => {
     render(<StatementCard statement={{ ...stmt, supports: false, stance: 'context' }} onValidate={vi.fn()} />)
     expect(screen.getByText('Context')).toBeTruthy()

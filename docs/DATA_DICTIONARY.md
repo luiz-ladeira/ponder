@@ -442,6 +442,71 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 
 Statements and the validation votes cast on them (`user_validations`). Shareable only through the filtered release export; a vote is attributed by user id, never by name.
 
+### `claim_judgement`
+
+| column | type | description |
+|---|---|---|
+| `item_id` | VARCHAR | the evidence item that was judged |
+| `statement_id` | VARCHAR | the candidate statement it was judged against |
+| `prompt_hash` | VARCHAR | SHA-256 of the judge prompt that was used |
+| `verdict` | VARCHAR | SAME, NARROWER, BROADER, DIFFERENT or CONFLICT |
+| `conditions_match` | BOOLEAN | whether species, system, direction and magnitude all match |
+| `confidence` | VARCHAR | low, medium or high |
+| `judge_model` | VARCHAR | the model that judged the pair |
+| `cosine` | DOUBLE | cosine similarity of the two claims |
+| `judged_at` | TIMESTAMP WITH TIME ZONE | when the judgement was made |
+
+### `claim_links`
+
+| column | type | description |
+|---|---|---|
+| `id` | VARCHAR | primary key of one match decision |
+| `item_id` | VARCHAR | the evidence item that was matched |
+| `statement_id` | VARCHAR | the statement it was matched to |
+| `from_statement_id` | VARCHAR | the statement the item stood under before a merge; an undo moves it back |
+| `kind` | VARCHAR | same, narrower, broader, conflict or exact_span |
+| `method` | VARCHAR | exact_span, llm_judge or human |
+| `score` | DOUBLE | cosine similarity of the two claims when the pair was found |
+| `confidence` | VARCHAR | the judge's confidence: low, medium or high |
+| `judge_model` | VARCHAR | the model that judged the pair |
+| `prompt_hash` | VARCHAR | SHA-256 of the judge prompt that was used |
+| `decided_by` | VARCHAR | the user id of the person who decided; empty for a decision by the system |
+| `decided_at` | TIMESTAMP WITH TIME ZONE | when the link took effect; empty while it waits in the review queue |
+| `undone_at` | TIMESTAMP WITH TIME ZONE | when it was rejected or undone; empty while it stands or waits |
+| `created_at` | TIMESTAMP WITH TIME ZONE | when the pair was first logged |
+
+### `evidence_item`
+
+| column | type | description |
+|---|---|---|
+| `id` | VARCHAR | primary key of one evidence item |
+| `statement_id` | VARCHAR | the statement this quote backs |
+| `origin_evaluation_id` | VARCHAR | the assessment that introduced the item: decides who may see it |
+| `pmcid` | VARCHAR | the paper the quote is from |
+| `paragraph_index` | INTEGER | paragraph of the paper that holds the quote |
+| `sentence_start` | INTEGER | first sentence of the quote in that paragraph, inclusive |
+| `sentence_end` | INTEGER | last sentence of the quote in that paragraph, inclusive |
+| `section_xpath` | VARCHAR | where in the paper the paragraph sits, for example body/sec[2]/p[3] |
+| `char_start` | INTEGER | start of the quote in the paragraph |
+| `char_end` | INTEGER | end of the quote in the paragraph |
+| `quote` | VARCHAR | the verbatim quote, stored at write time and never regenerated |
+| `key_start` | INTEGER | start of the key phrase in the quote, inclusive |
+| `key_end` | INTEGER | end of the key phrase in the quote, exclusive |
+| `table_ref_json` | VARCHAR | for table evidence: row label, column header and cell value, as JSON |
+| `quote_sha256` | VARCHAR | SHA-256 of the normalised quote, for re-checking it against the paper |
+| `context_sha256` | VARCHAR | SHA-256 of the normalised paragraph the quote sits in |
+| `quote_offsets` | VARCHAR | the quote's character offsets in that paragraph, as start:end |
+| `segmenter` | VARCHAR | name and version of the sentence segmenter that cut the offsets |
+| `model_quote` | VARCHAR | what the model pointed at, before the span was widened to whole sentences |
+| `span_vocabulary` | VARCHAR | sentence when the model named sentences, char when it gave text |
+| `source_licence` | VARCHAR | licence of the source paper when the quote was grounded; UNKNOWN is the most restrictive |
+| `source_licence_url` | VARCHAR | the licence URL the metadata gave, when there was one |
+| `licence_checked_at` | TIMESTAMP WITH TIME ZONE | when the licence was read |
+| `extraction_runs` | INTEGER | how many independent extractions of this passage were seen; advisory |
+| `system_override` | VARCHAR | a paper_system code, only when the paper mixes systems and this passage is another one |
+| `system_override_quote` | VARCHAR | the exact sentence that shows that other system |
+| `created_at` | TIMESTAMP WITH TIME ZONE | when the item was stored |
+
 ### `grounded_statements`
 
 | column | type | description |
@@ -492,6 +557,16 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `design_paragraph` | INTEGER | Index of the paragraph that holds that sentence. |
 | `checked_at` | TIMESTAMP WITH TIME ZONE | When the design was assigned or last confirmed. |
 
+### `statement`
+
+| column | type | description |
+|---|---|---|
+| `id` | VARCHAR | primary key of one statement |
+| `public_id` | VARCHAR | the citable PS code, issued once and never re-issued |
+| `claim` | VARCHAR | the finding in one short sentence |
+| `created_at` | TIMESTAMP WITH TIME ZONE | when the statement was first stored |
+| `merged_into` | VARCHAR | the statement it was merged into when its only paper joined another claim; NULL for a live statement |
+
 ### `statement_bank`
 
 | column | type | description |
@@ -520,12 +595,55 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `quote_offsets` | VARCHAR | The quote's character offsets in that paragraph, as start:end. |
 | `admin_override` | VARCHAR | An administrator's ruling (accepted or rejected) that wins over the votes; empty when the votes decide. Every change is in the admin audit. |
 
+### `statement_embedding`
+
+| column | type | description |
+|---|---|---|
+| `statement_id` | VARCHAR | the statement the vector is for |
+| `model` | VARCHAR | the embedding model that made it |
+| `vector` | BLOB | the unit-length vector as float32 bytes |
+| `created_at` | TIMESTAMP WITH TIME ZONE | when it was stored |
+
 ### `statement_id_seq`
 
 | column | type | description |
 |---|---|---|
 | `prefix` | VARCHAR | The identifier prefix being allocated. |
 | `next_value` | INTEGER | The next number that prefix will hand out. |
+
+### `statement_use`
+
+| column | type | description |
+|---|---|---|
+| `id` | VARCHAR | the id of the GroundedStatement this row is the use view of |
+| `statement_id` | VARCHAR | the statement that is used |
+| `evaluation_id` | VARCHAR | the assessment the use belongs to, when there is one |
+| `subject_kind` | VARCHAR | what the use is for: ker, ke or aop |
+| `subject_id` | VARCHAR | the relationship, key event or AOP id |
+| `axis` | VARCHAR | the question the statement speaks to here (the consideration key) |
+| `position` | INTEGER | order of the statement inside its assessment |
+| `stance` | VARCHAR | supports, contradicts or context, toward this subject |
+| `counter_reason` | VARCHAR | why it contradicts; empty unless the stance is contradicts |
+| `stance_by` | VARCHAR | who set the stance: llm, rule or human |
+| `stance_status` | VARCHAR | auto, check (the blind second pass disagreed) or confirmed |
+| `stance_basis` | VARCHAR | about ten words naming the observed fact the stance rests on |
+| `ke_end` | VARCHAR | which end the claim is about: upstream, downstream or link |
+| `origin` | VARCHAR | epmc when grounded in this run, bank when imported from another |
+| `reused_from_use_id` | VARCHAR | for an imported use: the use it was imported from |
+| `reused_from_evaluation_id` | VARCHAR | for an imported use: the assessment that first grounded it |
+| `reused_from_ker_id` | VARCHAR | for an imported use: the relationship that first grounded it |
+| `bank_validation_status` | VARCHAR | the status the statement held in the bank when it was imported |
+| `mechanism_similarity` | DOUBLE | for an imported use: the 0 to 1 mechanism match score |
+| `local_status` | VARCHAR | pending, accepted or rejected for THIS use |
+| `selected_for_rating` | BOOLEAN | whether a rating call was shown this use |
+| `selection_rank` | INTEGER | rank inside its axis and stance under the selection order |
+| `scope_verdict` | VARCHAR | the scope reviewer's verdict on this use |
+| `scope_reason` | VARCHAR | the reviewer's reason |
+| `scope_excluded` | BOOLEAN | whether the scope flag removed it from selection |
+| `gate` | VARCHAR | the statement gate checks this use failed, as a JSON list |
+| `entailment` | VARCHAR | claim against its own quote: entails, partial, contradicts or unrelated |
+| `corroborated_by_json` | VARCHAR | assessments whose banked statements were merged into this one, as JSON |
+| `study_design_tier` | INTEGER | legacy design tier, metadata only |
 
 ### `user_validations`
 

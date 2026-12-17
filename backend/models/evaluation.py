@@ -225,6 +225,18 @@ class GroundedStatement(BaseModel):
     quote_sha256: str | None = None
     context_sha256: str | None = None
     quote_offsets: str | None = None
+    #: The distinct papers behind the statement that the viewing assessment may see,
+    #: filled by the loader from the evidence items (statement engine P7). Derived,
+    #: so it is not stored in any payload; empty on a statement built in memory,
+    #: where ``papers`` falls back to the statement's own span.
+    paper_pmcids: list[str] = Field(default_factory=list, exclude=True)
+
+    @property
+    def papers(self) -> list[str]:
+        """The paper count's source: the loaded papers, else the span's own paper."""
+        if self.paper_pmcids:
+            return self.paper_pmcids
+        return [self.span.pmcid] if self.span and self.span.pmcid else []
 
     @model_validator(mode="before")
     @classmethod

@@ -205,10 +205,10 @@ def test_schema_meta_is_recorded_per_file(legacy, monkeypatch):
         assert got <= legacy_versions
     # Per-file ceilings: the console takes the global numbers 33 to 36, 37
     # drops wiki_span and 42 adds the method performance columns, so the assessments file ends at 42, users at 33 and
-    # statements ends at 39 (38: the vote rule columns; 39: paper).
+    # statements ends at 41 (41: claim links; 38: the vote rule columns; 39: paper; 40: the statement model).
     assert max(r[0] for r in _rows(d / MAIN, "SELECT version FROM schema_meta")) == 42
     assert {r[0] for r in _rows(d / "causality.statements.duckdb",
-                                "SELECT version FROM schema_meta")} == {1, 13, 32, 38, 39}
+                                "SELECT version FROM schema_meta")} == {1, 13, 32, 38, 39, 40, 41}
     assert {r[0] for r in _rows(d / "causality.users.duckdb",
                                 "SELECT version FROM schema_meta")} == {1, 6, 28, 33}   # 28: users.deleted_at (step 5); 33: projects.start_mode (console)
 

@@ -114,14 +114,23 @@ def select_for_rating(record: Any, cap: int,
                               "selected": 0, "cut": 0}
     for (key, stance), group in buckets.items():
         group.sort(key=lambda s: _sort_key(s, ranks))
-        if stance == "context":
-            limit = CONTEXT_CAP
-        else:
-            limit = len(group) if cap is None or cap <= 0 else cap
+        everything = stance != "context" and (cap is None or cap <= 0)
+        limit = CONTEXT_CAP if stance == "context" else (
+            len(group) if everything else cap)
+        # The budget counts PAPERS (owner decision 15 B): a statement costs the
+        # papers behind it, so one claim backed by three papers is not three
+        # times cheaper than three claims. Statements are taken in order while
+        # they fit; a statement that does not fit is kept, not rated.
+        used, n_sel = 0, 0
         for i, s in enumerate(group):
+            cost = 1 if everything or stance == "context" else max(1, len(s.papers))
+            fits = everything or (used + cost <= limit) or (used == 0 and limit > 0)
             s.selection_rank = i
-            s.selected_for_rating = i < limit
-        n_sel = min(limit, len(group))
+            s.selected_for_rating = fits
+            if fits:
+                used += cost
+                n_sel += 1
+        limit = limit if not everything else len(group)
         label = f"{key}{_STANCE_MARK[stance]}"
         report["buckets"][label] = {
             "admitted": len(group),

@@ -135,18 +135,16 @@ def _rank_by_similarity(query_text: str, candidates: list[dict]) -> list[tuple[d
     """Cosine similarity of query mechanism vs each candidate. Degrades to [] on any
     embedding failure (e.g. model unavailable offline)."""
     try:
-        import numpy as np
-        from sentence_transformers import SentenceTransformer
+        from backend.assessment import embedder
 
-        model = SentenceTransformer(_EMBED_MODEL)
         cand_texts = [_candidate_text(c) for c in candidates]
         keep = [(c, t) for c, t in zip(candidates, cand_texts) if t]
         if not keep:
             return []
         cands = [c for c, _ in keep]
         texts = [t for _, t in keep]
-        q_emb = model.encode([query_text], normalize_embeddings=True)
-        c_emb = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+        q_emb = embedder.encode([query_text])
+        c_emb = embedder.encode(texts)
         sims = (c_emb @ q_emb.T).flatten()
         scored = sorted(zip(cands, (float(s) for s in sims)), key=lambda x: x[1], reverse=True)
         return scored

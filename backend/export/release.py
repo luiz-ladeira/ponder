@@ -131,7 +131,13 @@ def build_release(store, dest_dir: str) -> dict:
                 "ORDER BY id").fetchall():
             if not public(table, kind, eid):
                 continue
-            rec = _scrub(json.loads(payload))
+            data = json.loads(payload)
+            if table == "evaluations":
+                # The embedded statements are the loader's, not the stored copy.
+                stmts = store.get_statements(eid)
+                if stmts:
+                    data["statements"] = [json.loads(x.model_dump_json()) for x in stmts]
+            rec = _scrub(data)
             rec = release_quotes(rec, rec.get("articles_metadata"))
             assessments.append({"kind": kind, "id": eid, "record": rec})
             if snap:
@@ -146,16 +152,17 @@ def build_release(store, dest_dir: str) -> dict:
                 exported_ker.append(eid)
 
     for eid in exported_ker:
-        for sid, payload in conn.execute(
-                "SELECT id, CAST(payload AS VARCHAR) FROM grounded_statements "
-                "WHERE evaluation_id=? ORDER BY id", [eid]).fetchall():
+        # Through the loader (the statement model), the same use view every
+        # other reader gets, never a stored copy.
+        for stmt in sorted(store.get_statements(eid), key=lambda s: s.id):
+            sid = stmt.id
             votes = conn.execute(
                 "SELECT action, user_session, CAST(timestamp AS VARCHAR), "
                 "rationale FROM user_validations WHERE statement_id=? "
                 "ORDER BY timestamp", [sid]).fetchall()
             counts, _ = summarise(votes)      # counts only: no voters, no text
             statements.append({"id": sid, "evaluation_id": eid,
-                               "statement": release_quotes(_scrub(json.loads(payload))),
+                               "statement": release_quotes(_scrub(json.loads(stmt.model_dump_json()))),
                                "validation": counts})
 
     files = {"assessments.jsonl": assessments, "statements.jsonl": statements}

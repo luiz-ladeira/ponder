@@ -10,6 +10,14 @@ catalogues; flag-off, the same queries run on the one file):
 
 ``orphan_statement``
     a ``grounded_statements`` row (subject_kind 'ker') whose assessment is gone.
+``orphan_use``
+    a ``statement_use`` row (subject_kind 'ker') whose assessment is gone. The
+    statement and its evidence items stay (they are the reusable evidence);
+    ``move_orphans`` deletes the use.
+``use_missing``
+    an assessment whose stored payload lists a statement that has no
+    ``statement_use`` row: a save stopped part-way. Resumed like
+    ``statement_missing``.
 ``bank_without_statement``
     a ``statement_bank`` row with no ``grounded_statements`` row while its
     assessment STILL EXISTS: a writer stopped between the two. Resumed by
@@ -76,9 +84,9 @@ log = logging.getLogger(__name__)
 
 #: Kinds that block an export and need attention.
 ACTIONABLE = frozenset({
-    "orphan_statement", "bank_without_statement", "dangling_link",
-    "dangling_item", "unlinked_assessment", "statement_missing",
-    "bank_missing"})
+    "orphan_statement", "orphan_use", "use_missing", "bank_without_statement",
+    "dangling_link", "dangling_item", "unlinked_assessment",
+    "statement_missing", "bank_missing"})
 #: Reported, never blocking.
 INFORMATION = frozenset({"bank_survivor", "unknown_user_id", "non_user_label"})
 
@@ -91,7 +99,7 @@ _UUID = ("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
 #: Columns that name a user, in the assessment-side tables.
 _USER_COLUMNS = ("created_by", "deleted_by", "curated_by", "linked_by",
                  "confirmed_by", "asserted_by", "retired_by",
-                 "visibility_confirmed_by", "design_by")
+                 "visibility_confirmed_by", "design_by", "decided_by")
 
 
 class ReconcileFailed(RuntimeError):
@@ -209,6 +217,14 @@ def reconcile(store, *, min_age_s: int = 300, now: datetime | None = None,
         add("orphan_statement", "grounded_statements", sid,
             f"assessment {eid} is missing", age)
 
+    # 1b. uses whose assessment is gone (the statement model) -----------------
+    for uid, eid in cur.execute(
+            "SELECT u.id, u.evaluation_id FROM statement_use u "
+            "WHERE u.subject_kind = 'ker' AND u.evaluation_id IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM evaluations e "
+            "WHERE e.id = u.evaluation_id)").fetchall():
+        add("orphan_use", "statement_use", uid, f"assessment {eid} is missing")
+
     # 2. bank rows without statements ----------------------------------------
     for sid, eid, age_raw, has_eval in cur.execute(
             "SELECT b.statement_id, b.evaluation_id, date_diff('second', "
@@ -228,23 +244,28 @@ def reconcile(store, *, min_age_s: int = 300, now: datetime | None = None,
 
     # 2b. a save that stopped part-way: the payload (written first) lists
     # statements or bank rows the later writes never produced ----------------
-    for eid, sid, origin, age_raw, has_stmt, has_bank in cur.execute(
+    for eid, sid, origin, age_raw, has_stmt, has_bank, has_use in cur.execute(
             "SELECT e.id, je.value->>'id', coalesce(je.value->>'origin', "
             "'epmc'), date_diff('second', e.created_at, ?::TIMESTAMPTZ), "
             "EXISTS (SELECT 1 FROM grounded_statements g WHERE g.id = "
             "je.value->>'id'), EXISTS (SELECT 1 FROM statement_bank b WHERE "
-            "b.statement_id = je.value->>'id') FROM evaluations e, "
+            "b.statement_id = je.value->>'id'), EXISTS (SELECT 1 FROM "
+            "statement_use u WHERE u.id = je.value->>'id') FROM evaluations e, "
             "json_each(e.payload::JSON, '$.statements') je "
             "WHERE je.value->>'id' IS NOT NULL", [now]).fetchall():
-        if has_stmt and (has_bank or origin == "bank"):
+        if has_use and has_stmt and (has_bank or origin == "bank"):
             continue
         age = _age(age_raw)
         if young(age):
             report.skipped_young += 1
-        elif not has_stmt:
+            continue
+        if not has_use:
+            add("use_missing", "statement_use", sid,
+                f"assessment {eid} lists it but it was never stored", age)
+        if not has_stmt:
             add("statement_missing", "grounded_statements", sid,
                 f"assessment {eid} lists it but it was never stored", age)
-        else:
+        elif not (has_bank or origin == "bank"):
             add("bank_missing", "statement_bank", sid,
                 f"statement of assessment {eid} has no bank row", age)
     # 3. links to nothing -----------------------------------------------------
@@ -369,7 +390,7 @@ def _repair(store, report: ReconcileReport, *, move_orphans: bool,
             ok = cur.execute("SELECT count(*) FROM evaluation_projects WHERE "
                              "evaluation_id = ?", [f.id]).fetchone()[0]
             f.action = "relinked" if ok else "no origin project to link to"
-        elif (f.kind in ("statement_missing", "bank_missing")
+        elif (f.kind in ("statement_missing", "bank_missing", "use_missing")
               and "complete_saves" in rules):
             eid = _assessment_of(cur, f)
             record = store.get_evaluation(eid) if eid else None
@@ -378,6 +399,9 @@ def _repair(store, report: ReconcileReport, *, move_orphans: bool,
             else:
                 store._write_statements(record, only_missing=True)
                 f.action = "completed"
+        elif f.kind == "orphan_use" and move_orphans:
+            cur.execute("DELETE FROM statement_use WHERE id = ?", [f.id])
+            f.action = "deleted"
         elif f.kind == "orphan_statement" and move_orphans:
             if not cur.execute(
                     "SELECT count(*) FROM duckdb_tables() WHERE table_name = "

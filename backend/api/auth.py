@@ -927,6 +927,14 @@ def install_policy_middleware(app, store):
                 if not pids:
                     return JSONResponse(status_code=404,
                                         content={"detail": "Statement not found"})
+            elif "link_id" in params:
+                # A claim link belongs to the project that assessed its new quote.
+                from backend.store import claim_links
+                origin = claim_links.origin_evaluation(store.conn, params["link_id"])
+                pids = store.projects_of_evaluation(origin) if origin else []
+                if not pids:
+                    return JSONResponse(status_code=404,
+                                        content={"detail": "Not found"})
             else:
                 # NA-05. An AOP evaluation, a key event evaluation and an
                 # authored entity each live in a project too, through

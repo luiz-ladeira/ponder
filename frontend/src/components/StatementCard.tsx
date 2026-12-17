@@ -2,6 +2,21 @@ import { useState } from 'react'
 import { paperUrl } from '../links'
 import { HeldBack, RejectPicker, type VoteSummary } from './RejectReason'
 
+export interface PaperRow {
+  pmcid: string
+  url?: string | null
+  section_xpath?: string | null
+  quote: string
+  key_start?: number | null
+  key_end?: number | null
+  /** A review or guideline: secondary evidence. */
+  secondary?: boolean
+}
+
+const RELATED_LABEL: Record<string, string> = {
+  narrower: 'narrower', broader: 'broader', conflict: 'conflicting',
+}
+
 interface Statement {
   id: string
   /** Readable, reuse-stable statement code. */
@@ -34,6 +49,11 @@ interface Statement {
   mechanism_similarity?: number | null
   // Additive roadmap fields; absent until their backend item lands.
   corroboration_count?: number | null   // R-16
+  /** One row per paper behind this statement; counted, never folded into a rating. */
+  n_papers?: number | null
+  papers?: PaperRow[] | null
+  /** Narrower, broader or conflicting statements, shown but never counted. */
+  related?: { public_id?: string | null; claim: string; kind: string }[] | null
   /** The vote tally the API returns, when it sends one. */
   validation?: VoteSummary | null
 }
@@ -176,6 +196,12 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
                 fontSize: 11, background: '#f0f1ee', color: '#3f464c', padding: '1px 8px', borderRadius: 10,
               }}>✓×{s.corroboration_count} corroborated</span>
             )}
+            {(s.n_papers ?? 0) > 0 && (
+              <span
+                title="Distinct papers behind this statement. A count only; it does not raise a rating."
+                style={{ fontSize: 11, background: '#f0f1ee', color: '#3f464c', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }}
+              >{s.n_papers} {s.n_papers === 1 ? 'paper' : 'papers'}</span>
+            )}
             {designChips(s.study_type).map((c) => (
               <span key={c.text} style={c.waiting
                 ? { fontSize: 11, background: '#fbefd0', color: '#7a5a12', border: '1px solid #e8d49a', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }
@@ -254,6 +280,37 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
                   >copy</button>
                 </>
               )}
+            </p>
+          )}
+          {open && (s.papers?.length ?? 0) > 1 && (
+            <ul data-testid="paper-rows" style={{ listStyle: 'none', margin: '6px 0 0', padding: 0 }}>
+              {s.papers!.map((p) => (
+                <li key={p.pmcid} style={{ fontSize: 11.5, color: '#4b5157', marginBottom: 4, overflowWrap: 'anywhere' }}>
+                  <a href={p.url || paperUrl(p.pmcid)} target="_blank" rel="noreferrer"
+                     style={{ color: '#3f464c' }}>{p.pmcid}</a>
+                  {sectionLabel(p.section_xpath) && ` · ${sectionLabel(p.section_xpath)}`}
+                  {p.secondary && (
+                    <span title="A review or guideline: secondary evidence"
+                          style={{ marginLeft: 6, fontSize: 10.5, background: '#fbefd0', color: '#7a5a12', padding: '0 6px', borderRadius: 8 }}>secondary</span>
+                  )}
+                  {' · '}
+                  <a href={p.url || paperUrl(p.pmcid)} target="_blank" rel="noreferrer"
+                     style={{ color: '#3f464c', textDecoration: 'none' }}>open in paper ↗</a>
+                  <div style={{ fontStyle: 'italic', borderLeft: '3px solid #c9ccc6', paddingLeft: 8 }}>
+                    "<KeyedQuote quote={p.quote} start={p.key_start} end={p.key_end} />"
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(s.related?.length ?? 0) > 0 && (
+            <p style={{ fontSize: 11.5, color: '#4b5157', marginTop: 4 }}>
+              Related:{' '}
+              {s.related!.map((r, i) => (
+                <span key={`${r.public_id}-${r.kind}`} title={r.claim}>
+                  {i > 0 && '; '}{RELATED_LABEL[r.kind] || r.kind} {r.public_id || ''}
+                </span>
+              ))}
             </p>
           )}
           {otherKers.length > (currentEvaluationId ? 0 : 1) && (

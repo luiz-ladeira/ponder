@@ -757,6 +757,8 @@ def make_admin(store, current_caller, require_admin, public_user):
             store.conn.execute(
                 "DELETE FROM evaluation_projects WHERE evaluation_id=?", [eid])
             store.conn.execute(
+                "DELETE FROM statement_use WHERE evaluation_id=?", [eid])
+            store.conn.execute(
                 "DELETE FROM grounded_statements WHERE evaluation_id=?", [eid])
             store.conn.execute(
                 "DELETE FROM corpus_manifest WHERE evaluation_id=?", [eid])
@@ -806,6 +808,8 @@ def make_admin(store, current_caller, require_admin, public_user):
         # CHILD FIRST (database separation, step 4): link (users file), then
         # statements (statements file), then the assessment (assessments file).
         store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id=?",
+                           [eval_id])
+        store.conn.execute("DELETE FROM statement_use WHERE evaluation_id=?",
                            [eval_id])
         store.conn.execute("DELETE FROM grounded_statements WHERE evaluation_id=?",
                            [eval_id])

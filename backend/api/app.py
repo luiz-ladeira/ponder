@@ -3208,16 +3208,22 @@ async def get_graph(eval_id: str):
 
 
 @app.get("/evaluation/{eval_id}/statements")
-async def get_statements(eval_id: str):
+async def get_statements(eval_id: str, request: Request):
     """The statements of one evaluation, each with every relationship it appears in.
 
     A statement reused from the bank keeps the code it was first given, so the
-    relationship list is a lookup over where it has actually been used.
+    relationship list is a lookup over where it has actually been used. Each also
+    lists the papers behind it that the caller may see (``papers``, one row per
+    paper, reviews and guidelines marked ``secondary``) and the statements linked
+    as related, which are never counted.
     """
     from backend.retrieval.links import paper_url
+    from backend.store import claim_links
 
     record = _store.get_evaluation(eval_id)
     stmts = _store.get_statements(eval_id)
+    card = claim_links.card_evidence(
+        _store.conn, eval_id, _store.visible_project_ids(request.state.caller))
     meta_by_pmcid = {
         m.get("pmcid"): m for m in ((record.articles_metadata if record else None) or [])
     }
@@ -3230,6 +3236,12 @@ async def get_statements(eval_id: str):
         d["source_url"] = paper_url(pmcid, meta.get("pmid"), meta.get("doi"))
         d["pmid"] = meta.get("pmid")
         d["appears_in_kers"] = appears.get(s_.public_id or "") or []
+        extra = card.get(s_.id) or {"papers": [], "related": []}
+        d["papers"] = [{**p, "url": paper_url(p["pmcid"], (meta_by_pmcid.get(p["pmcid"]) or {}).get("pmid"),
+                                              (meta_by_pmcid.get(p["pmcid"]) or {}).get("doi"))}
+                       for p in extra["papers"]]
+        d["n_papers"] = len(d["papers"])
+        d["related"] = extra["related"]
         out.append(d)
     return out
 
@@ -3569,6 +3581,60 @@ async def validate_bank_statement(statement_id: str, req: BankValidationRequest,
     _store.save_validation(v)
     _store.mark_stale(entry["evaluation_id"])
     return {"ok": True, "validation_status": action.value, "source_evaluation_id": entry["evaluation_id"]}
+
+
+# ── one claim, many papers: the review queue (statement engine P7) ───────────
+
+def _caller_projects(request: Request) -> list[str] | None:
+    """The projects whose evidence the caller may see; None means everything."""
+    return _store.visible_project_ids(request.state.caller)
+
+
+@app.get("/claim-links/queue")
+async def claim_link_queue(request: Request):
+    """Possible same-claim pairs waiting for a person, limited to evidence the
+    caller may see. The decision routes below need the validate right."""
+    from backend.store import claim_links
+    return {"queue": claim_links.queue(_store.conn, _caller_projects(request))}
+
+
+def _decide_link(request: Request, link_id: str, verb: str):
+    from backend.store import accounts as acc, claim_links
+    caller = request.state.caller
+    reviewer = _reviewer_id(request)
+    try:
+        link = getattr(claim_links, verb)(_store.conn, link_id, reviewer)
+    except LookupError:
+        raise HTTPException(404, "Not found") from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    acc.record_audit(_store.conn, actor=caller, action=f"claim_link.{verb}",
+                     subject_kind="claim_link", subject_id=link_id, field="state",
+                     before="pending" if verb != "undo" else "in force",
+                     after={"confirm": "in force", "reject": "rejected",
+                            "undo": "undone"}[verb],
+                     note=f"item {link['item_id']} / statement {link['statement_id']}")
+    origin = claim_links.origin_evaluation(_store.conn, link_id)
+    if origin:
+        _store.mark_stale(origin)
+    return {"ok": True, "link": link}
+
+
+@app.post("/claim-links/{link_id}/confirm")
+async def confirm_claim_link(link_id: str, request: Request):
+    """The new quote joins the existing statement: the claim now has one more paper."""
+    return _decide_link(request, link_id, "confirm")
+
+
+@app.post("/claim-links/{link_id}/reject")
+async def reject_claim_link(link_id: str, request: Request):
+    return _decide_link(request, link_id, "reject")
+
+
+@app.post("/claim-links/{link_id}/undo")
+async def undo_claim_link(link_id: str, request: Request):
+    """Take a merge back. Moves the quote to the statement it came from."""
+    return _decide_link(request, link_id, "undo")
 
 
 @app.post("/evaluation/{eval_id}/validate")
@@ -4613,6 +4679,9 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         # Into the project the run was started from, not the Legacy default:
         # work saved outside the caller's projects is work they cannot reopen.
         _store.save_evaluation(record, project_id=_jobs.get(job_id, {}).get("project_id"))
+        # One claim, many papers: match the stored statements to the claims already
+        # held. Needs the rows in the store, never fails the run (statement engine P7).
+        await asyncio.to_thread(assessor.match_claims, _store, record.id, progress)
         step("assess", "done")
         step("done", "done")
         _jobs[job_id]["status"] = "done"

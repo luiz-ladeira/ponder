@@ -392,14 +392,17 @@ def build_evidence_context(record: EvaluationRecord) -> dict:
             "context": [_summ(s) for s in context],
             "counter_by_reason": counter_by_reason,
             "n_admitted_context": sum(1 for s in relevant if s.stance is Stance.CONTEXT),
-            "n_sources": len({s.span.pmcid for s in supporting}),
+            # Distinct PAPERS across the evidence items of the supporting uses: a
+            # statement backed by three papers counts three, two statements from
+            # one paper count one (statement engine P7).
+            "n_sources": len({p for s in supporting for p in s.papers}),
             "has_counter": len(counter) > 0,
             # Admitted-but-unselected, so a narrative can say so and the UI can show it.
             "n_admitted_supporting": len(admitted_supporting),
             "n_admitted_counter": len(admitted_counter),
             "n_unselected": (len(admitted_supporting) - len(supporting)
                              + len(admitted_counter) - len(counter)),
-            "n_admitted_sources": len({s.span.pmcid for s in admitted_supporting}),
+            "n_admitted_sources": len({p for s in admitted_supporting for p in s.papers}),
             "supporting_ids": [s.id for s in supporting],
             "counter_ids": [s.id for s in counter],
         }

@@ -2388,6 +2388,32 @@ class KERAssessor:
         if marked and progress_cb:
             progress_cb(f"  {pmcid}: {marked} stance(s) marked for a check.")
 
+    def match_claims(self, store, evaluation_id: str, progress_cb=None) -> dict:
+        """Match the statements of a STORED assessment to the claims already held
+        (statement engine P7). Called after ``save_evaluation``: it needs the
+        statements in the store, and it never fails the run. A failed judge call
+        leaves that statement standalone."""
+        from backend.assessment import claim_match
+
+        def judge(prompt: str) -> dict:
+            response = gated_generate(
+                self._client, model=self._extraction_model, contents=prompt,
+                config=types.GenerateContentConfig(
+                    max_output_tokens=2048, response_mime_type="application/json",
+                    system_instruction=prompts.CLAIM_MATCH_SYSTEM),
+                progress_cb=progress_cb, stage="claim matching")
+            return _salvage.parse_json_payload(
+                response.text, list_key="pairs",
+                finish_reason=_salvage.finish_reason_of(response)).payload or {}
+
+        try:
+            return claim_match.match_evaluation(
+                store, evaluation_id, judge=judge, judge_model=self._extraction_model,
+                progress_cb=progress_cb)
+        except Exception as exc:  # noqa: BLE001 - matching is an extra; the run stands
+            log.warning("claim matching skipped for %s: %s", evaluation_id, exc)
+            return {}
+
     # ── tool schema ───────────────────────────────────────────────────────────
 
     def _build_tools(self) -> list[types.Tool]:

@@ -151,6 +151,13 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # ── reviewing evidence ────────────────────────────────────────────────
     ("POST", "/evaluation/{eval_id}/validate"): "validate",
     ("POST", "/statements/{statement_id}/validate"): "validate",
+    # P7: the review queue of possible same claims. The list is scoped to the
+    # caller's projects in the handler; the decisions are reviewing evidence, so
+    # they need the validate right on the project that assessed the new quote.
+    ("GET", "/claim-links/queue"): "approved",
+    ("POST", "/claim-links/{link_id}/confirm"): "validate",
+    ("POST", "/claim-links/{link_id}/reject"): "validate",
+    ("POST", "/claim-links/{link_id}/undo"): "validate",
 
     # ── authoring the assessment ──────────────────────────────────────────
     # Each of these rewrites or supersedes the assessment, which is why a

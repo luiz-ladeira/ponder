@@ -25,6 +25,7 @@ import SetupWizard from './SetupWizard'
 import DatabasePanel, { useNarrow } from './DatabasePanel'
 import MethodsPanel from './MethodsPanel'
 import PaperDesignReview from './PaperDesignReview'
+import ClaimReviewQueue from './ClaimReviewQueue'
 import StatementsDatabasePanel from './StatementsDatabasePanel'
 import UserEditDrawer from './UserEditDrawer'
 import EvidenceBankNotice from './EvidenceBankNotice'
@@ -340,6 +341,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
             {tab === 'statements' && (
               <>
                 {isAdmin && <PaperDesignReview />}
+                <ClaimReviewQueue />
                 <StatementsDatabasePanel embedded onClose={() => setTab('projects')}
                                          onOpenEvaluation={onOpenEvaluation} />
               </>

@@ -280,6 +280,16 @@ def _carry(world, statement_id, evaluation_id):
         "VALUES (?,?,?,?,?,?,?,?)",
         [payload["id"], evaluation_id, "ker", "1", "x", "pending",
          json.dumps(payload), None])
+    # The statement model: a use of the same statement (what the link is read from).
+    from backend.store import statement_model
+    origin = next(s for s in store.get_statements(
+        store.get_bank_entry(statement_id)["evaluation_id"]) if s.id == statement_id)
+    statement_model.write_use(
+        store.conn,
+        origin.model_copy(update={"id": acc.new_id(), "evaluation_id": evaluation_id,
+                                  "origin": "bank",
+                                  "reused_from_statement_id": statement_id}),
+        subject_kind="ker", subject_id="1")
     store.conn.execute(
         "INSERT OR REPLACE INTO evaluation_projects VALUES (?,?,?,?)",
         [evaluation_id, world["other"], datetime.now(timezone.utc), None])

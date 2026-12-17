@@ -844,6 +844,7 @@ AUDIT_ACTIONS = (
     "statement.update", "statement.delete", "visibility.change",
     "rights_matrix.change", "reconcile.repair", "licence.backfill",
     "paper.confirm",
+    "claim_link.confirm", "claim_link.reject", "claim_link.undo",
 )
 
 

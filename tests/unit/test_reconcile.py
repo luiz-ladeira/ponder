@@ -96,6 +96,7 @@ def test_bank_without_statement_and_the_survivor_difference(store):
     assert r.counts["bank_without_statement"] == 1
     # Admin delete (child first) keeps the bank: survivors, by design.
     store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id='e1'")
+    store.conn.execute("DELETE FROM statement_use WHERE evaluation_id='e1'")
     store.conn.execute("DELETE FROM grounded_statements WHERE evaluation_id='e1'")
     store.conn.execute("DELETE FROM evaluations WHERE id='e1'")
     r = rec.reconcile(store, min_age_s=0)
