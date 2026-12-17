@@ -217,3 +217,15 @@ def test_members_see_a_running_job_with_who_and_where_and_others_do_not(world):
     assert peer[0]["kind"] == "reassess"
     assert CALLER_KEY not in str(peer) and "progress" not in peer[0]
     assert c.get("/jobs", headers=three).json()["jobs"] == []
+
+
+def test_signing_out_aborts_the_users_running_jobs_and_only_theirs(world):
+    c = world["c"]
+    mine = _job(world, world["one_id"])
+    world["app"]._jobs["J2"] = {"status": "running", "progress": [], "error": None,
+                                "cancelled": False, "evaluation_id": None,
+                                "owner_id": _uid(c, world["admin"], "two@example.test")}
+    assert c.post("/auth/logout", headers=world["one"]).status_code == 200
+    assert world["app"]._jobs[mine]["cancelled"] is True
+    assert world["app"]._jobs[mine]["status"] == "cancelled"
+    assert world["app"]._jobs["J2"]["status"] == "running"

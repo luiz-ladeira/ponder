@@ -10,6 +10,7 @@ the door.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from datetime import datetime, timezone
@@ -410,7 +411,10 @@ def make_auth(store):
         # them succeed, which is exactly the credential-stuffing case.
         throttle.guard("login", request=request, account=req.email)
         user = store.get_user_by_email(req.email)
-        ok = bool(user) and not user.get("disabled") and acc.verify_password(
+        # The password hash is deliberately slow; in a thread it cannot stall
+        # the server for everyone else, including other people signing in.
+        ok = bool(user) and not user.get("disabled") and await asyncio.to_thread(
+            acc.verify_password,
             req.password or "", user["password_hash"], user["password_salt"],
             user["password_params"])
         if not ok:
@@ -435,6 +439,12 @@ def make_auth(store):
     @router.post("/logout")
     async def logout(caller: acc.Caller = Depends(current_caller)):
         store.close_session(caller.session_token)
+        # Signing out ends the user's running assessments: the interface asks
+        # for confirmation first, and a run nobody can watch or cancel is not
+        # left spending model credit.
+        cancel = getattr(store, "cancel_user_jobs", None)
+        if cancel and caller.user_id:
+            cancel(caller.user_id)
         return {"ok": True}
 
     @router.get("/me")

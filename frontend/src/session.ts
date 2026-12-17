@@ -363,6 +363,15 @@ export function useSession(): SessionState {
   }, [])
 
   const signOut = useCallback(async () => {
+    // Signing out ends the user's own running assessments, so ask first.
+    try {
+      const r = await axios.get('/api/jobs', { timeout: 4000 })
+      const running = (r.data?.jobs ?? []).filter((j: { mine?: boolean, status: string }) =>
+        j.mine && (j.status === 'queued' || j.status === 'running'))
+      if (running.length && !window.confirm(
+        `You have ${running.length === 1 ? 'an assessment' : running.length + ' assessments'} running. ` +
+        'Signing out will abort it. Sign out anyway?')) return
+    } catch { /* the check is a courtesy; sign-out must still work */ }
     try { await axios.post('/api/auth/logout') } catch { /* already gone */ }
     clearToken()
     settled.current = false

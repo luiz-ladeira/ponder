@@ -173,6 +173,7 @@ async def startup() -> None:
     reset_caps_to_recommended()     # caps are session-scoped: start from recommended each run
     _store = CausalityStore()
     _store.on_session_ended = _on_session_ended
+    _store.cancel_user_jobs = _cancel_user_jobs
     asyncio.create_task(fulltext_cache.sweeper(_session_is_live))
     from backend.assessment.grounding_diagnostics import purge as _purge_grounding_debug
     _purge_grounding_debug()        # a dump from an earlier process never survives a start
@@ -225,6 +226,11 @@ def _on_session_ended(digests: list[str], user_id: str | None, revoked: bool) ->
     if not revoked or not user_id:
         return
     fulltext_cache.CACHE.purge_user(user_id)
+    _cancel_user_jobs(user_id)
+
+
+def _cancel_user_jobs(user_id: str) -> None:
+    """Stop every queued or running job the user started."""
     for job in list(_jobs.values()):
         if job.get("owner_id") == user_id and job.get("status") in ("queued", "running"):
             job["cancelled"] = True
