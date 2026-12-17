@@ -442,6 +442,29 @@ def test_the_ke_assessment_list_is_scoped_to_the_callers_projects(world):
     assert c.get("/ke-evals", headers=world["outsider"]).json() == []
 
 
+def test_the_ke_list_carries_structure_ratings_and_project(world):
+    conn = world["store"].conn
+    payload = {"structure": {"title": "Cell activation", "short_name": "Activation",
+                             "biological_organization_level": "Cellular",
+                             "description": "AOP-Wiki prose"},
+               "topic_results": {"description": {"rating": "High"},
+                                 "other": {"rating": None}},
+               "statements": [{}, {}], "topics_failed": {"sex": "x"}}
+    conn.execute(
+        "INSERT INTO ke_evaluations (id,ke_id,version,snapshot_ver,complete,"
+        "payload,created_at) VALUES ('KE-2','398',1,'t',TRUE,?,?)",
+        [json.dumps(payload), datetime.now(timezone.utc).replace(tzinfo=None)])
+    entities_db.add_item_to_project(conn, project_id=world["pid"],
+                                    kind="ke_eval", item_id="KE-2")
+    row = world["c"].get("/ke-evals", headers=world["owner"]).json()[0]
+    assert (row["title"], row["level"], row["short_name"]) == (
+        "Cell activation", "Cellular", "Activation")
+    assert row["ratings"] == {"description": "High"}
+    assert row["n_statements"] == 2 and row["failed_topics"] == ["sex"]
+    assert row["projects"][0]["id"] == world["pid"]
+    assert "AOP-Wiki prose" not in json.dumps(row)
+
+
 # ── review fixes: ker_id, project deletion ──────────────────────────────────
 
 def test_evaluate_drops_a_client_chosen_ker_id_from_another_project(world, monkeypatch):

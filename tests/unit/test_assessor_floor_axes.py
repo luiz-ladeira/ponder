@@ -6,7 +6,7 @@ import uuid
 
 from backend.assessment.assessor import KERAssessor
 from backend.retrieval.passage_store import PassageStore
-from backend.models import GroundedStatement, PassageSpan, StatementStatus
+from backend.models import GroundedStatement, PassageSpan, Stance, StatementStatus
 
 
 def _assessor() -> KERAssessor:
@@ -61,6 +61,6 @@ def test_counter_evidence_counts_as_attempted(monkeypatch):
     # a counter-evidence (supports=False) statement still means the axis was reached,
     # so no forced pass for it.
     s = _stmt("empirical_support")
-    s.supports = False
+    s.stance = Stance.CONTRADICTS
     passes = _run(monkeypatch, [_stmt("biological_plausibility"), s])
     assert passes == ["quantitative_understanding"]

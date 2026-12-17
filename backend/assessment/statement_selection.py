@@ -48,6 +48,15 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+#: How many ``context`` statements one axis shows a rating call. Context is
+#: shown, not rated, and it never enters ``n_sources``; the cap is fixed, not
+#: scaled with the supporting and contradicting budget, so background text
+#: cannot crowd out observed results.
+CONTEXT_CAP = 3
+
+#: The bucket label suffix per stance (``<axis>+``, ``<axis>-``, ``<axis>~``).
+_STANCE_MARK = {"supports": "+", "contradicts": "-", "context": "~"}
+
 
 def _paper_rank_map(record: Any) -> dict[str, int]:
     """pmcid -> its position in the run's relevance-ranked corpus."""
@@ -84,7 +93,8 @@ def select_for_rating(record: Any, cap: int,
     record, and returns a per-bucket report: how many were admitted, how many
     selected, and whether the bucket was cut.
 
-    ``cap`` is the per-(axis, polarity) budget — ``MAX_STMTS_PER_KEY``. A cap of 0
+    ``cap`` is the per-(axis, stance) budget for supporting and contradicting
+    statements; context statements have the fixed ``CONTEXT_CAP`` instead — ``MAX_STMTS_PER_KEY``. A cap of 0
     or less selects everything, which is how a run is configured to put the whole
     admitted set in front of the ratings.
     """
@@ -94,27 +104,30 @@ def select_for_rating(record: Any, cap: int,
                   if s.status != StatementStatus.REJECTED]
     ranks = _paper_rank_map(record)
 
-    buckets: dict[tuple[str, bool], list] = {}
+    buckets: dict[tuple[str, str], list] = {}
     for s in admissible:
         key = (normalize_key(s.consideration_key) if normalize_key
                else str(s.consideration_key))
-        buckets.setdefault((key, bool(s.supports)), []).append(s)
+        buckets.setdefault((key, s.stance.value), []).append(s)
 
     report: dict[str, Any] = {"cap": cap, "buckets": {}, "admitted": len(admissible),
                               "selected": 0, "cut": 0}
-    for (key, supports), group in buckets.items():
+    for (key, stance), group in buckets.items():
         group.sort(key=lambda s: _sort_key(s, ranks))
-        limit = len(group) if cap is None or cap <= 0 else cap
+        if stance == "context":
+            limit = CONTEXT_CAP
+        else:
+            limit = len(group) if cap is None or cap <= 0 else cap
         for i, s in enumerate(group):
             s.selection_rank = i
             s.selected_for_rating = i < limit
         n_sel = min(limit, len(group))
-        label = f"{key}{'+' if supports else '-'}"
+        label = f"{key}{_STANCE_MARK[stance]}"
         report["buckets"][label] = {
             "admitted": len(group),
             "selected": n_sel,
             "cut": max(0, len(group) - n_sel),
-            "saturated": bool(cap and cap > 0 and len(group) >= cap),
+            "saturated": bool(limit and len(group) >= limit and (stance == "context" or (cap and cap > 0))),
         }
         report["selected"] += n_sel
         report["cut"] += max(0, len(group) - n_sel)
@@ -148,13 +161,14 @@ def selection_sentence(report: dict[str, Any]) -> str:
     )
 
 #: The ONE quote window used wherever a grounded statement is rendered into a
-#: prompt. Three different windows were in use (160 in the topic pool, 160 in the
-#: rating evidence, 240 in the appraisal), so the same statement reached three
-#: calls truncated three ways and a reader comparing two sections could not tell
-#: whether a difference came from the evidence or from the renderer. The value is
-#: recorded in the run fingerprint, which is what makes a stored run's prompts
-#: reconstructible.
-QUOTE_WINDOW_CHARS = 240
+#: prompt: None, meaning the whole quote. The interface shows the whole stored
+#: quote, and a prompt that cut it at 240 characters made the model rate text the
+#: reader does not see (defect D9). New quotes are capped at 400 characters when
+#: the caps are enforced (``statement_gate``), so the whole quote stays short. The
+#: value is recorded in the run fingerprint, which is what makes a stored run's
+#: prompts reconstructible. The 240-character cut of an exported quote is a
+#: licence rule and lives in ``export.source_licence``.
+QUOTE_WINDOW_CHARS: int | None = None
 
 
 def render_statement_line(
@@ -177,7 +191,9 @@ def render_statement_line(
     tag = f"[{ref}] " if ref else ""
     head = tag + f"{mark} ({cite}" + (f"; {design}" if design else "") + f") [{pmcid}] "
     body = claim.strip()
-    window = (quote or "").strip()[:QUOTE_WINDOW_CHARS]
+    window = (quote or "").strip()
+    if QUOTE_WINDOW_CHARS is not None:
+        window = window[:QUOTE_WINDOW_CHARS]
     return f'{head}{body}  "{window}"'
 
 def evidence_for_topic(record, topic_key: str | None = None) -> list:

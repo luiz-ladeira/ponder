@@ -91,7 +91,7 @@ _UUID = ("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
 #: Columns that name a user, in the assessment-side tables.
 _USER_COLUMNS = ("created_by", "deleted_by", "curated_by", "linked_by",
                  "confirmed_by", "asserted_by", "retired_by",
-                 "visibility_confirmed_by")
+                 "visibility_confirmed_by", "design_by")
 
 
 class ReconcileFailed(RuntimeError):

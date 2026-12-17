@@ -9,6 +9,7 @@ Builds requests with Ponder's own llm_types and runs them through llm_provider.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from typing import Any, Callable
@@ -16,27 +17,64 @@ from typing import Any, Callable
 from backend.llm_concurrency import gated_generate
 from backend.assessment import failure_ledger as _ledger
 from backend.assessment import json_salvage as _salvage
+from backend.assessment import prompts
 from backend.assessment import span_canonical as _canon
+from backend.assessment import statement_gate as _gate_mod
 from backend import llm_types as types
 
 from backend.models import (
+    COUNTER_REASONS,
     EvaluationRecord,
     GroundedStatement,
     PassageSpan,
+    Stance,
     StatementStatus,
 )
 from backend.api.settings_mgr import get_cap
+from backend.vocab import notations
 from backend.retrieval.passage_store import PassageStore
 from backend.assessment.grounding_diagnostics import GroundingDiagnosticsSession
 from .verdict_engine import derive_ratings
 
 log = logging.getLogger(__name__)
 
+_TABLE_CELL_KEYS = ("row_label", "column_header", "cell_value")
+
 
 def _ke_end(value) -> str | None:
     """The end a statement is about, or None when the model did not say clearly."""
     end = str(value or "").strip().lower()
     return end if end in ("upstream", "downstream", "link") else None
+
+#: Progress-line sign per stance.
+_STANCE_SIGN = {"supports": "+", "contradicts": "\u2212", "context": "~"}
+
+
+def _read_stance(inp: dict) -> dict | str:
+    """The stance fields of a proposed statement, or an error message for the model.
+
+    No stance is no statement: guessing a default would write an unjudged claim
+    into the evidence, so the model is told what is missing and may try again.
+    """
+    raw = str(inp.get("stance") or "").strip().lower()
+    if raw not in {s.value for s in Stance}:
+        return ("stance must be one of supports, contradicts, context "
+                f"(got {inp.get('stance')!r}); statement rejected.")
+    stance = Stance(raw)
+    reason = None
+    if stance is Stance.CONTRADICTS:
+        reason = str(inp.get("counter_reason") or "").strip().lower()
+        if reason not in COUNTER_REASONS:
+            return ("a contradicting statement needs counter_reason, one of "
+                    f"{', '.join(COUNTER_REASONS)}; statement rejected.")
+    return {
+        "stance": stance,
+        "counter_reason": reason,
+        "stance_basis": " ".join(str(inp.get("stance_basis") or "").split()[:20]),
+        "stance_by": "llm",
+        "stance_status": "auto",
+    }
+
 
 _MODEL_DEFAULT = "gemini-2.5-flash"
 #: Runaway guard on ADMISSION, deliberately far above any plausible evidence set
@@ -45,6 +83,9 @@ _MODEL_DEFAULT = "gemini-2.5-flash"
 #: observed across the 20-run study held 30 only because the cap stopped it there;
 #: the largest proposal count for a single axis was 343 for the whole of KER 302.
 _ADMISSION_CEILING = 500
+
+#: The closed ``system`` codes a statement may carry as its own override.
+_PAPER_SYSTEMS = notations("paper_system")
 
 # Disconfirming-search obligation (audit finding A2). Before the gather may
 # conclude, every rated axis must either hold an admitted counter statement or have
@@ -273,7 +314,7 @@ class KERAssessor:
 
     def __init__(self, api_key: str, passage_store: PassageStore, model: str | None = None,
                  extraction_model: str | None = None, verdict_model: str | None = None,
-                 client: Any | None = None) -> None:
+                 client: Any | None = None, paper_store: Any | None = None) -> None:
         from backend.llm_provider import default_model, make_client
         self._api_key = api_key
         self._client = client or make_client(api_key)
@@ -283,6 +324,12 @@ class KERAssessor:
         self._extraction_model = extraction_model or self._model
         self._verdict_model = verdict_model or self._model
         self._ps = passage_store
+        #: Store holding the shared ``paper`` table (study design, assigned once per
+        #: paper). None in tests and tools that run without a database: no design
+        #: is then assigned and statements carry none.
+        self._paper_store = paper_store
+        self._designs: dict[str, dict | None] = {}
+        self._designs_lock = threading.Lock()
         self._tools = self._build_tools()
         # Grounding instrumentation (PRISMA per-phase exclusions + funnel).
         self._reject_quote_not_found = 0
@@ -295,6 +342,10 @@ class KERAssessor:
         # proposals. Before span canonicalisation most duplicates escaped this check
         # entirely, since two trims of one sentence produced two different spans.
         self._duplicate_skipped = 0
+        # Statement gate, enforcement only: spans already sent back once, and the
+        # spans rejected after that one retry (one entry per span, not per axis).
+        self._gate_tried: set[tuple] = set()
+        self._gate_rejected: set[tuple] = set()
         # Of those duplicates, the ones the retrieve-driven gather proposed on a span
         # the dossier pass had already grounded. Kept apart from the total because it
         # is the quantity the keep-or-remove decision on the gather turns on (R-18).
@@ -574,7 +625,7 @@ class KERAssessor:
                 if s.consideration_key in supp:
                     if s.supports:
                         supp[s.consideration_key] += 1
-                    else:
+                    elif s.counter:
                         ctr[s.consideration_key] += 1
             # Disconfirming queries already issued for each axis (A2).
             ctr_q = {k: 0 for k in _TBH_KEYS}
@@ -1010,6 +1061,7 @@ class KERAssessor:
             if cancel_check and cancel_check():
                 return
             body, truncated = self._render_paper(paragraphs)
+            self._paper_design_for(record, pmcid, paragraphs, progress_cb)
             prompt = prompts.build_paper_dossier_prompt(
                 up=up, dn=dn, ker_id=record.ker_id,
                 pmcid=pmcid, paper_body=body, truncated=truncated,
@@ -1079,14 +1131,15 @@ class KERAssessor:
             self._ingest_dossier_registers(record, pmcid, _dossier, verify_lock)
 
             accepted_here = 0
-            for item in items:
-                if cancel_check and cancel_check():
-                    return
-                if not isinstance(item, dict):
-                    continue
+            new_ids: list[str] = []
+
+            def _admit(item: dict, final: bool) -> list[str] | None:
+                """Ground one item on each of its axes. Returns the failed gate
+                checks when enforcement sends it back for its one retry."""
+                nonlocal accepted_here
                 item["pmcid"] = pmcid  # the paper is fixed by the caller, not the model
-                # One claim may inform more than one axis — a sentence giving a
-                # measured time course is both mechanistic and quantitative — so the
+                # One claim may inform more than one axis \u2014 a sentence giving a
+                # measured time course is both mechanistic and quantitative \u2014 so the
                 # dossier tags rather than assigns. Each tag becomes its own
                 # statement, because each axis's rating reads only its own bucket and
                 # a claim absent from that bucket is invisible to it. The same span
@@ -1094,14 +1147,37 @@ class KERAssessor:
                 for _axis in self._axes_for(item):
                     _per_axis = dict(item)
                     _per_axis["consideration_key"] = _axis
+                    _per_axis["_gate_final" if final else "_gate_collect"] = True
                     with verify_lock:
                         totals["proposed"] += 1
                         result = self._dispatch(
                             "add_grounded_statement", _per_axis, record, statements,
                             None, diagnostics,
                         )
+                    if isinstance(result, dict) and result.get("gate_retry"):
+                        return result["gate_retry"]
                     if isinstance(result, dict) and result.get("ok"):
                         accepted_here += 1
+                        new_ids.append(result["statement_id"])
+                return None
+
+            sent_back: list[tuple[dict, list[str]]] = []
+            for item in items:
+                if cancel_check and cancel_check():
+                    return
+                if not isinstance(item, dict):
+                    continue
+                failed = _admit(item, final=False)
+                if failed:
+                    sent_back.append((item, failed))
+            if sent_back:
+                for item in self._retry_gate_failures(
+                        record, sent_back, paragraphs, up, dn, pmcid, progress_cb):
+                    _admit(item, final=True)
+            self._recheck_stances(record, statements, new_ids, up, dn, pmcid,
+                                  verify_lock, progress_cb)
+            self._check_entailment(record, statements, new_ids, up, dn, pmcid,
+                                   verify_lock, progress_cb)
             totals["accepted"] += accepted_here
             outcomes[pmcid] = "contributed" if accepted_here else "silent"
             if accepted_here:
@@ -1402,16 +1478,24 @@ class KERAssessor:
             payload = res.payload or {}
             items = [i for i in (payload.get("statements") or []) if isinstance(i, dict)]
             accepted = 0
+            new_ids: list[str] = []
             for item in items:
                 item["pmcid"] = pmcid
                 for axis in self._axes_for(item):
                     per_axis = dict(item)
                     per_axis["consideration_key"] = axis
+                    # The second read is itself the retry: a failure is final.
+                    per_axis["_gate_final"] = True
                     with verify_lock:
                         result = self._dispatch("add_grounded_statement", per_axis,
                                                 record, statements, None, diagnostics)
                     if isinstance(result, dict) and result.get("ok"):
                         accepted += 1
+                        new_ids.append(result["statement_id"])
+            self._recheck_stances(record, statements, new_ids, up, dn, pmcid,
+                                  verify_lock, None)
+            self._check_entailment(record, statements, new_ids, up, dn, pmcid,
+                                   verify_lock, None)
             with verify_lock:
                 if accepted:
                     outcomes[pmcid] = "contributed"
@@ -1484,7 +1568,7 @@ class KERAssessor:
             sub = KERAssessor(
                 self._api_key, PassageStore(shard_paras),
                 extraction_model=self._extraction_model, verdict_model=self._verdict_model,
-                client=self._client,
+                client=self._client, paper_store=self._paper_store,
             )
             shard_rec = record.model_copy(update={"statements": []})
             shard_stmts: list[GroundedStatement] = []
@@ -1673,7 +1757,7 @@ class KERAssessor:
             f"'{axis}' axis for this KER ({up} → {dn}). Before this axis is left "
             f"unrated, make a genuine, thorough attempt NOW:\n"
             f"  1. Call retrieve_passages with several targeted queries for: {hints}.\n"
-            f"  2. Call add_grounded_statement (supports=true or false) for EVERY "
+            f"  2. Call add_grounded_statement (with its stance) for EVERY "
             f"relevant passage found, each with consideration_key='{axis}'.\n"
             f"Stay strictly on-mechanism and within this KER's causal direction. If the "
             f"indexed literature genuinely contains no such evidence, emit no tool calls "
@@ -1742,8 +1826,12 @@ class KERAssessor:
     ) -> dict:
         self._candidate_count += 1
         key = str(inp.get("consideration_key", ""))
-        supporting = bool(inp.get("supports", True))
-        existing = [s for s in statements if s.consideration_key == key and s.supports == supporting]
+        stance_fields = _read_stance(inp)
+        if isinstance(stance_fields, str):
+            return {"error": stance_fields}
+        stance = stance_fields["stance"]
+        supporting = stance is Stance.SUPPORTS
+        existing = [s for s in statements if s.consideration_key == key and s.stance is stance]
         cap = get_cap("MAX_STMTS_PER_KEY")
         # The cap is NOT applied here any more. It is a prompt budget, not a rule
         # about which claims are evidence, and applying it at admission inside an
@@ -1757,7 +1845,7 @@ class KERAssessor:
         # unbounded tool loop is a different failure from a cap.
         if len(existing) >= _ADMISSION_CEILING:
             return {"error": (
-                f"Admission ceiling reached ({_ADMISSION_CEILING} {'+' if supporting else '−'} "
+                f"Admission ceiling reached ({_ADMISSION_CEILING} {_STANCE_SIGN[stance.value]} "
                 f"statements for {key}). This is a runaway guard, not the evidence cap."
             )}
 
@@ -1885,16 +1973,40 @@ class KERAssessor:
             sentence_end=(_s1 if _uses_sentences else None),
             span_vocabulary=("sentence" if _uses_sentences else "char"),
         )
-        # Europe PMC's publication type is authoritative for the source paper's
-        # design (RCT / clinical trial / guideline / review / meta-analysis) — the
-        # LLM vocabulary lacks these and defaults them to "Observational". Prefer
-        # EPMC when it is specific; keep the LLM's guess (in vitro/vivo/silico) when
-        # EPMC gives only a generic tag (e.g. "Journal Article").
+        # The deterministic gate (statement_gate). Failures are recorded on the
+        # statement and logged; they stop it only when enforcement is switched on.
+        _key_text = str(inp.get("key_text") or "").strip() or None
+        _is_table = getattr(candidates[0], "unit_kind", "paragraph") != "paragraph"
+        _table_ref = inp.get("table_cell") if isinstance(inp.get("table_cell"), dict) else None
+        _gate = _gate_mod.check_statement(
+            str(inp["claim"]), _c_quote, key_text=_key_text,
+            table_ref=_table_ref, is_table=_is_table, row_text=_c_quote,
+            table_texts=([p.text for p in self._ps._paragraphs
+                          if p.pmcid == pmcid and p.unit_kind == "table"
+                          and p.section_xpath == candidates[0].section_xpath]
+                         if _is_table else ()))
+        if _gate:
+            log.info("statement gate: %s %s s%s failed %s", pmcid, para_idx,
+                     span.sentence_start, ",".join(_gate))
+            if _gate_mod.blocks(_gate):
+                _gk = (pmcid, para_idx, span.sentence_start, key)
+                if inp.get("_gate_collect"):
+                    return {"error": "gate", "gate_retry": _gate}
+                if inp.get("_gate_final") or _gk in self._gate_tried:
+                    self._gate_rejected.add(_gk[:3])
+                    return {"error": "Statement rejected: " + ", ".join(_gate) + "."}
+                self._gate_tried.add(_gk)
+                return {"error": (
+                    "Statement not admitted, one retry: " + ", ".join(_gate) + ". "
+                    "Choose the single sentence that carries the value, keep the claim "
+                    "to 25 words, and call add_grounded_statement again.")}
+        from backend.assessment import paper_design as _pd
         from backend.assessment.source_stamp import stamp_statement
-        from backend.retrieval.epmc import study_type_from_pubtypes
-        _llm_study_type = str(inp.get("study_type", "")).strip()
         _meta = next((m for m in (record.articles_metadata or []) if m.get("pmcid") == pmcid), None)
-        _study_type = study_type_from_pubtypes((_meta or {}).get("pub_types")) or _llm_study_type
+        # The design of the source paper is read from its shared record, assigned
+        # once per paper; the extraction no longer classifies it per statement.
+        _design = _pd.compact(self._paper_design_for(record, pmcid))
+        _override = self._system_override(inp, pmcid, _design)
         stmt = GroundedStatement(
             id=str(uuid.uuid4()),
             evaluation_id=record.id,
@@ -1903,10 +2015,21 @@ class KERAssessor:
             ke_end=_ke_end(inp.get("ke_end")),
             span=span,
             study_design_tier=int(inp.get("study_design_tier", 3)),
-            study_type=_study_type,
-            supports=bool(inp["supports"]),
+            study_type=_pd.display(_design),
+            paper_design=_design,
             status=StatementStatus.PENDING,
+            gate=_gate,
+            table_ref=(({k: str(_table_ref[k]) for k in _TABLE_CELL_KEYS})
+                       if _is_table and _table_ref
+                       and all(_table_ref.get(k) for k in _TABLE_CELL_KEYS) else None),
+            **_override,
+            **stance_fields,
         )
+        # Located server-side; display metadata, no part of span identity.
+        _loc = _gate_mod.locate_key(stmt.span.verbatim_quote, _key_text)
+        if _loc:
+            stmt.key_text = stmt.span.verbatim_quote[_loc[0]:_loc[1]]
+            stmt.key_start, stmt.key_end = _loc
         stamp_statement(stmt, licence=(_meta or {}).get("licence"),
                         licence_url=(_meta or {}).get("licence_url"),
                         paragraph_text=_para_text)
@@ -1919,7 +2042,7 @@ class KERAssessor:
                 "para_idx": para_idx,
             })
         if progress_cb:
-            sign = "+" if stmt.supports else "−"
+            sign = _STANCE_SIGN[stmt.stance.value]
             progress_cb(f"  [{sign}] {stmt.consideration_key}")
         # The gather agent still needs to know when a bucket has enough to move on —
         # that is what the cap is for. It is advice now, delivered AFTER the
@@ -1927,12 +2050,73 @@ class KERAssessor:
         if len(existing) + 1 >= cap:
             return {"statement_id": stmt.id, "ok": True, "note": (
                 f"Admitted. This axis now holds {len(existing) + 1} "
-                f"{'supporting' if supporting else 'counter'} statement(s), at or above "
+                f"{stance.value} statement(s), at or above "
                 f"the per-axis prompt budget of {cap} — move to another consideration. "
                 f"Further statements here are still admitted and kept, but may not fit "
                 f"the rating prompt."
             )}
         return {"statement_id": stmt.id, "ok": True}
+
+    # ── study design of a paper (statement engine P4) ────────────────────────
+
+    def _paper_design_for(self, record, pmcid: str, paragraphs: list | None = None,
+                          progress_cb=None) -> dict | None:
+        """The shared design record of one paper, assigned on first use.
+
+        Read from the ``paper`` table; assigned (metadata, cues, at most one model
+        call) and stored when the paper has none. Nothing is stored when the model
+        call fails, so a later run tries again. ``None`` without a store.
+        """
+        if self._paper_store is None:
+            return None
+        with self._designs_lock:
+            if pmcid in self._designs:
+                return self._designs[pmcid]
+        row = self._paper_store.get_paper(pmcid)
+        if row is None:
+            from backend.assessment import paper_design as pd
+            paras = paragraphs or [p for p in self._ps._paragraphs if p.pmcid == pmcid]
+            meta = next((m for m in (record.articles_metadata or [])
+                         if m.get("pmcid") == pmcid), None) or {}
+
+            def _call(prompt: str) -> dict:
+                response = gated_generate(
+                    self._client, model=self._extraction_model, contents=prompt,
+                    config=types.GenerateContentConfig(
+                        max_output_tokens=1024,
+                        response_mime_type="application/json",
+                        response_schema=pd.RESPONSE_SCHEMA,
+                        system_instruction=pd.DESIGN_SYSTEM_PROMPT,
+                    ),
+                    progress_cb=progress_cb, stage=f"study design {pmcid}")
+                return _salvage.parse_json_payload(response.text).payload or {}
+
+            try:
+                row = pd.assign_design(
+                    pmcid=pmcid, pub_types=meta.get("pub_types"), paragraphs=paras,
+                    call_model=_call, pmid=meta.get("pmid"), doi=meta.get("doi"))
+                self._paper_store.save_paper(row)
+                row = self._paper_store.get_paper(pmcid)
+            except Exception as exc:  # noqa: BLE001 - a design failure must not stop a run
+                _ledger.record_failure(record, stage="study_design", target=pmcid, exc=exc)
+                log.warning("Study design not assigned for %s: %s", pmcid, exc)
+                return None
+        with self._designs_lock:
+            self._designs[pmcid] = row
+        return row
+
+    def _system_override(self, inp: dict, pmcid: str, design: dict | None) -> dict:
+        """A statement's own system, only when its quoted sentence is in the paper
+        and the system differs from the paper's. Anything else is dropped."""
+        from backend.assessment import paper_design as pd
+        code = str(inp.get("system_override") or "").strip().upper()
+        quote = str(inp.get("system_override_quote") or "")
+        if code not in pd.SYSTEMS or code == (design or {}).get("system"):
+            return {}
+        paras = [p for p in self._ps._paragraphs if p.pmcid == pmcid]
+        if pd.locate_quote(quote, paras) is None:
+            return {}
+        return {"system_override": code, "system_override_quote": " ".join(quote.split())}
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
@@ -1968,14 +2152,16 @@ class KERAssessor:
             "  empirical_support = OBSERVED dose/temporal/incidence concordance between the two KEs in a study\n"
             "    (in-vivo/in-vitro measurements of the link go HERE, not in biological_plausibility);\n"
             "  quantitative_understanding = response-response form, time-scale, thresholds, feedback dynamics.\n\n"
-            "ON-MECHANISM ONLY: ground a passage as SUPPORT only when it concerns the upstream KE's OWN\n"
-            "mechanism acting on the downstream KE in the SAME direction. Evidence from the OPPOSITE\n"
-            "perturbation (antagonist/inhibitor of an agonism/activation upstream KE) or from a DIFFERENT\n"
-            "molecular node is NOT support — treat it as counter-evidence or a modulating factor.\n\n"
+            "ON-MECHANISM: ground a passage as SUPPORT when it concerns the upstream KE's OWN\n"
+            "mechanism acting on the downstream KE. A blocker, antagonist or inhibitor of the upstream\n"
+            "event that prevents the downstream change SUPPORTS the link (a rescue experiment); one that\n"
+            "leaves the downstream change in place is read for what happened downstream. A passage\n"
+            "acting through a DIFFERENT molecular node is context, or a modulating factor.\n\n"
+            + prompts.STANCE_RULES + "\n"
+            + prompts.CLAIM_RULES + "\n"
             "For EACH axis, call retrieve_passages with targeted queries about the "
             "DIRECT link between the two KEs, then call add_grounded_statement for every "
-            "relevant passage — both supporting (supports=true) and counter-evidence "
-            "(supports=false).\n\n"
+            "relevant passage, each with its stance (supports, contradicts or context).\n\n"
             "GATHER THOROUGHLY — do NOT stop at one statement per axis. Aim to add as "
             "many well-grounded statements as the evidence supports for each axis, drawn "
             "from as MANY DISTINCT papers as possible (vary your retrieve_passages queries "
@@ -1983,7 +2169,7 @@ class KERAssessor:
             "the goal; a single statement per axis is far too thin.\n\n"
             "COUNTER-EVIDENCE (sought and reported when available):\n"
             "  For EACH of the 3 rated axes, actively SEARCH for\n"
-            "  counter-evidence (supports=false) and add it when it exists. Try queries like:\n"
+            "  counter-evidence (stance=contradicts) and add it when it exists. Try queries like:\n"
             "    '[downstream KE] NOT caused by [upstream KE]'\n"
             "    '[upstream KE] anti-inflammatory OR inhibit'\n"
             "    'criticism OR limitation OR conflicting [upstream KE] [downstream KE]'\n"
@@ -1991,15 +2177,10 @@ class KERAssessor:
             "  (Phillips & Goodman 2004). The system does NOT withhold a rating solely\n"
             "  because no counter-evidence was found — absence of contradiction is noted,\n"
             "  not penalised. If genuine counter-evidence exists, you must report it.\n\n"
-            "STUDY TYPE — classify the SOURCE paper (from the full text you are reading):\n"
-            "  Tag each statement with study_type, choosing the single best fit:\n"
-            "    'Systematic review', 'Meta-analysis', 'Narrative review', 'Practice guideline',\n"
-            "    'Experimental — randomized controlled trial', 'Experimental — clinical trial',\n"
-            "    'Experimental — in vivo', 'Experimental — in vitro', 'Experimental — ex vivo',\n"
-            "    'In silico', 'Observational', 'Case report', or 'Other'.\n"
-            "  (Europe PMC's publication type is used as the authoritative label when it is\n"
-            "  specific; your choice is the fallback for papers tagged only 'Journal Article'.)\n"
-            "  Judge from the paper's Methods/design, not just its title.\n"
+            "STUDY DESIGN: the design of each source paper is recorded once, separately, from\n"
+            "  its Methods; you do not classify it. Add system_override (with the exact sentence in\n"
+            "  system_override_quote) only when a paper mixes systems and THIS passage reports a\n"
+            "  different one from the paper's own.\n"
             "  REVIEW PRECEDENCE: when reviews are INCLUDED in the pub-type filter, a\n"
             "  canonical, well-established mechanism may legitimately be grounded in a\n"
             "  review article for biological plausibility. When reviews are EXCLUDED they\n"
@@ -2076,7 +2257,7 @@ class KERAssessor:
                 continue
             if (
                 cand.consideration_key == seed.consideration_key
-                and cand.supports == seed.supports
+                and cand.stance is seed.stance
                 and cand.span.pmcid == seed.span.pmcid
                 and cand.span.paragraph_index == seed.span.paragraph_index
                 and cand.span.char_start < seed.span.char_end
@@ -2084,6 +2265,128 @@ class KERAssessor:
             ):
                 return cand
         return None
+
+    def _check_entailment(self, record, statements, new_ids, up, dn, pmcid,
+                          lock, progress_cb) -> None:
+        """Does each new claim follow from its own quote? One batched call per paper.
+
+        Log-only (owner decision 12 A): the verdict is stored on the statement
+        and counted in the log, and nothing is dropped. A failed call is recorded
+        and leaves the statements unchecked.
+        """
+        from backend.assessment import entailment_check
+
+        with lock:
+            ids = set(new_ids)
+            fresh = [s for s in statements if s.id in ids]
+        if not fresh:
+            return
+        try:
+            response = gated_generate(
+                self._client,
+                model=self._extraction_model,
+                contents=prompts.build_entailment_prompt(entailment_check.render_pairs(fresh)),
+                config=types.GenerateContentConfig(
+                    max_output_tokens=4096,
+                    response_mime_type="application/json",
+                    system_instruction=prompts.ENTAILMENT_SYSTEM,
+                ),
+                progress_cb=progress_cb,
+                stage=f"entailment {pmcid}",
+            )
+            res = _salvage.parse_json_payload(
+                response.text, list_key="entailment",
+                finish_reason=_salvage.finish_reason_of(response))
+        except Exception as exc:  # noqa: BLE001 - one paper's check must not fail the run
+            _ledger.record_failure(record, stage="entailment", target=pmcid, exc=exc)
+            return
+        with lock:
+            counts = entailment_check.apply_entailment(fresh, res.payload or {})
+        log.info("entailment %s: %s", pmcid, counts)
+        if progress_cb and (counts["partial"] or counts["contradicts"] or counts["unrelated"]):
+            progress_cb(
+                f"  {pmcid}: entailment check (log only) {counts['entails']} entail, "
+                f"{counts['partial']} partial, {counts['contradicts']} contradict, "
+                f"{counts['unrelated']} unrelated.")
+
+    def _retry_gate_failures(self, record, sent_back, paragraphs, up, dn, pmcid,
+                             progress_cb) -> list[dict]:
+        """The one retry (enforcement only): ask once, in one batched call, for a
+        corrected version of each statement that broke a cap. Items the model
+        leaves out, or the call failing, drop out; the caller grounds the rest
+        with a final gate."""
+        from backend.assessment.full_text import _sentence_marked
+
+        by_idx = {p.paragraph_index: p for p in paragraphs}
+        blocks = []
+        for n, (item, failed) in enumerate(sent_back):
+            para = by_idx.get(item.get("paragraph_index"))
+            blocks.append(
+                f"[{n}] failed: {', '.join(failed)}\n    earlier claim: {item.get('claim', '')}\n"
+                f"    paragraph {item.get('paragraph_index')}: "
+                f"{_sentence_marked(para) if para is not None else '(not found)'}")
+        try:
+            response = gated_generate(
+                self._client, model=self._extraction_model,
+                contents=prompts.build_statement_retry_prompt(up, dn, "\n".join(blocks)),
+                config=types.GenerateContentConfig(
+                    max_output_tokens=8192, response_mime_type="application/json",
+                    system_instruction=prompts.STATEMENT_RETRY_SYSTEM),
+                progress_cb=progress_cb, stage=f"statement retry {pmcid}")
+            res = _salvage.parse_json_payload(
+                response.text, list_key="statements",
+                finish_reason=_salvage.finish_reason_of(response))
+        except Exception as exc:  # noqa: BLE001 - the retry must not fail the paper
+            _ledger.record_failure(record, stage="statement_retry", target=pmcid, exc=exc)
+            return []
+        out = []
+        for new in (res.payload or {}).get("statements") or []:
+            try:
+                original = sent_back[int(new.get("ref"))][0]
+            except (TypeError, ValueError, IndexError, AttributeError):
+                continue
+            out.append({**original, **{k: v for k, v in new.items() if k != "ref"}})
+        return out
+
+    def _recheck_stances(self, record, statements, new_ids, up, dn, pmcid,
+                         lock, progress_cb) -> None:
+        """Blind second pass on the contradictions and null results of one paper.
+
+        One batched call, on the quotes alone (see ``stance_check``). A failed
+        call leaves the statements as they were and is recorded; a mismatch sets
+        ``stance_status = "check"`` and changes nothing else.
+        """
+        from backend.assessment import stance_check
+
+        with lock:
+            fresh = [s for s in statements if s.id in set(new_ids)]
+            targets = stance_check.select_for_recheck(fresh)
+        if not targets:
+            return
+        try:
+            response = gated_generate(
+                self._client,
+                model=self._extraction_model,
+                contents=prompts.build_stance_recheck_prompt(
+                    up, dn, stance_check.render_evidence(targets)),
+                config=types.GenerateContentConfig(
+                    max_output_tokens=4096,
+                    response_mime_type="application/json",
+                    system_instruction=prompts.STANCE_RECHECK_SYSTEM,
+                ),
+                progress_cb=progress_cb,
+                stage=f"stance recheck {pmcid}",
+            )
+            res = _salvage.parse_json_payload(
+                response.text, list_key="stances",
+                finish_reason=_salvage.finish_reason_of(response))
+        except Exception as exc:  # noqa: BLE001 - one paper's recheck must not fail the run
+            _ledger.record_failure(record, stage="stance_recheck", target=pmcid, exc=exc)
+            return
+        with lock:
+            marked = stance_check.apply_recheck(targets, res.payload or {})
+        if marked and progress_cb:
+            progress_cb(f"  {pmcid}: {marked} stance(s) marked for a check.")
 
     # ── tool schema ───────────────────────────────────────────────────────────
 
@@ -2133,7 +2436,10 @@ class KERAssessor:
                                 "dose/temporal/incidence concordance between the two KEs in a study), or "
                                 "'quantitative_understanding' (response-response form, time-scale, thresholds, "
                                 "feedback loops). Only for on-mechanism evidence in THIS KER's causal direction.")),
-                        "claim": types.Schema(type=types.Type.STRING),
+                        "claim": types.Schema(type=types.Type.STRING,
+                            description=("ONE finding in at most 25 words and 200 characters, "
+                                "subject first, never starting with this, it or these; inferred "
+                                "context only in [square brackets]; every number in the quote")),
                         "ke_end": types.Schema(type=types.Type.STRING,
                             description=("optional: 'upstream' or 'downstream' when the claim is "
                                 "about that key event on its own, 'link' when it is about the "
@@ -2142,22 +2448,41 @@ class KERAssessor:
                         "section_xpath": types.Schema(type=types.Type.STRING),
                         "paragraph_index": types.Schema(type=types.Type.INTEGER),
                         "verbatim_quote": types.Schema(type=types.Type.STRING,
-                            description="EXACT substring from the paragraph. No paraphrasing."),
-                        "supports": types.Schema(type=types.Type.BOOLEAN,
-                            description="true=supporting evidence, false=counter-evidence"),
-                        "study_type": types.Schema(type=types.Type.STRING,
-                            description=(
-                                "Classify the SOURCE paper from the full text you read. Choose the "
-                                "single best fit: 'Systematic review', 'Meta-analysis', "
-                                "'Narrative review', 'Practice guideline', "
-                                "'Experimental — randomized controlled trial', "
-                                "'Experimental — clinical trial', 'Experimental — in vivo', "
-                                "'Experimental — in vitro', 'Experimental — ex vivo', "
-                                "'In silico', 'Observational', 'Case report', or 'Other'."
-                            )),
+                            description=("EXACT substring from the paragraph. No paraphrasing. "
+                                "One sentence by default, never more than two or 400 characters.")),
+                        "key_text": types.Schema(type=types.Type.STRING,
+                            description=("the shortest exact phrase of the quote that carries "
+                                "the value, at most 240 characters")),
+                        "table_cell": types.Schema(type=types.Type.OBJECT,
+                            description=("table evidence only: the one cell, as row_label, "
+                                "column_header and cell_value, each copied exactly from the table"),
+                            properties={
+                                "row_label": types.Schema(type=types.Type.STRING),
+                                "column_header": types.Schema(type=types.Type.STRING),
+                                "cell_value": types.Schema(type=types.Type.STRING),
+                            }),
+                        "stance": types.Schema(type=types.Type.STRING,
+                            enum=["supports", "contradicts", "context"],
+                            description=("how the passage bears on the hypothesis that a change "
+                                "in the upstream KE causes the corresponding change in the "
+                                "downstream KE: supports (an observed consistent result, "
+                                "including a blocker that prevents the downstream change), "
+                                "contradicts (an observed conflicting result), context "
+                                "(background, one end only, or inconclusive; the default)")),
+                        "counter_reason": types.Schema(type=types.Type.STRING,
+                            enum=list(COUNTER_REASONS),
+                            description="required when stance is contradicts"),
+                        "stance_basis": types.Schema(type=types.Type.STRING,
+                            description="about ten words naming the observed fact the stance rests on"),
+                        "system_override": types.Schema(type=types.Type.STRING,
+                            enum=list(_PAPER_SYSTEMS),
+                            description=("only when the paper mixes systems and THIS "
+                                "passage reports a different one from the paper's own")),
+                        "system_override_quote": types.Schema(type=types.Type.STRING,
+                            description="the exact sentence that shows that system"),
                     },
                     required=["consideration_key", "claim", "pmcid", "section_xpath",
-                               "paragraph_index", "verbatim_quote", "supports", "study_type"],
+                               "paragraph_index", "verbatim_quote", "stance"],
                 ),
             ),
         ])]
@@ -2184,7 +2509,7 @@ _COUNTER_SEARCH_DIRECTIVE = (
     "failure to replicate, no significant association, an alternative mechanism "
     "that explains the downstream event, a species or model in which the link does "
     "not hold, or a stated limitation of the evidence. Add any admissible finding "
-    "with add_grounded_statement and supports=false.\n\n"
+    "with add_grounded_statement and stance=contradicts, giving the counter_reason.\n\n"
     "If the indexed literature genuinely holds no such evidence, issue the "
     "disconfirming queries anyway and then say DONE: 'searched for and found none' "
     "is a finding, and the run records how hard the search looked. An absence that "
@@ -2208,17 +2533,17 @@ _SYSTEM_INSTRUCTION = (
     "EXAMPLE: If a passage says 'The study showed 95% mortality at 10 mg/kg dose',\n"
     "  CORRECT: claim='Higher dose increased mortality', quote='95% mortality at 10 mg/kg'\n"
     "  WRONG: claim='Higher dose increased mortality', quote='95% mortality at the 10 mg/kg dose' (added 'the')\n\n"
-    "MECHANISM RELEVANCE — CRITICAL: Only ground a passage as SUPPORT when it concerns the "
-    "SAME causal direction as THIS KER — the upstream KE (or its direct molecular equivalent) "
-    "causally influencing the downstream KE. Specifically:\n"
-    "  - A passage about the OPPOSITE perturbation of the upstream KE (e.g. an ANTAGONIST / "
-    "inhibitor / blocker when the upstream KE is an AGONISM/activation event) is NOT support; "
-    "it is at most counter-evidence (supports=false) or a modulating factor.\n"
+    "MECHANISM RELEVANCE — CRITICAL: Ground a passage as SUPPORT when it concerns THIS KER's "
+    "causal direction — the upstream KE (or its direct molecular equivalent) causally "
+    "influencing the downstream KE. Specifically:\n"
+    "  - A blocker, antagonist or inhibitor of the upstream KE that PREVENTS the downstream "
+    "change SUPPORTS the link: it is a rescue experiment, and it shows the downstream change "
+    "depends on the upstream event. Judge such a passage by what happened downstream.\n"
     "  - A passage acting through a DIFFERENT molecular node than the upstream KE (e.g. a "
-    "receptor/pathway other than the one named in the upstream KE) is NOT support UNLESS the "
-    "passage explicitly ties that effect to the upstream KE's own mechanism. Surface-level "
-    "keyword overlap with the downstream KE is NOT sufficient.\n"
-    "  - When unsure whether a passage is on-mechanism, do NOT ground it as support.\n\n"
+    "receptor/pathway other than the one named in the upstream KE) is context, or a "
+    "modulating factor, unless the passage explicitly ties that effect to the upstream KE's "
+    "own mechanism. Surface-level keyword overlap with the downstream KE is context.\n"
+    "  - When unsure whether a passage is on-mechanism, give it the stance context.\n\n"
     "AXIS CLASSIFICATION — put each grounded statement on the RIGHT axis:\n"
     "  - biological_plausibility: structural/functional/mechanistic rationale that the upstream "
     "KE CAN cause the downstream KE (conserved pathway, receptor presence, known signalling).\n"
@@ -2235,12 +2560,10 @@ _SYSTEM_INSTRUCTION = (
     "COUNTER-EVIDENCE: For each of the 3 rated axes, counter-evidence is "
     "sought and reported when available. Search explicitly for alternative mechanisms, model "
     "limitations, conflicting findings, or papers showing the upstream KE can occur without "
-    "the downstream KE, and add any you find (supports=false). Counter-evidence is surfaced "
+    "the downstream KE, and add any you find (stance=contradicts, with its counter_reason). Counter-evidence is surfaced "
     "in the uncertainties — but a rating is NOT withheld solely because none was found.\n\n"
-    "STUDY TYPE: Classify each source paper (study_type) from the full text — e.g. "
-    "'Systematic review', 'Narrative review', 'Experimental — in vivo', "
-    "'Experimental — in vitro', 'In silico', 'Observational', 'Case report'. A canonical, "
-    "well-established mechanism may be grounded in reviews for biological plausibility ONLY "
+    "STUDY DESIGN: each source paper's design is recorded separately; you do not classify it. "
+    "A canonical, well-established mechanism may be grounded in reviews for biological plausibility ONLY "
     "when reviews are included in the pub-type filter; when reviews are excluded they are not "
     "in the evidence pool and biological plausibility rests on the primary literature."
 )

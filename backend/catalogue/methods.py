@@ -40,6 +40,7 @@ EMOD_METHOD_FIELDS: tuple[str, ...] = (
     "external_assay_id", "biological_action", "endpoint_curie", "endpoint_iri",
     "endpoint_label", "endpoint_free_text", "endpoint_is_free_text",
     "test_guideline", "authority", "seed_key",
+    "limit_of_detection", "limit_of_quantification", "controls", "validation_state",
 )
 
 #: Columns NM-04 adds to the key-event link (migration 16).

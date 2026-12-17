@@ -13,11 +13,13 @@ with a backup, against a database the operator names.
   statement bank and the evaluation payload. Licence fields only. The statement
   text, quote, ratings and timestamps are not touched; one audit row records the
   run.
+* ``backfill_votes``: bring stored bank statuses under the vote rule (P2).
 """
 from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import Callable
 from types import SimpleNamespace
 
@@ -190,3 +192,79 @@ def _stamp_evaluation(conn, eval_id: str, pmcid: str, licence: Licence,
         conn.execute("UPDATE evaluations SET payload=CAST(? AS JSON) WHERE id=?",
                      [json.dumps(data, ensure_ascii=False), eval_id])
     return int(changed)
+
+
+def backfill_votes(store, *, apply: bool = False) -> dict:
+    """Bring stored bank statuses under the vote rule (P2). Dry run by default.
+
+    Classes of bank row, reported by count and by id:
+
+    * ``a_consistent``: has votes and the stored status is what the rule gives.
+    * ``b_rewrite``: has votes and the stored status differs; the rule wins.
+    * ``c_legacy_override``: a status but no votes (or only an admin's ruling
+      then), so it is kept as an audited admin override (decision 16).
+    * ``d_copy_votes``: votes cast on a reused copy that are missing under the
+      origin statement; copied there, never moved.
+
+    ``newly_reusable`` lists rows the old stored status refused that the rule
+    would now allow (the gate: it must stay empty). Apply writes through
+    ``refresh_bank_status`` and ``set_bank_override`` only, with one audit row
+    per class that changed anything. Votes are never deleted or edited.
+    """
+    from backend.store import accounts as acc
+    from backend.store.vote_tally import reusable, summarise
+    conn = store.conn
+    report: dict = {"a_consistent": [], "b_rewrite": [], "c_legacy_override": [],
+                    "d_copy_votes": [], "newly_reusable": []}
+    # d: copy votes missing under the origin.
+    rows = conn.execute(
+        "SELECT v.id, v.user_session, v.action, v.rationale, v.reason_code, "
+        "v.timestamp, v.statement_id, "
+        "json_extract_string(g.payload, '$.reused_from_statement_id') "
+        "FROM user_validations v JOIN grounded_statements g ON g.id = v.statement_id "
+        "WHERE json_extract_string(g.payload, '$.reused_from_statement_id') IS NOT NULL"
+    ).fetchall()
+    for vid, user, action, why, code, ts, copy_id, origin in rows:
+        entry = store.get_bank_entry(origin)
+        if not entry or origin == copy_id:
+            continue
+        have = conn.execute(
+            "SELECT 1 FROM user_validations WHERE statement_id=? AND "
+            "user_session=? AND timestamp=? AND action=?",
+            [origin, user, ts, action]).fetchone()
+        if have:
+            continue
+        report["d_copy_votes"].append(f"{vid} -> {origin}")
+        if apply:
+            store._insert_vote(str(uuid.uuid4()), entry["evaluation_id"], user,
+                               origin, action, why, code, ts)
+    for sid, stored, override in conn.execute(
+            "SELECT statement_id, validation_status, admin_override "
+            "FROM statement_bank").fetchall():
+        votes = store.bank_votes(sid)
+        counts, _ = summarise(votes, override or None, stored)
+        want = counts["verdict"]
+        if not votes and not override:
+            if stored in ("accepted", "rejected"):
+                report["c_legacy_override"].append(sid)
+                if apply:
+                    store.set_bank_override(sid, stored)
+            continue
+        if want == stored:
+            report["a_consistent"].append(sid)
+            continue
+        report["b_rewrite"].append(f"{sid}: {stored} -> {want}")
+        if reusable(want) and not reusable(stored):
+            report["newly_reusable"].append(sid)
+        if apply:
+            store.refresh_bank_status(sid)
+    if apply:
+        for cls in ("b_rewrite", "c_legacy_override", "d_copy_votes"):
+            if report[cls]:
+                acc.record_audit(
+                    conn, actor=ACTOR, action="statement.update",
+                    subject_kind="statements", subject_id="vote backfill",
+                    field=cls, before=None, after=str(len(report[cls])),
+                    note="vote rule backfill (P2); votes are kept")
+    report["counts"] = {k: len(v) for k, v in report.items()}
+    return report

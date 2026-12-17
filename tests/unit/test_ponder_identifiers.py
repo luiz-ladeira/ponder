@@ -27,11 +27,9 @@ def test_the_scheme_covers_the_ids_the_codebase_already_mints():
     """Statement, evaluation and project codes parse under the one scheme."""
     from backend.store.evaluation_ids import evaluation_public_id
     from backend.store.project_ids import format_project_id
-    from backend.store.statement_ids import format_public_id, prefix_for
+    from backend.store.statement_ids import STATEMENT_PREFIX, format_public_id
 
-    statement = format_public_id(
-        prefix_for(supports=True, consideration_key="biological_plausibility",
-                   study_type="experimental — in vivo"), 42)
+    statement = format_public_id(STATEMENT_PREFIX, 42)
     evaluation = evaluation_public_id("31", 9, "31")
     project = format_project_id(7)
 

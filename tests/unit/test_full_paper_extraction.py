@@ -87,7 +87,8 @@ def _stmt(idx: int, quote: str, key: str = "empirical_support", supports: bool =
     return {
         "consideration_key": key, "claim": "claim", "paragraph_index": idx,
         "section_xpath": "body/sec[1]/p[1]", "verbatim_quote": quote,
-        "supports": supports, "study_type": "Experimental — in vivo",
+        "stance": "supports" if supports else "contradicts",
+        "counter_reason": None if supports else "no_effect", "study_type": "Experimental — in vivo",
     }
 
 
@@ -154,8 +155,11 @@ def test_every_indexed_paper_is_read_in_full_exactly_once():
 
     assessor._full_paper_extraction(record, statements, None, None, None)
 
-    # one call per paper, no more
-    assert len(client.models.prompts) == 2
+    # one reading call per paper, no more; the log-only entailment check adds one
+    # batched call per paper that grounded statements
+    reads = [p for p in client.models.prompts if "FULL TEXT" in p]
+    assert len(reads) == 2
+    assert len(client.models.prompts) - len(reads) == 2
     assert sum("PAPER PMC1" in p for p in client.models.prompts) == 1
     assert sum("PAPER PMC2" in p for p in client.models.prompts) == 1
     # every paragraph of the paper is in its prompt, with its address
@@ -670,13 +674,13 @@ def _gather_adds():
                      "section_xpath": "body/sec[1]/p[1]",
                      "verbatim_quote": _FIXTURE_FINDINGS[pmcid][0],
                      "consideration_key": "empirical_support",
-                     "claim": f"gather restatement of {pmcid}", "supports": True,
+                     "claim": f"gather restatement of {pmcid}", "stance": "supports",
                      "study_type": "Experimental — in vivo"})
     adds.append({"pmcid": "PMC4", "paragraph_index": 0,
                  "section_xpath": "body/sec[1]/p[1]",
                  "verbatim_quote": _FIXTURE_FINDINGS["PMC4"][0],
                  "consideration_key": "empirical_support",
-                 "claim": "gather-only finding", "supports": True,
+                 "claim": "gather-only finding", "stance": "supports",
                  "study_type": "Experimental — in vivo"})
     return adds
 

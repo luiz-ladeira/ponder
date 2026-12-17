@@ -192,7 +192,7 @@ def test_prose_only_turn_is_reprompted_not_concluded():
     add_args = {
         "pmcid": "PMC1", "paragraph_index": 0, "section_xpath": "body/sec[1]/p[1]",
         "verbatim_quote": quote, "consideration_key": "biological_plausibility",
-        "claim": "claim", "supports": True, "study_type": "Experimental — in vivo",
+        "claim": "claim", "stance": "supports", "study_type": "Experimental — in vivo",
     }
 
     class _Cand:

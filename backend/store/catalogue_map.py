@@ -77,7 +77,7 @@ TABLE_FILE: dict[str, str] = {
     ), ASSESSMENTS),
     **dict.fromkeys((
         "grounded_statements", "statement_bank", "user_validations",
-        "statement_id_seq", "orphan_statements",
+        "statement_id_seq", "orphan_statements", "paper",
     ), STATEMENTS),
     **dict.fromkeys((
         "users", "sessions", "stream_tickets", "projects", "project_members",

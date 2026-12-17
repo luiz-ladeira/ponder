@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from backend.assessment.statement_selection import _STANCE_MARK
 from backend.eval.arms import Arm, arm_from_fingerprint
 
 #: Quantities that MUST be identical between two arms. If one of these moves, the
@@ -107,6 +108,7 @@ def mint_fixture(record: Any, *, cap: int, fixture_id: str | None = None,
             "id": str(s.id),
             "public_id": getattr(s, "public_id", None),
             "consideration_key": str(s.consideration_key),
+            "stance": s.stance.value,
             "supports": bool(s.supports),
             "status": str(getattr(s.status, "value", s.status)),
             "pmcid": str(getattr(span, "pmcid", "") or ""),
@@ -163,7 +165,7 @@ def invariants(fixture: FrozenFixture) -> dict:
 
     buckets: dict[str, list[dict]] = {}
     for s in admitted:
-        buckets.setdefault(f"{s['consideration_key']}{'+' if s['supports'] else '-'}",
+        buckets.setdefault(f"{s['consideration_key']}{_STANCE_MARK[s['stance']]}",
                            []).append(s)
     selected: list[str] = []
     report: dict[str, dict] = {}
@@ -254,7 +256,7 @@ def replay(fixture: FrozenFixture, *, rate: Callable[..., dict], axes: list[str]
     by_id = {s["id"]: s for s in fixture.statements}
     for sid in inv["selected_ids"]:
         s = by_id[sid]
-        if s["supports"]:
+        if s["stance"] == "supports":
             selected_by_axis.setdefault(s["consideration_key"], []).append(sid)
 
     out: list[ReplayOutcome] = []

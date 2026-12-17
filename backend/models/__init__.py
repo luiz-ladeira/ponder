@@ -23,6 +23,8 @@ from .paper_context import (
 from .evaluation import (
     EvidenceConfidence,
     StatementStatus,
+    Stance,
+    COUNTER_REASONS,
     PassageSpan,
     GroundedStatement,
     StudyEvidenceRecord,
@@ -60,6 +62,8 @@ __all__ = [
     "QuotableChunk",
     "EvidenceConfidence",
     "StatementStatus",
+    "Stance",
+    "COUNTER_REASONS",
     "PassageSpan",
     "GroundedStatement",
     "StudyEvidenceRecord",

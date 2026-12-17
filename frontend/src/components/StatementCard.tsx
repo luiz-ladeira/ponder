@@ -1,10 +1,17 @@
 import { useState } from 'react'
 import { paperUrl } from '../links'
+import { HeldBack, RejectPicker, type VoteSummary } from './RejectReason'
 
 interface Statement {
   id: string
-  /** Readable, reuse-stable code: ps + direction + topic + paper type + sequence. */
+  /** Readable, reuse-stable statement code. */
   public_id?: string | null
+  /** supports | contradicts | context. */
+  stance?: string | null
+  /** Why a contradicting statement contradicts (one of COUNTER_REASON_LABEL). */
+  counter_reason?: string | null
+  /** 'check' when the blind second reading disagreed; a person has not yet looked. */
+  stance_status?: string | null
   pmid?: string | null
   source_url?: string | null
   /** Every relationship this statement appears in, with the evaluation behind it. */
@@ -13,8 +20,13 @@ interface Statement {
   status: string
   supports: boolean
   study_design_tier: number
+  /** The paper's design as chips: "Primary research, Animal in vivo, Controlled experiment",
+   *  with a trailing "(unverified)" or "(disputed)" until a person has confirmed it. */
   study_type?: string
   span: { pmcid: string; verbatim_quote: string; section_xpath: string }
+  /** Where the key phrase sits in the quote (end exclusive), located by the server. */
+  key_start?: number | null
+  key_end?: number | null
   // Statement-bank reuse provenance (present when origin === 'bank').
   origin?: string
   reused_from_ker_id?: string | null
@@ -22,6 +34,8 @@ interface Statement {
   mechanism_similarity?: number | null
   // Additive roadmap fields; absent until their backend item lands.
   corroboration_count?: number | null   // R-16
+  /** The vote tally the API returns, when it sends one. */
+  validation?: VoteSummary | null
 }
 
 // Pending is PLAIN WHITE, as in the evidence panel (EvidencePanel.tsx STATUS_BG):
@@ -31,6 +45,51 @@ const STATUS_STYLE: Record<string, { bg: string; color: string; text: string }> 
   pending: { bg: '#ffffff', color: '#4b5157', text: 'not yet reviewed' },
   accepted: { bg: '#d9e8cf', color: '#35611f', text: 'accepted' },
   rejected: { bg: '#f3d0c3', color: '#8d3621', text: 'rejected' },
+}
+
+const COUNTER_REASON_LABEL: Record<string, string> = {
+  no_effect: 'no effect',
+  opposite_direction: 'opposite direction',
+  order_or_time: 'order or timing',
+  dose_or_incidence: 'dose or incidence',
+  alternative_or_scope: 'alternative explanation or scope',
+  other: 'other',
+}
+
+/** The design chips of a paper: one chip per label, and an amber mark while the
+ *  design is unverified or disputed. Empty when the paper has no design record. */
+export function designChips(studyType?: string): { text: string; waiting?: boolean }[] {
+  const m = (studyType || '').match(/^(.*?)(?: \((unverified|disputed)\))?$/)
+  const labels = (m?.[1] || '').split(', ').map((x) => x.trim()).filter(Boolean)
+  const chips: { text: string; waiting?: boolean }[] = labels.map((text) => ({ text }))
+  if (labels.length && m?.[2]) chips.push({ text: m[2], waiting: true })
+  return chips
+}
+
+/** The one stance chip: its text and colours. */
+export function stanceChip(s: { stance?: string | null; supports?: boolean; counter_reason?: string | null }) {
+  const stance = s.stance || (s.supports ? 'supports' : 'contradicts')
+  if (stance === 'context') return { text: 'Context', bg: '#f0f1ee', color: '#3f464c' }
+  if (stance === 'contradicts') {
+    const reason = s.counter_reason ? COUNTER_REASON_LABEL[s.counter_reason] || s.counter_reason : ''
+    return { text: reason ? `Contradicts: ${reason}` : 'Contradicts', bg: '#f3d0c3', color: '#8d3621' }
+  }
+  return { text: 'Supports', bg: '#d9e8cf', color: '#35611f' }
+}
+
+/** The quote with its key phrase highlighted. The offsets index the quote; when they
+ *  do not fit it (a stale row) the quote is shown plain, never cut. */
+export function KeyedQuote({ quote, start, end }: { quote: string; start?: number | null; end?: number | null }) {
+  if (start == null || end == null || start < 0 || end > quote.length || start >= end) return <>{quote}</>
+  return (
+    <>
+      {quote.slice(0, start)}
+      <mark data-testid="key-phrase" style={{ background: '#fbefd0', color: 'inherit', padding: '0 1px', borderRadius: 2 }}>
+        {quote.slice(start, end)}
+      </mark>
+      {quote.slice(end)}
+    </>
+  )
 }
 
 /** A quote longer than this is clamped behind "Show full quote". */
@@ -67,7 +126,8 @@ interface Props {
   statement: Statement
   // 'pending' withdraws an earlier decision: pressing the active button again
   // undoes it rather than being a dead control.
-  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending') => void
+  // A rejection carries a reason_code from the pick-list.
+  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string) => void
   // PubMed-preferred source link (PMID → DOI → Europe PMC). Falls back to the
   // Europe PMC PMC page when not provided (e.g. legacy callers).
   sourceUrl?: string
@@ -78,6 +138,8 @@ interface Props {
 
 export default function StatementCard({ statement: s, onValidate, sourceUrl, currentEvaluationId }: Props) {
   const [fullQuote, setFullQuote] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
   const ss = STATUS_STYLE[s.status] || STATUS_STYLE.pending
   const href = s.source_url || sourceUrl || paperUrl(s.span.pmcid)
   const allKers = (s.appears_in_kers || []).filter(Boolean)
@@ -87,6 +149,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
   const otherKers = currentEvaluationId
     ? allKers.filter((k) => k.evaluation_id !== currentEvaluationId)
     : allKers
+  const chip = stanceChip(s)
   const section = sectionLabel(s.span.section_xpath)
   const quote = s.span.verbatim_quote
   const clamp = quote.length > QUOTE_CLAMP_CHARS && !fullQuote
@@ -99,19 +162,27 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1 }}>
           <div style={{ display: 'flex', gap: 6, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, background: s.supports ? '#d9e8cf' : '#f3d0c3', color: s.supports ? '#35611f' : '#8d3621', padding: '1px 6px', borderRadius: 10 }}>
-              {s.supports ? '+ supporting' : '− counter'}
+            <span style={{ fontSize: 11, background: chip.bg, color: chip.color, padding: '1px 6px', borderRadius: 10 }}>
+              {chip.text}
             </span>
+            {s.stance_status === 'check' && (
+              <span
+                title="A second, blind reading of the quote disagreed with this stance. Check it against the quote."
+                style={{ fontSize: 11, background: '#fbefd0', color: '#7a5a12', border: '1px solid #e8d49a', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }}
+              >Check</span>
+            )}
             {s.corroboration_count != null && s.corroboration_count > 1 && (
               <span title={`Independently re-derived in ${s.corroboration_count} runs. Advisory provenance only — it does not raise a rating or replace human validation.`} style={{
                 fontSize: 11, background: '#f0f1ee', color: '#3f464c', padding: '1px 8px', borderRadius: 10,
               }}>✓×{s.corroboration_count} corroborated</span>
             )}
-            {s.study_type && (
-              <span style={{ fontSize: 11, background: '#f0f1ee', color: '#1f2328', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }}>
-                {s.study_type}
-              </span>
-            )}
+            {designChips(s.study_type).map((c) => (
+              <span key={c.text} style={c.waiting
+                ? { fontSize: 11, background: '#fbefd0', color: '#7a5a12', border: '1px solid #e8d49a', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }
+                : { fontSize: 11, background: '#f0f1ee', color: '#1f2328', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }}
+                title={c.waiting ? 'The design of this paper has not been confirmed by a person.' : undefined}
+              >{c.text}</span>
+            ))}
             {s.origin === 'bank' && (
               <span
                 title={`Reused from the statement bank${s.reused_from_ker_id ? ` (KER ${s.reused_from_ker_id})` : ''}${s.mechanism_similarity != null ? ` · mechanism match ${(s.mechanism_similarity * 100).toFixed(0)}%` : ''}. Re-validate for this KER.`}
@@ -122,6 +193,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
             )}
           </div>
           <p style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>{s.claim}</p>
+          <HeldBack validation={s.validation} />
           {table && (
             <span style={{ fontSize: 10.5, background: '#f0f1ee', color: '#3f464c', padding: '0 6px', borderRadius: 8, marginBottom: 3, display: 'inline-block' }}>
               table excerpt
@@ -135,7 +207,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
             overflowWrap: 'anywhere',
             ...(clamp ? { display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical' as const, overflow: 'hidden' } : {}),
           }}>
-            "{quote}"
+            "<KeyedQuote quote={quote} start={s.key_start} end={s.key_end} />"
           </blockquote>
           {quote.length > QUOTE_CLAMP_CHARS && (
             <button
@@ -145,30 +217,45 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
               style={{ fontSize: 11.5, color: '#3f464c', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', padding: '2px 0 0 11px' }}
             >{fullQuote ? 'Show less' : `Show full quote (${quote.length} characters)`}</button>
           )}
-          <p style={{ fontSize: 11.5, color: '#4b5157', marginTop: 4 }}>
-            <a
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              title={s.pmid ? `PubMed ${s.pmid}` : 'Europe PMC article page (no PMID recorded)'}
-              style={{ color: '#3f464c', textDecoration: 'none' }}
-            >{s.span.pmcid} ↗</a>
-            {section && (
-              <>
-                {' · '}
-                <span title={`Section path: ${s.span.section_xpath}`}>{section}</span>
-              </>
-            )}
-            {s.public_id && (
-              <>
-                {' · '}
-                <code
-                  title="Statement code: direction, topic and source paper type, then its sequence. Stable across reuse in other relationships."
-                  style={{ fontSize: 10.5, color: '#4b5157' }}
-                >{s.public_id}</code>
-              </>
-            )}
-          </p>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            style={{ fontSize: 11.5, color: '#3f464c', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', padding: '4px 0 0' }}
+          >{open ? 'Hide details' : 'Details'}</button>
+          {open && (
+            <p style={{ fontSize: 11.5, color: '#4b5157', marginTop: 4 }}>
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                title={s.pmid ? `PubMed ${s.pmid}` : 'Europe PMC article page (no PMID recorded)'}
+                style={{ color: '#3f464c', textDecoration: 'none' }}
+              >open in paper ↗</a>
+              {section && (
+                <>
+                  {' · '}
+                  <span title={`Section path: ${s.span.section_xpath}`}>{section}</span>
+                </>
+              )}
+              {s.public_id && (
+                <>
+                  {' · '}
+                  <code
+                    title="Statement code. Stable across reuse in other relationships."
+                    style={{ fontSize: 10.5, color: '#4b5157' }}
+                  >{s.public_id}</code>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={() => { void navigator.clipboard?.writeText(s.public_id || '') }}
+                    title="Copy the statement code"
+                    style={{ fontSize: 10.5, color: '#3f464c', background: 'none', border: '1px solid #c9ccc6', borderRadius: 4, cursor: 'pointer', padding: '0 5px' }}
+                  >copy</button>
+                </>
+              )}
+            </p>
+          )}
           {otherKers.length > (currentEvaluationId ? 0 : 1) && (
             <p style={{ fontSize: 11.5, color: '#4b5157', marginTop: 2 }}>
               {currentEvaluationId ? 'Also used in' : 'Used in'} {otherKers.length}
@@ -196,11 +283,18 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
             title={s.status === 'accepted' ? 'Undo — return to not reviewed' : 'Accept this statement as evidence'}
             style={{ padding: '4px 10px', fontSize: 12, fontWeight: 600, borderRadius: 4, border: 'none', background: s.status === 'accepted' ? '#35611f' : '#e4e5e0', color: s.status === 'accepted' ? 'white' : '#4b5157', cursor: 'pointer' }}
           >{s.status === 'accepted' ? '✓ Accepted' : 'Accept'}</button>
-          <button
-            onClick={() => onValidate(s.id, s.status === 'rejected' ? 'pending' : 'rejected')}
-            title={s.status === 'rejected' ? 'Undo — return to not reviewed' : 'Reject this statement as evidence'}
-            style={{ padding: '4px 10px', fontSize: 12, fontWeight: 600, borderRadius: 4, border: 'none', background: s.status === 'rejected' ? '#8d3621' : '#e4e5e0', color: s.status === 'rejected' ? 'white' : '#4b5157', cursor: 'pointer' }}
-          >{s.status === 'rejected' ? '✗ Rejected' : 'Reject'}</button>
+          {rejecting ? (
+            <RejectPicker
+              onConfirm={(code) => { setRejecting(false); onValidate(s.id, 'rejected', code) }}
+              onCancel={() => setRejecting(false)}
+            />
+          ) : (
+            <button
+              onClick={() => s.status === 'rejected' ? onValidate(s.id, 'pending') : setRejecting(true)}
+              title={s.status === 'rejected' ? 'Undo — return to not reviewed' : 'Reject this statement as evidence'}
+              style={{ padding: '4px 10px', fontSize: 12, fontWeight: 600, borderRadius: 4, border: 'none', background: s.status === 'rejected' ? '#8d3621' : '#e4e5e0', color: s.status === 'rejected' ? 'white' : '#4b5157', cursor: 'pointer' }}
+            >{s.status === 'rejected' ? '✗ Rejected' : 'Reject'}</button>
+          )}
         </div>
       </div>
     </div>

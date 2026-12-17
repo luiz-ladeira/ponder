@@ -28,6 +28,10 @@ export interface MethodRow {
   study_type: string | null
   detection_technology: string | null
   instrument?: string | null
+  limit_of_detection?: string | null
+  limit_of_quantification?: string | null
+  controls?: string | null
+  validation_state?: string | null
   endpoint: string
   endpoint_free_text?: string | null
   test_system: string

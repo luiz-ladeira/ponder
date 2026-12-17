@@ -166,6 +166,7 @@ MIGRATION_MODULES: tuple[str, ...] = (
     "backend.store.ponder_snapshots",  # migration 16: ponder_snapshots (NH-09)
     "backend.store.methods_db",    # migrations 17-23: KE-to-methods catalogue (NM-03)
     "backend.store.annotations_db",  # migrations 24-26: terms, stressors, retired ids (7G)
+    "backend.store.paper_db",      # migration 39: paper study design (statement engine P4)
     # 27 is RESERVED for NRL-03's build-identity columns (owner decision D-10).
     # It was 6 until the merge: the owner's resolution gives 6 to the entities
     # layer, so the reservation moved to the end of the numbering rather than
@@ -550,6 +551,19 @@ def _m032_statement_licence(conn) -> None:
 register_migration(
     32, "grounded_statements, statement_bank: source licence and verification triple",
     _m032_statement_licence, dbs=(cmap.STATEMENTS,))
+
+
+def _m038_vote_rule(conn) -> None:
+    """An administrator's ruling on a bank row, and the reason for a rejection."""
+    conn.execute("ALTER TABLE statement_bank ADD COLUMN IF NOT EXISTS "
+                 "admin_override VARCHAR")
+    conn.execute("ALTER TABLE user_validations ADD COLUMN IF NOT EXISTS "
+                 "reason_code VARCHAR")
+
+
+register_migration(
+    38, "statement_bank.admin_override, user_validations.reason_code (vote rule)",
+    _m038_vote_rule, dbs=(cmap.STATEMENTS,))
 # Migration 1 keeps the default (all three files, home = assessments): it only
 # runs ALTER ... ADD COLUMN IF NOT EXISTS, and an ALTER resolves its table
 # through the cursor's search path, so it works from any first catalogue.
@@ -2057,14 +2071,9 @@ class CausalityStore:
         """
         if getattr(stmt, "public_id", None):
             return
-        from .statement_ids import prefix_for
+        from .statement_ids import STATEMENT_PREFIX
 
-        prefix = prefix_for(
-            supports=stmt.supports,
-            consideration_key=stmt.consideration_key,
-            study_type=stmt.study_type,
-        )
-        stmt.public_id = self._next_public_id(prefix)
+        stmt.public_id = self._next_public_id(STATEMENT_PREFIX)
 
     def _upsert_statement(self, stmt: GroundedStatement, *,
                           subject_kind: str = "", subject_id: str = "") -> None:
@@ -2244,7 +2253,40 @@ class CausalityStore:
             except ValueError:
                 pass
             stmts.append(s)
+        self._overlay_paper_design(stmts)
         return stmts
+
+    # ── paper design (statement engine P4) ───────────────────────────────────
+
+    def get_paper(self, pmcid: str) -> dict | None:
+        from backend.store import paper_db
+        return paper_db.get_paper(self.conn, pmcid)
+
+    def save_paper(self, paper: dict) -> None:
+        from backend.store import paper_db
+        paper_db.save_paper(self.conn, paper)
+
+    def papers_by_pmcid(self, pmcids) -> dict[str, dict]:
+        ids = sorted({p for p in pmcids if p})
+        if not ids:
+            return {}
+        from backend.store import paper_db
+        marks = ", ".join("?" for _ in ids)
+        rows = self.conn.execute(
+            f"SELECT {paper_db._SELECT} FROM paper WHERE pmcid IN ({marks})",
+            ids).fetchall()
+        return {r[0]: paper_db._row(r) for r in rows}
+
+    def _overlay_paper_design(self, stmts: list[GroundedStatement]) -> None:
+        """Show each statement the CURRENT design of its paper: a person may have
+        confirmed it since the statement was grounded. Derived display only."""
+        from backend.assessment.paper_design import compact, display
+        papers = self.papers_by_pmcid(s.span.pmcid for s in stmts if s.span)
+        for s in stmts:
+            row = papers.get(s.span.pmcid) if s.span else None
+            if row:
+                s.paper_design = compact(row)
+                s.study_type = display(s.paper_design)
 
     def get_accepted_statements(self, evaluation_id: str) -> list[GroundedStatement]:
         rows = self.conn.execute(
@@ -2274,7 +2316,6 @@ class CausalityStore:
                     quote_sha256, context_sha256, quote_offsets)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(statement_id) DO UPDATE SET
-                 validation_status=excluded.validation_status,
                  payload=excluded.payload,
                  source_licence=excluded.source_licence,
                  source_licence_url=excluded.source_licence_url,
@@ -2467,6 +2508,14 @@ class CausalityStore:
             "source_licence", "source_licence_url", "payload",
         ]
         out = [dict(zip(cols, r)) for r in rows]
+        # The study type is the paper's CURRENT design (a person may have confirmed
+        # it since the statement was written), as ``get_statements`` shows it.
+        from backend.assessment.paper_design import compact, display
+        papers = self.papers_by_pmcid(d["pmcid"] for d in out)
+        for d in out:
+            row = papers.get(d["pmcid"])
+            if row:
+                d["study_type"] = display(compact(row))
         # The verbatim quotation is the evidence; the claim is the reading of it.
         # It lives in the payload, so it is lifted out here rather than leaving the
         # panel to parse stored JSON.
@@ -2474,6 +2523,11 @@ class CausalityStore:
             quote, xpath, loc = "", "", None
             try:
                 stored = json.loads(d.pop("payload") or "{}") or {}
+                d["stance"] = stored.get("stance")
+                d["counter_reason"] = stored.get("counter_reason")
+                d["stance_status"] = stored.get("stance_status")
+                d["key_start"] = stored.get("key_start")
+                d["key_end"] = stored.get("key_end")
                 span = stored.get("span") or {}
                 quote = span.get("verbatim_quote") or ""
                 xpath = span.get("section_xpath") or ""
@@ -2536,27 +2590,97 @@ class CausalityStore:
     # ── user validations ──────────────────────────────────────────────────────
 
     def save_validation(self, v: UserValidation) -> None:
-        self.conn.execute(
-            # Columns NAMED: a split store's table also has legacy_session.
-            "INSERT OR REPLACE INTO user_validations (id,evaluation_id,"
-            "user_session,statement_id,action,rationale,timestamp) "
-            "VALUES (?,?,?,?,?,?,?)",
-            [v.id, v.evaluation_id, v.user_session,
-             v.statement_id, v.action.value if hasattr(v.action, 'value') else v.action,
-             v.rationale, v.timestamp],
-        )
-        # Update statement status in shared table based on most-recent action
+        """Append one vote, then recompute the bank status it bears on.
+
+        History is append-only: the latest vote per person counts once (see
+        ``vote_tally``). A vote on a reused copy is also written under the
+        origin statement, so it reaches the bank tally (defect D2).
+        """
         action_val = v.action.value if hasattr(v.action, 'value') else v.action
+        self._insert_vote(v.id, v.evaluation_id, v.user_session, v.statement_id,
+                          action_val, v.rationale, v.reason_code, v.timestamp)
         self.conn.execute(
             "UPDATE grounded_statements SET status=? WHERE id=?",
             [action_val, v.statement_id],
         )
-        # Keep the reusable bank in sync so the validated/non-validated tag (and the
-        # never-reuse-rejected rule) reflect the latest human decision.
+        origin = self._reused_from(v.statement_id)
+        if origin and origin != v.statement_id:
+            entry = self.get_bank_entry(origin)
+            if entry:
+                self._insert_vote(str(uuid.uuid4()), entry["evaluation_id"],
+                                  v.user_session, origin, action_val,
+                                  v.rationale, v.reason_code, v.timestamp)
+                self.refresh_bank_status(origin)
+        self.refresh_bank_status(v.statement_id)
+
+    def _insert_vote(self, vote_id, evaluation_id, user_session, statement_id,
+                     action, rationale, reason_code, timestamp) -> None:
         self.conn.execute(
-            "UPDATE statement_bank SET validation_status=? WHERE statement_id=?",
-            [action_val, v.statement_id],
+            # Columns NAMED: a split store's table also has legacy_session.
+            "INSERT OR REPLACE INTO user_validations (id,evaluation_id,"
+            "user_session,statement_id,action,rationale,reason_code,timestamp) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            [vote_id, evaluation_id, user_session, statement_id, action,
+             rationale, reason_code, timestamp],
         )
+
+    def _reused_from(self, statement_id: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT json_extract_string(payload, '$.reused_from_statement_id') "
+            "FROM grounded_statements WHERE id=?", [statement_id]).fetchone()
+        return (row[0] or None) if row else None
+
+    def bank_votes(self, statement_id: str) -> list[tuple]:
+        """Every vote on a statement, oldest first, as
+        ``(action, voter, timestamp, rationale, reason_code)``."""
+        return self.conn.execute(
+            "SELECT action, user_session, CAST(timestamp AS VARCHAR), rationale, "
+            "reason_code FROM user_validations WHERE statement_id = ? "
+            "ORDER BY timestamp", [statement_id]).fetchall()
+
+    def bank_override(self, statement_id: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT admin_override FROM statement_bank WHERE statement_id=?",
+            [statement_id]).fetchone()
+        return (row[0] or None) if row else None
+
+    def refresh_bank_status(self, statement_id: str) -> str | None:
+        """Recompute a bank row's status from its votes and admin override.
+
+        The ONLY writer of ``statement_bank.validation_status`` after the row is
+        first inserted. The reuse gate reads that column and the card reads the
+        same ``vote_tally.summarise``, so the two cannot disagree (defect D1).
+        A row with no votes and no override keeps the status it already holds
+        (a legacy ruling, owner decision 16). Returns the status, or None when
+        the statement is not in the bank.
+        """
+        from backend.store.vote_tally import summarise
+        row = self.conn.execute(
+            "SELECT validation_status, admin_override FROM statement_bank "
+            "WHERE statement_id=?", [statement_id]).fetchone()
+        if not row:
+            return None
+        counts, _ = summarise(self.bank_votes(statement_id), row[1] or None, row[0])
+        status = counts["verdict"]
+        if status != row[0]:
+            self.conn.execute(
+                "UPDATE statement_bank SET validation_status=? WHERE statement_id=?",
+                [status, statement_id])
+            self.conn.execute(
+                "UPDATE grounded_statements SET status=? WHERE id=?",
+                # The statement enum has no 'unresolved'; it reads as pending.
+                [status if status in ("accepted", "rejected") else "pending",
+                 statement_id])
+        return status
+
+    def set_bank_override(self, statement_id: str, status: str | None) -> str | None:
+        """Record an administrator's ruling (``None`` clears it), then refresh.
+
+        The caller writes the audit row. The tally never clears an override."""
+        self.conn.execute(
+            "UPDATE statement_bank SET admin_override=? WHERE statement_id=?",
+            [status, statement_id])
+        return self.refresh_bank_status(statement_id)
 
     def get_validations(self, evaluation_id: str, user_session: str) -> list[UserValidation]:
         rows = self.conn.execute(

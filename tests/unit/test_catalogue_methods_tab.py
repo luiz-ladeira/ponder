@@ -191,10 +191,18 @@ def test_a_key_event_assessed_only_in_another_project_is_not_listed(world):
     assert [l["ke_id"] for r in rival["methods"] for l in r["links"]] == ["1496"] or rival["methods"] == []
 
 
-def test_an_administrator_reads_every_assessed_key_event(world):
-    _assess(world.store, world.other, "398")
-    body = world.get("/catalogue/explore", headers={"x-user": "boss", "x-admin": "1"}).json()
-    assert len(body["methods"]) == 1
+def test_an_administrator_reads_the_whole_catalogue(world):
+    admin = {"x-user": "boss", "x-admin": "1"}
+    # Nothing is assessed yet: a member sees nothing, the administrator sees the
+    # seeded rows (Methods2AOP-derived, credited) under their key events.
+    assert world.get("/catalogue/explore", headers=world.MEMBER).json()["methods"] == []
+    whole = world.get("/catalogue/explore", headers=admin).json()
+    assert whole["total"] > 1
+    assert any(r.get("attribution") for r in whole["methods"])
+    # Once a project assesses a key event, a member sees that key event only.
+    _assess(world.store, world.member, "398")
+    mine = world.get("/catalogue/explore", headers=world.MEMBER).json()
+    assert len(mine["methods"]) == 1 < world.get("/catalogue/explore", headers=admin).json()["total"]
 
 def test_the_project_view_cuts_the_quote_for_a_non_member_reader(world):
     _assess(world.store, world.member, "5")

@@ -165,7 +165,7 @@ def _quote_window() -> int | None:
     """The one quote window applied wherever a statement is rendered into a prompt."""
     try:
         from .statement_selection import QUOTE_WINDOW_CHARS
-        return int(QUOTE_WINDOW_CHARS)
+        return None if QUOTE_WINDOW_CHARS is None else int(QUOTE_WINDOW_CHARS)
     except Exception as exc:   # noqa: BLE001 — provenance detail, never fatal
         log.debug("quote window unavailable for the fingerprint: %s", exc)
         return None

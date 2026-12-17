@@ -24,7 +24,6 @@ import KeyStep from './components/KeyStep'
 import AboutPanel from './components/AboutPanel'
 import LandingPage from './components/LandingPage'
 import ExplorerPage from './components/ExplorerPage'
-import PlatformPanel from './components/PlatformPanel'
 import { useHashRoute } from './useHashRoute'
 import DatabasePanel from './components/DatabasePanel'
 import StatementsDatabasePanel from './components/StatementsDatabasePanel'
@@ -36,7 +35,7 @@ import JobProgress from './components/JobProgress'
 import AopWorkspace, { aopOpenKey } from './components/aop/AopWorkspace'
 import AccountMenu from './components/AccountMenu'
 import { useSession, apiError } from './session'
-import { APP_NAME, APP_TAGLINE } from './appInfo'
+import { APP_NAME } from './appInfo'
 import styles from './app.module.css'
 
 const PROBE_MAX_RETRIES = 4
@@ -105,7 +104,6 @@ export default function App() {
   const [jobRequest, setJobRequest] = useState<Record<string, unknown> | null>(null)
   const [jobAttempt, setJobAttempt] = useState(1)
   const [showAbout, setShowAbout] = useState(false)
-  const [showPlatform, setShowPlatform] = useState(false)
   // Set while the key step stands in front of an assessment the user is
   // starting; `go` is what they were starting, run once a key is in place.
   const [keyGate, setKeyGate] = useState<{ go: () => void } | null>(null)
@@ -315,6 +313,17 @@ export default function App() {
           onOpenEvaluation={(eid) => {
             setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker')
           }}
+          onOpenAop={(row) => {
+            // The AOP workspace opens the AOP remembered for the active project,
+            // so make the AOP's own project active first. Changing the address
+            // alone left the console on screen.
+            if (row.project_id) {
+              session.setProject(row.project_id)
+              localStorage.setItem(aopOpenKey(row.project_id), row.id)
+            }
+            setView('entry'); navigate('aop')
+          }}
+          onAbout={() => setShowAbout(true)}
         />
       </>
     )
@@ -323,11 +332,9 @@ export default function App() {
   return (
     <div className={styles.layout}>
       {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
-      {showPlatform && isAdmin && <PlatformPanel onClose={() => setShowPlatform(false)} />}
       <header className={styles.header}>
         <h1 onClick={() => setView('console')}
             style={{ cursor: 'pointer' }} title="Back to your projects">{APP_NAME}</h1>
-        <span className={styles.subtitle}>{APP_TAGLINE}</span>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
           <button onClick={() => { setView('console'); navigate('console') }}
             title="Your projects"
@@ -343,20 +350,13 @@ export default function App() {
             </a>
           )}
           <AccountMenu session={session} onAdmin={() => setView('console')} />
-          {isAdmin && (
-            <button onClick={() => setShowPlatform(true)}
-              title="What is built and what is still a placeholder"
-              style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
-              ⚙ Platform
-            </button>
-          )}
           <button onClick={() => setShowAbout(true)}
             style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
-            ℹ About
+            About
           </button>
           <a href="/api/docs-page" target="_blank" rel="noreferrer"
             style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-            📖 Docs
+            Docs
           </a>
         </div>
       </header>

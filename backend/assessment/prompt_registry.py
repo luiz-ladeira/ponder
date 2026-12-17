@@ -101,6 +101,41 @@ _SPECS: tuple[PromptSpec, ...] = (
         builder="prompts.build_paper_dossier_prompt",
     ),
     PromptSpec(
+        prompt_id="stance_recheck",
+        title="Stance recheck (blind second pass)",
+        phase="extraction",
+        purpose=(
+            "Re-judges the stance of the statements that report a contradiction or a null "
+            "result, one batched call per paper. It sees the verbatim quote and the "
+            "hypothesis only, never the first stance. A disagreement does not change the "
+            "stance; it marks the statement for a person to check."
+        ),
+        builder="prompts.build_stance_recheck_prompt",
+    ),
+    PromptSpec(
+        prompt_id="entailment_check",
+        title="Claim against its own quote (entailment)",
+        phase="extraction",
+        purpose=(
+            "Checks each new claim against its own quote and nothing else, one batched "
+            "call per paper: entails, partial, contradicts or unrelated. The verdict is "
+            "recorded on the statement and logged; it blocks nothing until it has been "
+            "compared with human labels."
+        ),
+        builder="prompts.build_entailment_prompt",
+    ),
+    PromptSpec(
+        prompt_id="statement_retry",
+        title="Statement retry (length and fidelity caps)",
+        phase="extraction",
+        purpose=(
+            "Runs only when the statement caps are enforced: one batched call per paper "
+            "asks for a corrected version of each statement whose claim or quote broke a "
+            "cap. A second failure rejects the statement with its reasons."
+        ),
+        builder="prompts.build_statement_retry_prompt",
+    ),
+    PromptSpec(
         prompt_id="evidence_appraisal",
         title="Evidence appraisal (advisory)",
         phase="rating",
@@ -555,6 +590,9 @@ def prompt_text(prompt_id: str) -> tuple[str | None, str]:
         "time_scale": "build_qu_subtopic_prompt",
         "feedback_loops": "build_qu_subtopic_prompt",
         "full_paper_extraction": "build_paper_dossier_prompt",
+        "stance_recheck": "build_stance_recheck_prompt",
+        "entailment_check": "build_entailment_prompt",
+        "statement_retry": "build_statement_retry_prompt",
         "evidence_appraisal": "build_evidence_appraisal_prompt",
         "ke_content": "build_ke_content_prompt",
     }

@@ -209,7 +209,10 @@ def run_ker_assessment(
     ps = PassageStore(all_paragraphs)
 
     from backend.llm_provider import api_key as _provider_api_key
-    assessor = KERAssessor(api_key=_provider_api_key(), passage_store=ps)
+    # paper_store: the shared ``paper`` table, so a paper's design is assigned on
+    # this path as it is in the API (without it no statement carries a design).
+    assessor = KERAssessor(api_key=_provider_api_key(), passage_store=ps,
+                           paper_store=store)
     # Before extraction, and then throughout it: ``assess`` hands the same check
     # to the gather, the per-axis sweeps, the verdicts and ``run_topics``, which
     # is where the model spend of a KER assessment actually is.

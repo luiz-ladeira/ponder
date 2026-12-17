@@ -1,10 +1,12 @@
 /**
- * The console's "AOP assessments" tab (NU-06).
+ * The console's "AOP" tab (NU-06; renamed and reworked 2026-12-17).
  *
- * The tab beside it lists KER assessments and is now named for what it holds;
- * before this, "Assessments" meant KERs only and an assembled AOP appeared
- * nowhere in the console at all, so the only way to reach one was to remember
- * its workspace.
+ * It lists the assembled AOPs of the projects the reader belongs to (an
+ * administrator reads every project's), in the same visual language as the KER
+ * tab: a heading, a filter, a dark-headed table and the project each row sits
+ * in. Open enters the AOP workspace of that project. It used to change the
+ * address only, and the console, which owns the screen while the view is
+ * "console", ignored the change, so the button appeared to do nothing.
  *
  * Three things this table does that the KER table next door also does, for
  * the same reasons: it filters and sorts in the browser over rows the server
@@ -33,6 +35,9 @@ export interface AopRow {
   origin?: string
   export_ready?: boolean
   export_blockers?: string[]
+  /** The project that holds this AOP; the workspace opens inside it. */
+  project_id?: string
+  project_name?: string
 }
 
 type SortKey = 'title' | 'progress' | 'created_at'
@@ -42,17 +47,20 @@ const MUTED = '#6b7178'
 
 const cell: React.CSSProperties = {
   padding: '9px 11px', borderBottom: '1px solid #f6f7f4', fontSize: 13,
-  verticalAlign: 'top',
+  color: '#3f464c', verticalAlign: 'top',
 }
 
+// The console's own table head (dark bar, white capitals), as in the KER tab.
 const head: React.CSSProperties = {
-  ...cell, fontWeight: 650, color: MUTED, fontSize: 12, textAlign: 'left',
-  background: '#fbfbfa',
+  padding: '8px 11px', borderBottom: '2px solid #d7d9d3', textAlign: 'left',
+  background: '#3f464c', fontSize: 12, fontWeight: 700, color: '#ffffff',
+  textTransform: 'uppercase', letterSpacing: '0.05em',
 }
 
 const sortButton: React.CSSProperties = {
-  font: 'inherit', fontWeight: 650, color: MUTED, background: 'none',
+  font: 'inherit', fontWeight: 700, color: '#ffffff', background: 'none',
   border: 'none', padding: '2px 0', cursor: 'pointer', minHeight: 24,
+  textTransform: 'inherit', letterSpacing: 'inherit',
 }
 
 const SORT_LABEL: Record<SortKey, string> = {
@@ -120,10 +128,12 @@ function Chip({ text, tone }: { text: string; tone: 'done' | 'part' | 'none' }) 
   )
 }
 
-export default function AopAssessmentsPanel({ rows, onOpen }: {
+export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false }: {
   /** Supplied by a caller that already has them; otherwise fetched here. */
   rows?: AopRow[]
-  onOpen?: (id: string) => void
+  /** Open this AOP in its project's workspace. */
+  onOpen?: (row: AopRow) => void
+  isAdmin?: boolean
 }) {
   const [fetched, setFetched] = useState<AopRow[] | null>(rows ?? null)
   const [error, setError] = useState('')
@@ -143,7 +153,7 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase()
     const matched = needle
-      ? all.filter((r) => `${r.title} ${r.aop_id} ${r.id}`.toLowerCase()
+      ? all.filter((r) => `${r.title} ${r.aop_id} ${r.id} ${r.project_name ?? ''}`.toLowerCase()
         .includes(needle))
       : all.slice()
     matched.sort((a, b) => {
@@ -166,28 +176,34 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
 
   return (
     <div>
-      <h2 style={{ fontSize: 16, margin: '0 0 4px', color: INK }}>AOP assessments</h2>
-      <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 12px', lineHeight: 1.5 }}>
-        Every AOP assembled in a project you can open. The Export column says
-        whether the AOP can be exported yet and, if not, what is missing.
-      </p>
+      <div style={{ marginBottom: 18 }}>
+        <h2 style={{ fontSize: 21, margin: '0 0 4px', color: INK,
+                     letterSpacing: '-0.015em' }}>Adverse Outcome Pathways</h2>
+        <p style={{ fontSize: 13, color: MUTED, margin: 0, lineHeight: 1.6 }}>
+          {isAdmin ? 'Every AOP assembled in any project.'
+                   : 'Every AOP assembled in a project you belong to.'}{' '}
+          The Export column says whether the AOP can be exported yet and, if not,
+          what is missing.
+        </p>
+      </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center',
-        marginBottom: 10, flexWrap: 'wrap' }}>
+        marginBottom: 12, flexWrap: 'wrap' }}>
         <input
-          aria-label="Filter AOP assessments"
-          placeholder="Filter by title or AOP number"
+          aria-label="Filter AOPs"
+          placeholder="Filter by title, AOP number or project"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          style={{ padding: '6px 9px', border: '1px solid #e3e5e0',
-            borderRadius: 6, fontSize: 13, minWidth: 260 }}
+          style={{ padding: '8px 10px', border: '1px solid #c9ccc6', background: 'white',
+            borderRadius: 8, fontSize: 13, minWidth: 280, boxSizing: 'border-box' }}
         />
         <span style={{ fontSize: 12.5, color: MUTED }} data-testid="aop-row-count">
           {shown.length} of {all.length} shown
         </span>
       </div>
 
-      <table style={{ width: '100%', borderCollapse: 'collapse',
-        background: 'white' }}>
+      <div style={{ overflowX: 'auto', background: 'white', border: '1px solid #e4e5e0',
+                    borderRadius: 12 }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
         <thead>
           <tr>
             {(['title', 'progress'] as SortKey[]).map((k) => (
@@ -198,13 +214,17 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
                 </button>
               </th>
             )).concat([<th key="export" style={head}>Export</th>])}
+            <th style={head}>Project</th>
             <th style={head}
                 aria-sort={sort === 'created_at' ? 'descending' : 'none'}>
               <button type="button" style={sortButton} onClick={() => setSort('created_at')}>
                 Started{sort === 'created_at' ? ' \u25BC' : ''}
               </button>
             </th>
-            <th style={{ ...head, cursor: 'default' }}>&nbsp;</th>
+            <th style={{ ...head, cursor: 'default' }}>
+              <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden',
+                             clip: 'rect(0 0 0 0)' }}>Actions</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -216,7 +236,7 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
                     ? 'Authored here' : `AOP ${row.aop_id}`}
                 </span>
                 {' · '}{row.title || '(untitled)'}
-                <div style={{ color: MUTED, fontSize: 11.5 }}>
+                <div style={{ color: MUTED, fontSize: 12 }}>
                   version {row.version}
                 </div>
               </td>
@@ -243,20 +263,24 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
                   )
                 })()}
               </td>
+              <td style={cell}>{row.project_name || '-'}</td>
               <td style={{ ...cell, color: MUTED, fontSize: 12, whiteSpace: 'nowrap' }}>
                 {(row.created_at ?? '').slice(0, 10)}
               </td>
               <td style={cell}>
                 <a
                   href={hashFor('aop', [row.id])}
-                  onClick={() => onOpen?.(row.id)}
-                  style={{ fontSize: 12.5, color: '#3f464c', fontWeight: 600 }}
+                  aria-label={`Open the AOP ${row.title || row.aop_id}`}
+                  onClick={(e) => { if (onOpen) { e.preventDefault(); onOpen(row) } }}
+                  style={{ fontSize: 12.5, padding: '5px 11px', borderRadius: 7,
+                    background: '#3f464c', color: 'white', fontWeight: 600,
+                    textDecoration: 'none', display: 'inline-block' }}
                 >Open</a>
               </td>
             </tr>
           ))}
           {shown.length === 0 && (
-            <tr><td style={{ ...cell, color: MUTED }} colSpan={5}>
+            <tr><td style={{ ...cell, color: MUTED }} colSpan={6}>
               {all.length === 0
                 ? 'No AOP has been assembled in a project you can open. Use \u201CAssemble an AOP\u201D inside a project; it will appear here with its progress and export readiness.'
                 : 'No AOP matches this filter.'}
@@ -264,6 +288,7 @@ export default function AopAssessmentsPanel({ rows, onOpen }: {
           )}
         </tbody>
       </table>
+      </div>
     </div>
   )
 }

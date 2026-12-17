@@ -137,6 +137,14 @@ def test_the_list_route_shows_only_what_the_caller_may_open(world):
     assert "Theirs" not in body.text, "a title leaked through the list route"
 
 
+def test_each_listed_aop_names_the_project_it_sits_in(world):
+    """The console opens an AOP inside its project, so the row must say which."""
+    mine = _an_aop(world, world["a"]["pid"], aop_id="12", title="Mine")
+    rows = world["c"].get("/aops", headers=world["a"]["headers"]).json()
+    row = next(r for r in rows if r["id"] == mine)
+    assert row["project_id"] == world["a"]["pid"] and row["project_name"]
+
+
 def test_an_aop_in_no_project_is_refused_rather_than_open(world):
     """Unscoped must mean refused, not visible to everyone.
 

@@ -135,38 +135,47 @@ _DATE_WINDOW_YEARS = 15  # cover established biology; most key mechanistic paper
 # also tagged PUB_TYPE:"Journal Article", so inclusion alone cannot separate them.
 _REVIEW_PUB_TYPES = ("Review", "review-article", "Systematic Review", "Meta-Analysis")
 
-# Europe PMC / MEDLINE publication types → canonical Ponder study_type. EPMC's
-# pubTypeList is AUTHORITATIVE for the source paper's design; the LLM vocabulary
-# lacks RCT / clinical-trial / guideline / meta-analysis and would otherwise
-# mislabel them "Observational". Ordered most-specific-first.
-_PUBTYPE_TO_STUDY_TYPE: list[tuple[frozenset[str], str]] = [
+# Europe PMC / MEDLINE publication types -> the fields they actually decide
+# (statement engine P4). Metadata is trusted for the record type of a paper and for
+# a few designs (an RCT, a case report); it says nothing about the system studied
+# unless the type implies it, and "Journal Article" alone says nothing at all.
+# Ordered most-specific-first; the first match wins. A clinical trial protocol
+# reports no results (OTH); a scoping review is a review (NAR); an observational
+# study is primary research with no design.
+_PUBTYPE_FIELDS: list[tuple[frozenset[str], dict[str, str]]] = [
+    (frozenset({"clinical trial protocol"}), {"record_type": "OTH"}),
     (frozenset({"randomized controlled trial", "randomised controlled trial"}),
-     "Experimental \u2014 randomized controlled trial"),
+     {"record_type": "PRI", "system": "HUM", "design": "RCT"}),
     (frozenset({"clinical trial", "controlled clinical trial", "pragmatic clinical trial",
                 "clinical trial, phase i", "clinical trial, phase ii",
-                "clinical trial, phase iii", "clinical trial, phase iv",
-                "clinical trial protocol", "clinical trial, veterinary"}),
-     "Experimental \u2014 clinical trial"),
+                "clinical trial, phase iii", "clinical trial, phase iv"}),
+     {"record_type": "PRI", "system": "HUM", "design": "NRT"}),
+    (frozenset({"clinical trial, veterinary"}), {"record_type": "PRI", "system": "ANI"}),
     (frozenset({"practice guideline", "guideline", "consensus development conference",
-                "consensus development conference, nih"}), "Practice guideline"),
-    (frozenset({"meta-analysis"}), "Meta-analysis"),
-    (frozenset({"systematic review"}), "Systematic review"),
-    (frozenset({"case reports", "case report"}), "Case report"),
-    (frozenset({"observational study", "observational study, veterinary"}), "Observational"),
-    (frozenset({"review", "review-article", "scoping review"}), "Narrative review"),
+                "consensus development conference, nih"}), {"record_type": "GDL"}),
+    (frozenset({"meta-analysis"}), {"record_type": "MAN"}),
+    (frozenset({"systematic review"}), {"record_type": "SYS"}),
+    (frozenset({"case reports", "case report"}),
+     {"record_type": "PRI", "system": "HUM", "design": "CAS"}),
+    (frozenset({"observational study", "observational study, veterinary"}),
+     {"record_type": "PRI"}),
+    (frozenset({"review", "review-article", "scoping review"}), {"record_type": "NAR"}),
     (frozenset({"editorial", "letter", "comment", "news", "published erratum",
-                "retraction of publication"}), "Other"),
+                "retraction of publication"}), {"record_type": "OTH"}),
 ]
 
 
-def study_type_from_pubtypes(pub_types) -> str | None:
-    """Map a Europe PMC pubType list to a canonical study_type, or None when EPMC
-    gives only generic tags (e.g. "Journal Article") — then the LLM's full-text
-    classification (in vitro / in vivo / in silico) is kept instead."""
+def design_from_pubtypes(pub_types) -> dict[str, str] | None:
+    """The design fields a Europe PMC pubType list decides, or None.
+
+    Only the keys metadata actually knows are present (``record_type``,
+    optionally ``system`` and ``design``). Generic tags such as "Journal Article"
+    give None: the paper is then left to the reader of its full text.
+    """
     norm = {str(t).strip().lower() for t in (pub_types or [])}
-    for keys, label in _PUBTYPE_TO_STUDY_TYPE:
+    for keys, fields in _PUBTYPE_FIELDS:
         if norm & keys:
-            return label
+            return dict(fields)
     return None
 
 
@@ -176,10 +185,8 @@ def _is_review_type(t: str) -> bool:
     return "review" in tl or "meta-analysis" in tl
 
 
-# Study-type labels that count as a review/guideline for exclusion purposes.
-REVIEW_STUDY_TYPES: frozenset[str] = frozenset({
-    "Practice guideline", "Meta-analysis", "Systematic review", "Narrative review",
-})
+# Record types that count as a review or guideline for exclusion purposes.
+REVIEW_RECORD_TYPES: frozenset[str] = frozenset({"SYS", "MAN", "NAR", "GDL"})
 
 
 def reviews_selected(selected_types) -> bool:
@@ -189,7 +196,7 @@ def reviews_selected(selected_types) -> bool:
 
 def is_review_source(pub_types) -> bool:
     """True if a paper's authoritative pubtype resolves to a review/guideline kind."""
-    return study_type_from_pubtypes(pub_types) in REVIEW_STUDY_TYPES
+    return (design_from_pubtypes(pub_types) or {}).get("record_type") in REVIEW_RECORD_TYPES
 _PAGE_SIZE = 25
 _MIN_DELAY = 1.2        # minimum seconds between any two requests
 _JITTER     = 0.4       # random extra delay (uniform 0–_JITTER) to avoid burst

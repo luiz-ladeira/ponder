@@ -61,11 +61,13 @@ def test_one_quote_window_everywhere_and_it_is_recorded():
     assert capture_fingerprint("x").quote_window_chars == QUOTE_WINDOW_CHARS
 
 
-def test_the_renderer_truncates_at_the_window_and_keeps_the_design():
+def test_the_renderer_shows_the_whole_quote_and_keeps_the_design():
+    """D9: the model rates the quote the reader sees, not a 240-character cut."""
     line = render_statement_line(cite="Doe 2020", pmcid="PMC1", claim="A binds B.",
                                  quote="q" * 500, mark="+", design="in vivo")
     assert line.startswith("+ (Doe 2020; in vivo) [PMC1] A binds B.")
-    assert line.count("q") == QUOTE_WINDOW_CHARS
+    assert QUOTE_WINDOW_CHARS is None
+    assert line.count("q") == 500
     # no design supplied → no empty semicolon left behind
     assert render_statement_line(cite="Doe 2020", pmcid="PMC1", claim="c",
                                  quote="q") == '- (Doe 2020) [PMC1] c  "q"'

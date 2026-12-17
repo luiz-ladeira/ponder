@@ -9,7 +9,7 @@ import pytest
 from backend.retrieval.licence import Licence
 
 from backend.retrieval.epmc import (
-    EpmcClient, EpmcUnavailable, _is_retryable, _parse_metadata, study_type_from_pubtypes,
+    EpmcClient, EpmcUnavailable, _is_retryable, _parse_metadata, design_from_pubtypes,
 )
 
 
@@ -205,38 +205,46 @@ def test_no_filter_keeps_default_oa(monkeypatch):
     assert "NOT SRC:PPR" in q and "PUB_TYPE:" not in q
 
 
-# ── study-type classification from Europe PMC publication types ──────────────────
-# Regression: an RCT and a Practice Guideline were being labelled "Observational".
+# ── study design from Europe PMC publication types (statement engine P4) ──────────
+# Metadata decides only what it knows; "Journal Article" alone decides nothing.
 
-def test_study_type_rct_not_observational():
-    assert study_type_from_pubtypes(["Journal Article", "Randomized Controlled Trial"]) \
-        == "Experimental \u2014 randomized controlled trial"
-
-
-def test_study_type_practice_guideline_not_observational():
-    assert study_type_from_pubtypes(["Journal Article", "Practice Guideline"]) == "Practice guideline"
+def test_rct_is_primary_human_rct():
+    assert design_from_pubtypes(["Journal Article", "Randomized Controlled Trial"]) == {
+        "record_type": "PRI", "system": "HUM", "design": "RCT"}
+    assert design_from_pubtypes(["Journal Article", "Randomised Controlled Trial"]) == {
+        "record_type": "PRI", "system": "HUM", "design": "RCT"}
 
 
-def test_study_type_maps_common_pubtypes():
-    assert study_type_from_pubtypes(["Meta-Analysis"]) == "Meta-analysis"
-    assert study_type_from_pubtypes(["Systematic Review"]) == "Systematic review"
-    assert study_type_from_pubtypes(["Review"]) == "Narrative review"
-    assert study_type_from_pubtypes(["Case Reports"]) == "Case report"
-    assert study_type_from_pubtypes(["Observational Study"]) == "Observational"
-    assert study_type_from_pubtypes(["Clinical Trial"]) == "Experimental \u2014 clinical trial"
+def test_clinical_trial_protocol_is_other_not_a_trial():
+    assert design_from_pubtypes(["Clinical Trial Protocol"]) == {"record_type": "OTH"}
+    assert design_from_pubtypes(["Clinical Trial", "Clinical Trial Protocol"]) == {
+        "record_type": "OTH"}
 
 
-def test_study_type_specificity_wins_over_generic():
-    # "Journal Article" is generic → the specific RCT tag must win (not fall through).
-    assert study_type_from_pubtypes(["Journal Article", "Randomised Controlled Trial"]) \
-        == "Experimental \u2014 randomized controlled trial"
+def test_scoping_review_is_a_narrative_review():
+    assert design_from_pubtypes(["Scoping Review"]) == {"record_type": "NAR"}
+    assert design_from_pubtypes(["Review"]) == {"record_type": "NAR"}
 
 
-def test_study_type_generic_only_returns_none():
-    # Only generic tags → None, so the LLM's in vitro/in vivo call is kept.
-    assert study_type_from_pubtypes(["Journal Article"]) is None
-    assert study_type_from_pubtypes([]) is None
-    assert study_type_from_pubtypes(None) is None
+def test_observational_study_has_no_design():
+    out = design_from_pubtypes(["Observational Study"])
+    assert out == {"record_type": "PRI"}
+    assert "design" not in out and "system" not in out
+
+
+def test_review_kinds_and_guidelines():
+    assert design_from_pubtypes(["Meta-Analysis", "Systematic Review"]) == {"record_type": "MAN"}
+    assert design_from_pubtypes(["Systematic Review", "Review"]) == {"record_type": "SYS"}
+    assert design_from_pubtypes(["Practice Guideline"]) == {"record_type": "GDL"}
+    assert design_from_pubtypes(["Case Reports"]) == {
+        "record_type": "PRI", "system": "HUM", "design": "CAS"}
+    assert design_from_pubtypes(["Editorial"]) == {"record_type": "OTH"}
+
+
+def test_journal_article_alone_decides_nothing():
+    assert design_from_pubtypes(["Journal Article"]) is None
+    assert design_from_pubtypes([]) is None
+    assert design_from_pubtypes(None) is None
 
 
 def test_parse_metadata_captures_pub_types():

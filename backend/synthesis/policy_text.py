@@ -110,8 +110,8 @@ def assert_no_unqualified_authority_words(
 NO_APPRAISAL_PERFORMED = (
     "No study-quality appraisal was performed. Ponder records, for each "
     "grounded statement, the verbatim span, its paper and its section, and "
-    "whether the statement supports or opposes the consideration it is filed "
-    "under. It does not grade the study the span came from. The instruments "
+    "its stance (supports, contradicts or context) toward the consideration "
+    "it is filed under. It does not grade the study the span came from. The instruments "
     "considered were OHAT risk of bias, SciRAP, ToxRTool and the Klimisch "
     "codes; none was adopted, because each scores a study against a question "
     "it was designed for, and the evidence here is read at the level of a "

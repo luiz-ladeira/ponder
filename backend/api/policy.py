@@ -187,6 +187,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/admin/backup"): "integrity",
     ("POST", "/admin/release"): "integrity",
     ("POST", "/admin/users"): "admin",
+    # P4: the study-design review list and its one-click confirmation.
+    ("GET", "/admin/papers/review"): "admin",
+    ("POST", "/admin/papers/{pmcid}/confirm"): "admin",
     # What this project holds (NA-16). Scoped the same way and for the same
     # reason: the list of AOPs in a project names what the project is working
     # on, which is the thing membership exists to decide.

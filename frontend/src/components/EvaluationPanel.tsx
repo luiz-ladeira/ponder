@@ -85,12 +85,17 @@ interface RatingOverride {
 interface Statement {
   id: string
   public_id?: string | null
+  stance?: string | null
+  counter_reason?: string | null
+  stance_status?: string | null
   consideration_key: string
   claim: string
   status: string
   supports: boolean
   study_design_tier: number
   study_type?: string
+  key_start?: number | null
+  key_end?: number | null
   span: {
     pmcid: string
     verbatim_quote: string
@@ -302,13 +307,14 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   useEffect(() => onStatementsChanged(() => { load() }), [load])
 
   async function handleValidation(
-    statementId: string, action: 'accepted' | 'rejected' | 'pending',
+    statementId: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string,
   ) {
     // Optimistic UI update of the statement status.
     setStatements((prev) => prev.map((s) => s.id === statementId ? { ...s, status: action } : s))
     await axios.post(`/api/evaluation/${evalId}/validate`, {
       statement_id: statementId,
       action,
+      ...(action === 'rejected' ? { reason_code: reasonCode } : {}),
     })
     // The verdict is now stale — re-fetch so the stale banner appears.
     // Ratings are NOT recomputed until the user presses Re-assess.
@@ -1487,30 +1493,24 @@ function StatementsPanel({
   metaByPmcid,
 }: {
   statements: Statement[]
-  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending') => void
-  metaByPmcid: Record<string, { pmid?: string; doi?: string }>
+  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string) => void
+metaByPmcid: Record<string, { pmid?: string; doi?: string }>
 }) {
-  const byConsideration = statements.reduce<Record<string, Statement[]>>((acc, s) => {
-    ;(acc[s.consideration_key] = acc[s.consideration_key] || []).push(s)
-    return acc
-  }, {})
+  // One flat list, not grouped by topic: supports, then counter, then other.
+  const rank = (s: Statement) => (s.stance === 'context' ? 2 : s.supports ? 0 : 1)
+  const sorted = [...statements].sort((a, b) => rank(a) - rank(b))
 
   return (
     <div>
       <p style={{ fontSize: 12, color: '#6b7178', marginBottom: 12 }}>
         {statements.length} statements · Accept or reject, then press <strong>Re-evaluate topics</strong> to re-derive ratings and narratives.
       </p>
-      {Object.entries(byConsideration).map(([key, stmts]) => (
-        <div key={key} style={{ marginBottom: 20 }}>
-          <h4 style={{ fontSize: 13, color: '#4b5157', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>{key}</h4>
-          {stmts.map((s) => {
-            const m = metaByPmcid[s.span.pmcid] || {}
-            return (
-              <StatementCard key={s.id} statement={s} onValidate={onValidate} sourceUrl={paperUrl(s.span.pmcid, m.pmid, m.doi)} />
-            )
-          })}
-        </div>
-      ))}
+      {sorted.map((s) => {
+        const m = metaByPmcid[s.span.pmcid] || {}
+        return (
+          <StatementCard key={s.id} statement={s} onValidate={onValidate} sourceUrl={paperUrl(s.span.pmcid, m.pmid, m.doi)} />
+        )
+      })}
     </div>
   )
 }

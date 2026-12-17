@@ -229,22 +229,56 @@ SCHEMES: dict[str, Scheme] = {
             Concept("import", "import", "The row came from another system's export."),
             Concept("edit", "edit", "A person changed a field of an existing row."),
         )),
-    "study_type": Scheme(
-        key="study_type", title="Study type", source=PONDER, closed=False,
-        enum_name="StudyType",
-        concepts=tuple(Concept(n, n, f"Source paper type: {n}.") for n in (
-            "experimental — randomized controlled trial",
-            "experimental — clinical trial",
-            "experimental — in vivo",
-            "experimental — in vitro",
-            "in silico",
-            "observational",
-            "case report",
-            "systematic review",
-            "meta-analysis",
-            "narrative review",
-            "practice guideline",
-        ))),
+    # Study design of a paper (statement engine P4): three closed fields, assigned
+    # once per paper. Codes are stable and stored; labels may change. The system
+    # codes mirror ``m2a_study_type`` (the catalogue's scheme) and add ex vivo; the
+    # two schemes are NOT merged.
+    "record_type": Scheme(
+        key="record_type", title="Record type", source=PONDER, closed=True,
+        enum_name="RecordType",
+        concepts=(
+            Concept("PRI", "Primary research", "Reports its own data."),
+            Concept("SYS", "Systematic review",
+                    "States a search strategy and selection criteria."),
+            Concept("MAN", "Meta-analysis",
+                    "Pools effect estimates (also systematic: choose this)."),
+            Concept("NAR", "Narrative or other review",
+                    "A review without a stated systematic method, scoping reviews included."),
+            Concept("GDL", "Guideline or consensus",
+                    "A practice guideline or a consensus statement."),
+            Concept("OTH", "Other",
+                    "An editorial, comment, letter, erratum, or a protocol without results."),
+        )),
+    "paper_system": Scheme(
+        key="paper_system", title="System studied", source=PONDER, closed=True,
+        enum_name="PaperSystem",
+        concepts=(
+            Concept("HUM", "Human", "Clinical or epidemiological work on people."),
+            Concept("ANI", "Animal in vivo", "Work in living non-human animals."),
+            Concept("EXV", "Ex vivo", "Explants or isolated tissue from an organism."),
+            Concept("VIT", "In vitro", "Cells, organoids or cell-free work in a dish."),
+            Concept("CHM", "In chemico", "A chemical system with no cells."),
+            Concept("SIL", "In silico", "Computational work."),
+            Concept("FLD", "Field or ecological", "A non-human population or ecosystem."),
+            Concept("UNC", "Unclear", "The paper does not say, or the reader could not tell."),
+        )),
+    "paper_design": Scheme(
+        key="paper_design", title="Study design", source=PONDER, closed=True,
+        enum_name="PaperDesign",
+        concepts=(
+            Concept("RCT", "Randomised controlled trial", "Participants randomly allocated."),
+            Concept("NRT", "Non-randomised controlled exposure",
+                    "A controlled exposure without random allocation."),
+            Concept("COH", "Cohort", "A group followed over time."),
+            Concept("CCS", "Case-control", "Cases compared with controls."),
+            Concept("XSE", "Cross-sectional", "Measured at one point in time."),
+            Concept("CAS", "Case series or case report",
+                    "An unplanned report of one or a few patients."),
+            Concept("EXA", "Controlled experiment",
+                    "A controlled animal experiment; the default for animal work."),
+            Concept("NA", "Not applicable",
+                    "Not human or animal work, or a record that is not primary research."),
+        )),
 }
 
 #: How the two confidence schemes relate. Documented, not merged: the mapping

@@ -96,8 +96,12 @@ def _matches(row: dict, f: dict) -> bool:
     return True
 
 
-def _scoped(conn, ke_scope: dict[str, dict], inside: set[str], *, floor: str) -> list[dict]:
+def _scoped(conn, ke_scope: dict[str, dict], inside: set[str], *, floor: str,
+            whole: bool = False) -> list[dict]:
     """Method rows linked to at least one key event of ``ke_scope``.
+
+    ``whole`` is the platform administrator's reading: every catalogue row, with
+    every link it has, whether or not a project has assessed the key event.
 
     A link to a key event nobody has assessed is dropped, and a method left with
     no link is dropped with it: the catalogue lists only assessed key events.
@@ -115,12 +119,13 @@ def _scoped(conn, ke_scope: dict[str, dict], inside: set[str], *, floor: str) ->
         row = kept[0]
         links = []
         for link in _links(conn, method_id):
-            if link["ke_id"] in ke_scope:
-                links.append(dict(link, ke_title=ke_scope[link["ke_id"]]["title"],
-                                  ke_level=ke_scope[link["ke_id"]]["level"]))
-        if not links:
+            if link["ke_id"] in ke_scope or whole:
+                known = ke_scope.get(link["ke_id"], {})
+                links.append(dict(link, ke_title=known.get("title", ""),
+                                  ke_level=known.get("level", "")))
+        if not links and not whole:
             continue
-        row = scope.cut_quotes(conn, row, inside=any(l["ke_id"] in inside for l in links))
+        row = scope.cut_quotes(conn, row, inside=whole or any(l["ke_id"] in inside for l in links))
         row["links"] = links
         row["source_licence"] = scope.source_licence_of(conn, method_id)
         row["test_systems"] = m.test_systems_of(conn, method_id)
@@ -299,10 +304,10 @@ def make_catalogue_router(get_store: Callable[[], object],
     def explore(request: Request, ke: str = "", level: str = "", system: str = "",
                 method_kind: str = "", study_type: str = "", guideline: bool = False,
                 include_drafts: bool = False):
-        """Methods under key events that some project has assessed (D1 C).
+        """Methods under key events of the caller's projects; a platform
+        administrator reads the whole catalogue (2026-12-17).
 
-        Every approved user reads the rows. A quote is cut for a reader outside
-        the project that assessed the key event. ``include_drafts`` is honoured
+        A quote is cut for a reader outside the project that assessed the key event. ``include_drafts`` is honoured
         for curators and above (D3) and refused for anybody else.
         """
         conn = _conn()
@@ -312,7 +317,9 @@ def make_catalogue_router(get_store: Callable[[], object],
                 raise HTTPException(403, "Draft rows are for curators and above.")
             floor = DRAFT_FLOOR
         ke_scope = _visible_kes(conn, request)
-        rows = _scoped(conn, ke_scope, set(ke_scope), floor=floor)
+        caller = getattr(request.state, "caller", None)
+        rows = _scoped(conn, ke_scope, set(ke_scope), floor=floor,
+                       whole=bool(getattr(caller, "is_admin", False)))
         filters = {"ke": ke, "level": level, "system": system, "method_kind": method_kind,
                    "study_type": study_type, "guideline": guideline}
         return {"methods": [r for r in rows if _matches(r, filters)],

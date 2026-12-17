@@ -58,6 +58,25 @@ Ordered by how much they shape the design. "Rec" is the recommendation. "Needs n
 
 Decisions 1, 2, 3, 4, 8 and 10 shape the data model. Decisions 5, 6, 16 and 17 have safe defaults, so P1 and P2 start now.
 
+### Owner decisions, 2026-12-17
+
+Statement engine decisions: all recommended options adopted unless listed here.
+
+| # | Decision |
+|---|---|
+| 2 | The topic (axis) lives on the use row, never on the statement or card. Statements support KER assessments and also AOP and KE reporting, so a use row names its subject (`subject_kind` = ker, ke or aop), not only a KER. |
+| 5 | B: `MIN_VOTERS_TO_REINSTATE = 3`, `REINSTATE_SHARE = 2/3`. |
+| 7 | B: every rejection is global. |
+| 10 | Old ids are deleted. AOP 189 and KERs 1198 and 1164, with all their statements, are deleted at the end of the build, after a backup (authorised 2026-12-17). Ponder starts fresh with AOP 277. New ids carry no topic, direction or paper letters. No legacy read layer, legacy id parsing or protected-record handling is built (this removes section 6.7 and decision 14 from the build). |
+| 11 | C: measure first (log-only), then apply the caps. |
+| 13 | Six counter reasons: no_effect, opposite_direction, order_or_time, dose_or_incidence, alternative_or_scope, other. |
+| 14 | A: existing `supports=false` rows read as contradicts, unchecked, never rewritten. |
+| 15 | Several papers per claim ship in this build, so the selection budget counts papers from the start. |
+| 17 | A: the person who ran an assessment may vote. |
+| Literature pass | None. Only Europe PMC retrieved full texts are read, never PDFs. Proceed with the plan as written. |
+| Scope | All phases P1 to P9 are built, in order, working end to end. |
+| Evaluation | After the engine is complete and the suite is green, run one assessment on AOP 277 (API key on the system) and use it to evaluate the engine. |
+
 ---
 
 ## 3. Critique of the owner's ideas

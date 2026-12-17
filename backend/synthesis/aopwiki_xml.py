@@ -437,6 +437,11 @@ def _ke_evaluation_block(record) -> etree._Element:
         s_el = etree.SubElement(el, "grounded-statement")
         s_el.set("id", str(s.id))
         s_el.set("topic", str(getattr(s, "consideration_key", "")))
+        s_el.set("stance", s.stance.value)
+        if s.counter_reason:
+            s_el.set("reason", s.counter_reason)
+        s_el.set("supports", str(s.supports).lower())
+        s_el.set("counter", str(s.counter).lower())
         etree.SubElement(s_el, "claim").text = s.claim
         span = etree.SubElement(s_el, "span")
         span.set("pmcid", s.span.pmcid)

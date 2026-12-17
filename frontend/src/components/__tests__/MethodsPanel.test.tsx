@@ -41,14 +41,6 @@ function method(over: Partial<MethodRow> = {}): MethodRow {
   }
 }
 
-const REFERENCE = {
-  methods: [{ id: 'm1', public_id: 'PM00001A', title: 'hCLAT assay', description: '',
-              study_type: 'in vitro', detection_technology: 'flow cytometry',
-              test_guideline: 'OECD TG 442E', endpoint: 'CD86', locator: 'methods2aop:hCLAT:x',
-              authority: 'ponder_curated' }],
-  record_url: 'https://doi.org/10.5281/zenodo.18400991', attribution: ATTRIBUTION,
-}
-
 function serve(rows: MethodRow[] = [method()]) {
   get.mockImplementation((url: string) => {
     if (url === '/api/projects') return Promise.resolve({ data: { projects: [] } })
@@ -58,7 +50,6 @@ function serve(rows: MethodRow[] = [method()]) {
         methods: rows, total: rows.length,
         facets: { levels: ['Cellular'], method_kinds: ['assay'], study_types: ['in vitro'] } } })
     }
-    if (url === '/api/catalogue/reference-methods') return Promise.resolve({ data: REFERENCE })
     if (url.startsWith('/api/catalogue/methods/')) {
       return Promise.resolve({ data: {
         method: rows[0], missing_required: [], test_systems: [], references: [],
@@ -71,7 +62,7 @@ function serve(rows: MethodRow[] = [method()]) {
 beforeEach(() => { get.mockReset(); window.location.hash = '' })
 
 describe('the Methods tab', () => {
-  it('lists the methods with their attribution and the reference list apart', async () => {
+  it('lists the methods with their attribution and no separate reference list', async () => {
     serve()
     render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
     const row = await screen.findByTestId('method-row')
@@ -80,18 +71,16 @@ describe('the Methods tab', () => {
     expect(within(row).getByTestId('authority-badge').textContent).toMatch(/Curated by a named person/)
     expect(within(row).getByTestId('attribution').textContent)
       .toMatch(/CC BY 4\.0[\s\S]*Adapted by Ponder/)
-    const reference = await screen.findByTestId('reference-row')
-    expect(within(reference).getByRole('link', { name: /Methods2AOP record/ }).getAttribute('href'))
-      .toBe('https://doi.org/10.5281/zenodo.18400991')
-    expect(reference.textContent).not.toMatch(/KE \d/)
-    expect(within(reference).getByTestId('attribution').textContent).toMatch(/Adapted by Ponder/)
+    // The Methods2AOP reference list is gone: its content sits in the catalogue rows.
+    expect(screen.queryByTestId('reference-row')).toBeNull()
+    expect(screen.queryByText(/Methods2AOP reference methods/)).toBeNull()
   })
 
   it('says the list is empty until a key event is assessed', async () => {
     serve([])
     render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
     expect((await screen.findByTestId('methods-empty')).textContent)
-      .toMatch(/appears here once a project has assessed it/)
+      .toMatch(/appears here once a project you belong to has assessed it/)
     expect((screen.getByRole('button', { name: 'Export CSV' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -133,7 +122,8 @@ describe('the Methods tab', () => {
   })
 
   it('shows a method in full, with its key events, and goes back', async () => {
-    serve()
+    serve([method({ limit_of_detection: '0.4 ng/mL', limit_of_quantification: '1.2 ng/mL',
+                   controls: 'Vehicle and blank', validation_state: 'Validated' })])
     const onClose = vi.fn()
     const user = userEvent.setup()
     render(<MethodsPanel methodId="PM00001A" onOpen={() => undefined} onClose={onClose} />)
@@ -141,6 +131,9 @@ describe('the Methods tab', () => {
     expect(get).toHaveBeenCalledWith('/api/catalogue/methods/PM00001A')
     expect(screen.getByText(/KE 398 · Cell activation/)).toBeTruthy()
     expect(screen.getByText('A short quote.')).toBeTruthy()
+    for (const label of ['Limit of detection', 'Limit of quantification', 'Controls',
+                         'Validation state']) expect(screen.getByText(label)).toBeTruthy()
+    expect(screen.getByText('0.4 ng/mL')).toBeTruthy()
     expect(screen.getByTestId('attribution').textContent).toMatch(/Adapted by Ponder/)
     await user.click(screen.getByRole('button', { name: /All methods/ }))
     expect(onClose).toHaveBeenCalled()

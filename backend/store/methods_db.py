@@ -106,6 +106,15 @@ METHOD_COLUMNS: tuple[tuple[str, str], ...] = (
 # weigh against it; which way the change goes; how relevant the method is to
 # that key event; and whether the method measures the key event itself or
 # something standing in for it.
+PERFORMANCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    # Migration 42: what a reader needs to judge a method. Free text as the
+    # source states it; an empty string is "not stated".
+    ("limit_of_detection", "VARCHAR NOT NULL DEFAULT ''"),
+    ("limit_of_quantification", "VARCHAR NOT NULL DEFAULT ''"),
+    ("controls", "VARCHAR NOT NULL DEFAULT ''"),
+    ("validation_state", "VARCHAR NOT NULL DEFAULT ''"),
+)
+
 OBSERVATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("polarity", "VARCHAR NOT NULL DEFAULT 'supports'"),   # supports|null|contradicts
     ("direction", "VARCHAR NOT NULL DEFAULT ''"),          # EMOD BiologicalActionEnum
@@ -293,6 +302,11 @@ def _apply_migration_15(conn) -> None:
     _add_columns(conn, "catalogue_method", METHOD_COLUMNS)
 
 
+def _apply_migration_42(conn) -> None:
+    _apply_migration_15(conn)
+    _add_columns(conn, "catalogue_method", PERFORMANCE_COLUMNS)
+
+
 def _apply_migration_16(conn) -> None:
     from backend.store.catalogue_db import ensure_catalogue_tables
     ensure_catalogue_tables(conn)
@@ -322,7 +336,8 @@ def _apply_migration_19(conn) -> None:
 def ensure_methods_tables(conn) -> None:
     """Create every 7F table, column and view. Idempotent, in any order."""
     for apply in (_apply_migration_14, _apply_migration_15, _apply_migration_16,
-                  _apply_migration_17, _apply_migration_18, _apply_migration_19):
+                  _apply_migration_17, _apply_migration_18, _apply_migration_19,
+                  _apply_migration_42):
         apply(conn)
 
 
@@ -341,6 +356,8 @@ def register_store_migrations() -> None:
                        _apply_migration_18, dbs=("assessments",))
     register_migration(22, "m2a_field and the EMOD-named views (NM-03, NM-05)",
                        _apply_migration_19, dbs=("assessments",))
+    register_migration(42, "catalogue_method: limit of detection and quantification, controls, "
+                       "validation state", _apply_migration_42, dbs=("assessments",))
     register_migration(37, "drop the AOP-Wiki span table: AOP-Wiki text is structure only",
                        _apply_migration_37, dbs=("assessments",))
 

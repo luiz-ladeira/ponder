@@ -431,7 +431,12 @@ def _build_vendor_specific(parent: etree._Element, record: EvaluationRecord) -> 
         s_el.set("id", s.id)
         s_el.set("consideration", s.consideration_key)
         s_el.set("status", s.status.value)
+        s_el.set("stance", s.stance.value)
+        if s.counter_reason:
+            s_el.set("reason", s.counter_reason)
+        s_el.set("stance-status", s.stance_status)
         s_el.set("supports", str(s.supports).lower())
+        s_el.set("counter", str(s.counter).lower())
         # OD-57. The export used to carry tier="3" on every statement. The
         # number was a constant default, not a measurement: Ponder adopted no
         # study-quality instrument and computed no grade, so a reader was being

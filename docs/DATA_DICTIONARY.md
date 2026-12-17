@@ -108,6 +108,10 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `test_guideline` | VARCHAR | The published test guideline the method follows, when any. |
 | `authority` | VARCHAR | Who stands behind the row: aopwiki_authoritative, ponder_curated, ponder_proposed or ponder_llm_proposed. |
 | `seed_key` | VARCHAR | Natural key of a seeded row, which is what makes seeding idempotent. |
+| `limit_of_detection` | VARCHAR | The smallest amount the method detects, with its unit, as stated; empty when not stated. |
+| `limit_of_quantification` | VARCHAR | The smallest amount the method quantifies reliably, with its unit, as stated; empty when not stated. |
+| `controls` | VARCHAR | The controls the method runs, as stated (for example vehicle, positive, blank). |
+| `validation_state` | VARCHAR | Whether the method is validated, and by what, as stated; empty when not stated. |
 
 ### `catalogue_method_ref`
 
@@ -472,6 +476,22 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `moved_at` | TIMESTAMP WITH TIME ZONE | When reconciliation parked it. |
 | `reason` | VARCHAR | Why it was parked. |
 
+### `paper`
+
+| column | type | description |
+|---|---|---|
+| `pmcid` | VARCHAR | Primary key: the paper's PMCID. One row per paper, shared by every project. |
+| `pmid` | VARCHAR | The paper's PubMed id, when known. |
+| `doi` | VARCHAR | The paper's DOI, when known. |
+| `record_type` | VARCHAR | What kind of record it is, as a code: PRI primary research, SYS systematic review, MAN meta-analysis, NAR narrative or other review, GDL guideline or consensus, OTH other. |
+| `system` | VARCHAR | What was studied, as a code: HUM human, ANI animal in vivo, EXV ex vivo, VIT in vitro, CHM in chemico, SIL in silico, FLD field, UNC unclear. Empty for a review, guideline or other record. |
+| `design` | VARCHAR | How a human or animal study was designed, as a code: RCT, NRT, COH, CCS, XSE, CAS, EXA controlled experiment, NA not applicable. Empty when it does not apply. |
+| `design_status` | VARCHAR | How far to trust the three codes: auto (metadata and model agree), disputed (metadata is specific and the model differs), unverified (the quote failed or the model could not tell), confirmed (a person checked it). |
+| `design_by` | VARCHAR | a user id, or NULL when assigned automatically |
+| `design_quote` | VARCHAR | The exact Methods or abstract sentence that shows the design, checked against the cached text. |
+| `design_paragraph` | INTEGER | Index of the paragraph that holds that sentence. |
+| `checked_at` | TIMESTAMP WITH TIME ZONE | When the design was assigned or last confirmed. |
+
 ### `statement_bank`
 
 | column | type | description |
@@ -483,11 +503,11 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `downstream_title` | VARCHAR | Title of the downstream key event. |
 | `consideration` | VARCHAR | Which rubric consideration it speaks to. |
 | `claim` | VARCHAR | The claim the statement makes. |
-| `supports` | BOOLEAN | Whether the passage supports or counters the claim. |
+| `supports` | BOOLEAN | Derived from the stance in the payload: true when the stance is supports; false for contradicts and context. |
 | `study_type` | VARCHAR | The kind of study the passage comes from. |
 | `pmcid` | VARCHAR | The paper the statement was extracted from. |
 | `mechanism` | VARCHAR | KER mechanism rationale (for similarity match) |
-| `validation_status` | VARCHAR | Where the statement stands after review. |
+| `validation_status` | VARCHAR | Where the statement stands after review: a cache written only by refresh_bank_status from the votes and admin_override. |
 | `payload` | JSON | full GroundedStatement JSON (carries the span) |
 | `created_at` | TIMESTAMP WITH TIME ZONE | When the bank row was written. |
 | `public_id` | VARCHAR | readable code, stable across reuse |
@@ -498,6 +518,7 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `quote_sha256` | VARCHAR | SHA-256 of the normalised quote (NFC, whitespace collapsed), for re-checking it against the paper. |
 | `context_sha256` | VARCHAR | SHA-256 of the normalised paragraph the quote sits in. |
 | `quote_offsets` | VARCHAR | The quote's character offsets in that paragraph, as start:end. |
+| `admin_override` | VARCHAR | An administrator's ruling (accepted or rejected) that wins over the votes; empty when the votes decide. Every change is in the admin audit. |
 
 ### `statement_id_seq`
 
@@ -518,6 +539,7 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `rationale` | VARCHAR | Why the voter decided as they did. |
 | `timestamp` | TIMESTAMP WITH TIME ZONE | When the vote was cast. |
 | `legacy_session` | VARCHAR | Split layout only: the raw voter label when it is not a user id ('ui-user', 'anonymous'); empty for a real user. |
+| `reason_code` | VARCHAR | Why a rejection was cast: quote_does_not_support, wrong_direction, wrong_study_type, wrong_key_events, too_vague or other. Empty for an accept or a withdrawal. |
 
 ## File: `users.duckdb`
 

@@ -1042,6 +1042,139 @@ PAPER_DOSSIER_SYSTEM = (
 )
 
 
+#: The one statement of how a stance is judged. Every extraction prompt carries
+#: this block verbatim, so the dossier pass, the gather tool and the missed-evidence
+#: pass cannot drift apart on what supports, contradicts and context mean.
+STANCE_RULES = (
+    "STANCE. Judge every statement against ONE hypothesis: a change in the upstream\n"
+    "key event causes the corresponding change in the downstream key event. Give\n"
+    "exactly one stance:\n"
+    "  supports     the passage reports an observed result consistent with the link.\n"
+    "               A blocker, antagonist or knockout of the upstream event that\n"
+    "               prevents the downstream change SUPPORTS the link: it is a rescue\n"
+    "               experiment, and it shows the downstream change depends on the\n"
+    "               upstream event.\n"
+    "  contradicts  the passage reports an observed result that conflicts with the\n"
+    "               link. Use it only for something the authors observed, never for\n"
+    "               a limitation they list. Also give counter_reason, one of:\n"
+    "               no_effect (both key events measured in the same group, no change),\n"
+    "               opposite_direction (the downstream change went the other way),\n"
+    "               order_or_time (the downstream change came first or out of step),\n"
+    "               dose_or_incidence (the downstream change did not follow the dose\n"
+    "               or incidence of the upstream change),\n"
+    "               alternative_or_scope (an alternative explanation, or a narrower\n"
+    "               population than the link claims), other.\n"
+    "  context      the default. Use it when only one end of the link was measured,\n"
+    "               when the passage is background, or when the authors call their own\n"
+    "               result inconclusive.\n"
+    "Read the stance from what changed in the observation. An antagonist, inhibitor\n"
+    "or knockout carries no stance of its own; what happened downstream decides it.\n"
+    "Give stance_basis: about ten words naming the observed fact the stance rests on.\n"
+)
+
+
+#: The one statement of how a claim and its quote are written. The dossier pass,
+#: the gather agent and the missed-evidence pass all carry this block verbatim, so
+#: the limits that ``assessment.statement_gate`` checks are the limits the model is
+#: told. The numbers here are the constants of that module.
+CLAIM_RULES = (
+    "CLAIM AND QUOTE.\n"
+    "claim: ONE finding in at most 25 words and 200 characters: the agent, the system,\n"
+    "  the endpoint, the direction, and the magnitude when the paper gives one. Start\n"
+    "  with the subject; the first word is never \"this\", \"it\" or \"these\". Write\n"
+    "  names in full. Every number in the claim appears in the quote. Put anything you\n"
+    "  inferred that the quote does not say in [square brackets], at most 8 words in\n"
+    "  total. If one sentence reports two findings, return two statements that point\n"
+    "  at the same sentence.\n"
+    "quote: one sentence by default. Use two contiguous sentences only when neither\n"
+    "  carries the finding alone; never more than two and never more than 400\n"
+    "  characters. The quote is the paper's own words, never rewritten.\n"
+    "key_text: the shortest exact phrase of the quote that carries the value, at most\n"
+    "  240 characters, copied character for character from the quote.\n"
+    "table evidence: one cell. Give table_cell with row_label, column_header and\n"
+    "  cell_value, each copied exactly from the table.\n"
+)
+
+
+STANCE_RECHECK_SYSTEM = (
+    "You judge how each quoted passage bears on one hypothesis. You see the passage "
+    "and the hypothesis only. Decide from what the passage reports as observed."
+)
+
+
+def build_stance_recheck_prompt(up: str, dn: str, evidence: str) -> str:
+    """The blind second pass on stance: quotes and the hypothesis, nothing else.
+
+    It never sees the first pass's stance, claim or reason, so it cannot be led by
+    them. ``evidence`` is one numbered passage per line: ``[n] "<quote>"``.
+    """
+    return (
+        f"HYPOTHESIS: a change in \"{up}\" causes the corresponding change in "
+        f"\"{dn}\".\n\n"
+        f"{STANCE_RULES}\n"
+        f"PASSAGES\n{evidence}\n\n"
+        f"Answer with JSON only, one entry per passage:\n"
+        f'{{"stances": [{{"ref": <n>, "stance": "supports"|"contradicts"|"context",\n'
+        f'   "counter_reason": "<only when contradicts>", "stance_basis": "<about ten words>"}}]}}\n'
+    )
+
+
+ENTAILMENT_SYSTEM = (
+    "You check whether a claim follows from the quote beside it. You see the claim and "
+    "its quote only, never the paper. Judge the quote alone."
+)
+
+
+def build_entailment_prompt(items: str) -> str:
+    """Entailment of each claim against its OWN quote, one batched call per paper.
+
+    ``items`` is one numbered pair per block: ``[n] CLAIM: ...`` then ``QUOTE: ...``.
+    The answer is recorded on the statement and logged; it blocks nothing.
+    """
+    return (
+        "For each numbered pair, say whether the QUOTE entails the CLAIM.\n"
+        "  entails      every part of the claim is stated or directly implied by the quote.\n"
+        "  partial      part of the claim is in the quote and part is not (a number, a\n"
+        "               species, a direction, a cause the quote does not state).\n"
+        "  contradicts  the quote says the opposite of the claim.\n"
+        "  unrelated    the quote does not address the claim.\n"
+        "Text in [square brackets] in a claim is context the writer inferred; ignore it.\n\n"
+        f"PAIRS\n{items}\n\n"
+        'Answer with JSON only, one entry per pair:\n'
+        '{"entailment": [{"ref": <n>, "verdict": "entails"|"partial"|"contradicts"|"unrelated"}]}\n'
+    )
+
+
+STATEMENT_RETRY_SYSTEM = (
+    "You correct statements that failed the length and fidelity checks. Work only from "
+    "the passage shown with each one."
+)
+
+
+def build_statement_retry_prompt(up: str, dn: str, failures: str) -> str:
+    """The one retry of a statement that broke a cap: same rules, one more attempt.
+
+    ``failures`` is one numbered block per statement: the failed checks, the earlier
+    claim and the sentence-marked paragraph it pointed into.
+    """
+    return (
+        f"Upstream Key Event (CAUSE): {up}\n"
+        f"Downstream Key Event (EFFECT): {dn}\n\n"
+        f"Each statement below broke the rules for the checks named. Return a corrected\n"
+        f"statement for each, or drop it by leaving it out. For a quote that was too\n"
+        f"long, choose the single sentence that carries the value.\n\n"
+        f"{CLAIM_RULES}\n"
+        f"{STANCE_RULES}\n"
+        f"FAILED STATEMENTS\n{failures}\n\n"
+        'Answer with JSON only:\n'
+        '{"statements": [{"ref": <n>, "claim": "...", "paragraph_index": <int>, '
+        '"sentence_start": <int>, "sentence_end": <int>, "key_text": "...", '
+        '"table_cell": null, "ke_end": "upstream"|"downstream"|"link", '
+        '"stance": "supports"|"contradicts"|"context", "counter_reason": "...", '
+        '"stance_basis": "..."}]}\n'
+    )
+
+
 def build_paper_dossier_prompt(
     up: str, dn: str, ker_id: str, pmcid: str,
     paper_body: str, truncated: bool = False, citation: str | None = None,
@@ -1099,8 +1232,9 @@ def build_paper_dossier_prompt(
         f"more than one): biological_plausibility (mechanistic rationale),\n"
         f"empirical_support (OBSERVED dose / temporal / incidence concordance between\n"
         f"the two events), quantitative_understanding (response form, thresholds,\n"
-        f"time-scale, feedback). Set supports=false where the paper contradicts or\n"
-        f"qualifies the link.\n\n"
+        f"time-scale, feedback). Give each statement a stance as follows.\n"
+        f"{STANCE_RULES}\n"
+        f"{CLAIM_RULES}\n"
 
         f"REGISTER 2 - systems. Every biological system this paper used, once each:\n"
         f"species (scientific name as the paper gives it), sex, life stage, and the\n"
@@ -1162,12 +1296,16 @@ def build_paper_dossier_prompt(
         f"ke_end says what a claim is about: \"upstream\" or \"downstream\" when it\n"
         f"concerns that key event on its own ({up}, {dn} respectively), \"link\" when\n"
         f"it concerns the relationship between them.\n\n"
-        f'{{"statements": [{{"claim": "<one sentence in your own words>",\n'
+        f'{{"statements": [{{"claim": "<one finding, at most 25 words>",\n'
         f'   "topic_tags": ["biological_plausibility"|"empirical_support"|"quantitative_understanding"],\n'
         f'   "ke_end": "upstream"|"downstream"|"link",\n'
         f'   "paragraph_index": <int>, "section_xpath": "<that paragraph\'s xpath>",\n'
         f'   "sentence_start": <int>, "sentence_end": <int>,\n'
-        f'   "supports": true|false, "study_type": "<one label, see below>"}}],\n'
+        f'   "key_text": "<shortest exact phrase of the quote that carries the value>",\n'
+        f'   "table_cell": null | {{"row_label": "...", "column_header": "...", "cell_value": "..."}},\n'
+        f'   "stance": "supports"|"contradicts"|"context",\n'
+        f'   "counter_reason": "<only when contradicts>", "stance_basis": "<about ten words>",\n'
+        f'   "system_override": null, "system_override_quote": null}}],\n'
         f' "systems": [{{"species": "<scientific name>", "sex": null, "life_stage": null,\n'
         f'   "test_system": "<in vivo | cell line name | primary cells | ...>",\n'
         f'   "paragraph_index": <int>, "sentence_index": <int>}}],\n'
@@ -1190,12 +1328,11 @@ def build_paper_dossier_prompt(
         f'   "paper_carries_no_evidence_for_this_ker": true|false}}}}\n\n'
         f"Each of up_dose/up_time/up_incidence/dn_dose/dn_time/dn_incidence is EITHER\n"
         f"null OR an object with value + paragraph_index + sentence_index.\n\n"
-        f"Classify the SOURCE PAPER's design in study_type, choosing the single best\n"
-        f"fit: 'Systematic review', 'Meta-analysis', 'Narrative review', 'Practice\n"
-        f"guideline', 'Experimental \u2014 randomized controlled trial', 'Experimental \u2014\n"
-        f"clinical trial', 'Experimental \u2014 in vivo', 'Experimental \u2014 in vitro',\n"
-        f"'Experimental \u2014 ex vivo', 'In silico', 'Observational', 'Case report', or\n"
-        f"'Other'. Judge it from the Methods, not the title.\n"
+        f"The design of the source paper is recorded separately: do not classify it.\n"
+        f"Leave system_override and system_override_quote null. Fill them only when this\n"
+        f"paper mixes systems (for example cells and mice) and the statement reports a\n"
+        f"system other than the paper's main one: then give the code (HUM, ANI, EXV, VIT,\n"
+        f"CHM, SIL, FLD) and the exact sentence that shows it.\n"
     )
 
 
@@ -1318,9 +1455,11 @@ def build_missed_pass_prompt(
         f"## OUTPUT\n"
         f"Point, do not transcribe: the claim is yours, in your own words; the\n"
         f"address is what ties it to the text.\n"
+        f"{CLAIM_RULES}"
         '{"nothing_found_confirmed": <true|false>, '
         '"why": "<one sentence: what this paper is about, if nothing was found>", '
-        '"statements": [{"claim": "<one sentence in your own words>", '
+        '"statements": [{"claim": "<one finding, at most 25 words>", '
+        '"key_text": "<shortest exact phrase of the quote that carries the value>", '
         '"ke_end": "upstream"|"downstream"|"link", '
         '"topic_tags": ["biological_plausibility"|"empirical_support"|"quantitative_understanding"], '
         '"paragraph_index": <int>, "sentence_start": <int>, "sentence_end": <int>}]}\n'

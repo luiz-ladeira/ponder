@@ -13,7 +13,8 @@
 import axios from 'axios'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { notifyStatementsChanged, onFocusEvidence } from './evidenceBus'
-import { sectionLabel } from './StatementCard'
+import { sectionLabel, stanceChip } from './StatementCard'
+import { HeldBack, RejectPicker, type VoteSummary } from './RejectReason'
 
 /**
  * Card background by validation status.
@@ -66,7 +67,8 @@ export interface AnchorPayload {
   /** Per topic, the ids the rating read that no sentence cites. */
   unanchored: Record<string, string[]>
   cards: Record<string, {
-    id: string; claim: string; supports: boolean; status: string
+    id: string; claim: string; supports: boolean; stance?: string | null
+    counter_reason?: string | null; status: string
     consideration_key: string; study_type: string | null
     pmcid: string; citation: string; url: string; pmcid_url: string
     section: string; paragraph_index: number; verbatim_quote: string
@@ -76,6 +78,7 @@ export interface AnchorPayload {
     reused_from_ker_id: string | null
     bank_validation_status: string | null
     mechanism_similarity: number | null
+    validation?: VoteSummary | null
   }>
   report: Record<string, {
     citations_resolved: number; citations_unresolved: number
@@ -170,13 +173,14 @@ export default function EvidencePanel({
   useEffect(() => { setPending({}) }, [data])
 
   async function validate(
-    id: string, action: 'accepted' | 'rejected' | 'pending',
+    id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string,
   ) {
     if (!evalId) return
     setPending((p) => ({ ...p, [id]: action }))
     try {
       await axios.post(`/api/evaluation/${evalId}/validate`, {
         statement_id: id, action,
+        ...(action === 'rejected' ? { reason_code: reasonCode } : {}),
       })
       // Same endpoint the Evidence page posts to, so the write lands in
       // grounded_statements and the statement bank by the same path, and the
@@ -428,8 +432,9 @@ function Card({ card: c, flash, pending, onValidate }: {
   card: AnchorPayload['cards'][string] | undefined
   flash: boolean
   pending?: string
-  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending') => void
+  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string) => void
 }) {
+  const [rejecting, setRejecting] = useState(false)
   if (!c) return null
   const status = pending || c.status
   const rejected = status === 'rejected'
@@ -480,10 +485,10 @@ function Card({ card: c, flash, pending, onValidate }: {
                     </a>
                     <span style={{
                       fontSize: 11, borderRadius: 10, padding: '1px 6px',
-                      background: c.supports ? '#d9e8cf' : '#f3d0c3',
-                      color: c.supports ? '#35611f' : '#8d3621',
+                      background: stanceChip(c).bg,
+                      color: stanceChip(c).color,
                     }}>
-                      {c.supports ? '+ supporting' : '− counter'}
+                      {stanceChip(c).text}
                     </span>
                     {c.study_type && (
                       <span style={{
@@ -532,6 +537,7 @@ function Card({ card: c, flash, pending, onValidate }: {
                                 marginBottom: 6 }}>
                     {c.claim}
                   </div>
+                  <HeldBack validation={c.validation} />
                   <blockquote style={{
                     margin: 0, paddingLeft: 9, borderLeft: '2px solid #c9ccc6',
                     fontSize: 11.5, color: '#4b5157', fontStyle: 'italic',
@@ -568,22 +574,28 @@ function Card({ card: c, flash, pending, onValidate }: {
                     >
                       Accept
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onValidate(
-                        c.id, rejected ? 'pending' : 'rejected')}
-                      title={rejected
-                        ? 'Undo — return to not reviewed'
-                        : 'Reject this statement as evidence'}
-                      style={{
-                        fontSize: 10.5, fontWeight: 700, padding: '2px 8px',
-                        borderRadius: 4, border: 'none', cursor: 'pointer',
-                        background: rejected ? '#8d3621' : '#e4e5e0',
-                        color: rejected ? 'white' : '#4b5157',
-                      }}
-                    >
-                      Reject
-                    </button>
+                    {rejecting ? (
+                      <RejectPicker
+                        onConfirm={(code) => { setRejecting(false); onValidate(c.id, 'rejected', code) }}
+                        onCancel={() => setRejecting(false)}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => rejected ? onValidate(c.id, 'pending') : setRejecting(true)}
+                        title={rejected
+                          ? 'Undo — return to not reviewed'
+                          : 'Reject this statement as evidence'}
+                        style={{
+                          fontSize: 10.5, fontWeight: 700, padding: '2px 8px',
+                          borderRadius: 4, border: 'none', cursor: 'pointer',
+                          background: rejected ? '#8d3621' : '#e4e5e0',
+                          color: rejected ? 'white' : '#4b5157',
+                        }}
+                      >
+                        Reject
+                      </button>
+                    )}
                     {rejected && (
                       <span style={{ fontSize: 10.5, color: '#8d3621' }}>
                         rejected — no longer counted in any rating

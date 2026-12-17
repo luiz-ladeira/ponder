@@ -63,6 +63,7 @@ from backend.models import (
     GroundedStatement,
     RollupAxis,
     RollupParts,
+    Stance,
     StatementStatus,
     TailoredBHAssessment,
     TopicResult,
@@ -360,6 +361,8 @@ def build_evidence_context(record: EvaluationRecord) -> dict:
             # instruction to be executable — an aggregate histogram cannot tell the
             # model which citation is the in vivo one (audit finding A3).
             "study_type": (s.study_type or "design not classified"),
+            "stance": s.stance.value,
+            "counter_reason": s.counter_reason,
         }
 
     considerations: dict[str, dict] = {}
@@ -373,12 +376,22 @@ def build_evidence_context(record: EvaluationRecord) -> dict:
         # selected_for_rating=True by default, so they read exactly as before.
         selected = [s for s in relevant if getattr(s, "selected_for_rating", True)]
         supporting = [s for s in selected if s.supports]
-        counter = [s for s in selected if not s.supports]
+        counter = [s for s in selected if s.counter]
+        # Context is shown, not rated: it never enters n_sources, has_counter or
+        # the supporting and counter counts.
+        context = [s for s in selected if s.stance is Stance.CONTEXT]
         admitted_supporting = [s for s in relevant if s.supports]
-        admitted_counter = [s for s in relevant if not s.supports]
+        admitted_counter = [s for s in relevant if s.counter]
+        counter_by_reason: dict[str, int] = {}
+        for s in counter:
+            counter_by_reason[s.counter_reason or "other"] = (
+                counter_by_reason.get(s.counter_reason or "other", 0) + 1)
         considerations[axis] = {
             "supporting": [_summ(s) for s in supporting],
             "counter": [_summ(s) for s in counter],
+            "context": [_summ(s) for s in context],
+            "counter_by_reason": counter_by_reason,
+            "n_admitted_context": sum(1 for s in relevant if s.stance is Stance.CONTEXT),
             "n_sources": len({s.span.pmcid for s in supporting}),
             "has_counter": len(counter) > 0,
             # Admitted-but-unselected, so a narrative can say so and the UI can show it.
@@ -991,6 +1004,11 @@ def _format_evidence(c: dict) -> tuple[str, dict[str, str]]:
             lines.append(_line("\u2212", x))
     else:
         lines.append("  (none admissible)")
+    if c.get("context"):
+        lines.append("Context (background that is neither support nor contradiction; "
+                     "not evidence for or against the link):")
+        for x in c["context"]:
+            lines.append(_line("~", x))
     return "\n".join(lines), refs
 
 
@@ -1110,27 +1128,30 @@ def _counts_block(axis: str, ctx: dict, record: EvaluationRecord, c: dict) -> tu
     counter = c.get("counter") or []
     from backend.store.statement_ids import normalise_topic_key
 
-    by_design: dict[str, int] = {}
+    # One entry per PAPER, keyed by design code. A design is counted, never scored:
+    # it does not move a rating, and an absence is stated ("no human evidence").
+    from .paper_design import histogram, summarise
+    papers: dict[str, dict | None] = {}
     for stmt in record.statements:
         if stmt.status == StatementStatus.REJECTED:
             continue
         if normalise_topic_key(stmt.consideration_key) != axis:
             continue
-        label = (stmt.study_type or "not classified").strip() or "not classified"
-        by_design[label] = by_design.get(label, 0) + 1
+        papers.setdefault(stmt.span.pmcid, stmt.paper_design)
+    by_design = histogram(list(papers.values()))
+    design_summary = summarise(list(papers.values()))
 
     counts: dict = {
         "distinct_sources": c.get("n_sources", 0),
         "supporting_statements": len(supporting),
         "counter_statements": len(counter),
         "source_designs": by_design,
+        "design_summary": design_summary,
     }
     lines = [
         f"- Distinct open-access articles behind the supporting statements: {counts['distinct_sources']}",
         f"- Supporting statements: {counts['supporting_statements']}; counter statements: {counts['counter_statements']}",
-        "- Source designs: " + (
-            ", ".join(f"{k} ({v})" for k, v in sorted(by_design.items())) or "none recorded"
-        ),
+        f"- Source designs: {design_summary}",
     ]
     if axis == "empirical_support":
         try:

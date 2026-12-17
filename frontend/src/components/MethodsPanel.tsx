@@ -1,12 +1,10 @@
 /**
  * The console's Methods tab: methods for quantifying key events.
  *
- * Read-only. Two lists, kept apart on purpose (decision D2):
- *
- * - methods under key events that a project has assessed, filterable and
- *   exportable. The list starts empty, because a key event appears only after
- *   someone has assessed it;
- * - the Methods2AOP reference methods, a list of links tied to no key event.
+ * Read-only. A member reads the methods under the key events their projects
+ * assessed; a platform administrator reads the whole catalogue. Methods2AOP
+ * rows are part of that catalogue, each credited to its source and to
+ * Methods2AOP (no separate reference list; removed 2026-12-17).
  *
  * The server has cut every quote for this reader, so what is shown and what is
  * exported are the same text. #/console/methods/<public_id> opens a method.
@@ -17,7 +15,7 @@ import { apiError } from '../session'
 import { useNarrow } from './DatabasePanel'
 import {
   AUTHORITY_LABEL, download, isDraft, toCsv, toJson,
-  type Attribution, type Facets, type MethodRow, type ReferenceMethod,
+  type Attribution, type Facets, type MethodRow,
 } from './methodsData'
 
 const MUTED = '#6b7178'
@@ -42,11 +40,6 @@ const button: React.CSSProperties = {
 const badge: React.CSSProperties = {
   display: 'inline-block', padding: '1px 7px', borderRadius: 10, fontSize: 11.5,
   border: `1px solid ${RULE}`, background: '#fbfbfa',
-}
-
-const SR_ONLY: React.CSSProperties = {
-  position: 'absolute', width: 1, height: 1, padding: 0, margin: -1,
-  overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
 }
 
 /** A control with a visible label bound by id. */
@@ -90,17 +83,20 @@ const NO_FILTERS: Filters = {
   ke: '', level: '', system: '', method_kind: '', study_type: '', guideline: false,
 }
 
-export default function MethodsPanel({ methodId, onOpen, onClose }: {
+export default function MethodsPanel({ methodId, isAdmin = false, onOpen, onClose }: {
   /** The method open in the detail view, from the hash; empty for the lists. */
   methodId: string
+  /** A platform administrator reads the whole catalogue; anybody else, the
+   *  methods of the key events their projects assessed. */
+  isAdmin?: boolean
   onOpen: (publicId: string) => void
   onClose: () => void
 }) {
   if (methodId) return <MethodDetail methodId={methodId} onClose={onClose} />
-  return <MethodLists onOpen={onOpen} />
+  return <MethodLists onOpen={onOpen} isAdmin={isAdmin} />
 }
 
-function MethodLists({ onOpen }: { onOpen: (publicId: string) => void }) {
+function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; isAdmin: boolean }) {
   const narrow = useNarrow()
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [query, setQuery] = useState<Filters>(NO_FILTERS)
@@ -108,9 +104,6 @@ function MethodLists({ onOpen }: { onOpen: (publicId: string) => void }) {
   const [facets, setFacets] = useState<Facets>({ levels: [], method_kinds: [], study_types: [] })
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
-  const [reference, setReference] = useState<ReferenceMethod[]>([])
-  const [recordUrl, setRecordUrl] = useState('')
-  const [attribution, setAttribution] = useState<Attribution | null>(null)
   const seq = useRef(0)
 
   // The text boxes wait a beat, so a query is not sent per keystroke.
@@ -142,16 +135,6 @@ function MethodLists({ onOpen }: { onOpen: (publicId: string) => void }) {
       })
   }, [query])
 
-  useEffect(() => {
-    axios.get('/api/catalogue/reference-methods')
-      .then((r) => {
-        setReference(r.data?.methods ?? [])
-        setRecordUrl(r.data?.record_url ?? '')
-        setAttribution(r.data?.attribution ?? null)
-      })
-      .catch(() => undefined)   // the reference list is optional; the explorer reports errors
-  }, [])
-
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }))
   const filtered = Object.values(query).some(Boolean)
@@ -160,15 +143,17 @@ function MethodLists({ onOpen }: { onOpen: (publicId: string) => void }) {
     <>
       <h2 style={{ margin: '0 0 4px', fontSize: 20 }}>Methods</h2>
       <p style={{ margin: '0 0 18px', fontSize: 13, color: MUTED, lineHeight: 1.55 }}>
-        How key events are measured. A key event is listed after a project has assessed it;
-        nothing is filled in beforehand. This catalogue describes methods. It never rates
+        {isAdmin
+          ? 'How key events are measured: the whole catalogue, including the methods adapted from Methods2AOP.'
+          : 'How the key events of your projects are measured. A key event is listed after a project you belong to has assessed it.'}
+        {' '}Each row names its source. This catalogue describes methods. It never rates
         a relationship.
       </p>
       {error && <div role="alert" style={{ color: '#8d3621', margin: '8px 0' }}>{error}</div>}
 
       <section aria-labelledby="methods-explorer">
         <h3 id="methods-explorer" style={{ fontSize: 15, margin: '0 0 8px' }}>
-          Methods under assessed key events
+          {isAdmin ? 'All methods' : 'Methods under your assessed key events'}
         </h3>
         <form role="search" aria-label="Filter methods" onSubmit={(e) => e.preventDefault()}
               style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 12,
@@ -235,8 +220,8 @@ function MethodLists({ onOpen }: { onOpen: (publicId: string) => void }) {
           <p data-testid="methods-empty" style={{ fontSize: 13, color: MUTED, lineHeight: 1.55 }}>
             {filtered
               ? 'No method matches these filters.'
-              : 'No method is listed yet. A key event appears here once a project has '
-                + 'assessed it, and methods are added as papers are read.'}
+              : 'No method is listed yet. A key event appears here once a project you '
+                + 'belong to has assessed it, and methods are added as papers are read.'}
           </p>
         ) : (
           <div style={{ overflowX: 'auto' }} tabIndex={0} role="region"
@@ -269,42 +254,6 @@ function MethodLists({ onOpen }: { onOpen: (publicId: string) => void }) {
               </tbody>
             </table>
           </div>
-        )}
-      </section>
-
-      <section aria-labelledby="methods-reference" style={{ marginTop: 32 }}>
-        <h3 id="methods-reference" style={{ fontSize: 15, margin: '0 0 4px' }}>
-          Methods2AOP reference methods
-        </h3>
-        <p style={{ margin: '0 0 8px', fontSize: 12.5, color: MUTED, lineHeight: 1.55 }}>
-          Worked examples published by the Methods2AOP collaboration. They are links to
-          its record, tied to no key event.
-        </p>
-        {reference.length === 0 ? (
-          <p style={{ fontSize: 13, color: MUTED }}>No reference methods are loaded.</p>
-        ) : (
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-            {reference.map((r) => (
-              <li key={r.id} data-testid="reference-row"
-                  style={{ padding: '10px 0', borderBottom: `1px solid ${RULE}` }}>
-                <strong>{r.title}</strong>{' '}
-                <code style={{ fontSize: 12 }}>{r.public_id}</code>{' '}
-                <span style={badge}>{r.study_type || 'study type not stated'}</span>
-                <div style={{ fontSize: 13, color: '#3f464c', marginTop: 3 }}>
-                  {[r.detection_technology, r.test_guideline].filter(Boolean).join(' · ')}
-                </div>
-                <div style={{ fontSize: 12.5, marginTop: 3 }}>
-                  {recordUrl && (
-                    <a href={recordUrl} target="_blank" rel="noopener noreferrer">
-                      Methods2AOP record<span style={SR_ONLY}> (opens in a new tab)</span>
-                    </a>
-                  )}
-                  <span style={{ color: MUTED }}> · {r.locator}</span>
-                </div>
-                {attribution && <AttributionLines attribution={attribution} />}
-              </li>
-            ))}
-          </ul>
         )}
       </section>
     </>
@@ -340,6 +289,9 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
     ['Study type', m.study_type], ['Method type', m.method_kind],
     ['Detection technology', m.detection_technology], ['Instrument', m.instrument],
     ['Endpoint', m.endpoint_free_text || m.endpoint], ['Test system', m.test_system],
+    ['Limit of detection', m.limit_of_detection],
+    ['Limit of quantification', m.limit_of_quantification],
+    ['Controls', m.controls], ['Validation state', m.validation_state],
     ['Test guideline', m.test_guideline], ['Source licence', m.source_licence],
   ]
   return (

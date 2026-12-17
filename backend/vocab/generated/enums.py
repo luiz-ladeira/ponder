@@ -146,19 +146,38 @@ class CatalogueActivity(str, Enum):
     EDIT = "edit"
 
 
-class StudyType(str, Enum):
-    """Study type — source: Ponder, this module."""
-    EXPERIMENTAL_RANDOMIZED_CONTROLLED_TRIAL = "experimental — randomized controlled trial"
-    EXPERIMENTAL_CLINICAL_TRIAL = "experimental — clinical trial"
-    EXPERIMENTAL_IN_VIVO = "experimental — in vivo"
-    EXPERIMENTAL_IN_VITRO = "experimental — in vitro"
-    IN_SILICO = "in silico"
-    OBSERVATIONAL = "observational"
-    CASE_REPORT = "case report"
-    SYSTEMATIC_REVIEW = "systematic review"
-    META_ANALYSIS = "meta-analysis"
-    NARRATIVE_REVIEW = "narrative review"
-    PRACTICE_GUIDELINE = "practice guideline"
+class RecordType(str, Enum):
+    """Record type — source: Ponder, this module; closed vocabulary."""
+    PRI = "PRI"
+    SYS = "SYS"
+    MAN = "MAN"
+    NAR = "NAR"
+    GDL = "GDL"
+    OTH = "OTH"
+
+
+class PaperSystem(str, Enum):
+    """System studied — source: Ponder, this module; closed vocabulary."""
+    HUM = "HUM"
+    ANI = "ANI"
+    EXV = "EXV"
+    VIT = "VIT"
+    CHM = "CHM"
+    SIL = "SIL"
+    FLD = "FLD"
+    UNC = "UNC"
+
+
+class PaperDesign(str, Enum):
+    """Study design — source: Ponder, this module; closed vocabulary."""
+    RCT = "RCT"
+    NRT = "NRT"
+    COH = "COH"
+    CCS = "CCS"
+    XSE = "XSE"
+    CAS = "CAS"
+    EXA = "EXA"
+    NA = "NA"
 
 
 #: Evidence confidence mapped onto the Handbook rating vocabulary (NO-02).

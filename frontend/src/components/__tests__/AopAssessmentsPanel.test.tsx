@@ -1,5 +1,5 @@
 /**
- * The console's AOP assessments tab (NU-06).
+ * The console's AOP tab (NU-06).
  *
  * The clauses: the row count equals the API's, and Open lands on that
  * record's assessment screen. Plus the one property the task names in its
@@ -28,6 +28,7 @@ const ROWS = [
     export_ready: false, export_blockers: ['2 relationship(s) are not assessed (1688, 1689).'] },
   { id: 'aop-eval-2', aop_id: '150', title: 'Thyroid peroxidase inhibition',
     version: 2, created_at: '2026-11-02T10:00:00Z', n_kers: 3, n_done: 3,
+    project_id: 'pj-2', project_name: 'Thyroid project',
     export_ready: true, export_blockers: [] },
   { id: 'aop-eval-3', aop_id: 'user:ab12', title: 'A pathway drafted here',
     version: 1, created_at: '2026-10-03T10:00:00Z', n_kers: 0, n_done: 0,
@@ -51,7 +52,7 @@ describe('the row count equals the API\u2019s', () => {
 
   it('says how many of how many are shown when a filter hides rows', () => {
     render(<AopAssessmentsPanel rows={ROWS} />)
-    fireEvent.change(screen.getByLabelText('Filter AOP assessments'),
+    fireEvent.change(screen.getByLabelText('Filter AOPs'),
       { target: { value: 'thyroid' } })
     expect(screen.getAllByTestId('aop-row')).toHaveLength(1)
     expect(screen.getByTestId('aop-row-count').textContent).toContain('1 of 3')
@@ -75,9 +76,10 @@ describe('Open lands on that record\u2019s assessment screen', () => {
 
   it('hands the id to the caller as well, for a console that keeps state', () => {
     const opened: string[] = []
-    render(<AopAssessmentsPanel rows={ROWS} onOpen={(id) => opened.push(id)} />)
+    render(<AopAssessmentsPanel rows={ROWS}
+                                onOpen={(row) => opened.push(`${row.id}@${row.project_id}`)} />)
     fireEvent.click(screen.getAllByText('Open')[1])
-    expect(opened).toEqual(['aop-eval-2'])
+    expect(opened).toEqual(['aop-eval-2@pj-2'])
   })
 })
 

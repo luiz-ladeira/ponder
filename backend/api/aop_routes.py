@@ -366,13 +366,19 @@ def make_aop_router(get_store: Callable[[], object],
         caller = getattr(request.state, "caller", None)
         store = _store()
         rows = _aop_store().list_all()
-        if getattr(caller, "is_admin", False):
-            return rows
-        pids = [p["id"] for p in store.list_projects(
-            getattr(caller, "user_id", None))]
-        visible = entities_db.items_in_projects(store.conn, "aop_eval", pids)
-        return [r for r in rows
-                if (r.get("id") if isinstance(r, dict) else r.id) in visible]
+        if not getattr(caller, "is_admin", False):
+            pids = [p["id"] for p in store.list_projects(
+                getattr(caller, "user_id", None))]
+            visible = entities_db.items_in_projects(store.conn, "aop_eval", pids)
+            rows = [r for r in rows
+                    if (r.get("id") if isinstance(r, dict) else r.id) in visible]
+        # The project each AOP sits in: the console opens an AOP inside it.
+        holders = entities_db.item_projects(store.conn, "aop_eval")
+        for r in rows:
+            first = (holders.get(r["id"]) or [{}])[0]
+            r["project_id"] = first.get("id", "")
+            r["project_name"] = first.get("name", "")
+        return rows
 
     @router.get("/aop/{aop_eval_id}")
     async def get_aop_evaluation(aop_eval_id: str):

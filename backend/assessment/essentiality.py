@@ -426,7 +426,7 @@ class LiveEssentialityCollector:
 
         from backend.assessment.source_stamp import stamp_statement
         from backend.assessment.span_canonical import canonicalise_quote
-        from backend.models.evaluation import GroundedStatement, PassageSpan
+        from backend.models.evaluation import GroundedStatement, PassageSpan, Stance
 
         if not isinstance(raw, dict):
             return None
@@ -456,7 +456,13 @@ class LiveEssentialityCollector:
                 paragraph_index=para_idx, char_start=c0, char_end=c1,
                 verbatim_quote=canonical, model_quote=quote),
             study_type=str(raw.get("study_type") or ""),
-            supports=not bool(raw.get("discordant")),
+            # A structured stance, written by rule (no model judgement): a
+            # discordant record does not follow the dose or incidence the
+            # relationship predicts.
+            stance=Stance.CONTRADICTS if raw.get("discordant") else Stance.SUPPORTS,
+            counter_reason="dose_or_incidence" if raw.get("discordant") else None,
+            stance_by="rule",
+            stance_basis=" ".join(str(raw.get("observed_impact") or "").split()[:12]),
         )
         licence, licence_url = self._licences.get(pmcid, (None, None))
         stamp_statement(stmt, licence=licence, licence_url=licence_url,

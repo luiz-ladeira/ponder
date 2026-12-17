@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from backend.sources.source_ref import PonderStatus, SourceRef
 
@@ -25,6 +25,33 @@ class StatementStatus(str, Enum):
     PENDING = "pending"
     ACCEPTED = "accepted"
     REJECTED = "rejected"  # excluded from scoring but never deleted (audit trail)
+
+
+class Stance(str, Enum):
+    """How a finding relates to the hypothesis it is used for.
+
+    One value per use, never two booleans: for one atomic claim the pair
+    (supports, counter) = (true, true) has no meaning, and (false, false) is a real
+    state, ``context``. The two booleans the API and the exports carry are derived
+    from this value (``GroundedStatement.supports`` and ``.counter``).
+    """
+    SUPPORTS = "supports"
+    CONTRADICTS = "contradicts"
+    CONTEXT = "context"
+
+
+#: Why a ``contradicts`` statement contradicts. Required when contradicting.
+COUNTER_REASONS: tuple[str, ...] = (
+    "no_effect",              # both ends measured in the same group, no change
+    "opposite_direction",     # the downstream change went the other way
+    "order_or_time",          # the downstream change came first or not in step
+    "dose_or_incidence",      # the downstream change did not follow the upstream dose
+    "alternative_or_scope",   # an alternative explanation, or a narrower population
+    "other",
+)
+
+STANCE_BY = ("llm", "rule", "human")
+STANCE_STATUS = ("auto", "check", "confirmed")
 
 
 class PassageSpan(BaseModel):
@@ -69,8 +96,8 @@ class GroundedStatement(BaseModel):
     # Human-readable identity, assigned once on first persist and STABLE across
     # reuse: a statement reused in another KER keeps the code it was first given,
     # which is what makes "every KER this statement appears in" answerable.
-    # Format: PS<S|C><topic letter><paper-type letter><5 digits> — see
-    # ``backend.store.statement_ids``. None on rows written before the scheme.
+    # Format: PS + six digits, no topic, direction or paper letters (they can all
+    # change after the code is issued) — see ``backend.store.statement_ids``.
     public_id: str | None = None
     evaluation_id: str
     consideration_key: str    # e.g. "tbh_biological_plausibility", "bh_temporality"
@@ -83,11 +110,44 @@ class GroundedStatement(BaseModel):
     ke_end: str | None = None
     span: PassageSpan         # mandatory — absent span is a failing test
     study_design_tier: int = Field(default=3, ge=1, le=6)  # legacy; metadata only, not used in score formula
-    # LLM-assigned classification of the SOURCE paper, judged from the full text it read
-    # (e.g. "Systematic review", "Narrative review", "Experimental — in vivo",
-    # "Experimental — in vitro", "In silico", "Observational", "Case report").
+    #: Display text of the source paper's design record, for example "Primary
+    #: research, Animal in vivo, Controlled experiment". DERIVED from ``paper_design``;
+    #: nothing reads it as data. Empty when the paper has no record.
     study_type: str = ""
-    supports: bool            # True=supporting, False=counter-evidence
+    #: The source paper's design codes as they stood when the statement was grounded
+    #: (``record_type``, ``system``, ``design``, ``design_status``): a copy of the
+    #: shared ``paper`` row, so a stored rating can be read back without the table.
+    paper_design: dict[str, str | None] | None = None
+    #: Set only when the paper mixes systems and this passage belongs to another one
+    #: than the paper's own: a ``paper_system`` code and the exact sentence that shows it.
+    system_override: str | None = None
+    system_override_quote: str | None = None
+    #: Stance toward the hypothesis this statement is used for. ``supports`` and
+    #: ``counter`` below are derived from it; both false means ``context``.
+    stance: Stance = Stance.SUPPORTS
+    #: Why it contradicts (one of ``COUNTER_REASONS``); None unless contradicting.
+    counter_reason: str | None = None
+    #: About ten words naming the observed fact the stance rests on.
+    stance_basis: str = ""
+    #: Who set the stance: the extraction model, a rule (structured producers), a person.
+    stance_by: Literal["llm", "rule", "human"] = "llm"
+    #: ``check`` when the blind second pass disagreed; ``confirmed`` once a person has.
+    stance_status: Literal["auto", "check", "confirmed"] = "auto"
+    #: The shortest exact phrase of the quote that carries the value, and where it
+    #: sits in ``span.verbatim_quote`` (``key_start`` inclusive, ``key_end``
+    #: exclusive, located server-side). Display metadata only: the card highlights
+    #: it and it is no part of span identity.
+    key_text: str | None = None
+    key_start: int | None = None
+    key_end: int | None = None
+    #: For evidence from a table: ``row_label``, ``column_header``, ``cell_value``.
+    table_ref: dict[str, str] | None = None
+    #: The checks of ``assessment.statement_gate`` this statement failed (empty when
+    #: it passed them all). Recorded even while the caps are log-only.
+    gate: list[str] = Field(default_factory=list)
+    #: The entailment verdict of the claim against its own quote:
+    #: entails | partial | contradicts | unrelated. Log-only; None until checked.
+    entailment: str | None = None
     status: StatementStatus = StatementStatus.PENDING
     #: Whether this statement was put in front of a rating call.
     #:
@@ -166,6 +226,39 @@ class GroundedStatement(BaseModel):
     context_sha256: str | None = None
     quote_offsets: str | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _stance_from_supports(cls, data):
+        """Constructor shorthand: ``supports=True/False`` names a stance.
+
+        ``False`` means ``contradicts`` here because that is what a caller who
+        passes the boolean means; ``context`` has to be named through ``stance``.
+        A payload that carries ``stance`` ignores the derived booleans it dumped.
+        """
+        if isinstance(data, dict) and "stance" not in data and "supports" in data:
+            data = {**data, "stance": "supports" if data["supports"] else "contradicts"}
+        return data
+
+    @model_validator(mode="after")
+    def _reason_only_when_contradicting(self):
+        if self.stance is Stance.CONTRADICTS:
+            if self.counter_reason is None:
+                self.counter_reason = "other"
+        else:
+            self.counter_reason = None
+        if self.counter_reason is not None and self.counter_reason not in COUNTER_REASONS:
+            raise ValueError(f"counter_reason {self.counter_reason!r} is not one of {COUNTER_REASONS}")
+        return self
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def supports(self) -> bool:
+        return self.stance is Stance.SUPPORTS
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def counter(self) -> bool:
+        return self.stance is Stance.CONTRADICTS
 
 
 class StudyEvidenceRecord(BaseModel):
@@ -255,6 +348,7 @@ class UserValidation(BaseModel):
     action: Literal[StatementStatus.ACCEPTED, StatementStatus.REJECTED,
                     StatementStatus.PENDING]
     rationale: str | None = None
+    reason_code: str | None = None   # required for a rejection (vote_tally.REJECT_REASONS)
     timestamp: datetime
 
 

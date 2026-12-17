@@ -283,6 +283,18 @@ def items_in_projects(conn, kind: str, project_ids: list[str]) -> set[str]:
     return {r[0] for r in rows}
 
 
+def item_projects(conn, kind: str) -> dict[str, list[dict]]:
+    """``{item_id: [{"id", "name"}]}`` for every item of one kind: the project(s)
+    that hold it, so a console list can say where each row sits."""
+    out: dict[str, list[dict]] = {}
+    for item_id, pid, name in conn.execute(
+            "SELECT pi.item_id, p.id, p.name FROM project_items pi "
+            "JOIN projects p ON p.id = pi.project_id WHERE pi.item_kind=? "
+            "ORDER BY p.name", [kind]).fetchall():
+        out.setdefault(item_id, []).append({"id": pid, "name": name})
+    return out
+
+
 def backfill_unassigned(conn, *, kind: str, table: str, id_column: str = "id",
                         project_id: str | None = None) -> int:
     """Put every row of ``table`` that sits in no project into ``project_id``.

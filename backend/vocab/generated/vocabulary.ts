@@ -69,6 +69,14 @@ export const Methods2AopStudyTypeValues: readonly Methods2AopStudyType[] = ["in 
 export type CatalogueActivity = "extraction" | "seed" | "curation" | "import" | "edit";
 export const CatalogueActivityValues: readonly CatalogueActivity[] = ["extraction", "seed", "curation", "import", "edit"] as const;
 
-// Study type — source: Ponder, this module
-export type StudyType = "experimental — randomized controlled trial" | "experimental — clinical trial" | "experimental — in vivo" | "experimental — in vitro" | "in silico" | "observational" | "case report" | "systematic review" | "meta-analysis" | "narrative review" | "practice guideline";
-export const StudyTypeValues: readonly StudyType[] = ["experimental — randomized controlled trial", "experimental — clinical trial", "experimental — in vivo", "experimental — in vitro", "in silico", "observational", "case report", "systematic review", "meta-analysis", "narrative review", "practice guideline"] as const;
+// Record type — source: Ponder, this module
+export type RecordType = "PRI" | "SYS" | "MAN" | "NAR" | "GDL" | "OTH";
+export const RecordTypeValues: readonly RecordType[] = ["PRI", "SYS", "MAN", "NAR", "GDL", "OTH"] as const;
+
+// System studied — source: Ponder, this module
+export type PaperSystem = "HUM" | "ANI" | "EXV" | "VIT" | "CHM" | "SIL" | "FLD" | "UNC";
+export const PaperSystemValues: readonly PaperSystem[] = ["HUM", "ANI", "EXV", "VIT", "CHM", "SIL", "FLD", "UNC"] as const;
+
+// Study design — source: Ponder, this module
+export type PaperDesign = "RCT" | "NRT" | "COH" | "CCS" | "XSE" | "CAS" | "EXA" | "NA";
+export const PaperDesignValues: readonly PaperDesign[] = ["RCT", "NRT", "COH", "CCS", "XSE", "CAS", "EXA", "NA"] as const;

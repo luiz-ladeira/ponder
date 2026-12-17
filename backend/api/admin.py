@@ -845,8 +845,11 @@ def make_admin(store, current_caller, require_admin, public_user):
                          "assessment it was extracted for is unchanged.")}
 
     @router.patch("/statements/{statement_id}")
-    async def update_statement(statement_id: str, payload: dict):
-        """Set a bank statement's validation status.
+    async def update_statement(statement_id: str, payload: dict,
+                               caller: acc.Caller = Depends(current_caller)):
+        """Rule on a bank statement: ``accepted`` or ``rejected`` sets an
+        override that wins over the votes, and ``pending`` or ``unresolved``
+        clears it so the votes decide again. Every change is audited.
 
         Status only. The claim and the quote are not editable here and will
         not be: the quote is a verbatim span from a paper, checked against the
@@ -858,15 +861,21 @@ def make_admin(store, current_caller, require_admin, public_user):
         if status not in allowed:
             raise HTTPException(
                 400, f"validation_status must be one of {sorted(allowed)}")
-        if not store.conn.execute(
-                "SELECT 1 FROM statement_bank WHERE statement_id=?",
-                [statement_id]).fetchone():
+        row = store.conn.execute(
+            "SELECT validation_status FROM statement_bank WHERE statement_id=?",
+            [statement_id]).fetchone()
+        if not row:
             raise HTTPException(404, "No such statement in the bank")
-        store.conn.execute(
-            "UPDATE statement_bank SET validation_status=? WHERE statement_id=?",
-            [status, statement_id])
+        before = store.bank_override(statement_id)
+        override = status if status in ("accepted", "rejected") else None
+        now = store.set_bank_override(statement_id, override)
+        acc.record_audit(store.conn, actor=caller, action="statement.update",
+                         subject_kind="statement", subject_id=statement_id,
+                         field="admin_override", before=before or row[0],
+                         after=override or "cleared",
+                         note=f"status is now {now}")
         return {"ok": True, "statement_id": statement_id,
-                "validation_status": status}
+                "validation_status": now}
 
     @router.get("/statements")
     async def list_whole_bank(status: str | None = None,
@@ -918,12 +927,10 @@ def make_admin(store, current_caller, require_admin, public_user):
             raise HTTPException(
                 409, "That statement is not split: there are no votes on both "
                      "sides to settle.")
-        store.conn.execute(
-            "UPDATE statement_bank SET validation_status=? WHERE statement_id=?",
-            [status, statement_id])
+        store.set_bank_override(statement_id, status)
         acc.record_audit(store.conn, actor=caller, action="statement.update",
                          subject_kind="statement", subject_id=statement_id,
-                         field="validation_status", before="split",
+                         field="admin_override", before="split",
                          after=status,
                          note="split untied by an administrator; both votes "
                               "are kept")
@@ -931,6 +938,40 @@ def make_admin(store, current_caller, require_admin, public_user):
                 "validation_status": status,
                 "note": ("Both votes remain on the record. This says which "
                          "reading the installation acts on.")}
+
+    # ── study design of papers (statement engine P4) ──────────────────────
+
+    @router.get("/papers/review")
+    async def papers_for_review():
+        """Papers whose study design is disputed or unverified, with the sentence
+        that justified it and the closed choices for the three fields."""
+        from backend.store import paper_db
+        from backend.vocab import scheme
+        options = {f: [{"code": c.notation, "label": c.label}
+                       for c in scheme(paper_db._VOCAB[f]).concepts]
+                   for f in paper_db.FIELDS}
+        return {"papers": paper_db.list_for_review(store.conn), "options": options}
+
+    @router.post("/papers/{pmcid}/confirm")
+    async def confirm_paper_design(pmcid: str, payload: dict,
+                                   caller: acc.Caller = Depends(current_caller)):
+        """One click: mark the design ``confirmed`` by the caller, optionally with
+        corrected codes. It persists across projects, because it belongs to the paper."""
+        from backend.store import paper_db
+        changed = frozenset(f for f in paper_db.FIELDS if f in payload)
+        try:
+            row = paper_db.confirm_paper(
+                store.conn, pmcid, caller.user_id, change=changed,
+                **{f: payload.get(f) for f in changed})
+        except LookupError:
+            raise HTTPException(404, "No such paper") from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        acc.record_audit(store.conn, actor=caller, action="paper.confirm",
+                         subject_kind="paper", subject_id=pmcid,
+                         field="design_status", before="reviewed", after="confirmed",
+                         note=f"{row['record_type']}/{row['system']}/{row['design']}")
+        return {"ok": True, "paper": row}
 
     @router.get("/rights")
     async def get_rights():

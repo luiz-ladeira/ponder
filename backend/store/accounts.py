@@ -843,6 +843,7 @@ AUDIT_ACTIONS = (
     "membership.grant", "membership.revoke", "membership.request",
     "statement.update", "statement.delete", "visibility.change",
     "rights_matrix.change", "reconcile.repair", "licence.backfill",
+    "paper.confirm",
 )
 
 

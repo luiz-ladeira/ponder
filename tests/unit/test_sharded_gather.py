@@ -74,7 +74,7 @@ def _corpus(n):
              for i in range(1, n + 1)]
     adds = [{"pmcid": f"PMC{i}", "paragraph_index": 0, "section_xpath": "body/sec[1]/p[1]",
              "verbatim_quote": QUOTE, "consideration_key": AXES[(i - 1) % 3],
-             "claim": f"claim {i}", "supports": True, "study_design_tier": 2,
+             "claim": f"claim {i}", "stance": "supports", "study_design_tier": 2,
              "study_type": "in vivo"} for i in range(1, n + 1)]
     return paras, adds
 

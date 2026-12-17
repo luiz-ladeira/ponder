@@ -509,12 +509,17 @@ class ValidationRequest(BaseModel):
     # not sit there doing nothing.
     action: str
     rationale: str | None = None
+    reason_code: str | None = None   # required when action is "rejected"
 
 
 class BankValidationRequest(BaseModel):
     """Validate a statement from the bank (statement_id comes from the path)."""
     action: str  # "accepted" | "rejected"
     rationale: str | None = None
+    reason_code: str | None = None   # required when action is "rejected"
+
+
+from backend.store.vote_tally import reason_problem  # noqa: E402
 
 
 def _reviewer_id(request: Request) -> str:
@@ -2017,7 +2022,7 @@ cross-paper synthesis and anything 4a missed. The model may call:
 <code>retrieve_passages(query, top_k)</code> to retrieve ranked passages (each carrying its
 <em>full</em> paragraph text, not a 400-character preview), and
 <code>add_grounded_statement(consideration_key, claim, pmcid, paragraph_index, verbatim_quote,
-supports)</code> to propose a statement. Each proposed statement goes through 4-tier span
+stance)</code> to propose a statement. Each proposed statement goes through 4-tier span
 verification (see §6). The loop gathers toward a per-axis supporting-statement target and stops on a
 stall-guard (no new statements in 3 iterations) or the MAX_ITER ceiling.</p>
 
@@ -3150,7 +3155,7 @@ async def get_session_log(eval_id: str):
     for s in stmts:
         q = (s.span.verbatim_quote[:80] + "…") if s.span and len(s.span.verbatim_quote) > 80 else (s.span.verbatim_quote if s.span else "")
         stype = f" [{s.study_type}]" if getattr(s, "study_type", "") else ""
-        lines.append(f"  [{s.status.value}] [{'+' if s.supports else '-'}] [{s.consideration_key}]{stype} {s.span.pmcid if s.span else '?'} | {q}")
+        lines.append(f"  [{s.status.value}] [{'+' if s.supports else ('-' if s.counter else '~')}] [{s.consideration_key}]{stype} {s.span.pmcid if s.span else '?'} | {q}")
     lines += [
         "",
         "DISCLAIMER",
@@ -3252,7 +3257,9 @@ async def backfill_statement_ids():
 #: excluded by default instead of leaking until somebody notices.
 _BANK_PUBLIC_FIELDS = (
     "statement_id", "public_id", "claim", "quote", "section_xpath",
-    "consideration", "supports", "study_type", "pmcid", "pmid", "doi",
+    "consideration", "supports", "stance", "counter_reason", "stance_status",
+    "key_start", "key_end",
+    "study_type", "pmcid", "pmid", "doi",
     "validation_status", "created_at", "source_licence", "source_licence_url",
     "locator",      # QL-2: verify-at-source line, with the quote hash
 )
@@ -3306,12 +3313,12 @@ def _provenance_token(evaluation_id: str) -> str:
 def _vote_summary(statement_id: str, *, named: bool) -> dict:
     """The validation tally for one statement, as this caller may see it.
 
-    **The tally** is the owner's rule of 2026-10-24, not last-write and not a
-    raw count of rows: each user's MOST RECENT action counts once, a most
-    recent action of ``pending`` is a withdrawal and counts as neither, more
-    accepts is ``accepted``, more rejects is ``rejected``, and equal non-zero
-    counts are ``unresolved``. Both counts are always carried, so a reader can
-    see how contested a statement was and not only which way it went.
+    **The tally** is ``vote_tally.verdict`` (owner decisions of 2026-12-17):
+    each user's MOST RECENT action counts once, a most recent action of
+    ``pending`` is a withdrawal, and a rejection is overturned only by three
+    or more voters at two thirds. An administrator's override wins. Both
+    counts are always carried, so a reader can see how contested a statement
+    was and not only which way it went.
 
     **The attribution** is the owner's answer to OD-P2-07, option (d): a name
     inside the originating project, a count outside it. ``named`` says which
@@ -3322,13 +3329,11 @@ def _vote_summary(statement_id: str, *, named: bool) -> dict:
     """
     # No JOIN on users: counts need no identity, and a path that serves
     # non-members must not read the users table at all (step 5).
-    rows = _store.conn.execute(
-        "SELECT v.action, v.user_session, CAST(v.timestamp AS VARCHAR), "
-        "v.rationale FROM user_validations v "
-        "WHERE v.statement_id = ? ORDER BY v.timestamp", [statement_id]
-    ).fetchall()
+    rows = _store.bank_votes(statement_id)
     from backend.store.vote_tally import summarise
-    summary, latest = summarise(rows)
+    entry = _store.get_bank_entry(statement_id) or {}
+    summary, latest = summarise(rows, _store.bank_override(statement_id),
+                                entry.get("validation_status"))
     if named:
         # Attribution by name (OD-06), inside the originating project only,
         # resolved from the voter's id. Legacy 'ui-user'/'anonymous' rows are
@@ -3339,7 +3344,7 @@ def _vote_summary(statement_id: str, *, named: bool) -> dict:
             {"action": r[0],
              "by": (people.get(r[1]) or {}).get("name") or "a reader",
              "orcid": (people.get(r[1]) or {}).get("orcid") or "",
-             "at": r[2], "rationale": r[3] or ""}
+             "at": r[2], "rationale": r[3] or "", "reason_code": r[4] or ""}
             for r in sorted(latest.values(), key=lambda r: r[2])
         ]
     return summary
@@ -3548,6 +3553,9 @@ async def validate_bank_statement(statement_id: str, req: BankValidationRequest,
     except ValueError:
         raise HTTPException(
             400, "action must be 'accepted', 'rejected' or 'pending'")
+    problem = reason_problem(action.value, req.reason_code)
+    if problem:
+        raise HTTPException(400, problem)
     v = UserValidation(
         id=str(uuid.uuid4()),
         evaluation_id=entry["evaluation_id"],
@@ -3555,6 +3563,7 @@ async def validate_bank_statement(statement_id: str, req: BankValidationRequest,
         statement_id=statement_id,
         action=action,
         rationale=req.rationale,
+        reason_code=req.reason_code if action == StatementStatus.REJECTED else None,
         timestamp=datetime.now(timezone.utc),
     )
     _store.save_validation(v)
@@ -3578,6 +3587,9 @@ async def validate_statement(eval_id: str, req: ValidationRequest,
     except ValueError:
         raise HTTPException(
             400, "action must be 'accepted', 'rejected' or 'pending'")
+    problem = reason_problem(action.value, req.reason_code)
+    if problem:
+        raise HTTPException(400, problem)
     v = UserValidation(
         id=str(uuid.uuid4()),
         evaluation_id=eval_id,
@@ -3585,6 +3597,7 @@ async def validate_statement(eval_id: str, req: ValidationRequest,
         statement_id=req.statement_id,
         action=action,
         rationale=req.rationale,
+        reason_code=req.reason_code if action == StatementStatus.REJECTED else None,
         timestamp=datetime.now(timezone.utc),
     )
     _store.save_validation(v)
@@ -4480,6 +4493,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         assessor = KERAssessor(
             api_key=_llm_api_key(), passage_store=ps,
             extraction_model=get_model("extraction"), verdict_model=get_model("verdict"),
+            paper_store=_store,
         )
         # The longest stage by far (extraction + every topic + the verdicts), and
         # fully synchronous: it must not run on the event loop, or nothing else —

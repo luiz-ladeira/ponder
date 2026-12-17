@@ -21,5 +21,7 @@ PROMPT_ENUMS = {
     "catalogue_status": "\"proposed\" | \"confirmed\" | \"rejected\"",
     "m2a_study_type": "\"in vitro\" | \"in vivo\" | \"in chemico\" | \"in silico\" | \"human\" | \"ecological\" | \"other/unclear\"",
     "prov_activity": "\"extraction\" | \"seed\" | \"curation\" | \"import\" | \"edit\"",
-    "study_type": "\"experimental — randomized controlled trial\" | \"experimental — clinical trial\" | \"experimental — in vivo\" | \"experimental — in vitro\" | \"in silico\" | \"observational\" | \"case report\" | \"systematic review\" | \"meta-analysis\" | \"narrative review\" | \"practice guideline\"",
+    "record_type": "\"PRI\" | \"SYS\" | \"MAN\" | \"NAR\" | \"GDL\" | \"OTH\"",
+    "paper_system": "\"HUM\" | \"ANI\" | \"EXV\" | \"VIT\" | \"CHM\" | \"SIL\" | \"FLD\" | \"UNC\"",
+    "paper_design": "\"RCT\" | \"NRT\" | \"COH\" | \"CCS\" | \"XSE\" | \"CAS\" | \"EXA\" | \"NA\"",
 }

@@ -106,16 +106,44 @@ def make_ke_router(get_store: Callable[[], object],
 
     @router.get("/ke-evals")
     async def list_ke_evaluations(request: Request):
-        """Key-event assessments in the caller's projects (an admin sees all)."""
+        """Key-event assessments in the caller's projects (an admin sees all).
+
+        Each row carries what the console's KE tab shows: the structure fields
+        Ponder keeps from AOP-Wiki (id, title, short name, level), the ratings
+        Ponder's own assessment produced, and the project that holds it. No
+        AOP-Wiki free text is read here (structure-only rule).
+        """
         rows = _ke_store().list_records()
         caller = getattr(request.state, "caller", None)
-        if getattr(caller, "is_admin", False):
-            return rows
         store = get_store()
         from backend.store import entities_db
-        pids = [p["id"] for p in store.list_projects(getattr(caller, "user_id", None))]
-        visible = entities_db.items_in_projects(store.conn, "ke_eval", pids)
-        return [r for r in rows if r["id"] in visible]
+        if not getattr(caller, "is_admin", False):
+            pids = [p["id"] for p in store.list_projects(getattr(caller, "user_id", None))]
+            visible = entities_db.items_in_projects(store.conn, "ke_eval", pids)
+            rows = [r for r in rows if r["id"] in visible]
+        holders = entities_db.item_projects(store.conn, "ke_eval")
+        return [_with_summary(store.conn, r, holders.get(r["id"], [])) for r in rows]
+
+    def _with_summary(conn, row: dict, projects: list[dict]) -> dict:
+        import json
+        found = conn.execute("SELECT payload FROM ke_evaluations WHERE id=?",
+                             [row["id"]]).fetchone()
+        try:
+            payload = json.loads(found[0]) if found else {}
+        except (TypeError, ValueError):
+            payload = {}
+        structure = payload.get("structure") or {}
+        results = payload.get("topic_results") or {}
+        return dict(
+            row, projects=projects,
+            title=structure.get("title") or "",
+            short_name=structure.get("short_name") or "",
+            level=structure.get("biological_organization_level") or "",
+            origin=structure.get("origin") or "",
+            n_statements=len(payload.get("statements") or []),
+            ratings={k: v.get("rating") for k, v in results.items()
+                     if isinstance(v, dict) and v.get("rating")},
+            failed_topics=sorted((payload.get("topics_failed") or {}).keys()))
 
     @router.get("/ke-eval/{eval_id}")
     async def get_ke_evaluation(eval_id: str):

@@ -11,16 +11,20 @@
  * so a second near-identical screen would only be two places to fix a bug.
  */
 import axios from 'axios'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { APP_NAME } from '../appInfo'
 import { apiError, type Project, type Rights, type SessionState, type User } from '../session'
 import { navigate, useHashRoute } from '../useHashRoute'
 import Footer from './Footer'
-import AopAssessmentsPanel from './AopAssessmentsPanel'
+import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
+import KeTab from './KeTab'
+import KeyStep from './KeyStep'
+import SetupWizard from './SetupWizard'
 // The narrow-viewport hook lives beside the panel that shares the console's
 // breakpoint; this file imports it so there is one definition (P-20).
 import DatabasePanel, { useNarrow } from './DatabasePanel'
 import MethodsPanel from './MethodsPanel'
+import PaperDesignReview from './PaperDesignReview'
 import StatementsDatabasePanel from './StatementsDatabasePanel'
 import UserEditDrawer from './UserEditDrawer'
 import EvidenceBankNotice from './EvidenceBankNotice'
@@ -41,27 +45,30 @@ export interface EvalRow {
   overall_woe?: string
 }
 
-type Tab = 'projects' | 'methods' | 'account' | 'users' | 'rights' | 'assessments' | 'aops' | 'statements'
+type Tab = 'projects' | 'methods' | 'ker' | 'ke' | 'aop' | 'statements' | 'account' | 'settings' | 'users' | 'rights'
 
-const TABS: { id: Tab; label: string; admin: boolean; hint: string }[] = [
+// The order the owner set (2026-12-17). KERs, KEs and AOPs are abbreviations, so
+// each carries its full name as the hover text. `after` marks a tab that starts
+// a new group, which is drawn with a light line above it. Users and Rights are
+// the platform administrator's alone; every other tab is open to a member and
+// shows what that member's projects hold.
+const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: boolean }[] = [
   { id: 'projects', label: 'Projects', admin: false,
     hint: 'Your projects, who shares them, and what is in them' },
+  { id: 'ker', label: 'KERs', admin: false, hint: 'Key Event Relationships' },
+  { id: 'ke', label: 'KEs', admin: false, hint: 'Key Events' },
+  { id: 'aop', label: 'AOPs', admin: false, hint: 'Adverse Outcome Pathways' },
+  { id: 'statements', label: 'Evidence', admin: false,
+    hint: 'The statements behind your assessments' },
   { id: 'methods', label: 'Methods', admin: false,
-    hint: 'How key events are measured, and the Methods2AOP reference methods' },
-  { id: 'account', label: 'Account', admin: false,
-    hint: 'Your details, password and API key' },
-  { id: 'users', label: 'Users', admin: true, hint: 'Every account' },
+    hint: 'How key events are measured' },
+  { id: 'account', label: 'Account', admin: false, after: true,
+    hint: 'Your details, password and model' },
+  { id: 'settings', label: 'Settings', admin: false,
+    hint: 'The API key your runs are charged to and, for an administrator, the installation setup' },
+  { id: 'users', label: 'Users', admin: true, after: true, hint: 'Every account' },
   { id: 'rights', label: 'Rights', admin: true,
     hint: 'What each rights level may do, across the whole installation' },
-  // Named for what it holds. It listed KER assessments and was called
-  // "Assessments", which left an assembled AOP with no place in the console
-  // and no way to say that it had one (NU-06).
-  { id: 'assessments', label: 'KER assessments', admin: true,
-    hint: 'Every stored relationship assessment and which project it sits in' },
-  { id: 'aops', label: 'AOP assessments', admin: true,
-    hint: 'Every assembled AOP, how far it is, and whether it can be exported' },
-  { id: 'statements', label: 'Statements', admin: true,
-    hint: 'The statement bank across all assessments' },
 ]
 
 /** A soft shadow on whichever edge of a scrolling box has more behind it, so a
@@ -73,8 +80,6 @@ const SCROLL_CUE: React.CSSProperties = {
     + 'linear-gradient(to right, rgba(31,35,40,.18), rgba(31,35,40,0)) 0 0 / 10px 100% no-repeat scroll, '
     + 'linear-gradient(to left, rgba(31,35,40,.18), rgba(31,35,40,0)) 100% 0 / 10px 100% no-repeat scroll',
 }
-
-const KEY_NOTE = 'API keys are never shown anywhere in this app — only whether one is saved.'
 
 const RIGHTS: { value: Rights; label: string; hint: string }[] = [
   { value: 'full', label: 'Full access', hint: 'Run, re-run, override, export' },
@@ -97,6 +102,11 @@ const btn: React.CSSProperties = {
 }
 const primaryBtn: React.CSSProperties = {
   ...btn, background: PRIMARY, color: 'white', borderColor: PRIMARY, fontWeight: 600,
+}
+/** A header button: quiet on the dark bar, the same as the app's own header. */
+const HEADER_BTN: React.CSSProperties = {
+  ...btn, background: 'transparent', color: '#c9ccc6', borderColor: '#3f464c',
+  whiteSpace: 'nowrap', flexShrink: 0,
 }
 const field: React.CSSProperties = {
   fontSize: 13, padding: '8px 10px', borderRadius: 8, border: '1px solid #c9ccc6',
@@ -139,11 +149,14 @@ function Labeled({ label, width, hint, children }: {
   )
 }
 
-export default function Console({ session, onOpenProject, onOpenEvaluation }: {
+export default function Console({ session, onOpenProject, onOpenEvaluation, onOpenAop, onAbout }: {
   session: SessionState
   /** Enter the assessment app with this project active. */
   onOpenProject: (projectId: string) => void
   onOpenEvaluation: (evalId: string) => void
+  /** Open an assembled AOP in the workspace of the project that holds it. */
+  onOpenAop?: (row: AopRow) => void
+  onAbout?: () => void
 }) {
   const isAdmin = session.user?.role === 'admin' || !session.authEnabled
   const narrow = useNarrow()
@@ -239,23 +252,18 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
         display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0,
       }}>
         <strong style={{ fontSize: 16, letterSpacing: '-0.01em' }}>{APP_NAME}</strong>
-        <span style={{ fontSize: 12.5, color: '#9aa0a6' }}>Projects</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12,
-                      minWidth: 0 }}>
-          <span style={{ fontSize: 12.5, color: '#c9ccc6', overflow: 'hidden',
-                         textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}
-                title={session.user ? `${session.user.name}${isAdmin ? ' · administrator' : ''}` : undefined}>
-            {session.user ? (narrow ? session.user.name
-                              : `${session.user.name}${isAdmin ? ' · administrator' : ''}`)
-                          : 'local mode · no sign-in'}
-          </span>
+        <nav aria-label="Site" style={{ marginLeft: 'auto', display: 'flex',
+                                         alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <button onClick={onAbout} style={HEADER_BTN}>About</button>
+          <a href="/api/docs-page" target="_blank" rel="noreferrer"
+             style={{ ...HEADER_BTN, textDecoration: 'none', display: 'inline-flex',
+                      alignItems: 'center' }}>Docs</a>
           {session.user && (
-            <button onClick={() => void session.signOut()} style={{
-              ...btn, background: 'transparent', color: '#9aa0a6',
-              borderColor: '#3f464c', whiteSpace: 'nowrap', flexShrink: 0,
-            }}>Sign out</button>
+            <button onClick={() => void session.signOut()}
+                    title={`Signed in as ${session.user.name}${isAdmin ? ' (administrator)' : ''}`}
+                    style={HEADER_BTN}>Logout</button>
           )}
-        </div>
+        </nav>
       </header>
 
       <div style={{ flex: 1, display: 'flex', minHeight: 0,
@@ -273,7 +281,11 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
           display: 'flex', flexDirection: 'column', gap: 2,
         }}>
           {visible.map((t) => (
-            <button key={t.id} title={t.hint}
+            <Fragment key={t.id}>
+            {t.after && <hr aria-hidden style={{ border: 0, borderTop: '1px solid #e4e5e0',
+                                                  margin: narrow ? '0 4px' : '8px 4px',
+                                                  width: narrow ? 1 : undefined }} />}
+            <button title={t.hint}
               onClick={() => {
                 setTab(t.id)
                 // Leaving Methods drops its address, so the hash names where you are.
@@ -285,15 +297,8 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
               background: tab === t.id ? '#f0f1ee' : 'transparent',
               color: tab === t.id ? PRIMARY : '#3f464c',
             }}>{t.label}</button>
+            </Fragment>
           ))}
-          {isAdmin && !narrow && (
-            <div style={{
-              marginTop: 'auto', fontSize: 12, color: MUTED, lineHeight: 1.5,
-              padding: '10px 12px 12px', borderTop: '1px solid #f6f7f4',
-            }}>
-              {KEY_NOTE}
-            </div>
-          )}
         </nav>
 
         {/* ── the panel ───────────────────────────────────────────────── */}
@@ -321,30 +326,31 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
                            onOpenEvaluation={onOpenEvaluation} />
             )}
             {tab === 'methods' && (
-              <MethodsPanel methodId={methodId}
+              <MethodsPanel methodId={methodId} isAdmin={isAdmin}
                             onOpen={(id) => navigate('console', ['methods', id])}
                             onClose={() => navigate('console', ['methods'])} />
             )}
+            {tab === 'ker' && (
+              <DatabasePanel embedded admin={isAdmin} projects={projects}
+                             onClose={() => setTab('projects')}
+                             onOpen={onOpenEvaluation} />
+            )}
+            {tab === 'ke' && <KeTab isAdmin={isAdmin} />}
+            {tab === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} onOpen={onOpenAop} />}
+            {tab === 'statements' && (
+              <>
+                {isAdmin && <PaperDesignReview />}
+                <StatementsDatabasePanel embedded onClose={() => setTab('projects')}
+                                         onOpenEvaluation={onOpenEvaluation} />
+              </>
+            )}
             {tab === 'account' && <AccountTab session={session} />}
+            {tab === 'settings' && <SettingsTab session={session} isAdmin={isAdmin} />}
             {tab === 'users' && (
               <UsersTab users={users} meId={session.user?.id} busy={busy} act={act}
                         editingUserId={editingUserId} onEdit={openUser} />
             )}
             {tab === 'rights' && <RightsTab onSaved={() => session.refresh()} />}
-            {tab === 'assessments' && (
-              <DatabasePanel embedded admin projects={projects}
-                             onClose={() => setTab('projects')}
-                             onOpen={onOpenEvaluation} />
-            )}
-            {tab === 'aops' && <AopAssessmentsPanel />}
-            {tab === 'statements' && (
-              <StatementsDatabasePanel embedded onClose={() => setTab('projects')}
-                                       onOpenEvaluation={onOpenEvaluation} />
-            )}
-            {isAdmin && narrow && (
-              <p style={{ fontSize: 12, color: MUTED, lineHeight: 1.5, marginTop: 24,
-                          borderTop: '1px solid #f0f1ee', paddingTop: 10 }}>{KEY_NOTE}</p>
-            )}
           </div>
         </main>
       </div>
@@ -990,8 +996,6 @@ function AccountTab({ session }: { session: SessionState }) {
     note?: string
     presets?: Record<string, Record<string, number>>
   } | null>(null)
-  const [apiKey, setApiKey] = useState('')
-  const [remember, setRemember] = useState(true)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [msg, setMsg] = useState('')
@@ -1016,7 +1020,7 @@ function AccountTab({ session }: { session: SessionState }) {
 
   return (
     <>
-      <Heading title="Account" sub="Your details, your password and the key your runs are charged to." />
+      <Heading title="Account" sub="Your details, your password and the model your runs use." />
 
       <Card title="Your details" status={statusFor('details')}
             note="The email address is your login handle; only the system administrator can change it, so a mistyped address cannot lock you out with nobody able to help.">
@@ -1103,43 +1107,6 @@ function AccountTab({ session }: { session: SessionState }) {
         </div>
       </Card>
 
-      <Card title="Anthropic API key" status={statusFor('key')}
-            note="Runs are charged to the key that starts them. Saved keys are obfuscated at rest and never shown again — not here, not in the admin console. Leave the box empty and save to remove a stored key.">
-        <div style={{ fontSize: 12.5, color: MUTED, marginBottom: 10 }}>
-          Currently: <strong style={{ color: INK }}>
-            {u.has_saved_api_key ? 'a key is saved for this account' : 'no key saved'}
-          </strong>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <Labeled label="API key" width={320}>
-            {(id, st) => (
-              <input id={id} style={st} type="password" value={apiKey}
-                     placeholder="sk-ant-…" autoComplete="off"
-                     onChange={(e) => setApiKey(e.target.value)} />
-            )}
-          </Labeled>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center',
-                          fontSize: 12.5, color: '#3f464c' }}>
-            <input type="checkbox" checked={remember}
-                   onChange={(e) => setRemember(e.target.checked)} />
-            Keep it for next time
-          </label>
-          {/* An empty box and a saved key means this button removes the key.
-              It is named for that, so the one click that deletes a credential
-              does not say "Save". */}
-          <button style={primaryBtn} disabled={busy || (!apiKey && !u.has_saved_api_key)}
-            onClick={() => run('key', async () => {
-              const r = await axios.post('/api/auth/api-key',
-                                         { api_key: apiKey, remember })
-              setApiKey('')
-              return apiKey
-                ? (r.data?.stored ? 'Key saved for future sessions.'
-                                  : 'Key set for this session only.')
-                : 'Key cleared.'
-            })}>{!apiKey && u.has_saved_api_key ? 'Remove saved key' : 'Save key'}</button>
-        </div>
-      </Card>
-
       <Card title="Password" status={statusFor('password')}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <Labeled label="Current password" width={210}>
@@ -1163,6 +1130,32 @@ function AccountTab({ session }: { session: SessionState }) {
             })}>Change password</button>
         </div>
       </Card>
+    </>
+  )
+}
+
+/* ── settings ─────────────────────────────────────────────────────────── */
+
+/** An administrator sets the installation up (provider, shared keys, caps, the
+ *  AOP-Wiki snapshot); anybody else sets the one thing that is theirs, the key
+ *  their runs are charged to. Account holds the person, this holds the setup. */
+function SettingsTab({ session, isAdmin }: { session: SessionState; isAdmin: boolean }) {
+  const [setup, setSetup] = useState<React.ComponentProps<typeof SetupWizard>['status'] | null>(null)
+  const [error, setError] = useState('')
+  const loadSetup = useCallback(() => {
+    if (!isAdmin) return
+    axios.get('/api/settings/status').then((r) => setSetup(r.data))
+      .catch((e) => setError(apiError(e, 'The settings could not be loaded.')))
+  }, [isAdmin])
+  useEffect(() => { loadSetup() }, [loadSetup])
+  return (
+    <>
+      <Heading title="Settings"
+               sub={isAdmin ? 'The provider, the shared keys, how far an assessment reads and the AOP-Wiki snapshot.'
+                            : 'The API key your runs are charged to.'} />
+      {error && <Empty text={error} />}
+      {isAdmin ? (setup && <SetupWizard embedded isReopen status={setup} onComplete={loadSetup} />)
+               : <KeyStep session={session} onSaved={() => undefined} />}
     </>
   )
 }
