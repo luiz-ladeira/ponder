@@ -625,13 +625,13 @@ def make_admin(store, current_caller, require_admin, public_user):
     @router.delete("/projects/{project_id}")
     async def delete_project(project_id: str,
                              caller: acc.Caller = Depends(current_caller)):
-        """Remove a project. Refused while it still holds assessments.
+        """Remove a project, and only the private items that belong to it alone.
 
-        Deleting a project that holds work would orphan the assessments
-        inside it — they would belong to no project and appear in nobody's
-        list, which is indistinguishable from having been destroyed. Move
-        them first, in the Assessments tab; then the project is empty and
-        deleting it costs nothing.
+        An assessment, key event or AOP held by another project too only loses
+        this project's link. One held by this project alone is deleted when it
+        is private, and kept (moved to the Legacy project, so it stays
+        reachable) when it is shared or follows the project. The levels are
+        independent: a deleted KER leaves the AOPs that listed it.
 
         The Legacy project cannot be deleted at all: it is where an
         assessment with no project of its own lands.
@@ -644,21 +644,8 @@ def make_admin(store, current_caller, require_admin, public_user):
             raise HTTPException(
                 400, "The Legacy project cannot be deleted. It is where an "
                      "assessment with no project of its own is kept.")
-        held = store.conn.execute(
-            "SELECT COUNT(*) FROM evaluations WHERE project_id=?",
-            [project_id]).fetchone()[0]
-        if held:
-            raise HTTPException(
-                400, f"'{row[0]}' still holds {held} assessment(s). Move them "
-                     f"to another project first — deleting the project would "
-                     f"leave them in none, which is the same as losing them.")
-        items = store.conn.execute(
-            "SELECT COUNT(*) FROM project_items WHERE project_id=?",
-            [project_id]).fetchone()[0]
-        if items:
-            raise HTTPException(
-                409, f"'{row[0]}' still holds {items} item(s). Remove them "
-                     f"from the project first.")
+        from backend.store import item_removal
+        counts = item_removal.delete_project_entries(store, project_id)
         # The project's notes and term annotations go with it (assessments file,
         # autocommit, before the project row so a crash leaves the project).
         from backend.store import annotations_db as adb
@@ -671,8 +658,8 @@ def make_admin(store, current_caller, require_admin, public_user):
             store.conn.execute(f"DELETE FROM {table} WHERE project_id=?",
                                [project_id])
         store.conn.execute("DELETE FROM projects WHERE id=?", [project_id])
-        log.info("admin %s DELETED project %s", caller.user_id, row[0])
-        return {"ok": True, "deleted": row[0]}
+        log.info("admin %s DELETED project %s (%s)", caller.user_id, row[0], counts)
+        return {"ok": True, "deleted": row[0], "items": counts}
 
     def _check_projects(ids: list[str]) -> list[str]:
         wanted = [str(p) for p in dict.fromkeys(ids) if p]
@@ -735,6 +722,32 @@ def make_admin(store, current_caller, require_admin, public_user):
                 raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "ker_id": ker_id, "versions": len(rows),
                 "project_ids": wanted}
+
+    @router.patch("/items/{kind}/{item_id}/projects")
+    async def set_item_projects(kind: str, item_id: str, payload: dict,
+                                caller: acc.Caller = Depends(current_caller)):
+        """Which projects an AOP or key-event assessment is available in.
+
+        ``kind`` is ``aop_eval`` or ``ke_eval``. Like an assessment of a KER it
+        stays ONE record seen from each project; only the placements change.
+        """
+        from backend.store import entities_db
+        if kind not in ("aop_eval", "ke_eval"):
+            raise HTTPException(404, "Not found")
+        wanted = _check_projects(list(payload.get("project_ids") or []))
+        if item_id not in {r[0] for r in store.conn.execute(
+                "SELECT id FROM aop_evaluations" if kind == "aop_eval"
+                else "SELECT id FROM ke_evaluations").fetchall()}:
+            raise HTTPException(404, "No such assessment")
+        for pid in entities_db.projects_of_item(store.conn, kind, item_id):
+            if pid not in wanted:
+                entities_db.remove_item_from_project(
+                    store.conn, project_id=pid, kind=kind, item_id=item_id)
+        for pid in wanted:
+            entities_db.add_item_to_project(
+                store.conn, project_id=pid, kind=kind, item_id=item_id,
+                added_by=caller.user_id, allow_share=True)
+        return {"ok": True, "project_ids": wanted}
 
     @router.delete("/kers/{ker_id}")
     async def delete_ker(ker_id: str, caller: acc.Caller = Depends(current_caller)):

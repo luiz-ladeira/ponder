@@ -123,21 +123,29 @@ def test_an_unknown_filter_value_is_a_400(client):
     assert "observation_polarity" in response.json()["detail"]
 
 
-def test_every_route_is_a_get():
-    """Read-only (NM-07), asserted on the router rather than on the app.
+def test_only_the_named_routes_write():
+    """Every route is a GET except the writes a person starts: propose, decide and the
+    custom-method routes.
 
     FastAPI 0.162 includes a router lazily, as a ``_IncludedRouter`` placeholder
     in ``app.routes``, so the routes are not visible there until the app is
     built. The router object carries them from the moment it is made.
     """
     router = make_catalogue_router(lambda: None, _Caller())
-    writes = [route for route in router.routes
-              if getattr(route, "methods", None) and route.methods - {"GET", "HEAD"}]
-    assert writes == []
-    # Nine routes. The count is pinned deliberately: a new route on this router
-    # has to be a conscious act. The Methods tab added reference-methods,
-    # explore and the project view.
-    assert len(router.routes) == 9
+    writes = sorted((sorted(route.methods - {"HEAD"})[0], route.path) for route in router.routes
+                    if getattr(route, "methods", None) and route.methods - {"GET", "HEAD"})
+    assert writes == [
+        ("DELETE", "/catalogue/custom-methods/{method_id}"),
+        ("PATCH", "/catalogue/custom-methods/{method_id}"),
+        ("POST", "/catalogue/custom-methods/{method_id}/visibility"),
+        ("POST", "/catalogue/evaluations/{eval_id}/extract"),
+        ("POST", "/catalogue/projects/{project_id}/custom-methods"),
+        ("POST", "/catalogue/projects/{project_id}/methods/{method_id}/decision")]
+    # Fourteen routes. The count is pinned deliberately: a new route on this router
+    # has to be a conscious act. The Methods tab added the explorer and the project
+    # view; phases 3 to 5 added extract, proposals, decision, coverage and export, and the
+    # custom methods added create, edit, visibility and delete.
+    assert len(router.routes) == 18
 
 
 def test_the_router_never_imports_the_verdict_path():

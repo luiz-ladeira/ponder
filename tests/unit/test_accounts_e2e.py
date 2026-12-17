@@ -323,22 +323,16 @@ def test_the_account_tables_can_be_read_without_pytz(monkeypatch):
 
 # ── removing accounts and projects ───────────────────────────────────────────
 
-def test_a_project_holding_assessments_cannot_be_deleted(client):
-    """Deleting it would leave its assessments in no project at all, which is
-    indistinguishable from losing them. Move them first."""
+def test_deleting_a_project_keeps_a_shared_assessment_in_legacy(client):
+    """An assessment that is not private is not destroyed with its project: it
+    moves to Legacy, so it stays reachable."""
     admin = _admin(client)
     pid = _a_project(client, admin, "Holds work")
     _an_evaluation(client, pid, "e-held")
 
     r = client.delete(f"/admin/projects/{pid}", headers=admin)
-    assert r.status_code == 400
-    assert "1 assessment" in r.json()["detail"]
-
-    # Move it elsewhere and the project becomes deletable.
-    other = _a_project(client, admin, "Elsewhere")
-    client.patch("/admin/evaluations/e-held/project", headers=admin,
-                 json={"project_id": other})
-    assert client.delete(f"/admin/projects/{pid}", headers=admin).status_code == 200
+    assert r.status_code == 200
+    assert r.json()["items"]["kept"] == 1
     names = {p["name"] for p in client.get("/admin/overview",
                                            headers=admin).json()["projects"]}
     assert "Holds work" not in names

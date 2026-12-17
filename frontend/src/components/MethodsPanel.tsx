@@ -12,9 +12,11 @@
 import axios from 'axios'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiError } from '../session'
+import CustomMethodForm, { OriginBadges } from './CustomMethodForm'
 import { useNarrow } from './DatabasePanel'
 import {
-  AUTHORITY_LABEL, download, isDraft, toCsv, toJson,
+  AUTHORITY_LABEL, FIELD_LABEL, SOURCE_KIND_OPTIONS, VALIDATION_OPTIONS, download, isDraft,
+  toCsv, toJson,
   type Attribution, type Facets, type MethodRow,
 } from './methodsData'
 
@@ -104,6 +106,8 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
   const [facets, setFacets] = useState<Facets>({ levels: [], method_kinds: [], study_types: [] })
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [version, setVersion] = useState(0)
   const seq = useRef(0)
 
   // The text boxes wait a beat, so a query is not sent per keystroke.
@@ -133,7 +137,7 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
         if (mine !== seq.current) return
         setError(apiError(e, 'The methods could not be loaded.')); setLoaded(true)
       })
-  }, [query])
+  }, [query, version])
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }))
@@ -206,6 +210,10 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
           <span role="status" style={{ fontSize: 12.5, color: MUTED }}>
             {loaded ? `${rows.length} ${rows.length === 1 ? 'method' : 'methods'}` : 'Loading…'}
           </span>
+          <button type="button" style={button} onClick={() => setAdding((a) => !a)}
+                  aria-expanded={adding}>
+            Add a method
+          </button>
           <button type="button" style={button} disabled={rows.length === 0}
                   onClick={() => download('ponder-methods.csv', toCsv(rows), 'text/csv')}>
             Export CSV
@@ -215,6 +223,11 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
             Export JSON
           </button>
         </div>
+
+        {adding && (
+          <CustomMethodForm onCancel={() => setAdding(false)}
+                            onSaved={() => { setAdding(false); setVersion((v) => v + 1) }} />
+        )}
 
         {loaded && rows.length === 0 ? (
           <p data-testid="methods-empty" style={{ fontSize: 13, color: MUTED, lineHeight: 1.55 }}>
@@ -242,6 +255,7 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
                         {r.title}
                       </button>
                       {r.attribution && <AttributionLines attribution={r.attribution} />}
+                      <div style={{ marginTop: 3 }}><OriginBadges method={r} /></div>
                     </td>
                     <td style={td}>{r.study_type || '—'}</td>
                     <td style={td}>{r.detection_technology || '—'}</td>
@@ -267,18 +281,28 @@ interface Detail {
   references: { source_id: string; role: string; locator: string }[]
   links: MethodRow['links']
   provenance: { id: string; activity: string; agent: string; generated_at: string; note: string }[]
+  /** The author, or the owner of a project the method is shared into. */
+  can_change?: boolean
 }
 
 function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => void }) {
   const [data, setData] = useState<Detail | null>(null)
   const [error, setError] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [version, setVersion] = useState(0)
 
   useEffect(() => {
     setData(null); setError('')
     axios.get(`/api/catalogue/methods/${encodeURIComponent(methodId)}`)
       .then((r) => setData(r.data))
       .catch((e) => setError(apiError(e, 'This method could not be opened.')))
-  }, [methodId])
+  }, [methodId, version])
+
+  const remove = (id: string) =>
+    axios.delete(`/api/catalogue/custom-methods/${encodeURIComponent(id)}`)
+      .then(onClose)
+      .catch((e) => setError(apiError(e, 'The method could not be removed.')))
 
   const back = <button type="button" style={button} onClick={onClose}>← All methods</button>
   if (!data) {
@@ -289,9 +313,15 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
     ['Study type', m.study_type], ['Method type', m.method_kind],
     ['Detection technology', m.detection_technology], ['Instrument', m.instrument],
     ['Endpoint', m.endpoint_free_text || m.endpoint], ['Test system', m.test_system],
+    ['Measurement principle', m.measurement_principle], ['Analyte', m.analyte],
+    ['Sample matrix', m.sample_matrix],
     ['Limit of detection', m.limit_of_detection],
     ['Limit of quantification', m.limit_of_quantification],
-    ['Controls', m.controls], ['Validation state', m.validation_state],
+    ['Controls', m.controls],
+    ['Validation state', VALIDATION_OPTIONS.find(([v]) => v === m.validation_state)?.[1]
+      ?? m.validation_state],
+    ['Source kind', SOURCE_KIND_OPTIONS.find(([v]) => v === m.source_kind)?.[1] ?? m.source_kind],
+    ['Basis', m.source_basis], ['Link', m.source_url],
     ['Test guideline', m.test_guideline], ['Source licence', m.source_licence],
   ]
   return (
@@ -301,7 +331,33 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <code>{m.public_id}</code>
         <AuthorityBadge authority={m.authority} />
+        <OriginBadges method={m} />
       </div>
+      {data.can_change && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '10px 0' }}>
+          <button type="button" style={button} onClick={() => setEditing((e) => !e)}>Edit or share</button>
+          {!confirming && (
+            <button type="button" style={button} onClick={() => setConfirming(true)}>Delete</button>
+          )}
+          {confirming && (
+            <span role="group" aria-label="Confirm delete" style={{ fontSize: 13 }}>
+              {m.visibility === 'private'
+                ? 'Delete this method?'
+                : 'This method is shared. Removing it blanks its content and leaves a marker so links to it do not break.'}
+              {' '}
+              <button type="button" style={button} onClick={() => remove(m.id)}>Confirm</button>
+              {' '}
+              <button type="button" style={button} onClick={() => setConfirming(false)}>Keep it</button>
+            </span>
+          )}
+        </div>
+      )}
+      {error && <p role="alert" style={{ color: '#8d3621', fontSize: 13 }}>{error}</p>}
+      {editing && (
+        <CustomMethodForm existing={m} ownKeIds={data.links.map((l) => l.ke_id)}
+                          onCancel={() => setEditing(false)}
+                          onSaved={() => { setEditing(false); setVersion((v) => v + 1) }} />
+      )}
       {m.attribution && <AttributionLines attribution={m.attribution} />}
       {m.description && <p style={{ fontSize: 13.5, lineHeight: 1.6 }}>{m.description}</p>}
 
@@ -311,6 +367,23 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
           <div key={k} style={{ display: 'contents' }}><dt style={{ color: MUTED }}>{k}</dt><dd style={{ margin: 0 }}>{v}</dd></div>
         ))}
       </dl>
+
+      {m.field_quotes && Object.keys(m.field_quotes).length > 0 && (
+        <>
+          <h3 style={{ fontSize: 15, margin: '18px 0 6px' }}>Where each detail was read</h3>
+          <ul data-testid="field-quotes" style={{ fontSize: 13, paddingLeft: 18, lineHeight: 1.55 }}>
+            {Object.entries(m.field_quotes).map(([field, q]) => (
+              <li key={field}>
+                <strong>{FIELD_LABEL[field] || field}:</strong> {q.value}
+                <blockquote style={{ margin: '2px 0 6px', padding: '2px 10px',
+                                     borderLeft: `3px solid ${RULE}`, color: MUTED }}>
+                  {q.quote} <span style={{ fontSize: 12 }}>({q.paragraph_id})</span>
+                </blockquote>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <h3 style={{ fontSize: 15, margin: '18px 0 6px' }}>Key events</h3>
       {data.links.length === 0 ? (
@@ -359,6 +432,12 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
             <li key={`${r.source_id}:${r.role}`}>{r.role}{r.locator ? `: ${r.locator}` : ''}</li>
           ))}
         </ul>
+      )}
+      {m.extractor_confidence && (
+        <p style={{ fontSize: 12.5, color: MUTED }}>
+          Extractor confidence: {m.extractor_confidence}. This says how clearly the paper
+          states the method, not how good the method is.
+        </p>
       )}
       {data.missing_required.length > 0 && (
         <p style={{ fontSize: 12.5, color: MUTED }}>

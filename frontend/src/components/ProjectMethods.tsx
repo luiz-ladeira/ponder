@@ -2,13 +2,21 @@
  * The Methods section of a project's page: methods under the key events THIS
  * project has assessed, and nothing for any other key event (decision D2).
  *
- * A key event with no method on record is listed as such, so the gap is visible.
+ * A key event with no method on record is listed as such, so the gap is visible,
+ * and the page says how far each key event is covered. A reviewer with curator
+ * rights also sees the queue of drafts proposed from the papers (accept, edit,
+ * reject); a member with full access can propose methods from an assessment's
+ * papers. The export cuts quotes to each paper's licence.
  */
 import axios from 'axios'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { apiError } from '../session'
+import { OriginBadges } from './CustomMethodForm'
 import { AttributionLines, AuthorityBadge } from './MethodsPanel'
-import type { MethodLink, MethodRow } from './methodsData'
+import {
+  CoverageLabel, CoverageSummary, ExportButtons, ProposalQueue, ProposeMethods,
+} from './MethodsCuration'
+import type { Coverage, MethodLink, MethodRow } from './methodsData'
 
 const MUTED = '#6b7178'
 
@@ -25,18 +33,33 @@ export default function ProjectMethods({ projectId, onOpenMethod }: {
   onOpenMethod?: (publicId: string) => void
 }) {
   const [groups, setGroups] = useState<Group[] | null>(null)
+  const [coverage, setCoverage] = useState<Coverage | null>(null)
+  const [canCurate, setCanCurate] = useState(false)
+  const [version, setVersion] = useState(0)
   const [error, setError] = useState('')
+  const base = `/api/catalogue/projects/${encodeURIComponent(projectId)}`
 
   useEffect(() => {
-    axios.get(`/api/catalogue/projects/${encodeURIComponent(projectId)}/methods`)
+    axios.get(`${base}/methods`)
       .then((r) => { setGroups(r.data?.key_events ?? []); setError('') })
       .catch((e) => setError(apiError(e, 'The methods could not be loaded.')))
-  }, [projectId])
+    axios.get(`${base}/coverage`)
+      .then((r) => setCoverage(r.data?.totals ? r.data : null))
+      .catch(() => setCoverage(null))
+  }, [base, version])
+
+  const refresh = useCallback(() => setVersion((v) => v + 1), [])
+  const stateOf = (keId: string) => coverage?.key_events.find((k) => k.ke_id === keId)?.state
 
   return (
     <section style={{ marginTop: 24 }} aria-label="Methods">
       <h3 style={{ fontSize: 15, margin: '0 0 6px' }}>Methods for the key events assessed here</h3>
       {error && <p role="alert" style={{ color: '#8d3621', fontSize: 13 }}>{error}</p>}
+      <CoverageSummary data={coverage} />
+      <ProposeMethods projectId={projectId} onDone={refresh} />
+      <ProposalQueue projectId={projectId} version={version} onDecided={refresh}
+                     onAccess={setCanCurate} />
+      {groups && groups.length > 0 && <ExportButtons projectId={projectId} canSeeDrafts={canCurate} />}
       {groups && groups.length === 0 && (
         <p style={{ fontSize: 13, color: MUTED }}>
           No key event has been assessed in this project yet, so no methods are listed.
@@ -45,7 +68,8 @@ export default function ProjectMethods({ projectId, onOpenMethod }: {
       {(groups ?? []).map((g) => (
         <div key={g.ke_id} data-testid="project-ke-methods" style={{ margin: '10px 0' }}>
           <h4 style={{ fontSize: 13.5, margin: '0 0 4px' }}>
-            KE {g.ke_id}{g.title ? ` · ${g.title}` : ''}{g.level ? ` (${g.level})` : ''}
+            KE {g.ke_id}{g.title ? ` · ${g.title}` : ''}{g.level ? ` (${g.level})` : ''}{' '}
+            {stateOf(g.ke_id) && <CoverageLabel state={stateOf(g.ke_id)!} />}
           </h4>
           {g.methods.length === 0 ? (
             <p style={{ fontSize: 12.5, color: MUTED, margin: 0 }}>No method on record.</p>
@@ -60,7 +84,7 @@ export default function ProjectMethods({ projectId, onOpenMethod }: {
                                      cursor: 'pointer', fontSize: 13 }}>{m.title}</button>
                   ) : m.title}
                   {' '}<code style={{ fontSize: 12 }}>{m.public_id}</code>{' '}
-                  <AuthorityBadge authority={m.authority} />
+                  <AuthorityBadge authority={m.authority} />{' '}<OriginBadges method={m} />
                   {m.attribution && <AttributionLines attribution={m.attribution} />}
                 </li>
               ))}

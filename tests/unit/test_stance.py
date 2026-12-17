@@ -96,7 +96,10 @@ def test_the_stance_block_states_the_rules():
     rules = prompts.STANCE_RULES
     assert "a change in the upstream" in rules and "causes the corresponding change" in rules
     assert "SUPPORTS the link" in rules and "rescue" in rules
-    assert "context      the default" in rules
+    assert "context      neither supports nor conflicts" in rules
+    assert "context      the default" not in rules
+    assert "Never use context for an\n               observed result that went against the link" in rules
+    assert "did not follow" in rules and "failure to replicate" in rules
     assert "never for\n               a limitation they list" in rules
     for reason in COUNTER_REASONS:
         assert reason in rules
@@ -110,6 +113,7 @@ def test_every_extraction_prompt_carries_the_one_block():
         up="U", dn="D", ker_id="1", pmcid="PMC1", paper_body="body",
         truncated=False, citation=None, budget_chars=1000)
     assert prompts.STANCE_RULES in dossier
+    assert "COUNTER-EVIDENCE. Look for it on purpose" in dossier
     assert '"stance": "supports"|"contradicts"|"context"' in dossier
     assert "supports=false" not in dossier and '"supports": true|false' not in dossier
     assert prompts.STANCE_RULES in prompts.build_stance_recheck_prompt("U", "D", "[0] \"q\"")

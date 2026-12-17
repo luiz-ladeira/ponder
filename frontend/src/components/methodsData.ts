@@ -19,6 +19,9 @@ export interface MethodLink {
 
 export interface Attribution { credit: string; adaptation: string }
 
+/** The quote behind one extracted detail (catalogue phase 3). */
+export interface FieldQuote { value: string; quote: string; paragraph_id: string }
+
 export interface MethodRow {
   id: string
   public_id: string
@@ -32,6 +35,12 @@ export interface MethodRow {
   limit_of_quantification?: string | null
   controls?: string | null
   validation_state?: string | null
+  measurement_principle?: string | null
+  analyte?: string | null
+  sample_matrix?: string | null
+  /** Shown in the provenance panel only (D7). */
+  extractor_confidence?: string | null
+  field_quotes?: Record<string, FieldQuote>
   endpoint: string
   endpoint_free_text?: string | null
   test_system: string
@@ -45,6 +54,17 @@ export interface MethodRow {
   source_doi?: string | null
   source_licence?: string
   seed_key?: string | null
+  /** extracted | seeded | user_entered. A user-entered row is the user's own statement. */
+  origin?: string
+  /** catalogue (governed by the key-event rules) | private | projects | platform. */
+  visibility?: string
+  /** True for the author of a user-entered row; absent otherwise. */
+  own?: boolean
+  source_kind?: string | null
+  source_url?: string | null
+  source_basis?: string | null
+  contribution_licence?: string | null
+  licence_consent?: boolean
   attribution?: Attribution
   links: MethodLink[]
 }
@@ -64,12 +84,76 @@ export interface ReferenceMethod {
   authority: string
 }
 
+/** A draft waiting for a reviewer, with what the reviewer needs to decide. */
+export interface Proposal {
+  method: MethodRow
+  field_quotes: Record<string, FieldQuote>
+  missing_required: string[]
+  source_licence: string
+  links: (MethodLink & { quote: string; paragraph_id: string })[]
+}
+
+export type CoverageState = 'covered' | 'proposed_only' | 'gap'
+
+export interface CoverageKe {
+  ke_id: string
+  title: string
+  level: string
+  aops: string[]
+  methods: number
+  drafts: number
+  state: CoverageState
+}
+
+export interface Coverage {
+  key_events: CoverageKe[]
+  levels: { level: string; key_events: number; covered: number; proposed_only: number; gap: number }[]
+  totals: { key_events: number; covered: number; proposed_only: number; gap: number }
+}
+
+/** Words, not colour alone: a state is always printed. */
+export const COVERAGE_LABEL: Record<CoverageState, string> = {
+  covered: 'Method on record',
+  proposed_only: 'Drafts only, none accepted',
+  gap: 'No method on record',
+}
+
+/** The details an extraction reads from a paper, as a reviewer sees them. */
+export const FIELD_LABEL: Record<string, string> = {
+  measurement_principle: 'Measurement principle', analyte: 'Analyte',
+  sample_matrix: 'Sample matrix', limit_of_detection: 'Limit of detection',
+  limit_of_quantification: 'Limit of quantification', controls: 'Controls',
+  test_guideline: 'Test guideline',
+}
+
 export const AUTHORITY_LABEL: Record<string, string> = {
   aopwiki_authoritative: 'AOP-Wiki authority',
   ponder_curated: 'Curated by a named person',
   ponder_proposed: 'Entered, not yet checked',
   ponder_llm_proposed: 'Draft: proposed by a model, not confirmed',
 }
+
+/** The closed list a user picks a validation state from. */
+export const VALIDATION_OPTIONS: [string, string][] = [
+  ['oecd_tg', 'OECD test guideline'], ['iso_or_cen', 'ISO or CEN standard'],
+  ['validated_not_tg', 'Validated, not a test guideline'], ['published_method', 'Published method'],
+  ['single_use', 'Used in one laboratory only'], ['unknown', 'Unknown'],
+]
+
+export const SOURCE_KIND_OPTIONS: [string, string][] = [
+  ['publication', 'Publication'], ['in_house_sop', 'In-house SOP'],
+  ['vendor', 'Vendor protocol'], ['none', 'None stated'],
+]
+
+export const VISIBILITY_LABEL: Record<string, string> = {
+  catalogue: 'Catalogue', private: 'Private', projects: 'Shared with projects',
+  platform: 'Whole platform',
+}
+
+/** The licence a user grants on text shared with the whole platform. */
+export const CONTRIBUTION_LICENCE = 'CC BY 4.0'
+
+export const isUserEntered = (r: { origin?: string }) => r.origin === 'user_entered'
 
 export const isDraft = (authority: string) => authority === 'ponder_llm_proposed'
 
@@ -82,8 +166,16 @@ const COLUMNS: [string, (r: MethodRow) => string][] = [
   ['endpoint', (r) => r.endpoint_free_text || r.endpoint],
   ['test_system', (r) => r.test_system],
   ['test_guideline', (r) => r.test_guideline || ''],
+  ['measurement_principle', (r) => r.measurement_principle || ''],
+  ['analyte', (r) => r.analyte || ''],
+  ['sample_matrix', (r) => r.sample_matrix || ''],
+  ['limit_of_detection', (r) => r.limit_of_detection || ''],
+  ['limit_of_quantification', (r) => r.limit_of_quantification || ''],
+  ['controls', (r) => r.controls || ''],
+  ['validation_state', (r) => r.validation_state || ''],
   ['key_events', (r) => r.links.map((l) => l.ke_id).join('; ')],
   ['authority', (r) => r.authority],
+  ['origin', (r) => r.origin || ''],
   ['source', (r) => r.source_doi || r.source_pmcid || r.source_pmid || ''],
   ['source_licence', (r) => r.source_licence || ''],
   ['quote', (r) => r.quote],

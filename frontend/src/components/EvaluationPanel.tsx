@@ -92,8 +92,12 @@ interface Statement {
   claim: string
   status: string
   supports: boolean
-  study_design_tier: number
   study_type?: string
+  paper_design?: Record<string, string | null> | null
+  stance_basis?: string | null
+  gate?: string[] | null
+  entailment?: string | null
+  origin?: string
   key_start?: number | null
   key_end?: number | null
   span: {

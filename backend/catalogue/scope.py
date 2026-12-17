@@ -18,47 +18,13 @@ from __future__ import annotations
 
 from backend.export.source_licence import as_licence, quote_for_release
 from backend.retrieval.licence import classify
+from backend.store.entities_db import ke_directory
 
 
 def assessed_kes(conn, project_ids: list[str] | None = None) -> dict[str, dict]:
-    """``{ke_id: {"title", "level"}}`` for the key events these projects assessed.
-
-    ``None`` means every project (an administrator, or the installation-wide
-    explorer). An empty list means none, never "no filter".
-    """
-    if project_ids is not None and not project_ids:
-        return {}
-    if project_ids is None:
-        marks, params = "", []
-    else:
-        marks, params = ",".join("?" for _ in project_ids), list(project_ids)
-    out: dict[str, dict] = {}
-
-    def add(ke_id, title, level) -> None:
-        if not ke_id:
-            return
-        entry = out.setdefault(str(ke_id), {"title": "", "level": ""})
-        entry["title"] = entry["title"] or title or ""
-        entry["level"] = entry["level"] or level or ""
-
-    where = f" AND pi.project_id IN ({marks})" if marks else ""
-    for row in conn.execute(
-            "SELECT k.ke_id, json_extract_string(k.payload,'$.structure.title'), "
-            "json_extract_string(k.payload,'$.structure.biological_organization_level') "
-            "FROM project_items pi JOIN ke_evaluations k ON k.id = pi.item_id "
-            f"WHERE pi.item_kind='ke_eval'{where}", params).fetchall():
-        add(*row)
-    where = f" AND ep.project_id IN ({marks})" if marks else ""
-    for end in ("upstream_ke", "downstream_ke"):
-        for row in conn.execute(
-                f"SELECT COALESCE(json_extract_string(e.payload,'$.{end}.aop_wiki_id'), "
-                f"json_extract_string(e.payload,'$.{end}.id')), "
-                f"json_extract_string(e.payload,'$.{end}.title'), "
-                f"json_extract_string(e.payload,'$.{end}.biological_organization_level') "
-                "FROM evaluations e JOIN evaluation_projects ep "
-                f"ON ep.evaluation_id = e.id WHERE 1=1{where}", params).fetchall():
-            add(*row)
-    return out
+    """``{ke_id: {"title", "level", "aops"}}``: the catalogue's view of ``ke_directory``."""
+    return {k: {"title": v["title"], "level": v["level"], "aops": sorted(v["aops"])}
+            for k, v in ke_directory(conn, project_ids).items()}
 
 
 def source_licence_of(conn, method_id: str) -> str:
@@ -88,4 +54,7 @@ def cut_quotes(conn, method: dict, *, inside: bool) -> dict:
     for key in ("quote", "link_quote"):
         if key in out:
             out[key] = quote_for_release(out[key], licence)
+    if out.get("field_quotes"):
+        out["field_quotes"] = {k: dict(v, quote=quote_for_release(v["quote"], licence))
+                               for k, v in out["field_quotes"].items()}
     return out

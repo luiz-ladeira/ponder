@@ -8,7 +8,6 @@ const stmt = {
   claim: 'Inhibition of X lowers Y.',
   status: 'pending',
   supports: true,
-  study_design_tier: 2,
   span: { pmcid: 'PMC999', verbatim_quote: 'X was inhibited and Y fell.', section_xpath: 'body/sec[1]' },
 }
 

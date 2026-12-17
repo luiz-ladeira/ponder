@@ -87,6 +87,7 @@ def effective_authority(row: dict) -> str:
     3. A row claiming ``aopwiki_authoritative`` that Ponder minted itself is
        reduced to ``ponder_proposed``. Ponder never writes to the wiki
        (NH-22/NA-22), so it cannot confer the wiki's authority on its own row.
+    4. A user-entered row is never above ``ponder_proposed``, reviewed or not.
     """
     claimed = (row.get("authority") or WEAKEST).strip() or WEAKEST
     _check(claimed)
@@ -96,6 +97,10 @@ def effective_authority(row: dict) -> str:
     if drafted_by_model and not confirmer:
         return "ponder_llm_proposed"
     if claimed == "ponder_curated" and not confirmer:
+        return "ponder_proposed"
+    if (row.get("origin") or "") == "user_entered" and rank(claimed) < rank("ponder_proposed"):
+        # 4. A method typed by a user is the user's statement. A curator's review
+        #    clears its "not reviewed" label and never lifts it above proposed.
         return "ponder_proposed"
     if claimed == "aopwiki_authoritative":
         wiki_id = (row.get("aop_wiki_id") or row.get("wiki_id") or "").strip()

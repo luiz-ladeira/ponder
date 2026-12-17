@@ -27,6 +27,7 @@ from pathlib import Path
 from backend.catalogue import authority as auth
 from backend.catalogue import methods as m
 from backend.catalogue import sources as src
+from backend.catalogue import visibility as vis
 from backend.export import attribution as attrib
 from backend.export import identifiers_org as idorg
 from backend.export import jsonld, shapes
@@ -72,10 +73,11 @@ def _observation_node(row: dict, ke_iri: str) -> dict:
     }
 
 
-def graph_for_key_event(conn, ke_id: str, *, floor: str = "ponder_proposed") -> list[dict]:
-    """The JSON-LD nodes for one key event and the methods that measure it."""
+def graph_for_key_event(conn, ke_id: str, *, floor: str = "ponder_proposed",
+                        viewer=None) -> list[dict]:
+    """The JSON-LD nodes for one key event and the methods ``viewer`` may see that measure it."""
     ke_iri = idorg.iri_for("key_event", ke_id) or f"urn:ponder:key_event:{ke_id}"
-    rows = auth.filter_exportable(m.methods_for_ke(conn, ke_id), floor=floor)
+    rows = auth.filter_exportable(m.methods_for_ke(conn, ke_id, viewer=viewer), floor=floor)
     graph: list[dict] = [{
         "id": ke_iri,
         "type": "aopo:KeyEvent",
@@ -92,21 +94,21 @@ def graph_for_key_event(conn, ke_id: str, *, floor: str = "ponder_proposed") -> 
 
 
 def jsonld_export(conn, ke_ids: list[str], *, licence: str, attribution: str = "",
-                  floor: str = "ponder_proposed", source: str = "") -> dict:
+                  floor: str = "ponder_proposed", source: str = "", viewer=None) -> dict:
     graph: list[dict] = []
     for ke_id in ke_ids:
-        graph.extend(graph_for_key_event(conn, ke_id, floor=floor))
+        graph.extend(graph_for_key_event(conn, ke_id, floor=floor, viewer=viewer))
     return jsonld.document(graph, licence=licence, attribution=attribution,
                            generated_at=datetime.now(timezone.utc).isoformat(),
                            source=source)
 
 
-def csv_export(conn, ke_ids: list[str], *, floor: str = "ponder_proposed") -> str:
+def csv_export(conn, ke_ids: list[str], *, floor: str = "ponder_proposed", viewer=None) -> str:
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=list(CSV_COLUMNS), lineterminator="\n")
     writer.writeheader()
     for ke_id in ke_ids:
-        for row in auth.filter_exportable(m.methods_for_ke(conn, ke_id), floor=floor):
+        for row in auth.filter_exportable(m.methods_for_ke(conn, ke_id, viewer=viewer), floor=floor):
             writer.writerow({
                 "method_public_id": row.get("public_id"),
                 "method_title": row.get("title"),
@@ -133,7 +135,8 @@ def csv_export(conn, ke_ids: list[str], *, floor: str = "ponder_proposed") -> st
 
 def write_ro_crate(conn, directory: Path, ke_ids: list[str], *,
                    wiki_derived: bool = False, wiki_release: str = "",
-                   ponder_version: str = "0.3.0", floor: str = "ponder_proposed") -> Path:
+                   ponder_version: str = "0.3.0", floor: str = "ponder_proposed",
+                   viewer=None) -> Path:
     """Write an RO-Crate 1.1 directory. Returns the crate root.
 
     The crate holds the JSON-LD graph, the CSV table, the source register and
@@ -148,11 +151,11 @@ def write_ro_crate(conn, directory: Path, ke_ids: list[str], *,
         ponder_version=ponder_version)
 
     graph_doc = jsonld_export(conn, ke_ids, licence=block["licence"],
-                              attribution=block["attribution"], floor=floor)
+                              attribution=block["attribution"], floor=floor, viewer=viewer)
     (directory / "catalogue.jsonld").write_text(
         json.dumps(graph_doc, indent=1), encoding="utf-8")
     (directory / "catalogue.csv").write_text(
-        csv_export(conn, ke_ids, floor=floor), encoding="utf-8")
+        csv_export(conn, ke_ids, floor=floor, viewer=viewer), encoding="utf-8")
     (directory / "sources.csv").write_text(_sources_csv(conn), encoding="utf-8")
     (directory / "shapes.ttl").write_text(shapes.turtle(), encoding="utf-8")
 
@@ -254,3 +257,111 @@ def validate_ro_crate(directory: Path) -> list[str]:
         if not (directory / part_id).exists():
             problems.append(f"hasPart {part_id} is not in the crate directory")
     return problems
+
+
+# ── a project's export (catalogue phase 5) ───────────────────────────────────
+#
+# An export is a release surface, so a quote is cut by the licence of its paper
+# for every reader, member or not. Draft rows stay out unless the caller may see
+# them and asks. A row built from the Methods2AOP seed carries its credit.
+
+PROJECT_COLUMNS: tuple[str, ...] = (
+    "method_public_id", "method_title", "study_type", "method_kind", "detection_technology",
+    "endpoint", "test_system", "test_guideline", "measurement_principle", "analyte",
+    "sample_matrix", "limit_of_detection", "limit_of_quantification", "controls",
+    "validation_state", "origin", "key_event", "key_event_title", "key_event_level", "relation",
+    "polarity", "relevance", "link_status", "authority", "source_pmcid", "source_doi",
+    "source_licence", "quote", "attribution",
+)
+
+
+def _cut(conn, method_id: str, text: str) -> tuple[str, str]:
+    from backend.catalogue import scope
+    from backend.export.source_licence import as_licence, quote_for_release
+    from backend.retrieval.licence import classify
+    licence = scope.source_licence_of(conn, method_id)
+    return licence, quote_for_release(text, as_licence(classify(licence)))
+
+
+def project_rows(conn, ke_scope: dict[str, dict], *, include_drafts: bool = False,
+                 viewer=None) -> list[dict]:
+    """One row per method and assessed key event it is linked to, ready to write out.
+
+    Only methods ``viewer`` may see. The row never carries who typed a user entry."""
+    from backend.catalogue import seed_methods2aop as seed
+    floor = "ponder_llm_proposed" if include_drafts else "ponder_proposed"
+    credit = seed.attribution_lines()
+    out: list[dict] = []
+    for (method_id,) in conn.execute(
+            "SELECT id FROM catalogue_method WHERE share_state<>'rejected' "
+            "ORDER BY public_id").fetchall():
+        if not vis.visible(conn, method_id, viewer):
+            continue
+        kept = auth.filter_exportable([m.read_method(conn, method_id)], floor=floor)
+        if not kept:
+            continue
+        row = kept[0]
+        for ke_id, relation, polarity, relevance, status in conn.execute(
+                "SELECT ke_id, relation, polarity, relevance, status FROM method_ke_link "
+                "WHERE method_id=? AND status<>'rejected' ORDER BY ke_id", [method_id]).fetchall():
+            if ke_id not in ke_scope:
+                continue
+            licence, quote = _cut(conn, method_id, row.get("quote") or "")
+            out.append({
+                "method_public_id": row["public_id"], "method_title": row["title"],
+                "study_type": row.get("study_type"), "method_kind": row.get("method_kind"),
+                "detection_technology": row.get("detection_technology"),
+                "endpoint": row.get("endpoint_free_text") or row.get("endpoint"),
+                "test_system": row.get("test_system"), "test_guideline": row.get("test_guideline"),
+                "measurement_principle": row.get("measurement_principle"),
+                "analyte": row.get("analyte"), "sample_matrix": row.get("sample_matrix"),
+                "limit_of_detection": row.get("limit_of_detection"),
+                "limit_of_quantification": row.get("limit_of_quantification"),
+                "controls": row.get("controls"), "validation_state": row.get("validation_state"),
+                "origin": row.get("origin"),
+                "key_event": ke_id, "key_event_title": ke_scope[ke_id]["title"],
+                "key_event_level": ke_scope[ke_id]["level"], "relation": relation,
+                "polarity": polarity, "relevance": relevance, "link_status": status,
+                "authority": row["authority"], "source_pmcid": row.get("source_pmcid"),
+                "source_doi": row.get("source_doi"), "source_licence": licence,
+                "quote": quote.replace("\n", " "),
+                "attribution": (f"{credit['credit']} {credit['adaptation']}"
+                                if row.get("seed_key") else ""),
+                "field_quotes": {k: dict(v, quote=_cut(conn, method_id, v["quote"])[1])
+                                 for k, v in m.field_quotes_of(conn, method_id).items()},
+            })
+    return out
+
+
+def project_csv(rows: list[dict]) -> str:
+    """The rows as CSV. A cell that starts with = + - or @ is neutralised for spreadsheets."""
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=list(PROJECT_COLUMNS), extrasaction="ignore",
+                            lineterminator="\r\n")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: _safe(row.get(k)) for k in PROJECT_COLUMNS})
+    return buffer.getvalue()
+
+
+def _safe(value) -> str:
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+def project_emod(conn, rows: list[dict]) -> dict:
+    """The same rows under EMOD's names: Assay (``catalogue_assay``) and Observation.
+
+    Authority is the effective one and the quote is the cut one, as in the other formats.
+    """
+    authority = {r["method_public_id"]: r["authority"] for r in rows}
+    cursor = conn.execute("SELECT * FROM catalogue_assay")
+    names = [c[0] for c in cursor.description]
+    assays = [dict(zip(names, v), authority=authority[v[names.index("external_assay_id_ponder")]])
+              for v in cursor.fetchall() if v[names.index("external_assay_id_ponder")] in authority]
+    observations = [{
+        "assay": r["method_public_id"], "event_id": r["key_event"], "relation": r["relation"],
+        "polarity": r["polarity"], "relevance": r["relevance"], "status": r["link_status"],
+        "authority": r["authority"], "quote": r["quote"], "source_pmcid": r["source_pmcid"],
+    } for r in rows]
+    return {"assays": assays, "observations": observations}

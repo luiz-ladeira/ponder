@@ -48,6 +48,13 @@ function elapsed(startedAt?: number): string {
   return mins < 1 ? 'under a minute' : `${mins} min`
 }
 
+export function formatDuration(seconds: number): string {
+  const mins = Math.round(seconds / 60)
+  if (mins < 1) return 'under a minute'
+  if (mins < 60) return `${mins} min`
+  return `${Math.floor(mins / 60)} h ${mins % 60} min`
+}
+
 function loadSeen(): string[] {
   try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]') } catch { return [] }
 }
@@ -61,6 +68,7 @@ const BTN: React.CSSProperties = {
 export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: PlatformJob) => void }) {
   const [jobs, setJobs] = useState<PlatformJob[]>([])
   const [up, setUp] = useState(true)
+  const [stats, setStats] = useState<{ avg_seconds: number | null, n_timed: number }>({ avg_seconds: null, n_timed: 0 })
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState<string[]>(loadSeen)
   const timer = useRef<number | undefined>(undefined)
@@ -69,6 +77,7 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
     try {
       const r = await axios.get('/api/jobs', { timeout: 4000 })
       setJobs(r.data?.jobs ?? [])
+      setStats({ avg_seconds: r.data?.avg_seconds ?? null, n_timed: r.data?.n_timed ?? 0 })
       setUp(true)
     } catch {
       setUp(false)
@@ -114,6 +123,11 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
         }}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>
             {up ? 'The platform is answering.' : 'The platform is not responding. Retrying.'}
+          </div>
+          <div style={{ color: '#4b5157', marginBottom: 4 }}>
+            {stats.avg_seconds != null
+              ? `Average time per completed assessment: ${formatDuration(stats.avg_seconds)} (${stats.n_timed} ${stats.n_timed === 1 ? 'assessment' : 'assessments'}).`
+              : 'No completed assessment has been timed yet.'}
           </div>
           {jobs.length === 0 && <div style={{ color: '#6b7178' }}>No assessments running.</div>}
           {jobs.map((j) => (

@@ -18,6 +18,8 @@ copy per project with its own drifting assessment of the same pathway.
 """
 from __future__ import annotations
 
+import json
+
 import logging
 
 from backend.store.db import _table_columns, register_migration
@@ -331,3 +333,86 @@ def backfill_unassigned(conn, *, kind: str, table: str, id_column: str = "id",
         log.info("backfilled %d %s row(s) into the Legacy project",
                  len(rows), kind)
     return len(rows)
+
+
+def ke_directory(conn, project_ids: list[str] | None = None) -> dict[str, dict]:
+    """The key events these projects work on, read from what they hold.
+
+    ``{ke_id: {"title", "short_name", "level", "projects", "aops", "kers"}}``.
+    A key event is listed when a project holds a key-event assessment of it, a
+    KER assessment that names it at either end, or an AOP whose key events
+    include it. Nothing is written: assembling an AOP or assessing a KER needs
+    no key-event row of its own.
+
+    ``None`` means every project (an administrator, or the installation-wide
+    explorer). An empty list means none, never "no filter".
+    """
+    if project_ids is not None and not project_ids:
+        return {}
+    marks = ",".join("?" for _ in project_ids or [])
+    params = list(project_ids or [])
+
+    def where(column: str) -> str:
+        return f" AND {column} IN ({marks})" if project_ids is not None else ""
+    out: dict[str, dict] = {}
+
+    def add(ke_id, title, short_name, level, project, *, aop=None, ker=None) -> None:
+        if not ke_id:
+            return
+        e = out.setdefault(str(ke_id), {"title": "", "short_name": "", "level": "",
+                                        "projects": {}, "aops": set(), "kers": set()})
+        e["title"] = e["title"] or title or ""
+        e["short_name"] = e["short_name"] or short_name or ""
+        e["level"] = e["level"] or level or ""
+        e["projects"][project[0]] = project[1]
+        if aop:
+            e["aops"].add(str(aop))
+        if ker:
+            e["kers"].add(str(ker))
+
+    for r in conn.execute(
+            "SELECT k.ke_id, json_extract_string(k.payload,'$.structure.title'), "
+            "json_extract_string(k.payload,'$.structure.short_name'), "
+            "json_extract_string(k.payload,'$.structure.biological_organization_level'), "
+            "pi.project_id, COALESCE(p.name, pi.project_id) FROM project_items pi "
+            "JOIN ke_evaluations k ON k.id = pi.item_id "
+            f"LEFT JOIN projects p ON p.id = pi.project_id WHERE pi.item_kind='ke_eval'{where('pi.project_id')}",
+            params).fetchall():
+        add(*r[:4], r[4:])
+    for end in ("upstream_ke", "downstream_ke"):
+        for r in conn.execute(
+                f"SELECT COALESCE(json_extract_string(e.payload,'$.{end}.aop_wiki_id'), "
+                f"json_extract_string(e.payload,'$.{end}.id')), "
+                f"json_extract_string(e.payload,'$.{end}.title'), "
+                f"json_extract_string(e.payload,'$.{end}.short_name'), "
+                f"json_extract_string(e.payload,'$.{end}.biological_organization_level'), "
+                "ep.project_id, COALESCE(p.name, ep.project_id), e.ker_id FROM evaluations e "
+                "JOIN evaluation_projects ep ON ep.evaluation_id = e.id "
+                f"LEFT JOIN projects p ON p.id = ep.project_id WHERE 1=1{where('ep.project_id')}",
+                params).fetchall():
+            add(*r[:4], r[4:6], ker=r[6])
+    for aop_id, payload, pid, pname in conn.execute(
+            "SELECT a.aop_id, a.payload, pi.project_id, COALESCE(p.name, pi.project_id) "
+            "FROM project_items pi "
+            "JOIN aop_evaluations a ON a.id = pi.item_id "
+            f"LEFT JOIN projects p ON p.id = pi.project_id WHERE pi.item_kind='aop_eval'{where('pi.project_id')}",
+            params).fetchall():
+        data = json.loads(payload) if isinstance(payload, str) else (payload or {})
+        for ke in data.get("key_events") or []:
+            s = ke.get("structure") or {}
+            add(s.get("aop_wiki_id") or s.get("id"), s.get("title"), s.get("short_name"),
+                s.get("biological_organization_level"), (pid, pname), aop=aop_id)
+    if _table_columns(conn, "authored_entities"):
+        # Authored key events: listed from the project that holds them, on
+        # their current version, with no assessment needed.
+        for r in conn.execute(
+                "SELECT ae.id, json_extract_string(v.payload,'$.structure.title'), "
+                "json_extract_string(v.payload,'$.structure.short_name'), "
+                "json_extract_string(v.payload,'$.structure.biological_organization_level'), "
+                "pi.project_id, COALESCE(p.name, pi.project_id) FROM project_items pi "
+                "JOIN authored_entities ae ON ae.id = pi.item_id AND ae.deleted_at IS NULL "
+                "JOIN authored_entity_versions v ON v.entity_id = ae.id AND v.version = ae.current_ver "
+                f"LEFT JOIN projects p ON p.id = pi.project_id WHERE pi.item_kind='authored_ke'{where('pi.project_id')}",
+                params).fetchall():
+            add(*r[:4], r[4:])
+    return out

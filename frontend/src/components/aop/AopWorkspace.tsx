@@ -23,6 +23,7 @@ import AopEntry from './AopEntry'
 import AopPathway from './AopPathway'
 import AopAssessment from './AopAssessment'
 import AopRail, { type AopScreen } from './AopRail'
+import ItemControls from '../ItemControls'
 
 /** The open AOP is remembered per project, so two projects never share one. */
 export const aopOpenKey = (projectId: string = getActiveProject()) =>
@@ -152,6 +153,9 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
             </>
           )}
         </nav>
+        {record && aopEvalId && (
+          <ItemControls kind="aop_eval" id={record.id || aopEvalId} onDeleted={newAop} />
+        )}
 
         {loadError && record && (
           <div role="alert" style={{

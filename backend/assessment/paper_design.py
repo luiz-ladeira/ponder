@@ -153,6 +153,11 @@ RESPONSE_SCHEMA = types.Schema(
 )
 
 
+RETRY_NOTE = ("Your previous design_sentence was not found verbatim in the text. "
+              "Copy one sentence exactly, character for character, from the paragraph "
+              "you cite.")
+
+
 def design_text(paragraphs: list) -> str:
     """The abstract and the Methods of one paper, addressed ``[§n]``, capped."""
     from backend.assessment.full_text import is_abstract
@@ -218,9 +223,14 @@ def assign_design(*, pmcid: str, pub_types, paragraphs: list,
         row["design_status"] = "auto"
         return row
 
-    answer = call_model(build_prompt(pmcid, paragraphs)) or {}
-    model = normalise(answer)
+    prompt = build_prompt(pmcid, paragraphs)
+    answer = call_model(prompt) or {}
     where = locate_quote(str(answer.get("design_sentence") or ""), paragraphs)
+    if where is None:
+        # One more try with a reminder; a second miss is stored as unverified.
+        answer = call_model(prompt + "\n" + RETRY_NOTE) or {}
+        where = locate_quote(str(answer.get("design_sentence") or ""), paragraphs)
+    model = normalise(answer)
     if where is None or (model["record_type"] == "PRI" and model["system"] == "UNC"):
         # A failing quote or an honest UNC: nothing the model said is trusted.
         final = dict(model)

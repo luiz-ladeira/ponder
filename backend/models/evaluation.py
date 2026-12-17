@@ -1203,3 +1203,6 @@ class EvaluationRecord(BaseModel):
     progress_log: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     last_recomputed_at: datetime = Field(default_factory=datetime.utcnow)
+    #: Seconds from the start of the run to the moment it was stored. Set only
+    #: by a run that completed, so averages never include cancelled or failed ones.
+    duration_seconds: float | None = None

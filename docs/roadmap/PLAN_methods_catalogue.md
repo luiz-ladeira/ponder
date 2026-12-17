@@ -145,7 +145,7 @@ Two defects were found.
 
 1. **`backend/catalogue/wiki_spans.py` (NM-06) structured methods out of AOP-Wiki
    `measurement-methodology` text.** That is what the absolute rule forbids. **Done 2026-12-16:** the module,
-   the `/catalogue/proposals` routes and the `wiki_span` table are removed (migration 37), with a guard test.
+   the `/catalogue/drafts` routes and the `wiki_span` table are removed (migration 37), with a guard test.
 2. **`authority='aopwiki_authoritative'` must never appear on a method row.** It is reachable through
    `set_emod_fields`. Refuse it at the method writer, with a test.
 
@@ -372,7 +372,7 @@ carry text).
 | Draft and rejected rows | members with curator or full access in that project |
 
 Confirming, editing and rejecting need full access or curator in the project; `POST
-/catalogue/proposals/{id}/confirm` keeps naming the caller. Whether the catalogue is project-scoped at
+/catalogue/drafts/{id}/confirm` keeps naming the caller. Whether the catalogue is project-scoped at
 all is OD-M1 below.
 
 ## 8. Data model and migration
@@ -605,7 +605,7 @@ looks like data gets exported.
 
 ### B.8 Findings in the repo that needed a decision (settled)
 
-1. **`backend/catalogue/wiki_spans.py` and the `/catalogue/proposals` routes** proposed catalogue method fields from the AOP-Wiki `measurement-methodology` paragraph (605 non-empty paragraphs in the pinned snapshot). The owner ruled on 2026-12-16 that AOP-Wiki text is never reused. The module, the routes and the `wiki_span` table are removed (migration 37 drops the table), and a guard test (`tests/unit/test_catalogue_no_aopwiki_text.py`) keeps them out.
+1. **`backend/catalogue/wiki_spans.py` and the `/catalogue/drafts` routes** proposed catalogue method fields from the AOP-Wiki `measurement-methodology` paragraph (605 non-empty paragraphs in the pinned snapshot). The owner ruled on 2026-12-16 that AOP-Wiki text is never reused. The module, the routes and the `wiki_span` table are removed (migration 37 drops the table), and a guard test (`tests/unit/test_catalogue_no_aopwiki_text.py`) keeps them out.
 2. **The attribution string says "content unchanged"** (`docs/data/methods2aop/MANIFEST.json`). That holds for the three TSVs only. Catalogue rows built from them are adaptations, so CC BY 4.0 requires a second string, "Adapted by Ponder", on catalogue rows that states the changes (cells mapped to columns, U+00A0 normalised, a PMID moved out of `test_guideline`, Direction mapped to a closed value).
 3. **`docs/SOURCES.yaml`** has stale and duplicate entries for the same records (the paper entry still says the agents did not fetch it; the data entry says `verified: none` while another entry says `full`). Correct them.
 4. **Ontology definitions inside `docs/data/methods2aop/fields.tsv`** are copied from third-party ontologies. The workbook licence covers the compilation; each ontology's own licence is unread (VERIFY). The catalogue stores no definition outside the pinned TSV and links by IRI.
@@ -662,3 +662,29 @@ looks like data gets exported.
    CAMERA and CEBS terms).
 5. Rebuild the console table from section 7's column list. Do not reuse the prototype rows.
 
+## Decisions taken during build (phases 3 to 5, 2026-12-17)
+
+Built on `dev`. The plan left these open; each choice is the simplest one consistent with D1 to D12.
+
+1. **Migration 45 only.** The plan numbered 37 to 40, which other work had used. One migration (45, assessments file) adds the extraction columns (`measurement_principle`, `analyte`, `sample_matrix`, `quote_sha256`, `extractor_confidence`, `extraction_version`), creates `catalogue_method_field` (one quote per extracted detail) and backfills `quote_sha256`. LOD, LOQ, controls and `validation_state` already existed (42). `strength`, `ke_component_ref`, `demonstrated_taxon` and the derived `domain_match` are not built: coverage needs none of them, and domain labelling (D6) waits for a KE applicability source that is structure only.
+2. **Where extraction runs.** Not inside `assessor.py`, which the catalogue must not be imported by (NM-08, `test_catalogue_import_graph`). It is a separate act: `POST /catalogue/evaluations/{eval_id}/extract` (full access) reads the papers the assessment cited from the caller's own session cache, never a PDF and never a new fetch. A paper no longer in the cache is listed as `unavailable`; the user opens the assessment again to read it.
+3. **Licence.** Papers outside the full-text allow list (CC BY-ND, unknown) are skipped. The paper's licence is stored in `source_record`; NC rows stay tagged by that licence. A stored quote is full for members; every export and every non-member read cuts it by the paper's licence.
+4. **What is extracted.** Method facts, with a quote per detail. `validation_state` and `regulatory_acceptance_note` are human entries, as in 3.5. A detail whose quote is not found stays empty and the method stays; a method whose own quote is not found is dropped and counted. A quote under 12 characters proves nothing and is refused.
+5. **Reply schema.** Closed, every property required, so the provider helper can set `additionalProperties: false` on every object. A link to a key event the call was not given is dropped.
+6. **Curation.** `POST /catalogue/projects/{project_id}/methods/{method_id}/decision` with `accept`, `reject` or `edit` (curators and above). Accept needs the Methods2AOP required tier complete and a relevance on the project's links; it confirms those links in the reviewer's name and sets `ponder_curated`. Reject rejects the project's links, and the row only when no other link stands. Rejected links disappear from every list.
+7. **Coverage.** `covered`, `proposed_only` (model drafts only) or `gap`, from the row's effective authority, grouped by level.
+8. **Export.** `GET /catalogue/projects/{project_id}/export?format=csv|json|emod`. Drafts are left out unless a curator asks. The EMOD format is the `catalogue_assay` view plus observations, with effective authority and cut quotes.
+9. **Not done.** No automatic run at the end of an assessment (a reviewer chooses when to spend the model quota); the per-KE-component link; a counsel-dependent step (D10 C: the VERIFY items still wait).
+
+### Custom methods typed by hand (2026-12-17)
+
+Owner request: a user can enter a method by hand in the Methods tab and choose to keep it private, share it with projects, or share it with the whole platform. Built on `dev` from the data steward's design in `METHODS_missing_information.md`, section 1.
+
+10. **Migration 46.** Adds to `catalogue_method`: `origin` (`extracted`, `seeded`, `user_entered`; seeded rows are backfilled), `visibility` (`catalogue` for every earlier row, meaning the key-event scope rules still govern it; `private`, `projects`, `platform` for a user entry), `created_by`, `created_at`, `source_kind` (`publication`, `in_house_sop`, `vendor`, `none`), `source_url`, `source_basis`, `contribution_licence` and `licence_consent`. The `catalogue_assay` view leaves out private user entries. `share_state` stays the review state; `visibility` is separate.
+11. **A hand-entered row is the user's statement.** It is exempt from "quote or empty", is labelled `User-entered` and `Not reviewed` (a curator's accept clears the second label), and its effective authority is never above `ponder_proposed`, reviewed or not, so a curator cannot lift it to the quoted-fact level. Its `validation_state` is a closed list picked by the user: `oecd_tg`, `iso_or_cen`, `validated_not_tg`, `published_method`, `single_use`, `unknown`. A source is a recorded answer: a DOI, a link or a basis, or `none`. A quote typed from an article is refused above the release cut length (240 characters). The separate `user_statement` flag the steward listed is not built: `origin = user_entered` carries the same meaning on every value of the row.
+12. **One read-layer filter.** `backend/catalogue/visibility.py` holds the only rule: an extracted or seeded row is visible as before; a user row is visible to its author, to the members of the projects it was shared into (`project_items`, item kind `catalogue_row`), and to every approved user when it is `platform`. Every consumer passes a viewer through it: the explorer, the list, the detail, the by-key-event view and its census, the project view, coverage, the reviewer's queue, the CSV, JSON and EMOD exports, the JSON-LD and RO-Crate export, the `catalogue_assay` view, the reference list and the per-field quotes. A caller that passes no viewer reads as anonymous and sees no private row. The reuse matcher never matches a user row, so a paper's extraction cannot merge into it or show its title.
+13. **Platform sharing is an explicit exception** to the rule that a user sees catalogue rows only for key events assessed in their projects (decision of 2026-12-17, answer 2). A shared or platform row lists all its key events, with titles from AOP-Wiki structure. It needs the author's consent to the contribution licence (CC BY 4.0, adequacy a question for counsel), recorded in `licence_consent` and in the provenance log. The QL-1 switch (`PONDER_ENABLE_SHARING`) governs projects and evaluations; this row-level choice is the author's and does not depend on it.
+14. **Who may change or remove.** The author, or the owner of a project the row is shared into; anybody else gets a 404. A row that is private, still a draft and linked by nobody else is deleted. Any other row is withdrawn: its content is blanked, its author field emptied, it becomes private and `rejected`, and the tombstone stays, so a link someone else made does not point at nothing. The author cannot accept their own method as a reviewer.
+15. **Identity.** Another user's id never reaches an export, the list or the detail: `created_by` and the provenance agent are removed for a non-author. The public id sequence still counts private rows; accepted and documented (steward point 4).
+16. **Routes.** `POST /catalogue/projects/{project_id}/custom-methods` (curators and above in the project), `PATCH /catalogue/custom-methods/{method_id}`, `POST /catalogue/custom-methods/{method_id}/visibility`, `DELETE /catalogue/custom-methods/{method_id}`. The last three are open to any approved user and decide in the handler. Every change is logged in `catalogue_provenance` with activity `edit`.
+17. **Not done.** The ORCID and contact fields, a protocol link as a `sop` reference row, ontology terms for the assay, performance as value and unit pairs, and detaching platform rows when a project is deleted ("deleting a project only deletes private entries" is handled by the other agent's project removal).

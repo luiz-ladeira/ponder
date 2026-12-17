@@ -53,6 +53,21 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/catalogue/reference-methods"): "approved",
     ("GET", "/catalogue/explore"): "approved",
     ("GET", "/catalogue/projects/{project_id}/methods"): "read",
+    # Catalogue phases 3 to 5. Proposing needs full access (it spends the caller's
+    # model quota on the assessment's papers); deciding on a proposal is a curator's
+    # act, named in the record; coverage is a read; the export is a release surface.
+    ("POST", "/catalogue/evaluations/{eval_id}/extract"): "assess",
+    ("GET", "/catalogue/projects/{project_id}/drafts"): "validate",
+    ("POST", "/catalogue/projects/{project_id}/methods/{method_id}/decision"): "validate",
+    ("GET", "/catalogue/projects/{project_id}/coverage"): "read",
+    ("GET", "/catalogue/projects/{project_id}/export"): "export",
+    # Custom methods, typed by hand. Entering one is a curator's act in a project; the
+    # edit, visibility and delete routes name the row, and the handler lets through only
+    # its author or the owner of a project it is shared into (anybody else gets a 404).
+    ("POST", "/catalogue/projects/{project_id}/custom-methods"): "validate",
+    ("PATCH", "/catalogue/custom-methods/{method_id}"): "approved",
+    ("POST", "/catalogue/custom-methods/{method_id}/visibility"): "approved",
+    ("DELETE", "/catalogue/custom-methods/{method_id}"): "approved",
     # ── open ──────────────────────────────────────────────────────────────
     ("GET", "/health"): "public",
     ("GET", "/docs-page"): "public",
@@ -115,6 +130,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # What a curator may see: the assessment itself and the evidence behind it.
     ("GET", "/evaluation/{eval_id}"): "read",
     ("GET", "/evaluation/{eval_id}/anchors"): "read",
+    ("GET", "/evaluation/{eval_id}/paragraph"): "read",
     ("GET", "/evaluation/{eval_id}/completeness"): "export",
     # TX-03. Read-only, and classified with the other export-facing reads: it says
     # what an export would rest on, and a user who may see the completeness figure
@@ -143,8 +159,10 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/ke/topics"): "approved",
     ("GET", "/ke/{ke_id}/preview"): "approved",
     ("GET", "/ke-evals"): "approved",
+    ("GET", "/kes"): "approved",
     ("GET", "/ke-eval/{eval_id}"): "read",
     ("GET", "/ke-eval/{eval_id}/report"): "export",
+    ("GET", "/ke-eval/{eval_id}/session-log"): "export",
     ("GET", "/ke-eval/{eval_id}/proposal.zip"): "export",
     ("GET", "/ke-eval/{eval_id}/prov.jsonld"): "export",
     ("PUT", "/ke-eval/{eval_id}/field"): "assess",
@@ -174,6 +192,10 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # about the route.
     ("PATCH", "/evaluation/{eval_id}/visibility"): "administer",
     ("PATCH", "/ke-eval/{ke_eval_id}/visibility"): "administer",
+    # Delete and state of one KER assessment, key event assessment or AOP. The handler
+    # decides: a project owner, the author or an administrator; others get 404.
+    ("GET", "/items/{kind}/{item_id}"): "approved",
+    ("DELETE", "/items/{kind}/{item_id}"): "approved",
 
     # ── installation-wide ─────────────────────────────────────────────────
     ("POST", "/settings"): "admin",              # holds the shared API keys
@@ -205,6 +227,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/projects/{project_id}/items"): "read",
     # The project console: metadata, caller rights and the three sections.
     ("GET", "/projects/{project_id}/summary"): "read",
+    # Every AOP, KER and KE report of the project in one zip; the KER export right.
+    ("GET", "/projects/{project_id}/export.zip"): "export",
     # Step 5. Notes and ontology-term annotations on an item. Reading is a
     # ``read`` here and the handler narrows it to members (a platform or public
     # reader gets 404); writing is the console's ``annotate`` = ``validate``.
@@ -237,6 +261,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("DELETE", "/admin/projects/{project_id}"): "admin",
     ("PATCH", "/admin/evaluations/{eval_id}/project"): "admin",
     ("PATCH", "/admin/kers/{ker_id}/projects"): "admin",
+    ("PATCH", "/admin/items/{kind}/{item_id}/projects"): "admin",
     ("DELETE", "/admin/kers/{ker_id}"): "admin",
     # NS-04: approval, and the trail. The trail is READ-ONLY by design — there
     # is deliberately no PATCH or DELETE entry here, and a test asserts that

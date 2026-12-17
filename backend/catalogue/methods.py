@@ -19,10 +19,12 @@ a verdict or prompt module, and ``tests/unit/test_catalogue_import_graph.py``
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import datetime, timezone
 
 from backend.catalogue import authority as auth
+from backend.catalogue import visibility as vis
 from backend.catalogue.store import _METHOD_COLUMNS, get_method
 from backend.store.methods_db import ensure_methods_tables
 from backend.vocab.terms import notations
@@ -41,6 +43,22 @@ EMOD_METHOD_FIELDS: tuple[str, ...] = (
     "endpoint_label", "endpoint_free_text", "endpoint_is_free_text",
     "test_guideline", "authority", "seed_key",
     "limit_of_detection", "limit_of_quantification", "controls", "validation_state",
+    "measurement_principle", "analyte", "sample_matrix", "quote_sha256",
+    "extractor_confidence", "extraction_version",
+)
+
+#: Columns migration 46 adds (custom methods). ``created_at`` is read as text.
+USER_FIELDS: tuple[str, ...] = (
+    "origin", "visibility", "created_by", "source_kind", "source_url", "source_basis",
+    "contribution_licence", "licence_consent",
+)
+
+#: The fields an extraction fills from a quoted sentence (catalogue phase 3). Each
+#: keeps its own quote in ``catalogue_method_field``. ``validation_state`` is not
+#: here: a status is conferred by a process, so a person enters it (plan 3.5).
+QUOTED_FIELDS: tuple[str, ...] = (
+    "measurement_principle", "analyte", "sample_matrix", "limit_of_detection",
+    "limit_of_quantification", "controls", "test_guideline",
 )
 
 #: Columns NM-04 adds to the key-event link (migration 16).
@@ -128,10 +146,11 @@ def read_method(conn, method_id: str) -> dict | None:
     if base is None:
         return None
     ensure_methods_tables(conn)
+    keys = EMOD_METHOD_FIELDS + USER_FIELDS + ("created_at",)
     row = conn.execute(
-        f"SELECT {', '.join(EMOD_METHOD_FIELDS)} FROM catalogue_method WHERE id=?",
-        [method_id]).fetchone()
-    base.update(dict(zip(EMOD_METHOD_FIELDS, row)))
+        f"SELECT {', '.join(EMOD_METHOD_FIELDS + USER_FIELDS)}, CAST(created_at AS VARCHAR) "
+        "FROM catalogue_method WHERE id=?", [method_id]).fetchone()
+    base.update(dict(zip(keys, row)))
     base["effective_authority"] = auth.effective_authority(base)
     return base
 
@@ -258,7 +277,7 @@ def confirm_observation(conn, method_id: str, ke_id: str, *, relation: str = "me
 def methods_for_ke(conn, ke_id: str, *, polarity: str | None = None,
                    relevance: str | None = None, status: str | None = None,
                    authority_floor: str | None = None,
-                   shared_only: bool = False) -> list[dict]:
+                   shared_only: bool = False, viewer=None) -> list[dict]:
     """"Methods for this key event", with NM-04's filters.
 
     One row per observation, carrying the method's fields and the link's. The
@@ -267,12 +286,13 @@ def methods_for_ke(conn, ke_id: str, *, polarity: str | None = None,
     """
     ensure_methods_tables(conn)
     method_cols = ", ".join(f"m.{c}" for c in _METHOD_COLUMNS)
-    emod_cols = ", ".join(f"m.{c}" for c in EMOD_METHOD_FIELDS)
+    emod_cols = ", ".join(f"m.{c}" for c in EMOD_METHOD_FIELDS + USER_FIELDS)
     link_cols = ", ".join(f"l.{c}" for c in
                           ("relation", "polarity", "direction", "relevance",
                            "proxy_for_effect", "status", "authority", "quote",
                            "source_id", "confirmed_by"))
-    where, params = ["l.ke_id=?"], [str(ke_id)]
+    seen, seen_params = vis.clause(viewer)
+    where, params = ["l.ke_id=?", seen], [str(ke_id), *seen_params]
     if polarity is not None:
         _check("observation_polarity", polarity, "polarity")
         where.append("l.polarity=?"); params.append(polarity)
@@ -288,7 +308,7 @@ def methods_for_ke(conn, ke_id: str, *, polarity: str | None = None,
         f"SELECT {method_cols}, {emod_cols}, {link_cols} FROM catalogue_method m "
         f"JOIN method_ke_link l ON l.method_id = m.id WHERE {' AND '.join(where)} "
         "ORDER BY m.public_id", params).fetchall()
-    keys = (list(_METHOD_COLUMNS) + list(EMOD_METHOD_FIELDS) +
+    keys = (list(_METHOD_COLUMNS) + list(EMOD_METHOD_FIELDS) + list(USER_FIELDS) +
             ["relation", "link_polarity", "link_direction", "link_relevance",
              "proxy_for_effect", "link_status", "link_authority", "link_quote",
              "source_id", "confirmed_by"])
@@ -304,18 +324,20 @@ def methods_for_ke(conn, ke_id: str, *, polarity: str | None = None,
                                           auth.effective_authority(
                                               {"authority": row["link_authority"],
                                                "confirmed_by": row["confirmed_by"]}))
-        out.append(row)
+        out.append(vis.present(row, viewer))
     if authority_floor is not None:
         out = auth.filter_exportable(out, floor=authority_floor)
     return out
 
 
-def polarity_census(conn, ke_id: str) -> dict:
-    """How many observations of each polarity one key event carries."""
+def polarity_census(conn, ke_id: str, viewer=None) -> dict:
+    """How many observations of each polarity one key event carries, among rows ``viewer`` may see."""
     ensure_methods_tables(conn)
+    seen, seen_params = vis.clause(viewer)
     rows = conn.execute(
-        "SELECT polarity, COUNT(*) FROM method_ke_link WHERE ke_id=? GROUP BY polarity",
-        [str(ke_id)]).fetchall()
+        "SELECT l.polarity, COUNT(*) FROM method_ke_link l JOIN catalogue_method m "
+        f"ON m.id = l.method_id WHERE l.ke_id=? AND {seen} GROUP BY l.polarity",
+        [str(ke_id), *seen_params]).fetchall()
     census = {p: 0 for p in notations("observation_polarity")}
     census.update({r[0]: r[1] for r in rows})
     return census
@@ -347,6 +369,41 @@ def add_test_system(conn, method_id: str, fields: dict) -> dict:
         [row["id"], method_id] + [row[n] for n in _TEST_SYSTEM_FIELDS]
         + [datetime.now(timezone.utc)])
     return row
+
+
+def set_quoted_field(conn, method_id: str, field: str, value: str, *, quote: str,
+                     paragraph_id: str) -> None:
+    """Write one extracted field and the quote it rests on.
+
+    A field with no quote is refused: an extracted figure that cannot be quoted
+    stays empty (plan 3.8).
+    """
+    if field not in QUOTED_FIELDS:
+        raise UnknownTerm(f"{field!r} is not a quoted field; one of {', '.join(QUOTED_FIELDS)}")
+    if not (quote or "").strip():
+        raise ValueError(f"{field} has no quote; an unquoted field is left empty")
+    ensure_methods_tables(conn)
+    conn.execute(f"UPDATE catalogue_method SET {field}=? WHERE id=?", [value, method_id])
+    conn.execute(
+        "INSERT OR REPLACE INTO catalogue_method_field "
+        "(method_id, field, value, quote, paragraph_id, quote_sha256, recorded_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        [method_id, field, value, quote, paragraph_id,
+         hashlib.sha256(quote.encode("utf-8")).hexdigest(), datetime.now(timezone.utc)])
+
+
+def field_quotes_of(conn, method_id: str, viewer=None) -> dict[str, dict]:
+    """``{field: {value, quote, paragraph_id}}`` for the fields that carry a quote.
+
+    Empty for a row ``viewer`` may not see.
+    """
+    ensure_methods_tables(conn)
+    if not vis.visible(conn, method_id, viewer):
+        return {}
+    rows = conn.execute(
+        "SELECT field, value, quote, paragraph_id FROM catalogue_method_field "
+        "WHERE method_id=? ORDER BY field", [method_id]).fetchall()
+    return {r[0]: {"value": r[1], "quote": r[2], "paragraph_id": r[3]} for r in rows}
 
 
 def test_systems_of(conn, method_id: str) -> list[dict]:

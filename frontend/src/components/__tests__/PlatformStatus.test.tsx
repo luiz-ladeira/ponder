@@ -53,4 +53,11 @@ describe('PlatformStatus', () => {
     render(<PlatformStatus onOpenJob={() => {}} />)
     expect(await screen.findByText('Platform: not responding')).toBeTruthy()
   })
+
+  it('shows the average time of completed assessments', async () => {
+    get.mockResolvedValue({ data: { jobs: [], avg_seconds: 900, n_timed: 3 } })
+    render(<PlatformStatus onOpenJob={() => {}} />)
+    fireEvent.click(await screen.findByText('Platform: ready'))
+    expect(screen.getByText(/Average time per completed assessment: 15 min \(3 assessments\)/)).toBeTruthy()
+  })
 })

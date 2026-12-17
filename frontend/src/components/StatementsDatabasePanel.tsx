@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import { paperUrl } from '../links'
-import { HeldBack, RejectPicker, type VoteSummary } from './RejectReason'
-import { KeyedQuote, stanceChip } from './StatementCard'
+import { RejectPicker, type VoteSummary } from './RejectReason'
+import StatementCard, { DESIGN_PENDING, KeyedQuote, chipHint, designChips, stanceChip, type PaperRow } from './StatementCard'
 
 interface BankStatement {
   statement_id: string
@@ -22,6 +22,9 @@ interface BankStatement {
   /** Readable, reuse-stable statement code. Null on rows stored before the scheme. */
   public_id?: string | null
   pmid?: string | null
+  /** One row per paper behind the statement, when the list sends it. */
+  papers?: PaperRow[] | null
+  n_papers?: number | null
   /** The vote tally; named voters see reasons only inside the originating project. */
   validation?: VoteSummary | null
   /** Every relationship this statement appears in, with the evaluation behind it. */
@@ -43,30 +46,167 @@ interface BankStats {
   distinct_kers: number
 }
 
-type SortKey =
-  | 'public_id' | 'supports' | 'claim' | 'study_type' | 'ker' | 'validation_status'
+/** The papers behind a statement: the list's `papers` array when it sends one,
+ *  otherwise the one paper the row itself carries. */
+function papersOf(r: BankStatement): PaperRow[] {
+  if (r.papers?.length) return r.papers
+  if (!r.pmcid && !r.quote) return []
+  return [{ pmcid: r.pmcid || '', quote: r.quote || '', key_start: r.key_start, key_end: r.key_end }]
+}
 
-const SORT_COLUMNS: { key: SortKey; label: string; hint: string }[] = [
-  { key: 'public_id',         label: 'Code',          hint: 'Sort by statement code' },
-  { key: 'supports',          label: 'Stance',         hint: 'Sort supporting, then contradicting, then context' },
-  { key: 'claim',             label: 'Claim and quotation', hint: 'Sort by claim text' },
-  { key: 'study_type',        label: 'Source paper',  hint: 'Sort by study design, not by PMCID' },
-  { key: 'ker',               label: 'Relationships', hint: 'Sort by the relationship it was grounded for' },
-  { key: 'validation_status', label: 'Status',        hint: 'Sort by validation status' },
+const sourceCount = (r: BankStatement) => r.n_papers ?? papersOf(r).length
+const keysOf = (r: BankStatement) =>
+  r.appears_in_kers && r.appears_in_kers.length > 0
+    ? r.appears_in_kers
+    : [{ ker_id: r.ker_id, evaluation_id: r.evaluation_id }]
+
+const SHOW_FIRST = 3
+
+/** Each paper's quotation followed at once by that paper's link, so a reader can
+ *  tell which paper a quote came from. Long lists fold behind "show all n". */
+function PaperQuotes({ r }: { r: BankStatement }) {
+  const [all, setAll] = useState(false)
+  const papers = papersOf(r)
+  const shown = all ? papers : papers.slice(0, SHOW_FIRST)
+  return (
+    <>
+      {shown.map((p, i) => (
+        <div key={`${p.pmcid}-${i}`} data-testid="paper-quote">
+          {p.quote && (
+            <blockquote style={{
+              margin: '4px 0 0', paddingLeft: 7, borderLeft: '3px solid #c9ccc6',
+              color: '#4b5157', fontStyle: 'italic', fontSize: 11, lineHeight: 1.5,
+            }}>
+              “<KeyedQuote quote={p.quote} start={p.key_start} end={p.key_end} />”
+            </blockquote>
+          )}
+          {p.pmcid && (
+            <a href={p.url || paperUrl(p.pmcid, papers.length === 1 ? r.pmid : null)}
+               target="_blank" rel="noreferrer"
+               title={papers.length === 1 && r.pmid ? `PubMed ${r.pmid}` : 'Europe PMC article page'}
+               style={{ color: '#3f464c', textDecoration: 'none', fontSize: 10.5 }}>{p.pmcid} ↗</a>
+          )}
+        </div>
+      ))}
+      {papers.length > SHOW_FIRST && (
+        <button type="button" onClick={() => setAll((v) => !v)}
+          style={{ marginTop: 4, fontSize: 11, color: '#3f464c', background: 'none', border: 'none',
+            textDecoration: 'underline', cursor: 'pointer', padding: 0 }}>
+          {all ? 'show fewer' : `show all ${papers.length}`}
+        </button>
+      )}
+    </>
+  )
+}
+
+interface Column {
+  key: string
+  label: string
+  hint: string
+  /** What the column sorts on. Numbers sort as numbers, text alphabetically. */
+  sort: (r: BankStatement) => string | number
+  render: (r: BankStatement) => React.ReactNode
+  nowrap?: boolean
+  minWidth?: number
+}
+
+const DASH = <span style={{ color: '#c9ccc6' }}>—</span>
+
+/** One definition per column: its heading, the value it sorts on and its cell.
+ *  The header and the body are both drawn from this list, so a column cannot be
+ *  sortable in one place and not the other. */
+const COLUMNS: Column[] = [
+  {
+    key: 'code', label: 'Code', hint: 'Sort by statement code', nowrap: true,
+    sort: (r) => (r.public_id || '').toLowerCase(),
+    render: (r) => <span style={{ fontFamily: 'ui-monospace, monospace' }}>{r.public_id || DASH}</span>,
+  },
+  {
+    key: 'stance', label: 'Stance', hint: 'Sort supporting, then contradicting, then context', nowrap: true,
+    // Supporting first when ascending: the order is by meaning, not alphabetical.
+    sort: (r) => (r.stance === 'context' ? 2 : r.stance === 'contradicts' || !r.supports ? 1 : 0),
+    render: (r) => <span style={{ color: stanceChip(r).color }}>{stanceChip(r).text}</span>,
+  },
+  {
+    key: 'claim', label: 'Claim and quotations', hint: 'Sort by claim text', minWidth: 320,
+    sort: (r) => (r.claim || '').toLowerCase(),
+    render: (r) => <><div>{r.claim}</div><PaperQuotes r={r} /></>,
+  },
+  {
+    key: 'sources', label: 'Sources', hint: 'Sort by the number of papers behind the statement', nowrap: true,
+    sort: (r) => sourceCount(r),
+    render: (r) => {
+      const n = sourceCount(r)
+      return n > 0 ? `${n} ${n === 1 ? 'paper' : 'papers'}` : DASH
+    },
+  },
+  {
+    key: 'design', label: 'Study design', hint: 'Sort by study design',
+    sort: (r) => (r.study_type || '').toLowerCase(),
+    render: (r) => {
+      const chips = designChips(r.study_type)
+      if (chips.length === 0) chips.push(DESIGN_PENDING)
+      return (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+          {chips.map((c) => (
+            <span key={c.text}
+              title={chipHint(c)}
+              style={{
+                fontSize: 10.5, padding: '1px 7px', borderRadius: 10, fontWeight: 500,
+                ...(c.waiting
+                  ? { background: '#fbefd0', color: '#7a5a12', border: '1px solid #e8d49a' }
+                  : { background: '#f0f1ee', color: '#1f2328' }),
+              }}>{c.text}</span>
+          ))}
+        </div>
+      )
+    },
+  },
+  {
+    key: 'kers', label: 'Relationships', hint: 'Sort by the lowest relationship number it appears in', nowrap: true,
+    sort: (r) => Math.min(...keysOf(r).map((k) => Number(k.ker_id) || Infinity)),
+    render: (r) => {
+      const kers = keysOf(r)
+      return (
+        <>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {kers.map((k) => (
+              <a key={k.evaluation_id} href={`/api/evaluation/${k.evaluation_id}/report.html`}
+                target="_blank" rel="noreferrer" title={`Open the report for KER ${k.ker_id}`}
+                style={{
+                  fontSize: 10.5, fontWeight: 600, padding: '1px 8px', borderRadius: 10,
+                  background: '#f0f1ee', border: '1px solid #d7d9d3', color: '#1f2328',
+                  textDecoration: 'none', whiteSpace: 'nowrap',
+                }}>KER {k.ker_id} ↗</a>
+            ))}
+          </div>
+          {kers.length > 1 && (
+            <div style={{ color: '#6b7178', fontSize: 10.5, marginTop: 2 }}>
+              reused in {kers.length} relationships
+            </div>
+          )}
+        </>
+      )
+    },
+  },
+  {
+    key: 'status', label: 'Status', hint: 'Sort by validation status', nowrap: true,
+    sort: (r) => (STATUS_STYLE[r.validation_status] || STATUS_STYLE.pending).label,
+    render: (r) => {
+      const st = STATUS_STYLE[r.validation_status] || STATUS_STYLE.pending
+      return (
+        <span style={{
+          fontSize: 10.5, background: st.bg, color: st.color,
+          padding: '1px 7px', borderRadius: 9, fontWeight: 600,
+        }}>{st.label}</span>
+      )
+    },
+  },
 ]
 
-/** The value a column sorts on. Case-folded so sorting reads alphabetically. */
-function sortValue(r: BankStatement, key: SortKey): string {
-  switch (key) {
-    case 'public_id':   return (r.public_id || '').toLowerCase()
-    // Supporting first when ascending: the direction is binary, not alphabetical.
-    case 'supports':    return r.stance === 'context' ? '2' : r.supports ? '0' : '1'
-    case 'claim':       return (r.claim || '').toLowerCase()
-    case 'study_type':  return (r.study_type || '').toLowerCase()
-    case 'ker':         return (r.ker_id || '').padStart(8, '0')
-    case 'validation_status': return (r.validation_status || '').toLowerCase()
-    default:            return ''
-  }
+function compareValues(a: string | number, b: string | number): number {
+  if (typeof a === 'number' && typeof b === 'number') return a === b ? 0 : a < b ? -1 : 1
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })
 }
 
 const STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
@@ -96,6 +236,8 @@ export default function StatementsDatabasePanel({
   const [stats, setStats] = useState<BankStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
+  const [showQuotes, setShowQuotes] = useState(() => localStorage.getItem('ponder.showQuotes') === '1')
+  const toggleQuotes = (on: boolean) => { setShowQuotes(on); localStorage.setItem('ponder.showQuotes', on ? '1' : '0') }
   const [search, setSearch] = useState('')
   const [coding, setCoding] = useState(false)
   // The bank holds hundreds of statements; drawing them all made a page tens of
@@ -119,16 +261,8 @@ export default function StatementsDatabasePanel({
   // Table sorting. Each column sorts on the value a reader would sort by, which
   // is not always the value displayed: the source column sorts by study design,
   // not by the arbitrary order of PMCIDs.
-  const [sortKey, setSortKey] = useState<SortKey | null>(null)
+  const [sortKey, setSortKey] = useState<string | null>(null)
   const [sortAsc, setSortAsc] = useState(true)
-  // Cards in the expanded state show the paper link and the statement code.
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const toggleExpanded = (id: string) => setExpanded((prev) => {
-    const next = new Set(prev)
-    if (next.has(id)) next.delete(id); else next.add(id)
-    return next
-  })
-
   // What the box contains, and what has actually been queried. Typing updates the
   // first; the second follows a beat later, so a query is not issued per keystroke.
   const [query, setQuery] = useState('')
@@ -179,16 +313,15 @@ export default function StatementsDatabasePanel({
 
   // Sorting is applied to what is already loaded, so it never re-queries and
   // never changes which statements are shown.
-  const sortedRows = sortKey
+  const sortCol = COLUMNS.find((c) => c.key === sortKey)
+  const sortedRows = sortCol
     ? [...rows].sort((a, b) => {
-        const va = sortValue(a, sortKey)
-        const vb = sortValue(b, sortKey)
-        const cmp = va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' })
+        const cmp = compareValues(sortCol.sort(a), sortCol.sort(b))
         return sortAsc ? cmp : -cmp
       })
     : rows
 
-  const toggleSort = (key: SortKey) => {
+  const toggleSort = (key: string) => {
     if (sortKey === key) { setSortAsc((v) => !v); return }
     setSortKey(key)
     setSortAsc(true)
@@ -286,6 +419,10 @@ export default function StatementsDatabasePanel({
                 color: filter === f.key ? 'white' : '#4b5157',
               }}>{f.label}</button>
           ))}
+          <label style={{ fontSize: 12, color: '#4b5157', display: 'flex', alignItems: 'center', gap: 4, marginLeft: 6 }}>
+            <input type="checkbox" checked={showQuotes} onChange={e => toggleQuotes(e.target.checked)} />
+            Show quotes
+          </label>
         </div>
 
         <div style={{ display: 'flex', gap: 8, marginBottom: 16, alignItems: 'center' }}>
@@ -342,11 +479,12 @@ export default function StatementsDatabasePanel({
             <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 940 }}>
               <thead>
                 <tr>
-                  {SORT_COLUMNS.map((col) => (
-                    <th key={col.key} style={{
-                      textAlign: 'left', padding: 0, background: '#3f464c',
-                      borderBottom: '1px solid #d7d9d3', whiteSpace: 'nowrap',
-                    }}>
+                  {COLUMNS.map((col) => (
+                    <th key={col.key} aria-sort={sortKey === col.key ? (sortAsc ? 'ascending' : 'descending') : 'none'}
+                      style={{
+                        textAlign: 'left', padding: 0, background: '#3f464c',
+                        borderBottom: '1px solid #d7d9d3', whiteSpace: 'nowrap',
+                      }}>
                       <button
                         onClick={() => toggleSort(col.key)}
                         title={`${col.hint} (click again to reverse)`}
@@ -358,7 +496,7 @@ export default function StatementsDatabasePanel({
                         }}
                       >
                         {col.label}
-                        <span style={{ fontSize: 10, color: sortKey === col.key ? '#ffffff' : '#c9ccc6' }}>
+                        <span aria-hidden="true" style={{ fontSize: 10, color: sortKey === col.key ? '#ffffff' : '#c9ccc6' }}>
                           {sortKey === col.key ? (sortAsc ? '▲' : '▼') : '▲▼'}
                         </span>
                       </button>
@@ -366,78 +504,24 @@ export default function StatementsDatabasePanel({
                   ))}
                   <th style={{
                     textAlign: 'left', padding: '6px 8px', background: '#3f464c',
-                    borderBottom: '1px solid #e4e5e0',
-                  }} />
+                    borderBottom: '1px solid #e4e5e0', fontSize: 12, fontWeight: 600, color: '#e4e5e0',
+                  }}>Review</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedRows.slice(0, shownCount).map((r) => {
-                  const st = STATUS_STYLE[r.validation_status] || STATUS_STYLE.pending
                   const td: React.CSSProperties = {
                     padding: '6px 8px', borderBottom: '1px solid #f6f7f4', fontSize: 12,
                     color: '#2b3136', verticalAlign: 'top',
                   }
-                  const kers = r.appears_in_kers && r.appears_in_kers.length > 0
-                    ? r.appears_in_kers
-                    : [{ ker_id: r.ker_id, evaluation_id: r.evaluation_id }]
                   return (
                     <tr key={r.statement_id} style={{ opacity: r.validation_status === 'rejected' ? 0.6 : 1 }}>
-                      <td style={{ ...td, whiteSpace: 'nowrap', fontFamily: 'ui-monospace, monospace' }}>
-                        {r.public_id || <span style={{ color: '#c9ccc6' }}>—</span>}
-                      </td>
-                      <td style={{ ...td, whiteSpace: 'nowrap', color: stanceChip(r).color }}>
-                        {stanceChip(r).text}
-                      </td>
-                      <td style={{ ...td, minWidth: 320 }}>
-                        <div>{r.claim}</div>
-                        {r.quote && (
-                          <blockquote style={{
-                            margin: '4px 0 0', paddingLeft: 7, borderLeft: '3px solid #c9ccc6',
-                            color: '#4b5157', fontStyle: 'italic', fontSize: 11, lineHeight: 1.5,
-                          }}>
-                            “<KeyedQuote quote={r.quote} start={r.key_start} end={r.key_end} />”
-                          </blockquote>
-                        )}
-                      </td>
-                      <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                        {r.pmcid
-                          ? <a href={paperUrl(r.pmcid, r.pmid)} target="_blank" rel="noreferrer"
-                               title={r.pmid ? `PubMed ${r.pmid}` : 'Europe PMC article page'}
-                               style={{ color: '#3f464c', textDecoration: 'none' }}>{r.pmcid} ↗</a>
-                          : '—'}
-                        {r.study_type && (
-                          <div style={{ color: '#6b7178', fontSize: 10.5 }}>{r.study_type}</div>
-                        )}
-                      </td>
-                      <td style={{ ...td }}>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                          {kers.map((k) => (
-                            <a
-                              key={k.evaluation_id}
-                              href={`/api/evaluation/${k.evaluation_id}/report.html`}
-                              target="_blank"
-                              rel="noreferrer"
-                              title={`Open the report for KER ${k.ker_id}`}
-                              style={{
-                                fontSize: 10.5, fontWeight: 600, padding: '1px 8px', borderRadius: 10,
-                                background: '#f0f1ee', border: '1px solid #d7d9d3', color: '#1f2328',
-                                textDecoration: 'none', whiteSpace: 'nowrap',
-                              }}
-                            >KER {k.ker_id} ↗</a>
-                          ))}
-                        </div>
-                        {kers.length > 1 && (
-                          <div style={{ color: '#6b7178', fontSize: 10.5, marginTop: 2 }}>
-                            reused in {kers.length} relationships
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                        <span style={{
-                          fontSize: 10.5, background: st.bg, color: st.color,
-                          padding: '1px 7px', borderRadius: 9, fontWeight: 600,
-                        }}>{st.label}</span>
-                      </td>
+                      {COLUMNS.map((col) => (
+                        <td key={col.key} style={{
+                          ...td, ...(col.nowrap ? { whiteSpace: 'nowrap' } : {}),
+                          ...(col.minWidth ? { minWidth: col.minWidth } : {}),
+                        }}>{col.render(r)}</td>
+                      ))}
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>
                         <button onClick={() => validate(r.statement_id,
                             r.validation_status === 'accepted' ? 'pending' : 'accepted')}
@@ -473,122 +557,35 @@ export default function StatementsDatabasePanel({
           </div>
         )}
 
-        {view === 'cards' && rows.slice(0, shownCount).map(r => {
-          const st = STATUS_STYLE[r.validation_status] || STATUS_STYLE.pending
-          return (
-            <div key={r.statement_id} style={{
-              border: '1px solid #e4e5e0', borderRadius: 8, padding: 12, marginBottom: 8,
-              opacity: r.validation_status === 'rejected' ? 0.6 : 1,
-            }}>
-              <div style={{ display: 'flex', gap: 6, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: 11, background: st.bg, color: st.color, padding: '1px 8px', borderRadius: 10, fontWeight: 600 }}>
-                  {st.label}
-                </span>
-                <span style={{ fontSize: 11, background: stanceChip(r).bg, color: stanceChip(r).color, padding: '1px 6px', borderRadius: 10 }}>
-                  {stanceChip(r).text}
-                </span>
-                {r.study_type && (
-                  <span style={{ fontSize: 11, background: '#f0f1ee', color: '#1f2328', padding: '1px 8px', borderRadius: 10 }}>
-                    {r.study_type}
-                  </span>
-                )}
-              </div>
-              <p style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>{r.claim}</p>
-              <HeldBack validation={r.validation} />
-              {/* The quotation is the evidence; the claim is a reading of it. A
-                  reviewer validating a statement has to see the passage. */}
-              {r.quote && (
-                <blockquote style={{
-                  fontSize: 12, color: '#4b5157', borderLeft: '3px solid #c9ccc6',
-                  paddingLeft: 8, margin: '0 0 6px', fontStyle: 'italic', lineHeight: 1.5,
-                }}>
-                  “<KeyedQuote quote={r.quote} start={r.key_start} end={r.key_end} />”
-                </blockquote>
-              )}
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11, color: '#9aa0a6' }}>
+        {view === 'cards' && rows.slice(0, shownCount).map(r => (
+          <StatementCard
+            key={r.statement_id}
+            statement={{
+              id: r.statement_id, public_id: r.public_id, claim: r.claim, status: r.validation_status,
+              supports: r.supports, stance: r.stance, counter_reason: r.counter_reason,
+              study_type: r.study_type || '', pmid: r.pmid, appears_in_kers: r.appears_in_kers,
+              key_start: r.key_start, key_end: r.key_end, validation: r.validation,
+              papers: r.papers, n_papers: r.n_papers,
+              span: { pmcid: r.pmcid || '', verbatim_quote: r.quote || '', section_xpath: r.section_xpath },
+            }}
+            onValidate={validate}
+            showQuote={showQuotes}
+            sourceUrl={r.pmcid ? paperUrl(r.pmcid, r.pmid) : undefined}
+            footer={
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+                <span style={{ fontSize: 11, color: '#6b7178' }}>
                   KER {r.ker_id}: {r.upstream_title} → {r.downstream_title}
-                  {expanded.has(r.statement_id) && r.pmcid && (
-                    <>
-                      {' · '}
-                      <a
-                        href={paperUrl(r.pmcid, r.pmid)}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={r.pmid ? `PubMed ${r.pmid}` : 'Europe PMC article page (no PMID recorded)'}
-                        style={{ color: '#3f464c', textDecoration: 'none' }}
-                      >open in paper ↗</a>
-                    </>
-                  )}
-                  {expanded.has(r.statement_id) && r.public_id && (
-                    <>
-                      {' · '}
-                      <code
-                        title="Statement code. Stable across reuse."
-                        style={{ fontSize: 10.5, color: '#6b7178' }}
-                      >{r.public_id}</code>
-                      {' '}
-                      <button
-                        type="button"
-                        onClick={() => { void navigator.clipboard?.writeText(r.public_id || '') }}
-                        title="Copy the statement code"
-                        style={{ fontSize: 10.5, color: '#3f464c', background: 'none', border: '1px solid #c9ccc6', borderRadius: 4, cursor: 'pointer', padding: '0 5px' }}
-                      >copy</button>
-                    </>
-                  )}
-                  {' · '}
-                  <button
-                    type="button"
-                    onClick={() => toggleExpanded(r.statement_id)}
-                    aria-expanded={expanded.has(r.statement_id)}
-                    style={{ fontSize: 11, color: '#3f464c', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
-                  >{expanded.has(r.statement_id) ? 'Hide details' : 'Details'}</button>
                 </span>
-                {(r.appears_in_kers || []).length > 0 && (
-                  <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                    {r.appears_in_kers!.map((k) => (
-                      <a
-                        key={k.evaluation_id}
-                        href={`/api/evaluation/${k.evaluation_id}/report.html`}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={`Open the report for KER ${k.ker_id}`}
-                        style={{
-                          fontSize: 10.5, fontWeight: 600, padding: '1px 8px', borderRadius: 10,
-                          background: '#f0f1ee', border: '1px solid #d7d9d3', color: '#1f2328',
-                          textDecoration: 'none', whiteSpace: 'nowrap',
-                        }}
-                      >KER {k.ker_id} ↗</a>
-                    ))}
-                  </span>
-                )}
-                <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
-                  {onOpenEvaluation && (
-                    <button onClick={() => onOpenEvaluation(r.evaluation_id)}
-                      style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: '#f6f7f4', color: '#4b5157', border: '1px solid #e4e5e0', cursor: 'pointer' }}>
-                      Open source
-                    </button>
-                  )}
-                  <button onClick={() => validate(r.statement_id,
-                      r.validation_status === 'accepted' ? 'pending' : 'accepted')}
-                    title={r.validation_status === 'accepted'
-                      ? 'Undo — return to not reviewed' : 'Accept this statement'}
-                    style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', background: r.validation_status === 'accepted' ? '#35611f' : '#e4e5e0', color: r.validation_status === 'accepted' ? 'white' : '#4b5157' }}>
-                    ✓ Validate
+                {onOpenEvaluation && (
+                  <button onClick={() => onOpenEvaluation(r.evaluation_id)}
+                    style={{ fontSize: 12, padding: '2px 8px', borderRadius: 6, background: '#f6f7f4', color: '#4b5157', border: '1px solid #e4e5e0', cursor: 'pointer' }}>
+                    Open source
                   </button>
-                  {rejectButton(r, (onClick) => (
-                    <button onClick={onClick}
-                      title={r.validation_status === 'rejected'
-                        ? 'Undo — return to not reviewed' : 'Reject this statement'}
-                      style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', background: r.validation_status === 'rejected' ? '#8d3621' : '#e4e5e0', color: r.validation_status === 'rejected' ? 'white' : '#4b5157' }}>
-                      ✗ Reject
-                    </button>
-                  ))}
-                </div>
+                )}
               </div>
-            </div>
-          )
-        })}
+            }
+          />
+        ))}
 
         {rows.length > shownCount && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '12px 0' }}>

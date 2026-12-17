@@ -74,6 +74,13 @@ def test_the_budget_is_spent_unconditionally_not_satisfied_by_finding():
     assert "ctr[k] >= _COUNTER_TARGET_PER_KEY" not in src
 
 
+def test_a_counter_query_turn_is_not_a_stall():
+    """AOP 277: the gather stopped after 0-2 counter queries because a turn that
+    only searched added no statement and counted towards the stall limit."""
+    src = inspect.getsource(assessor.KERAssessor._gather)
+    assert "if len(statements) == prev_total and not _spent_counter:" in src
+
+
 def test_the_budget_gives_a_guaranteed_number_of_queries_per_run():
     """Six per run against the 1-3 total observed across the whole 20-run study."""
     axes = 3

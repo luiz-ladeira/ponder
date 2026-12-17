@@ -17,6 +17,7 @@ from backend.models.evaluation import RetrievalSpec
 SOURCE_MAIN = "epmc-search"
 SOURCE_BP_RELAXED = "epmc-bp-relaxed"
 SOURCE_AXIS = "epmc-axis"
+SOURCE_COUNTER = "epmc-counter"
 
 
 def axis_source(axis_key: str) -> str:

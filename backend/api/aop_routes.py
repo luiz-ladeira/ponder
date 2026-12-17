@@ -364,6 +364,7 @@ def make_aop_router(get_store: Callable[[], object],
         somebody is working on before they have published it.
         """
         from backend.store import entities_db
+        from backend.store import item_removal as removal
         caller = getattr(request.state, "caller", None)
         store = _store()
         rows = _aop_store().list_all()
@@ -378,7 +379,9 @@ def make_aop_router(get_store: Callable[[], object],
         for r in rows:
             first = (holders.get(r["id"]) or [{}])[0]
             r["project_id"] = first.get("id", "")
+            r["project_ids"] = [h["id"] for h in holders.get(r["id"]) or []]
             r["project_name"] = first.get("name", "")
+            r["can_manage"] = removal.may_manage(store, caller, "aop_eval", r["id"])
         return rows
 
     @router.get("/aop/{aop_eval_id}")
@@ -523,6 +526,15 @@ def make_aop_router(get_store: Callable[[], object],
             raise HTTPException(422, "format must be 'md' or 'html'")
         return PlainTextResponse(render_aop_report(record),
                                  media_type="text/markdown; charset=utf-8")
+
+    @router.get("/aop/{aop_eval_id}/session-log")
+    async def aop_session_log(aop_eval_id: str):
+        from backend.synthesis.session_log import render_progress_log
+
+        record = _record(aop_eval_id)
+        return PlainTextResponse(
+            render_progress_log("AOP", f"AOP {record.aop_id}: {record.title}", record),
+            media_type="text/plain; charset=utf-8")
 
     @router.get("/aop/{aop_eval_id}/aopwiki.zip")
     async def aop_page_zip(aop_eval_id: str):

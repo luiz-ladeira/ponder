@@ -40,7 +40,7 @@ describe('the row count equals the API\u2019s', () => {
     render(<AopAssessmentsPanel rows={ROWS} />)
     expect(screen.getAllByTestId('aop-row')).toHaveLength(ROWS.length)
     expect(screen.getByTestId('aop-row-count').textContent)
-      .toContain(`${ROWS.length} of ${ROWS.length}`)
+      .toContain(`${ROWS.length} assessments in ${ROWS.length} AOPs`)
   })
 
   it('fetches the list when it is not supplied', async () => {
@@ -60,7 +60,10 @@ describe('the row count equals the API\u2019s', () => {
 
   it('sorts without losing or inventing a row', () => {
     render(<AopAssessmentsPanel rows={ROWS} />)
-    fireEvent.click(screen.getByText('AOP'))
+    fireEvent.click(screen.getByText('AOP number'))
+    expect(screen.getAllByTestId('aop-row')).toHaveLength(3)
+    fireEvent.click(screen.getByText('Table'))
+    fireEvent.click(screen.getByText('Project'))
     expect(screen.getAllByTestId('aop-row')).toHaveLength(3)
   })
 })
@@ -68,6 +71,7 @@ describe('the row count equals the API\u2019s', () => {
 describe('Open lands on that record\u2019s assessment screen', () => {
   it('links to #/aop/<id>, one per row', () => {
     render(<AopAssessmentsPanel rows={ROWS} />)
+    fireEvent.click(screen.getByText('Table'))
     const links = screen.getAllByText('Open')
     expect(links.map((a) => a.getAttribute('href'))).toEqual([
       '#/aop/aop-eval-1', '#/aop/aop-eval-2', '#/aop/aop-eval-3',
@@ -78,6 +82,7 @@ describe('Open lands on that record\u2019s assessment screen', () => {
     const opened: string[] = []
     render(<AopAssessmentsPanel rows={ROWS}
                                 onOpen={(row) => opened.push(`${row.id}@${row.project_id}`)} />)
+    fireEvent.click(screen.getByText('Table'))
     fireEvent.click(screen.getAllByText('Open')[1])
     expect(opened).toEqual(['aop-eval-2@pj-2'])
   })
@@ -124,5 +129,38 @@ describe('an authored AOP is not printed as an AOP-Wiki number', () => {
     render(<AopAssessmentsPanel rows={ROWS} />)
     expect(screen.getByText('Authored here')).toBeTruthy()
     expect(screen.queryByText('AOP user:ab12')).toBeNull()
+  })
+})
+
+describe('the same row actions as the KER tab', () => {
+  it('offers Open, PDF, TXT and Log on every version, and Edit to an administrator only', () => {
+    const { unmount } = render(<AopAssessmentsPanel rows={ROWS} />)
+    fireEvent.click(screen.getByText('Table'))
+    const row = screen.getAllByTestId('aop-row')[0]
+    for (const label of ['Open', 'PDF', 'TXT', 'Log']) expect(within(row).getByText(label)).toBeTruthy()
+    expect(within(row).queryByText('Edit')).toBeNull()
+    expect(within(row).getByText('PDF').getAttribute('href')).toBe('/api/aop/aop-eval-1/report?format=html')
+    expect(within(row).getByText('Log').getAttribute('href')).toBe('/api/aop/aop-eval-1/session-log')
+    unmount()
+    render(<AopAssessmentsPanel rows={ROWS} isAdmin projects={[{ id: 'pj-2', name: 'Thyroid project' }]} />)
+    fireEvent.click(screen.getByText('Table'))
+    expect(within(screen.getAllByTestId('aop-row')[0]).getByText('Edit')).toBeTruthy()
+  })
+
+  it('has the KER tab\u2019s cards: folded by default, opened by the header', () => {
+    render(<AopAssessmentsPanel rows={ROWS} />)
+    expect(screen.queryByText('PDF')).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: /AOP 42/ })[0])
+    expect(screen.getByText('PDF')).toBeTruthy()
+  })
+})
+
+describe('the page has the elements of the KER page', () => {
+  it('has the title, the summary line, the search and the view switch', () => {
+    render(<AopAssessmentsPanel rows={ROWS} />)
+    expect(screen.getByText('Adverse Outcome Pathways')).toBeTruthy()
+    expect(screen.getByLabelText('Filter AOPs')).toBeTruthy()
+    expect(screen.getByText('Cards')).toBeTruthy()
+    expect(screen.getByText('Order by')).toBeTruthy()
   })
 })

@@ -13,6 +13,7 @@ import { aopReportHref, aopWikiZipHref } from '../aop/api'
 import AnnotationDrawer, { type ItemKind } from './AnnotationDrawer'
 import AopEditPanel, { type AuthoredEntity } from './aop/AopEditPanel'
 import ExportMenu from './ExportMenu'
+import ProjectExportButton from './ProjectExportButton'
 import ProjectMethods from './ProjectMethods'
 import { VisibilityBadge, VisibilityControl, type ProjectVisibility } from './ProjectAopControls'
 import SidePanel from './SidePanel'
@@ -32,6 +33,8 @@ export interface SummaryRow {
   blockers: string[]
   actions: string[]
   from_kers?: { evaluation_id: string; ker_id: string }[]
+  n_kers?: number
+  n_done?: number
 }
 
 export interface Summary {
@@ -282,6 +285,8 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
             <button disabled={!may('assess')} title={assessTip} onClick={onNewKer}>New KER assessment</button>
             <button disabled={!may('assess')} title={assessTip} onClick={onAssembleAop}>Assemble an AOP</button>
+            <ProjectExportButton projectId={project.id} name={project.name}
+              disabledReason={may('export') ? undefined : 'Needs export rights in this project.'} />
           </div>
         )}
       </header>

@@ -143,6 +143,53 @@ def test_a_failing_quote_stores_unc_and_unverified():
     assert row["design_quote"] is None and row["design_paragraph"] is None
 
 
+def _two_answers(first, second):
+    prompts, answers = [], iter([first, second])
+
+    def call(prompt):
+        prompts.append(prompt)
+        return next(answers)
+    row = pd.assign_design(pmcid="PMC1", pub_types=["Journal Article"],
+                           paragraphs=_paras(), call_model=call)
+    return row, prompts
+
+
+def test_an_unlocatable_sentence_is_retried_once_and_a_second_answer_can_pass():
+    bad = _answer(design_sentence="A sentence that the paper never contains.")
+    row, prompts = _two_answers(bad, _answer())
+    assert len(prompts) == 2
+    assert prompts[1].startswith(prompts[0]) and pd.RETRY_NOTE in prompts[1]
+    assert pd.RETRY_NOTE not in prompts[0]
+    assert row["design_status"] == "auto" and row["design_paragraph"] == 1
+
+
+def test_two_unlocatable_sentences_store_unverified_after_one_retry():
+    bad = _answer(design_sentence="A sentence that the paper never contains.")
+    row, prompts = _two_answers(bad, bad)
+    assert len(prompts) == 2
+    assert row["design_status"] == "unverified" and row["design_quote"] is None
+
+
+def test_a_located_sentence_is_not_retried():
+    calls = []
+    _assign(_answer(), calls=calls)
+    assert len(calls) == 1
+
+
+def test_a_failure_on_the_retry_still_propagates():
+    bad = _answer(design_sentence="A sentence that the paper never contains.")
+    answers = iter([bad])
+
+    def call(prompt):
+        try:
+            return next(answers)
+        except StopIteration:
+            raise RuntimeError("provider down") from None
+    with pytest.raises(RuntimeError):
+        pd.assign_design(pmcid="PMC1", pub_types=["Journal Article"],
+                         paragraphs=_paras(), call_model=call)
+
+
 def test_the_model_choosing_unc_is_unverified():
     row = _assign(_answer(system="UNC", design="NA"))
     assert row["design_status"] == "unverified"

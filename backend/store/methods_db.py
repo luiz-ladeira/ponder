@@ -115,6 +115,53 @@ PERFORMANCE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("validation_state", "VARCHAR NOT NULL DEFAULT ''"),
 )
 
+#: Migration 45: what a method extracted from a paper adds (catalogue phase 3).
+#: Text as the source states it; an empty string is "not stated". The quote that
+#: backs each of these sits in ``catalogue_method_field``, one row per field.
+EXTRACTION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("measurement_principle", "VARCHAR NOT NULL DEFAULT ''"),
+    ("analyte", "VARCHAR NOT NULL DEFAULT ''"),
+    ("sample_matrix", "VARCHAR NOT NULL DEFAULT ''"),
+    ("quote_sha256", "VARCHAR NOT NULL DEFAULT ''"),
+    # Qualitative only (high, medium, low), never a number. Empty on a row nobody
+    # extracted.
+    ("extractor_confidence", "VARCHAR NOT NULL DEFAULT ''"),
+    # The prompt generation the row was extracted under; 0 for a row that was not.
+    ("extraction_version", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+#: Migration 46: methods typed by hand (catalogue custom methods). ``origin`` says how
+#: a row came to be; a row that is not ``user_entered`` keeps its current behaviour
+#: (``visibility`` reads ``catalogue``, meaning the key-event scope rules govern it).
+#: For a user entry ``visibility`` is private, projects or platform.
+USER_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("origin", "VARCHAR NOT NULL DEFAULT 'extracted'"),     # extracted|seeded|user_entered
+    ("visibility", "VARCHAR NOT NULL DEFAULT 'catalogue'"),  # catalogue|private|projects|platform
+    ("created_by", "VARCHAR"),
+    ("created_at", "TIMESTAMPTZ"),
+    ("source_kind", "VARCHAR NOT NULL DEFAULT ''"),          # publication|in_house_sop|vendor|none
+    ("source_url", "VARCHAR NOT NULL DEFAULT ''"),
+    ("source_basis", "VARCHAR NOT NULL DEFAULT ''"),         # free-text basis of the method
+    ("contribution_licence", "VARCHAR NOT NULL DEFAULT ''"),
+    ("licence_consent", "BOOLEAN NOT NULL DEFAULT FALSE"),
+)
+
+METHOD_FIELD_DDL = """
+-- The quote behind each field of an extracted method, one row per field. A row
+-- whose figure cannot be quoted keeps the field empty; the quote lives here and
+-- not in a column per field.
+CREATE TABLE IF NOT EXISTS catalogue_method_field (
+    method_id     VARCHAR NOT NULL,
+    field         VARCHAR NOT NULL,        -- a quoted field of catalogue_method
+    value         VARCHAR NOT NULL DEFAULT '',
+    quote         VARCHAR NOT NULL DEFAULT '',
+    paragraph_id  VARCHAR NOT NULL DEFAULT '',
+    quote_sha256  VARCHAR NOT NULL DEFAULT '',
+    recorded_at   TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (method_id, field)
+);
+"""
+
 OBSERVATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("polarity", "VARCHAR NOT NULL DEFAULT 'supports'"),   # supports|null|contradicts
     ("direction", "VARCHAR NOT NULL DEFAULT ''"),          # EMOD BiologicalActionEnum
@@ -259,6 +306,12 @@ SELECT
 FROM method_ke_link;
 """
 
+# A private user entry never reaches the EMOD view. Project and platform entries do,
+# and the export route filters them again by who is asking.
+ASSAY_VIEW_DDL_46 = ASSAY_VIEW_DDL.replace(
+    "FROM catalogue_method;",
+    "FROM catalogue_method\nWHERE NOT (origin = 'user_entered' AND visibility = 'private');")
+
 
 def _columns(conn, table: str) -> set[str]:
     # Filtered on the catalogue: a split store lists every attached file here,
@@ -307,6 +360,39 @@ def _apply_migration_42(conn) -> None:
     _add_columns(conn, "catalogue_method", PERFORMANCE_COLUMNS)
 
 
+def _apply_migration_45(conn) -> None:
+    """Catalogue phase 3: extraction columns and the per-field quote table."""
+    _apply_migration_42(conn)
+    _add_columns(conn, "catalogue_method", EXTRACTION_COLUMNS)
+    conn.execute(METHOD_FIELD_DDL)
+
+
+def _migrate_45(conn) -> None:
+    """The registered migration: the schema, then the hash of every stored quote.
+
+    The backfill runs once, here, and not in ``ensure_methods_tables``, which
+    every read calls. Idempotent: only rows still without a hash are touched.
+    """
+    _apply_migration_45(conn)
+    conn.execute("UPDATE catalogue_method SET quote_sha256 = sha256(quote) "
+                 "WHERE quote <> '' AND quote_sha256 = ''")
+
+
+def _apply_migration_46(conn) -> None:
+    """Custom methods: origin, owner, visibility, source kind and licence consent."""
+    _add_columns(conn, "catalogue_method", USER_COLUMNS)
+    conn.execute(ASSAY_VIEW_DDL_46)
+
+
+def _migrate_46(conn) -> None:
+    """The registered migration: the earlier schema (the view needs it), then this one."""
+    _apply_migration_45(conn)
+    _apply_migration_19(conn)
+    _apply_migration_46(conn)
+    conn.execute("UPDATE catalogue_method SET origin='seeded' "
+                 "WHERE seed_key IS NOT NULL AND origin='extracted'")
+
+
 def _apply_migration_16(conn) -> None:
     from backend.store.catalogue_db import ensure_catalogue_tables
     ensure_catalogue_tables(conn)
@@ -337,7 +423,7 @@ def ensure_methods_tables(conn) -> None:
     """Create every 7F table, column and view. Idempotent, in any order."""
     for apply in (_apply_migration_14, _apply_migration_15, _apply_migration_16,
                   _apply_migration_17, _apply_migration_18, _apply_migration_19,
-                  _apply_migration_42):
+                  _apply_migration_42, _apply_migration_45, _apply_migration_46):
         apply(conn)
 
 
@@ -358,6 +444,11 @@ def register_store_migrations() -> None:
                        _apply_migration_19, dbs=("assessments",))
     register_migration(42, "catalogue_method: limit of detection and quantification, controls, "
                        "validation state", _apply_migration_42, dbs=("assessments",))
+    register_migration(45, "catalogue_method: extraction columns; catalogue_method_field: "
+                       "the quote behind each field (catalogue phase 3)",
+                       _migrate_45, dbs=("assessments",))
+    register_migration(46, "catalogue_method: origin, owner, visibility, source kind and "
+                       "licence consent (custom methods)", _migrate_46, dbs=("assessments",))
     register_migration(37, "drop the AOP-Wiki span table: AOP-Wiki text is structure only",
                        _apply_migration_37, dbs=("assessments",))
 

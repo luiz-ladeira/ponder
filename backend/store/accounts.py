@@ -841,7 +841,7 @@ AUDIT_ACTIONS = (
     "user.profile", "user.delete", "user.link_orcid",
     "project.create", "project.update", "project.delete", "project.transfer",
     "membership.grant", "membership.revoke", "membership.request",
-    "statement.update", "statement.delete", "visibility.change",
+    "statement.update", "statement.delete", "item.delete", "visibility.change",
     "rights_matrix.change", "reconcile.repair", "licence.backfill",
     "paper.confirm",
     "claim_link.confirm", "claim_link.reject", "claim_link.undo",

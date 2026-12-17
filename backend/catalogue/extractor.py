@@ -18,6 +18,7 @@ The model client is injected. No provider key exists in this environment
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -25,10 +26,18 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from backend.catalogue import methods as methods_api
 from backend.catalogue import prompt as methods_prompt
+from backend.catalogue import sources as sources_api
 from backend.catalogue.store import add_method, link_method_to_ke
+from backend.vocab.terms import notations
 
 log = logging.getLogger(__name__)
+
+#: A quote shorter than this is not accepted as evidence (same floor as the study-design check).
+MIN_QUOTE_CHARS = 12
+#: A paper with more methods than this is read as the first of them.
+MAX_METHODS_PER_PAPER = 25
 
 #: Whitespace differences between a model's quote and the body are not a
 #: mismatch; a changed word is. Normalising before comparison is what keeps a
@@ -49,6 +58,10 @@ class ExtractionResult:
     dropped_no_quote: int = 0
     dropped_quote_not_found: int = 0
     dropped_links_not_found: int = 0
+    #: A link to a key event the call was not given, or with a relation outside the vocabulary.
+    dropped_links_invalid: int = 0
+    #: A detail whose quote is not in the paper. The method keeps; the detail stays empty.
+    dropped_fields_not_found: int = 0
     parse_error: str = ""
 
     def as_dict(self) -> dict:
@@ -58,6 +71,8 @@ class ExtractionResult:
             "dropped_no_quote": self.dropped_no_quote,
             "dropped_quote_not_found": self.dropped_quote_not_found,
             "dropped_links_not_found": self.dropped_links_not_found,
+            "dropped_links_invalid": self.dropped_links_invalid,
+            "dropped_fields_not_found": self.dropped_fields_not_found,
             "parse_error": self.parse_error,
         }
 
@@ -83,7 +98,8 @@ class MethodsExtractor:
         run_id = run_id or str(uuid.uuid4())
         result = ExtractionResult(run_id=run_id, pmcid=pmcid)
         text = methods_prompt.render(
-            key_events=key_events, paper_title=paper_title, pmcid=pmcid)
+            key_events=key_events, paper_title=paper_title, pmcid=pmcid,
+            paper_text=_paper_text(paragraphs))
         sha = methods_prompt.prompt_sha256(text)
 
         try:
@@ -96,8 +112,10 @@ class MethodsExtractor:
 
         index = {pid: _normalise(body) for pid, body in paragraphs.items()}
         whole = " ".join(index.values())
+        in_scope = {str(ke.get("id", "")) for ke in key_events or []}
+        study_types = set(notations("m2a_study_type"))
 
-        for raw in payload.get("methods") or []:
+        for raw in (payload.get("methods") or [])[:MAX_METHODS_PER_PAPER]:
             quote = (raw.get("quote") or "").strip()
             para = (raw.get("paragraph_id") or "").strip()
             if not quote or not para:
@@ -112,15 +130,30 @@ class MethodsExtractor:
             for link in raw.get("key_events") or []:
                 lquote = (link.get("quote") or "").strip()
                 lpara = (link.get("paragraph_id") or "").strip()
+                ke_id = str(link.get("ke_id") or "").strip()
+                relation = (link.get("relation") or "measures").strip()
+                if ke_id not in in_scope or relation not in methods_prompt.RELATIONS:
+                    result.dropped_links_invalid += 1
+                    continue
                 if lquote and not _found(lquote, lpara, index, whole):
                     result.dropped_links_not_found += 1
                     continue
-                links.append({
-                    "ke_id": str(link.get("ke_id") or "").strip(),
-                    "relation": (link.get("relation") or "measures").strip(),
-                    "quote": lquote,
-                    "paragraph_id": lpara,
-                })
+                links.append({"ke_id": ke_id, "relation": relation,
+                              "quote": lquote, "paragraph_id": lpara})
+            fields = []
+            for item in raw.get("fields") or []:
+                name = (item.get("field") or "").strip()
+                value = (item.get("value") or "").strip()
+                fquote = (item.get("quote") or "").strip()
+                fpara = (item.get("paragraph_id") or "").strip()
+                if name not in methods_api.QUOTED_FIELDS or not value:
+                    continue
+                if not _found(fquote, fpara, index, whole):
+                    result.dropped_fields_not_found += 1
+                    continue
+                fields.append({"field": name, "value": value, "quote": fquote,
+                               "paragraph_id": fpara})
+            study_type = (raw.get("study_type") or "").strip()
             result.methods.append({
                 "title": (raw.get("title") or "").strip(),
                 "description": (raw.get("description") or "").strip(),
@@ -128,7 +161,12 @@ class MethodsExtractor:
                 "endpoint": (raw.get("endpoint") or "").strip(),
                 "test_system": (raw.get("test_system") or "").strip(),
                 "quote": quote,
+                "quote_sha256": hashlib.sha256(quote.encode("utf-8")).hexdigest(),
                 "paragraph_id": para,
+                "study_type": study_type if study_type in study_types else "",
+                "detection_technology": (raw.get("detection_technology") or "").strip(),
+                "confidence": _confidence(raw.get("confidence")),
+                "fields": fields,
                 "source_pmcid": pmcid or None,
                 "source_pmid": pmid or None,
                 "source_doi": doi or None,
@@ -137,19 +175,24 @@ class MethodsExtractor:
                 "prompt_sha256": sha,
                 "model": self.model_name,
                 "run_id": run_id,
-                "key_events": [l for l in links if l["ke_id"]],
+                "key_events": links,
             })
         return result
 
 
-def persist(conn, result: ExtractionResult, *, reuse_matcher=None) -> list[dict]:
-    """Write an extraction's rows, reusing a method rather than copying it (NM-12).
+def persist(conn, result: ExtractionResult, *, reuse_matcher=None,
+            source: dict | None = None) -> list[dict]:
+    """Write an extraction's rows as drafts, reusing a method rather than copying it (NM-12).
 
     ``reuse_matcher(conn, row) -> method_id | None`` decides whether an
     extracted method is one the catalogue already holds. The default matches on
     the normalised title and test system within the catalogue, which is
     deliberately conservative: a false reuse merges two methods and is worse
     than a duplicate a curator can merge by hand.
+
+    ``source`` is the paper's ``source_record`` row (its licence is what the
+    export cut reads). Every new row is ``ponder_llm_proposed`` with
+    ``share_state='draft'``: a person accepts it or it does not leave the project.
     """
     matcher = reuse_matcher or _default_reuse_matcher
     stored: list[dict] = []
@@ -161,6 +204,10 @@ def persist(conn, result: ExtractionResult, *, reuse_matcher=None) -> list[dict]
                      row["title"], method_id)
         else:
             method_id = add_method(conn, row)["id"]
+            _fill_new_row(conn, method_id, row)
+        if source:
+            methods_api.add_method_ref(conn, method_id, source["id"], role="publication",
+                                       locator=row["paragraph_id"])
         for link in row["key_events"]:
             link_method_to_ke(
                 conn, method_id, link["ke_id"], relation=link["relation"],
@@ -172,13 +219,61 @@ def persist(conn, result: ExtractionResult, *, reuse_matcher=None) -> list[dict]
     return stored
 
 
+def register_paper(conn, *, pmcid: str, pmid: str = "", doi: str = "", title: str = "",
+                   licence: str = "") -> dict:
+    """The ``source_record`` row of a paper read from Europe PMC, with the licence its text carried."""
+    return sources_api.register_source(conn, {
+        "kind": "article", "title": title, "pmcid": pmcid, "pmid": pmid, "doi": doi,
+        "licence": licence, "licence_source": "Europe PMC full-text licence tag",
+        "access_date": datetime.now(timezone.utc).date().isoformat()})
+
+
+def _fill_new_row(conn, method_id: str, row: dict) -> None:
+    """The columns ``add_method`` does not write, and the quote behind each detail."""
+    conn.execute(
+        "UPDATE catalogue_method SET authority='ponder_llm_proposed', study_type=?, "
+        "detection_technology=?, quote_sha256=?, extractor_confidence=?, "
+        "extraction_version=? WHERE id=?",
+        [row.get("study_type", ""), row.get("detection_technology", ""),
+         row.get("quote_sha256", ""), row.get("confidence", ""),
+         methods_prompt.PROMPT_VERSION, method_id])
+    methods_api.record_provenance(
+        conn, entity_table="catalogue_method", entity_id=method_id, activity="extraction",
+        agent=row.get("model", ""), agent_kind="prov:SoftwareAgent",
+        used=row.get("source_pmcid") or "", note=f"{row.get('prompt_id', '')} "
+        f"v{methods_prompt.PROMPT_VERSION}, run {row.get('run_id', '')}")
+    for item in row.get("fields", []):
+        methods_api.set_quoted_field(conn, method_id, item["field"], item["value"],
+                                     quote=item["quote"], paragraph_id=item["paragraph_id"])
+
+
 def _default_reuse_matcher(conn, row: dict) -> str | None:
-    """The method already in the catalogue with this title and test system."""
+    """The method already in the catalogue with this title and test system.
+
+    A user-entered row is never matched: merging an extracted method into it would
+    show its title to the paper's readers and rewrite what its author typed."""
     found = conn.execute(
-        "SELECT id FROM catalogue_method "
-        "WHERE lower(trim(title))=? AND lower(trim(test_system))=? LIMIT 1",
+        "SELECT id FROM catalogue_method WHERE origin <> 'user_entered' "
+        "AND lower(trim(title))=? AND lower(trim(test_system))=? LIMIT 1",
         [row["title"].strip().lower(), row["test_system"].strip().lower()]).fetchone()
     return found[0] if found else None
+
+
+def _paper_text(paragraphs: dict[str, str]) -> str:
+    """The paper as the model reads it: ``[id] text`` per paragraph, capped."""
+    out, used = [], 0
+    for pid, body in paragraphs.items():
+        piece = f"[{pid}] {body}"
+        if used + len(piece) > methods_prompt.MAX_PAPER_CHARS:
+            break
+        out.append(piece)
+        used += len(piece)
+    return "\n\n".join(out)
+
+
+def _confidence(value) -> str:
+    text = (value or "").strip().lower()
+    return text if text in methods_prompt.CONFIDENCES else "low"
 
 
 def _kind(value) -> str:
@@ -195,7 +290,7 @@ def _found(quote: str, paragraph_id: str, index: dict[str, str], whole: str) -> 
     protect a pointer.
     """
     needle = _normalise(quote)
-    if not needle:
+    if len(needle) < MIN_QUOTE_CHARS:      # a few words prove nothing
         return False
     named = index.get(paragraph_id)
     if named and needle in named:

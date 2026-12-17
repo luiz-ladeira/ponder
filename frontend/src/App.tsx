@@ -29,6 +29,8 @@ import DatabasePanel from './components/DatabasePanel'
 import StatementsDatabasePanel from './components/StatementsDatabasePanel'
 import Footer from './components/Footer'
 import Console from './components/Console'
+import ItemControls from './components/ItemControls'
+import { KePage } from './components/KeTab'
 import ProjectConsole from './components/ProjectConsole'
 import ProjectSettings from './components/ProjectSettings'
 import JobProgress from './components/JobProgress'
@@ -324,6 +326,24 @@ export default function App() {
     )
   }
 
+  // #/ke/<ke_id> is that key event's own page, as #/project/<id> is a project's.
+  if (route === 'ke') {
+    const backToKes = () => { setView('console'); navigate('console', ['kes']) }
+    return (
+      <>
+        <div style={{ background: '#1f2328', padding: '8px 22px', display: 'flex',
+                      alignItems: 'center', gap: 8 }}>
+          <strong style={{ color: 'white', cursor: 'pointer' }} onClick={backToKes}>{APP_NAME}</strong>
+          <div style={{ marginLeft: 'auto' }}><PlatformStatus onOpenJob={openJob} /></div>
+        </div>
+        <main style={{ maxWidth: 900, margin: '0 auto', padding: '24px 22px 60px' }}>
+          <KePage keId={routeParams[0] || ''} onBack={backToKes} />
+        </main>
+        <Footer />
+      </>
+    )
+  }
+
   // The console is its own shell — its own left bar, no KER navigation — so
   // it is returned here rather than inside the app layout below.
   if (view === 'console') {
@@ -472,9 +492,15 @@ export default function App() {
               </div>
             )}
             {view === 'evaluation' && evalId && (
-              <ErrorBoundary>
-                <EvaluationPanel beforeStart={(go) => void withKeys(go)} evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
-              </ErrorBoundary>
+              <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+                <ItemControls kind="evaluation" id={evalId}
+                  onDeleted={() => { setEvalId(null); setView('entry') }} />
+                <div style={{ flex: 1, minHeight: 0 }}>
+                  <ErrorBoundary>
+                    <EvaluationPanel beforeStart={(go) => void withKeys(go)} evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
+                  </ErrorBoundary>
+                </div>
+              </div>
             )}
             {view === 'prompts' && (
               <div style={{ height: '100%', overflowY: 'auto', padding: '1.5rem' }}>

@@ -23,13 +23,19 @@ from __future__ import annotations
 
 from typing import Callable
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 
 from backend.catalogue import authority as auth
+from backend.catalogue import coverage as coverage_view
+from backend.catalogue import curation
 from backend.catalogue import methods as m
+from backend.catalogue import paper_extraction
 from backend.catalogue import scope
 from backend.catalogue import seed_methods2aop as seed
 from backend.catalogue import sources as src
+from backend.catalogue import user_methods
+from backend.catalogue import visibility as vis
 
 #: The authority floor every read route applies unless the caller asks for a
 #: weaker one AND is allowed to.
@@ -42,10 +48,56 @@ DRAFT_FLOOR = "ponder_llm_proposed"
 _DRAFT_RIGHTS = ("full", "curator")
 
 
+class Decision(BaseModel):
+    """A reviewer's decision on a proposed method (accept, reject or edit)."""
+    decision: str
+    note: str = ""
+    edits: dict[str, str] = Field(default_factory=dict)
+    relevance: str | None = None
+
+
+class CustomMethod(BaseModel):
+    """A method typed by hand. Every field is optional on edit; the server checks the rest."""
+    title: str | None = None
+    description: str | None = None
+    measurement_principle: str | None = None
+    analyte: str | None = None
+    sample_matrix: str | None = None
+    test_system: str | None = None
+    detection_technology: str | None = None
+    limit_of_detection: str | None = None
+    limit_of_quantification: str | None = None
+    controls: str | None = None
+    study_type: str | None = None
+    validation_state: str | None = None
+    source_kind: str | None = None
+    source_doi: str | None = None
+    source_url: str | None = None
+    source_basis: str | None = None
+    quote: str | None = None
+    ke_ids: list[str] | None = None
+    visibility: str = "private"
+    project_ids: list[str] = Field(default_factory=list)
+    consent: bool = False
+
+    def fields(self) -> dict:
+        """The method's own fields that were sent."""
+        skip = {"ke_ids", "visibility", "project_ids", "consent"}
+        return {k: v for k, v in self.model_dump().items() if k not in skip and v is not None}
+
+
+class Visibility(BaseModel):
+    visibility: str
+    project_ids: list[str] = Field(default_factory=list)
+    consent: bool = False
+
+
 def _links(conn, method_id: str) -> list[dict]:
+    # A rejected link is a decision somebody made; no list shows it again.
     rows = conn.execute(
         "SELECT ke_id, relation, polarity, relevance, status, direction "
-        "FROM method_ke_link WHERE method_id=? ORDER BY ke_id", [method_id]).fetchall()
+        "FROM method_ke_link WHERE method_id=? AND status<>'rejected' ORDER BY ke_id",
+        [method_id]).fetchall()
     keys = ("ke_id", "relation", "polarity", "relevance", "status", "direction")
     return [dict(zip(keys, r)) for r in rows]
 
@@ -69,6 +121,11 @@ def _may_see_drafts(request: Request, store) -> bool:
         return True
     return any(p.get("rights") in _DRAFT_RIGHTS
                for p in store.list_projects(caller.user_id))
+
+
+def _viewer(request: Request, store) -> vis.Viewer:
+    """Who is asking, for the one visibility filter every read below goes through."""
+    return vis.viewer_of(getattr(request.state, "caller", None), _member_projects(request, store))
 
 
 def _matches(row: dict, f: dict) -> bool:
@@ -97,7 +154,8 @@ def _matches(row: dict, f: dict) -> bool:
 
 
 def _scoped(conn, ke_scope: dict[str, dict], inside: set[str], *, floor: str,
-            whole: bool = False) -> list[dict]:
+            whole: bool = False, viewer: vis.Viewer | None = None,
+            all_kes: dict[str, dict] | None = None) -> list[dict]:
     """Method rows linked to at least one key event of ``ke_scope``.
 
     ``whole`` is the platform administrator's reading: every catalogue row, with
@@ -106,26 +164,39 @@ def _scoped(conn, ke_scope: dict[str, dict], inside: set[str], *, floor: str,
     A link to a key event nobody has assessed is dropped, and a method left with
     no link is dropped with it: the catalogue lists only assessed key events.
     ``inside`` is the subset of those key events the reader may read quotes for.
+
+    A row ``viewer`` may not see is left out. ``all_kes`` (every key event with its
+    title) lets a user-entered row that was shared with the reader show all its
+    links: sharing it is the exception to the "assessed key events only" rule.
     """
     attribution = seed.attribution_lines()
     out = []
     for (method_id,) in conn.execute(
             "SELECT id FROM catalogue_method WHERE share_state<>'rejected' "
             "ORDER BY public_id").fetchall():
+        if not vis.visible(conn, method_id, viewer):
+            continue
         row = m.read_method(conn, method_id)
         kept = auth.filter_exportable([row], floor=floor)
         if not kept:
             continue
         row = kept[0]
+        shared = row["origin"] == vis.USER_ENTERED and all_kes is not None
+        known_kes = all_kes if shared else ke_scope
+        mine = row["origin"] == vis.USER_ENTERED and bool(viewer and viewer.user_id
+                                                         and row["created_by"] == viewer.user_id)
         links = []
         for link in _links(conn, method_id):
-            if link["ke_id"] in ke_scope or whole:
-                known = ke_scope.get(link["ke_id"], {})
+            if link["ke_id"] in known_kes or whole:
+                known = known_kes.get(link["ke_id"], {})
                 links.append(dict(link, ke_title=known.get("title", ""),
                                   ke_level=known.get("level", "")))
         if not links and not whole:
             continue
-        row = scope.cut_quotes(conn, row, inside=whole or any(l["ke_id"] in inside for l in links))
+        row["field_quotes"] = m.field_quotes_of(conn, method_id, viewer)
+        row = scope.cut_quotes(conn, row, inside=whole or mine or any(
+            l["ke_id"] in inside for l in links))
+        row = vis.present(row, viewer)
         row["links"] = links
         row["source_licence"] = scope.source_licence_of(conn, method_id)
         row["test_systems"] = m.test_systems_of(conn, method_id)
@@ -143,9 +214,73 @@ def _facets(rows: list[dict]) -> dict:
     }
 
 
+def _ker_key_events(record) -> list[dict]:
+    """The two key events of an assessed relationship: id and title, nothing else of theirs."""
+    out = []
+    for end in (record.upstream_ke, record.downstream_ke):
+        ke_id = getattr(end, "aop_wiki_id", None) or getattr(end, "id", "")
+        if ke_id:
+            out.append({"id": str(ke_id), "title": getattr(end, "title", "") or ""})
+    return out
+
+
+def _cited_pmcids(store, eval_id: str, request: Request) -> list[str]:
+    """The papers an assessment cites, from its statements' evidence."""
+    from backend.store import claim_links
+    pmcids = {s.span.pmcid for s in store.get_statements(eval_id) if s.span}
+    caller = getattr(request.state, "caller", None)
+    for use in claim_links.card_evidence(
+            store.conn, eval_id, store.visible_project_ids(caller)).values():
+        pmcids.update(p["pmcid"] for p in use["papers"])
+    return sorted(pmcids)
+
+
+def _read_papers(pmcids: list[str], metadata: list[dict]) -> list[dict]:
+    """The papers' text from the caller's session cache: what the assessment already read.
+
+    Nothing is fetched. A paper no longer in the cache is left out (the caller is told).
+    """
+    from backend.api.caller_key import CURRENT_SESSION_DIGEST, CURRENT_USER_ID
+    from backend.retrieval import fulltext_cache
+    from backend.retrieval.jats import JatsChunker
+    workspace = fulltext_cache.workspace_for(
+        CURRENT_SESSION_DIGEST.get() or None, CURRENT_USER_ID.get() or None)
+    if workspace is None:
+        return []
+    by_pmcid = {md.get("pmcid"): md for md in metadata or []}
+    papers = []
+    for pmcid in pmcids:
+        xml = workspace.get(pmcid)
+        if not xml:
+            continue
+        md = by_pmcid.get(pmcid) or {}
+        papers.append({"pmcid": pmcid, "xml": xml, "licence": workspace.licence(pmcid).value,
+                       "pmid": md.get("pmid"), "doi": md.get("doi"), "title": md.get("title"),
+                       "paragraphs": JatsChunker().chunk(pmcid, xml)})
+    return papers
+
+
+def _default_call_model():
+    """``(call, model name)`` on the caller's key, or ``None`` with no key configured."""
+    from backend.api.caller_key import CURRENT_API_KEY
+    from backend.api.settings_mgr import get_model
+    from backend.llm_provider import api_key, make_client
+    key = CURRENT_API_KEY.get() or api_key()
+    if not key:
+        return None
+    model = get_model("extraction")
+    return paper_extraction.model_caller(make_client(key), model), model
+
+
 def make_catalogue_router(get_store: Callable[[], object],
-                          current_caller=None) -> APIRouter:
-    """Build the catalogue router over the application's live store."""
+                          current_caller=None,
+                          get_call_model: Callable[[], tuple | None] | None = None) -> APIRouter:
+    """Build the catalogue router over the application's live store.
+
+    ``get_call_model()`` returns ``(call, model name)`` for the extraction route, or
+    ``None`` when no model is configured; the default uses the caller's own key.
+    """
+    get_call_model = get_call_model or _default_call_model
     router = APIRouter(prefix="/catalogue", tags=["catalogue"])
 
     def _conn():
@@ -217,17 +352,22 @@ def make_catalogue_router(get_store: Callable[[], object],
         if limit > 500:
             raise HTTPException(400, "limit is capped at 500 rows per page.")
         visible = list(_visible_kes(conn, request))
-        if not visible:
-            return {"methods": [], "limit": limit, "offset": offset}
+        viewer = _viewer(request, get_store())
+        seen, seen_params = vis.clause(viewer)
         marks = ",".join("?" for _ in visible)
+        in_scope = (f"m.id IN (SELECT method_id FROM method_ke_link WHERE ke_id IN ({marks})) OR "
+                    if visible else "")
         ids = conn.execute(
-            "SELECT id FROM catalogue_method WHERE id IN (SELECT method_id FROM "
-            f"method_ke_link WHERE ke_id IN ({marks})) ORDER BY public_id "
-            "LIMIT ? OFFSET ?", [*visible, limit, offset]).fetchall()
+            f"SELECT m.id FROM catalogue_method m WHERE ({in_scope}m.origin = 'user_entered') "
+            f"AND {seen} ORDER BY m.public_id LIMIT ? OFFSET ?",
+            [*visible, *seen_params, limit, offset]).fetchall()
         rows = [m.read_method(conn, i[0]) for i in ids]
-        # Every key event in scope is one of the caller's own projects (D1 C,
-        # narrowed 2026-12-17), so the stored quote is theirs to read.
-        kept = [scope.cut_quotes(conn, r, inside=True)
+        # An extracted row is listed for a key event in the caller's own projects (D1 C,
+        # narrowed 2026-12-17), so the stored quote is theirs to read. A user-entered
+        # row is cut for everybody but its author.
+        kept = [vis.present(scope.cut_quotes(
+                    conn, r, inside=r["origin"] != vis.USER_ENTERED or r["created_by"] == viewer.user_id),
+                    viewer)
                 for r in auth.filter_exportable(rows, floor=authority_floor)]
         return {"methods": kept, "limit": limit, "offset": offset}
 
@@ -239,11 +379,14 @@ def make_catalogue_router(get_store: Callable[[], object],
         # still resolves, as it always did.
         found = conn.execute("SELECT id FROM catalogue_method WHERE id=? OR public_id=?",
                              [method_id, method_id]).fetchone()
+        viewer = _viewer(request, get_store())
         row = m.read_method(conn, found[0]) if found else None
-        if row is None:
+        if row is None or not vis.visible(conn, row["id"], viewer):
             raise HTTPException(404, f"No method {method_id}.")
         method_id = row["id"]
-        assessed = _visible_kes(conn, request)
+        user_row = row["origin"] == vis.USER_ENTERED
+        # A user-entered row that was shared with the reader shows all its key events.
+        assessed = scope.assessed_kes(conn, None) if user_row else _visible_kes(conn, request)
         links = [dict(l, ke_title=assessed[l["ke_id"]]["title"],
                       ke_level=assessed[l["ke_id"]]["level"])
                  for l in _links(conn, method_id) if l["ke_id"] in assessed]
@@ -256,10 +399,15 @@ def make_catalogue_router(get_store: Callable[[], object],
             raise HTTPException(
                 403, "This row is below the requested authority floor; it is a "
                      "draft nobody has confirmed.")
-        method = scope.cut_quotes(conn, visible[0], inside=True)
+        mine = user_row and row["created_by"] == viewer.user_id
+        method = vis.present(scope.cut_quotes(conn, visible[0], inside=mine or not user_row), viewer)
         if method.get("seed_key"):
             method["attribution"] = seed.attribution_lines()
         method["source_licence"] = scope.source_licence_of(conn, method_id)
+        method["field_quotes"] = m.field_quotes_of(conn, method_id, viewer)
+        provenance = m.provenance_of(conn, "catalogue_method", method_id)
+        if user_row and not mine:
+            provenance = [dict(p, agent="") for p in provenance]
         return {"method": method,
                 "missing_required": m.missing_required(conn, method_id),
                 "test_systems": m.test_systems_of(conn, method_id),
@@ -268,10 +416,12 @@ def make_catalogue_router(get_store: Callable[[], object],
                 # Links to key events that a project has assessed. A key event
                 # nobody has assessed is not listed by the catalogue.
                 "links": links,
-                "provenance": m.provenance_of(conn, "catalogue_method", method_id)}
+                "provenance": provenance,
+                # The author, or the owner of a project it is shared into, may edit or remove it.
+                "can_change": user_row and user_methods.may_change(conn, row, viewer.user_id)}
 
     @router.get("/reference-methods")
-    def reference_methods():
+    def reference_methods(request: Request):
         """The Methods2AOP reference methods: links, not tied to any key event (D2).
 
         Read for a person who wants to browse methods before any assessment
@@ -281,9 +431,10 @@ def make_catalogue_router(get_store: Callable[[], object],
         """
         conn = _conn()
         rows = []
+        seen, seen_params = vis.clause(_viewer(request, get_store()))
         for (method_id,) in conn.execute(
-                "SELECT id FROM catalogue_method WHERE seed_key IS NOT NULL "
-                "ORDER BY public_id").fetchall():
+                f"SELECT m.id FROM catalogue_method m WHERE m.seed_key IS NOT NULL AND {seen} "
+                "ORDER BY m.public_id", seen_params).fetchall():
             row = m.read_method(conn, method_id)
             if not auth.filter_exportable([row], floor=DEFAULT_FLOOR):
                 continue
@@ -319,7 +470,9 @@ def make_catalogue_router(get_store: Callable[[], object],
         ke_scope = _visible_kes(conn, request)
         caller = getattr(request.state, "caller", None)
         rows = _scoped(conn, ke_scope, set(ke_scope), floor=floor,
-                       whole=bool(getattr(caller, "is_admin", False)))
+                       whole=bool(getattr(caller, "is_admin", False)),
+                       viewer=_viewer(request, get_store()),
+                       all_kes=scope.assessed_kes(conn, None))
         filters = {"ke": ke, "level": level, "system": system, "method_kind": method_kind,
                    "study_type": study_type, "guideline": guideline}
         return {"methods": [r for r in rows if _matches(r, filters)],
@@ -339,7 +492,7 @@ def make_catalogue_router(get_store: Callable[[], object],
         member = bool(getattr(request.state, "rights", None)) or bool(
             getattr(caller, "is_admin", False))
         rows = _scoped(conn, ke_scope, set(ke_scope) if member else set(),
-                       floor=DEFAULT_FLOOR)
+                       floor=DEFAULT_FLOOR, viewer=_viewer(request, get_store()))
         groups = []
         for ke_id, info in sorted(ke_scope.items(), key=lambda kv: (len(kv[0]), kv[0])):
             groups.append({
@@ -357,20 +510,198 @@ def make_catalogue_router(get_store: Callable[[], object],
         conn = _conn()
         if str(ke_id) not in _visible_kes(conn, request):
             raise HTTPException(404, f"No assessed key event {ke_id} in your projects.")
+        viewer = _viewer(request, get_store())
         try:
             rows = m.methods_for_ke(conn, ke_id, polarity=polarity,
                                     relevance=relevance,
-                                    authority_floor=authority_floor)
+                                    authority_floor=authority_floor, viewer=viewer)
         except m.UnknownTerm as exc:
             raise HTTPException(400, str(exc)) from None
-        rows = [scope.cut_quotes(conn, r, inside=True) for r in rows]
+        rows = [scope.cut_quotes(conn, r, inside=r.get("own", True)) for r in rows]
         return {"key_event": ke_id, "methods": rows,
-                "census": m.polarity_census(conn, ke_id)}
+                "census": m.polarity_census(conn, ke_id, viewer)}
 
     @router.get("/sources")
     def list_sources():
         conn = _conn()
         return {"sources": src.all_sources(conn),
                 "licence_audit": src.licence_audit(conn)}
+
+    # ── proposing, curating, coverage and export (catalogue phases 3 to 5) ──────
+
+    @router.post("/evaluations/{eval_id}/extract")
+    def extract_methods(eval_id: str, request: Request):
+        """Propose methods from the papers this assessment cited (draft rows only).
+
+        Reads the text the assessment already read, from the caller's session cache; a
+        paper no longer there is listed under ``unavailable`` and is not fetched. Every
+        row enters as a draft that a reviewer accepts, edits or rejects.
+        """
+        store = get_store()
+        conn = _conn()
+        record = store.get_evaluation(eval_id)
+        if not record:
+            raise HTTPException(404, "Evaluation not found.")
+        key_events = _ker_key_events(record)
+        if not key_events:
+            raise HTTPException(409, "This assessment names no key event to link methods to.")
+        model = get_call_model()
+        if model is None:
+            raise HTTPException(503, "No LLM API key is configured, so no methods can be proposed.")
+        cited = _cited_pmcids(store, eval_id, request)
+        papers = _read_papers(cited, record.articles_metadata)
+        found = {p["pmcid"] for p in papers}
+        call, model_name = model
+        report = paper_extraction.extract_papers(
+            conn, papers=papers, key_events=key_events, call_model=call, model_name=model_name)
+        report["unavailable"] = [p for p in cited if p not in found]
+        report["key_events"] = [k["id"] for k in key_events]
+        return report
+
+    @router.get("/projects/{project_id}/drafts")
+    def drafts(project_id: str, request: Request):
+        """Drafts waiting for a reviewer, under the key events this project assessed."""
+        return {"project_id": project_id,
+                "proposals": curation.proposals(_conn(), scope.assessed_kes(_conn(), [project_id]),
+                                                _viewer(request, get_store()))}
+
+    @router.post("/projects/{project_id}/methods/{method_id}/decision")
+    def decide(project_id: str, method_id: str, body: Decision, request: Request):
+        """Accept, reject or edit a proposed method, in the name of the caller."""
+        conn = _conn()
+        caller = getattr(request.state, "caller", None)
+        user_id = getattr(caller, "user_id", "") or getattr(caller, "id", "")
+        ke_ids = set(scope.assessed_kes(conn, [project_id]))
+        row = conn.execute("SELECT id FROM catalogue_method WHERE id=? OR public_id=?",
+                           [method_id, method_id]).fetchone()
+        if row is None or not vis.visible(conn, row[0], _viewer(request, get_store())):
+            raise HTTPException(404, f"No method {method_id}.")
+        mine = conn.execute("SELECT 1 FROM catalogue_method WHERE id=? AND origin='user_entered' "
+                            "AND created_by=?", [row[0], user_id]).fetchone()
+        if mine and body.decision == "accept":
+            raise HTTPException(403, "A method you typed is reviewed by somebody else.")
+        try:
+            method = curation.decide(
+                conn, row[0], ke_ids, decision=body.decision, user_id=user_id,
+                note=body.note, edits=body.edits or None, relevance=body.relevance)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from None
+        except m.IncompleteMethod as exc:
+            raise HTTPException(422, {"message": str(exc),
+                                      "missing_required": m.missing_required(conn, row[0])}) from None
+        except (ValueError, m.UnknownTerm) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"method": method, "missing_required": m.missing_required(conn, row[0])}
+
+    @router.get("/projects/{project_id}/coverage")
+    def project_coverage(project_id: str, request: Request):
+        """Which key events of this project have a method on record, by level."""
+        conn = _conn()
+        return {"project_id": project_id,
+                **coverage_view.coverage(conn, scope.assessed_kes(conn, [project_id]),
+                                         _viewer(request, get_store()))}
+
+    @router.get("/projects/{project_id}/export")
+    def project_export(project_id: str, request: Request, format: str = "csv",
+                       include_drafts: bool = False):
+        """The project's methods as CSV, JSON or the EMOD-named view.
+
+        Quotes are cut by the licence of their paper; drafts are left out unless a
+        curator asks for them.
+        """
+        from backend.export import catalogue_export as export
+        if format not in ("csv", "json", "emod"):
+            raise HTTPException(400, "format must be csv, json or emod.")
+        if include_drafts and not _may_see_drafts(request, get_store()):
+            raise HTTPException(403, "Draft rows are for curators and above.")
+        conn = _conn()
+        rows = export.project_rows(conn, scope.assessed_kes(conn, [project_id]),
+                                   include_drafts=include_drafts,
+                                   viewer=_viewer(request, get_store()))
+        if format == "csv":
+            return Response(export.project_csv(rows), media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="ponder-methods-{project_id}.csv"'})
+        if format == "emod":
+            return export.project_emod(conn, rows)
+        return {"project_id": project_id, "methods": rows}
+
+    # ── custom methods: typed by hand, private until the author says otherwise ──
+
+    def _user_id(request: Request) -> str:
+        caller = getattr(request.state, "caller", None)
+        user_id = getattr(caller, "user_id", "") or ""
+        if not user_id:
+            raise HTTPException(401, "Sign in to enter a method.")
+        return user_id
+
+    def _own_ke_ids(conn, request: Request, ke_ids: list[str]) -> list[str]:
+        """The key events picked, each one of the caller's own projects'."""
+        allowed = scope.assessed_kes(conn, _member_projects(request, get_store()))
+        unknown = [k for k in ke_ids if str(k) not in allowed]
+        if unknown:
+            raise HTTPException(400, f"Not a key event of your projects: {', '.join(unknown)}.")
+        return [str(k) for k in ke_ids]
+
+    def _own_project_ids(request: Request, project_ids: list[str]) -> list[str]:
+        mine = _member_projects(request, get_store())
+        if mine is not None and any(p not in mine for p in project_ids):
+            raise HTTPException(403, "You can share a method only with projects you belong to.")
+        return project_ids
+
+    def _custom(call, *args, **kwargs):
+        try:
+            return call(*args, **kwargs)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from None
+        except (ValueError, m.UnknownTerm) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    def _shown(conn, method_id: str, request: Request) -> dict:
+        viewer = _viewer(request, get_store())
+        return vis.present(m.read_method(conn, method_id), viewer)
+
+    @router.post("/projects/{project_id}/custom-methods")
+    def create_custom_method(project_id: str, body: CustomMethod, request: Request):
+        """Enter a method by hand, in the name of the caller. Private unless asked otherwise."""
+        conn = _conn()
+        user_id = _user_id(request)
+        ke_ids = _own_ke_ids(conn, request, body.ke_ids or [])
+        projects = _own_project_ids(request, body.project_ids)
+        if body.visibility == "projects" and not projects:
+            raise HTTPException(400, "Pick the projects to share the method with.")
+        if body.visibility == "platform" and not body.consent:
+            raise HTTPException(400, "Sharing with the whole platform needs your consent "
+                                f"to the {user_methods.CONTRIBUTION_LICENCE} licence.")
+        row = _custom(user_methods.create, conn, body.fields(), user_id=user_id, ke_ids=ke_ids)
+        if body.visibility != "private":
+            _custom(user_methods.set_visibility, conn, row["id"], body.visibility,
+                    user_id=user_id, project_ids=projects, consent=body.consent)
+        return {"method": _shown(conn, row["id"], request)}
+
+    @router.patch("/custom-methods/{method_id}")
+    def edit_custom_method(method_id: str, body: CustomMethod, request: Request):
+        """Change a method the caller typed (or that was shared into a project they own)."""
+        conn = _conn()
+        user_id = _user_id(request)
+        ke_ids = None if body.ke_ids is None else _own_ke_ids(conn, request, body.ke_ids)
+        _custom(user_methods.edit, conn, method_id, body.fields(), user_id=user_id, ke_ids=ke_ids)
+        return {"method": _shown(conn, method_id, request)}
+
+    @router.post("/custom-methods/{method_id}/visibility")
+    def set_custom_visibility(method_id: str, body: Visibility, request: Request):
+        """Make a custom method private, share it with projects, or with the whole platform."""
+        conn = _conn()
+        user_id = _user_id(request)
+        projects = _own_project_ids(request, body.project_ids)
+        _custom(user_methods.set_visibility, conn, method_id, body.visibility,
+                user_id=user_id, project_ids=projects, consent=body.consent)
+        return {"method": _shown(conn, method_id, request)}
+
+    @router.delete("/custom-methods/{method_id}")
+    def delete_custom_method(method_id: str, request: Request):
+        """Delete a private, unlinked method; withdraw any other (content removed, tombstone kept)."""
+        conn = _conn()
+        outcome = _custom(user_methods.remove, conn, method_id, user_id=_user_id(request))
+        return {"outcome": outcome}
 
     return router

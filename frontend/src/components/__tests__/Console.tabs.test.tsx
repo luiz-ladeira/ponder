@@ -17,7 +17,7 @@ vi.mock('axios', () => {
 
 import axios from 'axios'
 import Console from '../Console'
-import KeTab, { assessmentLabel, latestPerKe, ratingSummary, type KeRow } from '../KeTab'
+import KeTab, { KePage, assessmentLabel, ratingSummary, type KeRow } from '../KeTab'
 import type { SessionState, User } from '../../session'
 
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
@@ -38,8 +38,8 @@ function session(user: User = ADMIN, signOut = async () => undefined): SessionSt
 }
 
 const KE_ROWS: KeRow[] = [
-  { id: 'k-old', ke_id: '398', version: 1, complete: false, created_at: '2026-11-01',
-    title: 'Cell activation', level: 'Cellular' },
+  { id: '', ke_id: '1700', version: 0, complete: false, title: 'Increase, Liver injury',
+    level: 'Organ', aops: ['277'], kers: ['2002'], projects: [{ id: 'p1', name: 'Legacy' }] },
   { id: 'k-new', ke_id: '398', version: 2, complete: true, created_at: '2026-12-01',
     title: 'Cell activation', short_name: 'Activation', level: 'Cellular', n_statements: 14,
     ratings: { description: 'High', sex_applicability: 'Low', life_stage_applicability: 'High' },
@@ -55,7 +55,7 @@ beforeEach(() => {
     if (url === '/api/admin/overview') return Promise.resolve({ data: { users: [], projects: [], evaluations: [] } })
     if (url === '/api/projects') return Promise.resolve({ data: { projects: [] } })
     if (url === '/api/evaluations') return Promise.resolve({ data: [] })
-    if (url === '/api/ke-evals') return Promise.resolve({ data: KE_ROWS })
+    if (url === '/api/kes') return Promise.resolve({ data: KE_ROWS })
     if (url === '/api/aops') return Promise.resolve({ data: [
       { id: 'aop-1', aop_id: '42', title: 'An AOP', version: 1, n_kers: 2, n_done: 2,
         project_id: 'p9', project_name: 'Liver project', created_at: '2026-12-01' }] })
@@ -159,34 +159,52 @@ describe('the AOP tab', () => {
                     onOpenEvaluation={() => undefined} onOpenAop={onOpenAop} />)
     await user.click(screen.getByRole('button', { name: 'AOPs' }))
     expect(await screen.findByText('Liver project')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
     await user.click(screen.getByRole('link', { name: /Open the AOP An AOP/ }))
     expect(onOpenAop).toHaveBeenCalledWith(expect.objectContaining({ id: 'aop-1', project_id: 'p9' }))
   })
 })
 
 describe('the KE tab', () => {
-  it('shows one row per key event, its latest assessment, and the count', async () => {
+  it('shows one row per key event, including those only in a KER or AOP, and the count', async () => {
     const user = userEvent.setup()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
     await user.click(screen.getByRole('button', { name: 'KEs' }))
-    expect(await screen.findAllByTestId('ke-row')).toHaveLength(2)
-    expect(screen.getByTestId('ke-row-count').textContent).toContain('2 of 2')
-    expect(get).toHaveBeenCalledWith('/api/ke-evals')
+    expect(await screen.findAllByTestId('ke-row')).toHaveLength(3)
+    expect(screen.getByTestId('ke-row-count').textContent).toContain('3 assessments in 3 key events')
+    expect(screen.getByText('AOP 277, KER 2002')).toBeTruthy()
+    expect(get).toHaveBeenCalledWith('/api/kes')
   })
 
-  it('opens a key event: structure, Ponder text, ratings, and methods as links only', async () => {
+  it('Open goes to the key event\'s own address', async () => {
     const user = userEvent.setup()
     render(<KeTab rows={KE_ROWS} />)
+    await user.click(screen.getByRole('button', { name: 'Table' }))
     await user.click(screen.getByRole('button', { name: 'Open key event 398' }))
-    expect(await screen.findByText('Drafted by Ponder.')).toBeTruthy()
-    expect(screen.getByText('Level of biological organisation')).toBeTruthy()
-    expect(screen.getByText('Cellular')).toBeTruthy()
-    // Not repeated as text: the measurement prose, and any structured AOP-Wiki term.
-    expect(screen.queryByText(/must not be repeated/)).toBeNull()
-    expect(screen.queryByText('AOP-Wiki term')).toBeNull()
-    const link = await screen.findByRole('link', { name: 'hCLAT assay' })
-    expect(link.getAttribute('href')).toBe('#/console/methods/PM00001A')
+    expect(window.location.hash).toBe('#/ke/398')
+  })
+
+  it('opens the KE tab at #/console/kes', async () => {
+    window.location.hash = '#/console/kes'
+    render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
+                    onOpenEvaluation={() => undefined} />)
+    expect(await screen.findAllByTestId('ke-row')).toHaveLength(3)
+  })
+
+  it('gives a key event the row actions, and disables the reports of one without an assessment', async () => {
+    const user = userEvent.setup()
+    render(<KeTab rows={KE_ROWS} isAdmin projects={[{ id: 'p1', name: 'Skin project' }]} />)
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    const [bare, assessed] = screen.getAllByTestId('ke-row')
+    for (const label of ['Open', 'PDF', 'TXT', 'Log']) {
+      expect(within(bare).getByText(label)).toBeTruthy()
+      expect(within(assessed).getByText(label)).toBeTruthy()
+    }
+    expect(within(bare).getByText('PDF').getAttribute('aria-disabled')).toBe('true')
+    expect(within(assessed).getByText('TXT').getAttribute('href')).toBe('/api/ke-eval/k-new/report?format=md')
+    expect(within(assessed).getByText('Log').getAttribute('href')).toBe('/api/ke-eval/k-new/session-log')
+    expect(within(assessed).getByText('Edit')).toBeTruthy()
   })
 
   it('says why it is empty, and filters', async () => {
@@ -199,11 +217,46 @@ describe('the KE tab', () => {
     expect(screen.getAllByTestId('ke-row')).toHaveLength(1)
   })
 
-  it('keeps the latest version per key event and writes states in words', () => {
-    expect(latestPerKe(KE_ROWS).map((r) => r.id)).toEqual(['k-3', 'k-new'])
+  it('writes states in words', () => {
+    expect(assessmentLabel(KE_ROWS[0])).toBe('not assessed on its own')
     expect(assessmentLabel(KE_ROWS[1])).toBe('complete')
     expect(assessmentLabel(KE_ROWS[2])).toBe('partial, 1 topic failed')
     expect(ratingSummary(KE_ROWS[1].ratings)).toBe('2 high, 1 low')
     expect(ratingSummary(undefined)).toBe('none rated')
+  })
+})
+
+describe('the key event page', () => {
+  it('shows a key event with no assessment of its own, no methods, and a way back', async () => {
+    const user = userEvent.setup()
+    const back = vi.fn()
+    get.mockImplementation((url: string) => Promise.resolve({
+      data: url === '/api/kes' ? KE_ROWS
+        : url.startsWith('/api/catalogue/key-events/') ? { methods: [] } : {} }))
+    render(<KePage keId="1700" onBack={back} />)
+    expect(await screen.findByText(/has not been assessed on its own/)).toBeTruthy()
+    expect(await screen.findByText('No methods recorded for this key event yet.')).toBeTruthy()
+    expect(get.mock.calls.some(([u]) => String(u).startsWith('/api/ke-eval/'))).toBe(false)
+    expect(screen.getByText('PDF').getAttribute('aria-disabled')).toBe('true')
+    await user.click(screen.getByRole('button', { name: '\u2190 All key events' }))
+    expect(back).toHaveBeenCalled()
+  })
+
+  it('shows structure, Ponder text, ratings, actions, and methods as links only', async () => {
+    render(<KePage keId="398" onBack={() => undefined} />)
+    expect(await screen.findByText('Drafted by Ponder.')).toBeTruthy()
+    expect(screen.getByText('Level of biological organisation')).toBeTruthy()
+    expect(screen.getByText('Cellular')).toBeTruthy()
+    expect(screen.getByText('PDF').getAttribute('href')).toBe('/api/ke-eval/k-new/report?format=html')
+    // Not repeated as text: the measurement prose, and any structured AOP-Wiki term.
+    expect(screen.queryByText(/must not be repeated/)).toBeNull()
+    expect(screen.queryByText('AOP-Wiki term')).toBeNull()
+    const link = await screen.findByRole('link', { name: 'hCLAT assay' })
+    expect(link.getAttribute('href')).toBe('#/console/methods/PM00001A')
+  })
+
+  it('says so when the key event is not in the caller\'s projects', async () => {
+    render(<KePage keId="nope" onBack={() => undefined} />)
+    expect(await screen.findByRole('alert')).toBeTruthy()
   })
 })

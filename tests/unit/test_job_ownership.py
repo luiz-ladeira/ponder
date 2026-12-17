@@ -229,3 +229,52 @@ def test_signing_out_aborts_the_users_running_jobs_and_only_theirs(world):
     assert world["app"]._jobs[mine]["cancelled"] is True
     assert world["app"]._jobs[mine]["status"] == "cancelled"
     assert world["app"]._jobs["J2"]["status"] == "running"
+
+
+def test_the_average_time_counts_only_completed_assessments(world):
+    """Only a stored run carries a duration; the average ignores everything else."""
+    import json
+    c = world["c"]
+    app = world["app"]
+    assert c.get("/jobs", headers=world["admin"]).json()["avg_seconds"] is None
+    con = app._store.conn
+    for i, d in enumerate((600.0, 1200.0, None)):
+        payload = {"duration_seconds": d} if d is not None else {}
+        con.execute(
+            "INSERT INTO evaluations (id, ker_id, version, snapshot_ver, payload, created_at) "
+            "VALUES (?, ?, 1, 's', ?, now())", [f"T{i}", f"K{i}", json.dumps(payload)])
+    body = c.get("/jobs", headers=world["admin"]).json()
+    assert body["n_timed"] == 2 and body["avg_seconds"] == 900.0
+
+
+def _reassess(world, monkeypatch, eval_id, *, cancel=False):
+    import asyncio
+
+    import backend.assessment as assessment
+    app = world["app"]
+    monkeypatch.setattr(assessment, "derive_ratings", lambda record, **_k: None)
+    monkeypatch.setattr(assessment, "run_topics", lambda record, **_k: None)
+    app._jobs["R1"] = {"status": "queued", "progress": [], "error": None,
+                       "cancelled": cancel, "evaluation_id": eval_id}
+    asyncio.run(app._run_reassess_job("R1", eval_id))
+    return app._store.get_evaluation(eval_id).duration_seconds
+
+
+def test_a_completed_reassessment_replaces_the_stored_duration(world, monkeypatch):
+    from tests.unit.test_statement_bank import _record
+    store = world["app"]._store
+    rec = _record("EV-D", "1688")
+    rec.duration_seconds = 9999.0
+    store.save_evaluation(rec)
+    new = _reassess(world, monkeypatch, "EV-D")
+    assert new is not None and new < 60
+    avg = world["c"].get("/jobs", headers=world["admin"]).json()
+    assert avg["n_timed"] == 1 and avg["avg_seconds"] == round(new, 1)
+
+
+def test_a_cancelled_reassessment_keeps_the_old_duration(world, monkeypatch):
+    from tests.unit.test_statement_bank import _record
+    rec = _record("EV-E", "1688")
+    rec.duration_seconds = 500.0
+    world["app"]._store.save_evaluation(rec)
+    assert _reassess(world, monkeypatch, "EV-E", cancel=True) == 500.0

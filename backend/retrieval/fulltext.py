@@ -200,6 +200,13 @@ async def fetch_full_texts(
 #: fetched, chunked or grounded while the log says the pass ran.
 AXIS_RESERVE_FRACTION = 0.25
 BP_RELAXED_RESERVE_FRACTION = 0.20
+#: The counter-intent pass: genuine counters are rare, so a small share.
+COUNTER_RESERVE_FRACTION = 0.15
+
+
+def counter_slots(target_ft: int) -> int:
+    """Full-text slots the counter pass may take, out of the MAX_FULL_TEXT budget."""
+    return max(1, int(target_ft * COUNTER_RESERVE_FRACTION))
 
 
 def reserve_secondary_slots(
@@ -209,6 +216,7 @@ def reserve_secondary_slots(
     target_ft: int,
     *,
     progress: Callable[[str], None] | None = None,
+    counter_candidates: list | None = None,
 ) -> tuple[list, dict[str, str]]:
     """Order the candidate pool so every search arm reaches the fetch.
 
@@ -221,12 +229,15 @@ def reserve_secondary_slots(
     and interleaved ahead of the main tail, so the main pass keeps the first
     ``target_ft - len(reserved)`` slots and loses only its tail.
     """
-    from backend.retrieval.spec import SOURCE_BP_RELAXED, SOURCE_MAIN, SOURCE_AXIS
+    from backend.retrieval.spec import (
+        SOURCE_AXIS, SOURCE_BP_RELAXED, SOURCE_COUNTER, SOURCE_MAIN,
+    )
 
     sources: dict[str, str] = {}
     for pool, tag in ((main_candidates, SOURCE_MAIN),
                       (axis_candidates, SOURCE_AXIS),
-                      (bp_candidates, SOURCE_BP_RELAXED)):
+                      (bp_candidates, SOURCE_BP_RELAXED),
+                      (counter_candidates, SOURCE_COUNTER)):
         for cand in pool or []:
             pmcid = getattr(cand, "pmcid", None)
             if pmcid:
@@ -239,6 +250,9 @@ def reserve_secondary_slots(
     if bp_candidates:
         reserved.append(("date-relaxed plausibility", bp_candidates,
                          max(1, int(target_ft * BP_RELAXED_RESERVE_FRACTION))))
+    if counter_candidates:
+        reserved.append(("counter-intent", counter_candidates,
+                         counter_slots(target_ft)))
     if not reserved:
         return list(main_candidates), sources
 

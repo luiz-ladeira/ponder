@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,6 +59,8 @@ def run_ker_assessment(
     — restores the behaviour this function had before cancellation existed: no
     polling at all.
     """
+    _started = time.monotonic()
+
     def _log(msg: str) -> None:
         log.info(msg)
         if progress_cb:
@@ -235,6 +238,7 @@ def run_ker_assessment(
 
     # Last boundary before anything is written.
     _stop()
+    record.duration_seconds = round(time.monotonic() - _started, 1)
     store.save_evaluation(record)
     assessor.match_claims(store, record.id, _log)
 

@@ -8,11 +8,10 @@
  * address only, and the console, which owns the screen while the view is
  * "console", ignored the change, so the button appeared to do nothing.
  *
- * Three things this table does that the KER table next door also does, for
- * the same reasons: it filters and sorts in the browser over rows the server
- * already sent (the list is one request and is small), it states the row
- * count beside the filter so a filtered view cannot be mistaken for an empty
- * installation, and Open navigates by hash so the link can be copied.
+ * The layout is the KER tab's, through the shared ItemList: cards with the
+ * versions folded inside, a sortable table, the filter and its count, and the
+ * row actions Edit, Open, PDF, TXT and Log (ItemActions). Edit is an
+ * administrator's and reassigns the projects that hold the AOP.
  *
  * The status chip is NOT colour-only. Every chip carries its own words —
  * "4/6 assessed", "export ready" — because a chip whose meaning is its colour
@@ -23,6 +22,8 @@ import axios from 'axios'
 import { useEffect, useMemo, useState } from 'react'
 import { apiError } from '../session'
 import { hashFor } from '../useHashRoute'
+import ItemList, { type ListGroup } from './ItemList'
+import ItemProjectsModal from './ItemProjectsModal'
 
 export interface AopRow {
   id: string
@@ -38,34 +39,14 @@ export interface AopRow {
   /** The project that holds this AOP; the workspace opens inside it. */
   project_id?: string
   project_name?: string
+  /** Every project that holds it. */
+  project_ids?: string[]
+  /** The caller may delete this AOP (administrator, project owner or author). */
+  can_manage?: boolean
 }
-
-type SortKey = 'title' | 'progress' | 'created_at'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
-
-const cell: React.CSSProperties = {
-  padding: '9px 11px', borderBottom: '1px solid #f6f7f4', fontSize: 13,
-  color: '#3f464c', verticalAlign: 'top',
-}
-
-// The console's own table head (dark bar, white capitals), as in the KER tab.
-const head: React.CSSProperties = {
-  padding: '8px 11px', borderBottom: '2px solid #d7d9d3', textAlign: 'left',
-  background: '#3f464c', fontSize: 12, fontWeight: 700, color: '#ffffff',
-  textTransform: 'uppercase', letterSpacing: '0.05em',
-}
-
-const sortButton: React.CSSProperties = {
-  font: 'inherit', fontWeight: 700, color: '#ffffff', background: 'none',
-  border: 'none', padding: '2px 0', cursor: 'pointer', minHeight: 24,
-  textTransform: 'inherit', letterSpacing: 'inherit',
-}
-
-const SORT_LABEL: Record<SortKey, string> = {
-  title: 'AOP', progress: 'Relationships', created_at: 'Started',
-}
 
 /** The words a chip carries, which are the chip's meaning. */
 export function progressLabel(row: AopRow): string {
@@ -128,18 +109,24 @@ function Chip({ text, tone }: { text: string; tone: 'done' | 'part' | 'none' }) 
   )
 }
 
-export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false }: {
+export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, projects = [] }: {
   /** Supplied by a caller that already has them; otherwise fetched here. */
   rows?: AopRow[]
   /** Open this AOP in its project's workspace. */
   onOpen?: (row: AopRow) => void
   isAdmin?: boolean
+  /** Every project, for the administrator's Edit. */
+  projects?: { id: string; name: string }[]
 }) {
   const [fetched, setFetched] = useState<AopRow[] | null>(rows ?? null)
   const [error, setError] = useState('')
-  const [filter, setFilter] = useState('')
-  const [sort, setSort] = useState<SortKey>('created_at')
+  const [editing, setEditing] = useState<AopRow | null>(null)
 
+  const load = () => {
+    axios.get('/api/aops')
+      .then((r) => setFetched(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => setError(apiError(e)))
+  }
   useEffect(() => {
     if (rows) { setFetched(rows); return }
     let live = true
@@ -149,146 +136,81 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false }: {
     return () => { live = false }
   }, [rows])
 
-  const all = fetched ?? []
-  const shown = useMemo(() => {
-    const needle = filter.trim().toLowerCase()
-    const matched = needle
-      ? all.filter((r) => `${r.title} ${r.aop_id} ${r.id} ${r.project_name ?? ''}`.toLowerCase()
-        .includes(needle))
-      : all.slice()
-    matched.sort((a, b) => {
-      if (sort === 'title') return a.title.localeCompare(b.title)
-      if (sort === 'progress') {
-        const ratio = (r: AopRow) => (r.n_kers ? r.n_done / r.n_kers : -1)
-        return ratio(b) - ratio(a)
+  const groups = useMemo<ListGroup[] | null>(() => {
+    if (fetched === null) return null
+    const by = new Map<string, AopRow[]>()
+    for (const r of fetched) by.set(r.aop_id, [...(by.get(r.aop_id) ?? []), r])
+    return [...by.entries()].map(([aopId, list]) => {
+      list.sort((a, b) => b.version - a.version)
+      const authored = list[0].origin === 'user' || String(aopId).startsWith('user:')
+      return {
+        key: aopId,
+        heading: authored ? 'Authored here' : `AOP ${aopId}`,
+        title: list[0].title,
+        number: Number((/\d+/.exec(aopId) ?? ['9007199254740991'])[0]),
+        project: [...new Set(list.map((r) => r.project_name).filter(Boolean))].join(', '),
+        search: `${aopId} ${list.map((r) => r.id).join(' ')}`,
+        headerNote: <HeaderNote row={list[0]} />,
+        versions: list.map((r) => {
+          const ready = readinessState(r)
+          const href = hashFor('aop', [r.id])
+          return {
+            key: r.id, version: `v${r.version}`, code: '',
+            chips: (<>
+              <Chip text={progressLabel(r)}
+                    tone={r.n_kers && r.n_done >= r.n_kers ? 'done' : r.n_done ? 'part' : 'none'} />
+              <Chip text={ready.label} tone={ready.tone} />
+            </>),
+            statusText: `${progressLabel(r)} ${ready.label}`,
+            detail: `${r.n_kers} relationship${r.n_kers === 1 ? '' : 's'}`,
+            date: r.created_at ?? '',
+            actions: {
+              onEdit: (isAdmin && projects.length) || r.can_manage ? () => setEditing(r) : undefined,
+              open: { href, ariaLabel: `Open the AOP ${r.title || r.aop_id}`,
+                      title: 'Open this AOP in its project workspace',
+                      onClick: () => { if (onOpen) onOpen(r); else window.location.hash = href } },
+              pdf: `/api/aop/${r.id}/report?format=html`,
+              txt: { href: `/api/aop/${r.id}/report`, name: `AOP-${aopId}-v${r.version}.txt` },
+              log: { href: `/api/aop/${r.id}/session-log`,
+                     name: `AOP-${aopId}-v${r.version}-session-log.txt` },
+            },
+          }
+        }),
       }
-      return String(b.created_at ?? '').localeCompare(String(a.created_at ?? ''))
     })
-    return matched
-  }, [all, filter, sort])
-
-  if (error) {
-    return <p style={{ color: '#8a2b2b', fontSize: 13 }}>{error}</p>
-  }
-  if (fetched === null) {
-    return <p style={{ color: MUTED, fontSize: 13 }}>Loading AOP assessments…</p>
-  }
+  }, [fetched, isAdmin, projects.length, onOpen])  // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div>
-      <div style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 21, margin: '0 0 4px', color: INK,
-                     letterSpacing: '-0.015em' }}>Adverse Outcome Pathways</h2>
-        <p style={{ fontSize: 13, color: MUTED, margin: 0, lineHeight: 1.6 }}>
-          {isAdmin ? 'Every AOP assembled in any project.'
-                   : 'Every AOP assembled in a project you belong to.'}{' '}
-          The Export column says whether the AOP can be exported yet and, if not,
-          what is missing.
-        </p>
-      </div>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center',
-        marginBottom: 12, flexWrap: 'wrap' }}>
-        <input
-          aria-label="Filter AOPs"
-          placeholder="Filter by title, AOP number or project"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          style={{ padding: '8px 10px', border: '1px solid #c9ccc6', background: 'white',
-            borderRadius: 8, fontSize: 13, minWidth: 280, boxSizing: 'border-box' }}
-        />
-        <span style={{ fontSize: 12.5, color: MUTED }} data-testid="aop-row-count">
-          {shown.length} of {all.length} shown
-        </span>
-      </div>
+    <>
+      <ItemList
+        title="Adverse Outcome Pathways" noun="AOP" numberLabel="AOP number"
+        intro={<>{isAdmin ? 'Every AOP assembled in any project.'
+                          : 'Every AOP assembled in a project you belong to.'}{' '}
+          The status chips say how far each AOP is and whether it can be exported yet.</>}
+        groups={groups} loading={groups === null} error={error}
+        filterLabel="Filter AOPs" placeholder="Search AOP number, title, project or status"
+        countTestId="aop-row-count" rowTestId="aop-row"
+        emptyText={'No AOP has been assembled in a project you can open. Use \u201CAssemble an AOP\u201D inside a project; it will appear here with its progress and export readiness.'} />
+      {editing && (
+        <ItemProjectsModal kind="aop_eval" itemId={editing.id}
+          title={`AOP ${editing.aop_id} \u00B7 version ${editing.version}`}
+          current={editing.project_ids ?? (editing.project_id ? [editing.project_id] : [])}
+          projects={isAdmin ? projects : []} canDelete={!!editing.can_manage}
+          onClose={() => setEditing(null)}
+          onChanged={() => { setEditing(null); load() }} />
+      )}
+    </>
+  )
+}
 
-      <div style={{ overflowX: 'auto', background: 'white', border: '1px solid #e4e5e0',
-                    borderRadius: 12 }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
-        <thead>
-          <tr>
-            {(['title', 'progress'] as SortKey[]).map((k) => (
-              <th key={k} style={head}
-                  aria-sort={sort === k ? (k === 'title' ? 'ascending' : 'descending') : 'none'}>
-                <button type="button" style={sortButton} onClick={() => setSort(k)}>
-                  {SORT_LABEL[k]}{sort === k ? (k === 'title' ? ' \u25B2' : ' \u25BC') : ''}
-                </button>
-              </th>
-            )).concat([<th key="export" style={head}>Export</th>])}
-            <th style={head}>Project</th>
-            <th style={head}
-                aria-sort={sort === 'created_at' ? 'descending' : 'none'}>
-              <button type="button" style={sortButton} onClick={() => setSort('created_at')}>
-                Started{sort === 'created_at' ? ' \u25BC' : ''}
-              </button>
-            </th>
-            <th style={{ ...head, cursor: 'default' }}>
-              <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden',
-                             clip: 'rect(0 0 0 0)' }}>Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((row) => (
-            <tr key={row.id} data-testid="aop-row">
-              <td style={cell}>
-                <span style={{ fontFamily: 'ui-monospace, monospace' }}>
-                  {row.origin === 'user' || String(row.aop_id).startsWith('user:')
-                    ? 'Authored here' : `AOP ${row.aop_id}`}
-                </span>
-                {' · '}{row.title || '(untitled)'}
-                <div style={{ color: MUTED, fontSize: 12 }}>
-                  version {row.version}
-                </div>
-              </td>
-              <td style={cell}>
-                <Chip
-                  text={progressLabel(row)}
-                  tone={row.n_kers && row.n_done >= row.n_kers ? 'done'
-                    : row.n_done ? 'part' : 'none'}
-                />
-              </td>
-              <td style={cell}>
-                {(() => {
-                  const r = readinessState(row)
-                  return (
-                    <>
-                      <Chip text={r.label} tone={r.tone} />
-                      {r.blockers.length > 0 && (
-                        <ul data-testid="aop-blockers" style={{ margin: '4px 0 0',
-                          paddingLeft: 16, color: MUTED, fontSize: 12, lineHeight: 1.45 }}>
-                          {r.blockers.map((b) => <li key={b}>{b}</li>)}
-                        </ul>
-                      )}
-                    </>
-                  )
-                })()}
-              </td>
-              <td style={cell}>{row.project_name || '-'}</td>
-              <td style={{ ...cell, color: MUTED, fontSize: 12, whiteSpace: 'nowrap' }}>
-                {(row.created_at ?? '').slice(0, 10)}
-              </td>
-              <td style={cell}>
-                <a
-                  href={hashFor('aop', [row.id])}
-                  aria-label={`Open the AOP ${row.title || row.aop_id}`}
-                  onClick={(e) => { if (onOpen) { e.preventDefault(); onOpen(row) } }}
-                  style={{ fontSize: 12.5, padding: '5px 11px', borderRadius: 7,
-                    background: '#3f464c', color: 'white', fontWeight: 600,
-                    textDecoration: 'none', display: 'inline-block' }}
-                >Open</a>
-              </td>
-            </tr>
-          ))}
-          {shown.length === 0 && (
-            <tr><td style={{ ...cell, color: MUTED }} colSpan={6}>
-              {all.length === 0
-                ? 'No AOP has been assembled in a project you can open. Use \u201CAssemble an AOP\u201D inside a project; it will appear here with its progress and export readiness.'
-                : 'No AOP matches this filter.'}
-            </td></tr>
-          )}
-        </tbody>
-      </table>
-      </div>
-    </div>
+/** What stops the AOP being exported, written under its card heading. */
+function HeaderNote({ row }: { row: AopRow }) {
+  const blockers = readinessState(row).blockers
+  if (blockers.length === 0) return null
+  return (
+    <span data-testid="aop-blockers" style={{ flexBasis: '100%', color: MUTED, fontSize: 12,
+                                               lineHeight: 1.45, paddingLeft: 20 }}>
+      {blockers.join(' ')}
+    </span>
   )
 }

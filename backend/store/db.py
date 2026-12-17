@@ -1681,10 +1681,14 @@ class CausalityStore:
         if not project_id:
             return
         from datetime import datetime, timezone
+
+        from backend.api.caller_key import CURRENT_USER_ID
+        # The person who ran it is its author; a run with no caller records none.
         self.conn.execute(
             "INSERT OR IGNORE INTO evaluation_projects "
-            "(evaluation_id, project_id, added_at, added_by) VALUES (?,?,?,NULL)",
-            [eval_id, project_id, datetime.now(timezone.utc)])
+            "(evaluation_id, project_id, added_at, added_by) VALUES (?,?,?,?)",
+            [eval_id, project_id, datetime.now(timezone.utc),
+             CURRENT_USER_ID.get() or None])
 
     def projects_of_evaluation(self, eval_id: str) -> list[str]:
         """Every project this assessment is available in.

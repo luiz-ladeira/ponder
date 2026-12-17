@@ -18,6 +18,7 @@ import { apiError, type Project, type Rights, type SessionState, type User } fro
 import { navigate, useHashRoute } from '../useHashRoute'
 import Footer from './Footer'
 import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
+import type { SummaryRow } from './ProjectConsole'
 import KeTab from './KeTab'
 import KeyStep from './KeyStep'
 import SetupWizard from './SetupWizard'
@@ -30,6 +31,7 @@ import ClaimReviewQueue from './ClaimReviewQueue'
 import StatementsDatabasePanel from './StatementsDatabasePanel'
 import UserEditDrawer from './UserEditDrawer'
 import EvidenceBankNotice from './EvidenceBankNotice'
+import ProjectExportButton from './ProjectExportButton'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
@@ -193,6 +195,9 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
   const inMethods = routeParams[0] === 'methods'
   const methodId = inMethods ? (routeParams[1] || '') : ''
   useEffect(() => { if (inMethods) setTab('methods') }, [inMethods])
+  // `#/console/kes` opens the Key Events tab (where a key event's page returns to).
+  const inKes = routeParams[0] === 'kes'
+  useEffect(() => { if (inKes) setTab('ke') }, [inKes])
   const [users, setUsers] = useState<User[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [evaluations, setEvaluations] = useState<EvalRow[]>([])
@@ -294,7 +299,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
               onClick={() => {
                 setTab(t.id)
                 // Leaving Methods drops its address, so the hash names where you are.
-                if (inMethods && t.id !== 'methods') navigate('console')
+                if ((inMethods && t.id !== 'methods') || (inKes && t.id !== 'ke')) navigate('console')
               }}
               aria-current={tab === t.id ? 'page' : undefined} style={{
               textAlign: 'left', fontSize: 13.5, padding: '9px 12px', borderRadius: 8,
@@ -328,7 +333,8 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
                              isAdmin || (!!p.rights
                                && (session.matrix?.administer || ['full']).includes(p.rights))}
                            onOpenProject={onOpenProject}
-                           onOpenEvaluation={onOpenEvaluation} />
+                           onOpenEvaluation={onOpenEvaluation}
+                           onOpenAop={onOpenAop} />
             )}
             {tab === 'methods' && (
               <MethodsPanel methodId={methodId} isAdmin={isAdmin}
@@ -340,8 +346,8 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
                              onClose={() => setTab('projects')}
                              onOpen={onOpenEvaluation} />
             )}
-            {tab === 'ke' && <KeTab isAdmin={isAdmin} />}
-            {tab === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} onOpen={onOpenAop} />}
+            {tab === 'ke' && <KeTab isAdmin={isAdmin} projects={projects} />}
+            {tab === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop} />}
             {tab === 'statements' && (
               <>
                 {isAdmin && <PaperDesignReview />}
@@ -384,7 +390,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
 /* ── projects ─────────────────────────────────────────────────────────── */
 
 function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
-                       mayAdminister, onOpenProject, onOpenEvaluation }: {
+                       mayAdminister, onOpenProject, onOpenEvaluation, onOpenAop }: {
   projects: Project[]
   byProject: Record<string, EvalRow[]>
   users: User[]
@@ -397,6 +403,7 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
   mayAdminister: (p: Project) => boolean
   onOpenProject: (id: string) => void
   onOpenEvaluation: (id: string) => void
+  onOpenAop?: (row: AopRow) => void
 }) {
   const narrow = useNarrow()
   // The project whose Exclude has been pressed. Its confirmation is a row of
@@ -471,6 +478,8 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                 <button style={primaryBtn} onClick={() => onOpenProject(p.id)}>
                   Open project →
                 </button>
+                <ProjectExportButton projectId={p.id} name={p.name} style={btn}
+                  disabledReason={isAdmin || p.rights ? undefined : 'Only members may export.'} />
                 {isAdmin && (
                   <button style={{ ...btn, color: '#8d3621', borderColor: '#f3cdbd' }}
                           disabled={busy || excluding === p.id}
@@ -582,21 +591,10 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
             </div>
             )}
 
-            {/* assessments inside */}
-            {open.has(p.id) && kers.length > 0 && (
-              <div style={{ marginTop: 14 }}>
-                <SubHeading text="Key event relationships" />
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                  {kers.map((e) => (
-                    <button key={e.id} onClick={() => onOpenEvaluation(e.id)}
-                      title={e.upstream_title && e.downstream_title
-                        ? `${e.upstream_title} → ${e.downstream_title}` : undefined}
-                      style={{ ...btn, fontSize: 12 }}>
-                      KER {e.ker_id} <span style={{ color: MUTED }}>v{e.version}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {/* what the project holds: AOPs, then KERs, then KEs */}
+            {open.has(p.id) && (
+              <ProjectContents projectId={p.id} kers={kers}
+                               onOpenEvaluation={onOpenEvaluation} onOpenAop={onOpenAop} />
             )}
           </section>
         )
@@ -623,6 +621,48 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
           <RequestMembershipRow busy={busy} act={act} />
         </div>
       )}
+    </>
+  )
+}
+
+/** The AOPs, KERs and KEs a project holds, in that order, as the project page lists them. */
+function ProjectContents({ projectId, kers, onOpenEvaluation, onOpenAop }: {
+  projectId: string
+  kers: EvalRow[]
+  onOpenEvaluation: (id: string) => void
+  onOpenAop?: (row: AopRow) => void
+}) {
+  const [held, setHeld] = useState<{ aops: SummaryRow[]; kes: SummaryRow[] }>({ aops: [], kes: [] })
+  useEffect(() => {
+    let live = true
+    axios.get(`/api/projects/${encodeURIComponent(projectId)}/summary`)
+      .then((r) => { if (live) setHeld({ aops: r.data?.aops ?? [], kes: r.data?.kes ?? [] }) })
+      .catch(() => undefined)
+    return () => { live = false }
+  }, [projectId])
+  const section = (title: string, count: number, chips: React.ReactNode) => count > 0 && (
+    <div style={{ marginTop: 14 }}>
+      <SubHeading text={`${title} (${count})`} />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>{chips}</div>
+    </div>
+  )
+  return (
+    <>
+      {section('AOPs', held.aops.length, held.aops.map((a) => (
+        <button key={a.id} style={{ ...btn, fontSize: 12 }} title={a.title || undefined}
+                onClick={() => onOpenAop?.({ id: a.id, aop_id: a.ponder_id, title: a.title,
+                  version: 1, n_kers: a.n_kers ?? 0, n_done: a.n_done ?? 0, project_id: projectId })}>
+          AOP {a.ponder_id}</button>)))}
+      {section('Key event relationships', kers.length, kers.map((e) => (
+        <button key={e.id} onClick={() => onOpenEvaluation(e.id)}
+          title={e.upstream_title && e.downstream_title
+            ? `${e.upstream_title} → ${e.downstream_title}` : undefined}
+          style={{ ...btn, fontSize: 12 }}>
+          KER {e.ker_id} <span style={{ color: MUTED }}>v{e.version}</span>
+        </button>)))}
+      {section('Key events', held.kes.length, held.kes.map((k) => (
+        <span key={`${k.id}:${k.ponder_id}`} title={k.title || undefined}
+              style={{ ...btn, fontSize: 12, cursor: 'default' }}>KE {k.ponder_id}</span>)))}
     </>
   )
 }

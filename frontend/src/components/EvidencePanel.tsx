@@ -13,34 +13,8 @@
 import axios from 'axios'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { notifyStatementsChanged, onFocusEvidence } from './evidenceBus'
-import { sectionLabel, stanceChip } from './StatementCard'
-import { HeldBack, RejectPicker, type VoteSummary } from './RejectReason'
-
-/**
- * Card background by validation status.
- *
- * Pending is PLAIN WHITE, deliberately. A tint is a decision, and an
- * unreviewed statement has had none made about it: colouring it would tell the
- * reader an assessment happened that did not. Only accepted and rejected get a
- * background, and both only ever arrive from an explicit click.
- */
-const STATUS_BG: Record<string, string> = {
-  accepted: '#d9e8cf',
-  rejected: '#f3d0c3',
-}
-
-/**
- * What the bank knew about this statement before this assessment.
- *
- * A prior decision is information about the statement, not a decision about
- * THIS relationship — the same passage can be good evidence for one KER and
- * irrelevant to another — so it is displayed and the controls stay live.
- */
-const BANK_LABEL: Record<string, string> = {
-  accepted: 'accepted before',
-  rejected: 'rejected before',
-  pending: 'not yet validated',
-}
+import StatementCard from './StatementCard'
+import { type VoteSummary } from './RejectReason'
 
 export const MIN_EVIDENCE_WIDTH = 260
 export const MAX_EVIDENCE_WIDTH = 640
@@ -70,6 +44,10 @@ export interface AnchorPayload {
     id: string; claim: string; supports: boolean; stance?: string | null
     counter_reason?: string | null; status: string
     consideration_key: string; study_type: string | null
+    paper_design?: Record<string, string | null> | null
+    stance_basis?: string | null
+    key_start?: number | null; key_end?: number | null
+    gate?: string[]; entailment?: string | null
     pmcid: string; citation: string; url: string; pmcid_url: string
     section: string; paragraph_index: number; verbatim_quote: string
     scope_verdict: string | null
@@ -427,191 +405,37 @@ export default function EvidencePanel({
   )
 }
 
-/** One grounded statement. Same shape as a card on the Evidence page. */
+/** One grounded statement: the shared StatementCard, under its citation. */
 function Card({ card: c, flash, pending, onValidate }: {
   card: AnchorPayload['cards'][string] | undefined
   flash: boolean
   pending?: string
   onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string) => void
 }) {
-  const [rejecting, setRejecting] = useState(false)
   if (!c) return null
-  const status = pending || c.status
-  const rejected = status === 'rejected'
+  const statement = {
+    ...c,
+    status: pending || c.status,
+    span: { pmcid: c.pmcid, verbatim_quote: c.verbatim_quote, section_xpath: c.section },
+  }
+  const citation = (
+    <a href={c.url || undefined} target="_blank" rel="noreferrer"
+       style={{ display: 'inline-block', fontSize: 11.5, fontWeight: 700, color: '#3f464c', textDecoration: 'none', marginBottom: 3 }}>
+      {c.citation}
+    </a>
+  )
+  const flagged = c.scope_verdict && c.scope_verdict !== 'on-mechanism' && (
+    <div style={{ fontSize: 10.5, color: '#7d5200', marginTop: 5 }}>
+      flagged by the scope reviewer: {c.scope_verdict.replace(/-/g, ' ')}
+    </div>
+  )
   return (
-                <article
-                  data-card={c.id}
-                  style={{
-                    border: '1px solid',
-                    boxShadow: flash ? '0 0 0 3px rgba(63,70,76,0.18)' : 'none',
-                    // Same status colouring as the Evidence page, so a card
-                    // means the same thing in both places.
-                    background: STATUS_BG[status] || 'white',
-                    opacity: rejected ? 0.6 : 1,
-                    borderColor: flash ? '#3f464c'
-                      : status === 'accepted' ? '#a8c98a'
-                      : rejected ? '#f3cdbd' : '#e4e5e0',
-                    borderRadius: 8, padding: '9px 11px',
-                    marginBottom: 9, transition: 'border-color .25s, box-shadow .25s',
-                  }}
-                >
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center',
-                                marginBottom: 5, flexWrap: 'wrap' }}>
-                    <a
-                      href={c.url || undefined}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ fontSize: 11.5, fontWeight: 700, color: '#3f464c',
-                               textDecoration: 'none' }}
-                    >
-                      {c.citation}
-                    </a>
-                    {/* After the citation: the author and year is how the
-                        source is named, and the accession is the pointer to the
-                        Open Access full text the quote was verified against. */}
-                    <a
-                      href={c.pmcid_url || undefined}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Open the full text this quote was taken from"
-                      style={{
-                        fontSize: 10.5, color: '#4b5157', background: '#f6f7f4',
-                        border: '1px solid #e4e5e0', borderRadius: 4,
-                        padding: '0 4px', textDecoration: 'none',
-                        fontFamily: 'ui-monospace, monospace',
-                      }}
-                    >
-                      {c.pmcid}
-                    </a>
-                    <span style={{
-                      fontSize: 11, borderRadius: 10, padding: '1px 6px',
-                      background: stanceChip(c).bg,
-                      color: stanceChip(c).color,
-                    }}>
-                      {stanceChip(c).text}
-                    </span>
-                    {c.study_type && (
-                      <span style={{
-                        fontSize: 11, background: '#f0f1ee', color: '#1f2328',
-                        padding: '1px 8px', borderRadius: 10, fontWeight: 500,
-                      }}>
-                        {c.study_type}
-                      </span>
-                    )}
-                    {c.origin === 'bank' && (
-                      <span
-                        title={`Reused from the statement bank${c.reused_from_ker_id
-                          ? ` (KER ${c.reused_from_ker_id})` : ''}${c.mechanism_similarity != null
-                          ? ` · mechanism match ${(c.mechanism_similarity * 100).toFixed(0)}%` : ''}. `
-                          + 'That decision was made for another relationship; '
-                          + 'validate it again for this one.'}
-                        style={{
-                          fontSize: 11, background: '#f7eff6', color: '#8a5f86',
-                          border: '1px solid #dfc4dc', padding: '1px 8px',
-                          borderRadius: 10, fontWeight: 500,
-                        }}
-                      >
-                        ♻ bank · {BANK_LABEL[c.bank_validation_status || ''] || 'not yet validated'}
-                      </span>
-                    )}
-                    {sectionLabel(c.section) && (
-                      <span
-                        title={`Where in the paper the quote was found (${c.section})`}
-                        style={{ fontSize: 11, color: '#4b5157' }}
-                      >
-                        {sectionLabel(c.section)}{c.paragraph_index != null && c.paragraph_index >= 0
-                          ? ` ¶${c.paragraph_index + 1}` : ''}
-                      </span>
-                    )}
-                    {c.public_id && (
-                      <code style={{
-                        fontSize: 10.5, color: '#4b5157', background: '#f6f7f4',
-                        border: '1px solid #e4e5e0', borderRadius: 4,
-                        padding: '0 4px', fontFamily: 'ui-monospace, monospace',
-                      }}>
-                        {c.public_id}
-                      </code>
-                    )}
-                  </div>
-                  <div style={{ fontSize: 12.5, color: '#1f2328', lineHeight: 1.55,
-                                marginBottom: 6 }}>
-                    {c.claim}
-                  </div>
-                  <HeldBack validation={c.validation} />
-                  <blockquote style={{
-                    margin: 0, paddingLeft: 9, borderLeft: '2px solid #c9ccc6',
-                    fontSize: 11.5, color: '#4b5157', fontStyle: 'italic',
-                    lineHeight: 1.55,
-                  }}>
-                    “{c.verbatim_quote}”
-                  </blockquote>
-                  {c.scope_verdict && c.scope_verdict !== 'on-mechanism' && (
-                    <div style={{ fontSize: 10.5, color: '#7d5200', marginTop: 5 }}>
-                      flagged by the scope reviewer: {c.scope_verdict.replace(/-/g, ' ')}
-                    </div>
-                  )}
-
-                  {/* The same decision, and the same write, as on the Evidence
-                      page: it updates the statement and the bank and marks the
-                      evaluation stale. Ratings are NOT re-derived here — that
-                      stays an explicit Re-assess, so a judgement never changes
-                      under the reader without being asked for. */}
-                  <div style={{ display: 'flex', gap: 5, alignItems: 'center',
-                                marginTop: 7 }}>
-                    <button
-                      type="button"
-                      onClick={() => onValidate(
-                        c.id, status === 'accepted' ? 'pending' : 'accepted')}
-                      title={status === 'accepted'
-                        ? 'Undo — return to not reviewed'
-                        : 'Accept this statement as evidence'}
-                      style={{
-                        fontSize: 10.5, fontWeight: 700, padding: '2px 8px',
-                        borderRadius: 4, border: 'none', cursor: 'pointer',
-                        background: status === 'accepted' ? '#35611f' : '#e4e5e0',
-                        color: status === 'accepted' ? 'white' : '#4b5157',
-                      }}
-                    >
-                      Accept
-                    </button>
-                    {rejecting ? (
-                      <RejectPicker
-                        onConfirm={(code) => { setRejecting(false); onValidate(c.id, 'rejected', code) }}
-                        onCancel={() => setRejecting(false)}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => rejected ? onValidate(c.id, 'pending') : setRejecting(true)}
-                        title={rejected
-                          ? 'Undo — return to not reviewed'
-                          : 'Reject this statement as evidence'}
-                        style={{
-                          fontSize: 10.5, fontWeight: 700, padding: '2px 8px',
-                          borderRadius: 4, border: 'none', cursor: 'pointer',
-                          background: rejected ? '#8d3621' : '#e4e5e0',
-                          color: rejected ? 'white' : '#4b5157',
-                        }}
-                      >
-                        Reject
-                      </button>
-                    )}
-                    {rejected && (
-                      <span style={{ fontSize: 10.5, color: '#8d3621' }}>
-                        rejected — no longer counted in any rating
-                      </span>
-                    )}
-                    {status !== 'accepted' && !rejected && (
-                      <span style={{ fontSize: 10.5, color: '#4b5157' }}>
-                        not yet reviewed
-                      </span>
-                    )}
-                    {status === 'accepted' && (
-                      <span style={{ fontSize: 10.5, color: '#35611f' }}>
-                        accepted
-                      </span>
-                    )}
-                  </div>
-                </article>
+    <div data-card={c.id} style={{
+      borderRadius: 8, transition: 'box-shadow .25s',
+      boxShadow: flash ? '0 0 0 3px rgba(63,70,76,0.18)' : 'none',
+    }}>
+      <StatementCard statement={statement} onValidate={onValidate} sourceUrl={c.url || undefined}
+                     header={citation} footer={flagged} />
+    </div>
   )
 }

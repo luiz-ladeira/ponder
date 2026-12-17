@@ -361,6 +361,47 @@ def card_evidence(conn, evaluation_id: str, project_ids: list[str] | None) -> di
             for uid, sid in uses}
 
 
+def papers_for_uses(conn, use_ids: list[str],
+                    project_ids: list[str] | None) -> dict[str, list[dict]]:
+    """The papers behind each use, for a list that holds uses from many
+    assessments: one row per paper the viewer may see, oldest first. A viewer
+    always sees what they may see of a statement, whichever assessment shows it.
+    ``{use id: [paper rows]}``; ``source_licence`` rides along so the caller can
+    cut quotes the way a release does."""
+    if not use_ids:
+        return {}
+    marks = ", ".join("?" for _ in use_ids)
+    owner = dict(conn.execute(
+        "SELECT u.id, COALESCE(s.merged_into, s.id) FROM statement_use u "
+        f"JOIN statement s ON s.id = u.statement_id WHERE u.id IN ({marks})",
+        list(use_ids)).fetchall())
+    statements = sorted(set(owner.values()))
+    if not statements:
+        return {}
+    clause, params = visible_clause(project_ids)
+    cols = ("statement_id", "pmcid", "section_xpath", "paragraph_index", "quote",
+            "key_start", "key_end", "source_licence")
+    papers: dict[str, list[dict]] = {}
+    for row in conn.execute(
+            f"SELECT {', '.join('i.' + c for c in cols)} FROM evidence_item i "
+            f"WHERE i.statement_id IN ({', '.join('?' for _ in statements)}) AND {clause} "
+            "ORDER BY i.created_at, i.id", [*statements, *params]).fetchall():
+        d = dict(zip(cols, row))
+        bucket = papers.setdefault(d.pop("statement_id"), [])
+        if all(p["pmcid"] != d["pmcid"] for p in bucket):
+            bucket.append(d)
+    types = {}
+    pmcids = sorted({p["pmcid"] for b in papers.values() for p in b})
+    if pmcids:
+        types = dict(conn.execute(
+            f"SELECT pmcid, record_type FROM paper WHERE pmcid IN ({', '.join('?' for _ in pmcids)})",
+            pmcids).fetchall())
+    for bucket in papers.values():
+        for p in bucket:
+            p["secondary"] = types.get(p["pmcid"]) in SECONDARY_RECORD_TYPES
+    return {uid: papers.get(sid, []) for uid, sid in owner.items()}
+
+
 def related(conn, statement_ids, project_ids: list[str] | None) -> dict[str, list[dict]]:
     """Statements linked as narrower, broader or conflict, from each side's view.
     Never counted anywhere; shown as 'related'. Only sides a viewer may see."""

@@ -601,6 +601,7 @@ class KERAssessor:
         _eff_max_iter = get_cap("MAX_ITER")
         stall = 0
         prev_total = 0
+        _counter_calls_before = 0
         nudged = False
         iter_count = 0
         for _ in range(_eff_max_iter):
@@ -765,7 +766,13 @@ class KERAssessor:
 
             # Stall guard: stop if no new statements landed for several iterations
             # (evidence exhausted or the model is looping on rejected quotes).
-            if len(statements) == prev_total:
+            # A turn that spent a disconfirming query is progress on the obligation
+            # even when it adds no statement; counting it as a stall ended the gather
+            # after 0-2 counter queries in the AOP 277 run, with the budget unspent.
+            _counter_calls = sum(1 for r in self._retrieval_log if r.get("intent") == "counter")
+            _spent_counter = _counter_calls > _counter_calls_before
+            _counter_calls_before = _counter_calls
+            if len(statements) == prev_total and not _spent_counter:
                 stall += 1
                 if stall >= _STALL_LIMIT:
                     if progress_cb:

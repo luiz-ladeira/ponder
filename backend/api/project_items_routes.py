@@ -111,7 +111,15 @@ def _is_member(request: Request) -> bool:
                 or request.state.caller.is_admin)
 
 
-def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
+def _safe(text: str, limit: int = 60) -> str:
+    """A file or folder name part: letters, digits, dot, dash, underscore."""
+    import re
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "").strip("._")[:limit] or "item"
+
+
+def make_project_items_router(get_store: Callable[[], object],
+                              ker_html: Callable[[object], str] | None = None) -> APIRouter:
+    """``ker_html`` renders a KER record as print-ready HTML (the app's own renderer)."""
     router = APIRouter()
 
     def _store():
@@ -423,5 +431,92 @@ def make_project_items_router(get_store: Callable[[], object]) -> APIRouter:
             "aops": aops, "kers": list(kers.values()),
             "kes": list(kes.values()),
         }
+
+    @router.get("/projects/{project_id}/export.zip")
+    async def project_export(project_id: str, request: Request):
+        """Every report the project holds, in folders AOPs/, KERs/ and KEs/.
+
+        The same renderers the single-item routes call, so licence capping of
+        quotes and the other release rules apply unchanged. What cannot be
+        produced is listed in README.txt rather than left out silently.
+        """
+        import io
+        import zipfile
+
+        from fastapi.responses import Response
+
+        from backend.store.aop_db import AopStore
+        from backend.store.ke_db import KeStore
+        from backend.synthesis import render_report
+        from backend.synthesis.aop_page import build_aop_page_html, render_aop_report
+        from backend.synthesis.ke_page import build_ke_page_html, render_ke_report
+        from backend.synthesis.pdf import PdfEngineUnavailable, render_pdf
+        from backend.synthesis.session_log import render_progress_log
+
+        store = _store()
+        _exists(store, project_id)
+        data = await project_summary(project_id, request)
+        buf = io.BytesIO()
+        listed: list[str] = []
+        skipped: list[str] = []
+
+        def add(zf, folder: str, name: str, content: str | bytes) -> None:
+            zf.writestr(f"{folder}/{name}", content)
+            listed.append(f"{folder}/{name}")
+
+        def add_pdf(zf, folder: str, html: str) -> None:
+            try:
+                add(zf, folder, "report.pdf", render_pdf(html))
+            except PdfEngineUnavailable:
+                add(zf, folder, "report.html", html)   # print to PDF in a browser
+                skipped.append(f"{folder}/report.pdf: no PDF engine on this server; "
+                               "report.html is included to print to PDF.")
+
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for row in data["aops"]:
+                folder = f"AOPs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
+                record = AopStore(store).get(row["id"])
+                if record is None:
+                    skipped.append(f"{folder}: record not found.")
+                    continue
+                add_pdf(zf, folder, build_aop_page_html(record))
+                add(zf, folder, "report.txt", render_aop_report(record))
+                add(zf, folder, "session-log.txt", render_progress_log(
+                    "AOP", f"AOP {record.aop_id}: {record.title}", record))
+            for row in data["kers"]:
+                folder = f"KERs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
+                record = store.get_evaluation(row["id"])
+                if record is None:
+                    skipped.append(f"{folder}: not assessed yet, so it has no report.")
+                    continue
+                if ker_html:
+                    add_pdf(zf, folder, ker_html(record))
+                add(zf, folder, "report.txt", render_report(record))
+            for row in data["kes"]:
+                folder = f"KEs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
+                record = KeStore(store).get(row["id"])
+                if record is None:
+                    skipped.append(f"{folder}: no assessment of its own (it only appears "
+                                   "in a KER or an AOP), so it has no report.")
+                    continue
+                complete, why = record.is_complete()
+                if not complete:
+                    skipped.append(f"{folder}: partial run, not exported ({why}).")
+                    continue
+                add_pdf(zf, folder, build_ke_page_html(record))
+                add(zf, folder, "report.txt", render_ke_report(record))
+                add(zf, folder, "session-log.txt", render_progress_log(
+                    "Key event", f"KE {record.ke_id}: {record.structure.title}", record))
+            readme = [f"Ponder project export: {data['project']['name']}",
+                      f"{len(data['aops'])} AOP(s), {len(data['kers'])} KER(s), "
+                      f"{len(data['kes'])} KE(s) in the project.", "",
+                      "Included files:"] + [f"  {n}" for n in listed]
+            readme += ["", "Not included or changed:"] + (
+                [f"  {n}" for n in skipped] or ["  nothing"])
+            zf.writestr("README.txt", "\n".join(readme) + "\n")
+        name = _safe(data["project"]["public_id"] or data["project"]["name"])
+        return Response(content=buf.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="{name}_export.zip"'})
 
     return router

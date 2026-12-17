@@ -113,6 +113,9 @@ def make_ke_router(get_store: Callable[[], object],
         Ponder's own assessment produced, and the project that holds it. No
         AOP-Wiki free text is read here (structure-only rule).
         """
+        return _visible_summaries(request)
+
+    def _visible_summaries(request: Request) -> list[dict]:
         rows = _ke_store().list_records()
         caller = getattr(request.state, "caller", None)
         store = get_store()
@@ -123,6 +126,44 @@ def make_ke_router(get_store: Callable[[], object],
             rows = [r for r in rows if r["id"] in visible]
         holders = entities_db.item_projects(store.conn, "ke_eval")
         return [_with_summary(store.conn, r, holders.get(r["id"], [])) for r in rows]
+
+    @router.get("/kes")
+    async def list_key_events(request: Request):
+        """Every key event the caller's projects work on, one row each.
+
+        Read from what the projects hold: key-event assessments, the ends of
+        assessed KERs and the key events of assembled AOPs (an administrator
+        sees all projects). A row also carries the latest key-event assessment
+        when one exists; ``id`` is empty when none does.
+        """
+        from backend.store import entities_db
+        from backend.store import item_removal as removal
+        caller = getattr(request.state, "caller", None)
+        store = get_store()
+        pids = store.visible_project_ids(caller) if caller is not None else []
+        latest: dict[str, dict] = {}
+        for r in _visible_summaries(request):
+            if r["ke_id"] not in latest or r["version"] > latest[r["ke_id"]]["version"]:
+                latest[r["ke_id"]] = r
+        out = []
+        for ke_id, d in entities_db.ke_directory(store.conn, pids).items():
+            ev = latest.get(ke_id, {})
+            out.append({
+                "ke_id": ke_id, "id": ev.get("id", ""), "version": ev.get("version", 0),
+                "complete": ev.get("complete", False), "created_at": ev.get("created_at"),
+                "title": ev.get("title") or d["title"],
+                "short_name": ev.get("short_name") or d["short_name"],
+                "level": ev.get("level") or d["level"],
+                "n_statements": ev.get("n_statements", 0),
+                "ratings": ev.get("ratings", {}),
+                "failed_topics": ev.get("failed_topics", []),
+                "projects": [{"id": k, "name": v} for k, v in d["projects"].items()],
+                "can_manage": bool(ev.get("id")) and removal.may_manage(
+                    store, caller, "ke_eval", ev["id"]),
+                "aops": sorted(d["aops"]), "kers": sorted(d["kers"]),
+            })
+        out.sort(key=lambda r: (len(r["ke_id"]), r["ke_id"]))
+        return out
 
     def _with_summary(conn, row: dict, projects: list[dict]) -> dict:
         import json
@@ -212,6 +253,15 @@ def make_ke_router(get_store: Callable[[], object],
             return Response(content=xml, media_type="application/xml")
         return PlainTextResponse(render_ke_report(record),
                                  media_type="text/markdown; charset=utf-8")
+
+    @router.get("/ke-eval/{eval_id}/session-log")
+    async def ke_session_log(eval_id: str):
+        from backend.synthesis.session_log import render_progress_log
+
+        record = _record(eval_id)
+        return PlainTextResponse(
+            render_progress_log("Key event", f"KE {record.ke_id}: {record.structure.title}", record),
+            media_type="text/plain; charset=utf-8")
 
     @router.get("/ke-eval/{eval_id}/proposal.zip")
     async def ke_proposal_zip(eval_id: str):

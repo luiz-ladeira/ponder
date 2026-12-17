@@ -52,6 +52,7 @@ AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/aop/{aop_eval_id}"): "read",
     ("GET", "/aop/{aop_eval_id}/report"): "export",
     ("GET", "/aop/{aop_eval_id}/aopwiki.zip"): "export",
+    ("GET", "/aop/{aop_eval_id}/session-log"): "export",
 
     # ── project-scoped authoring ─────────────────────────────────────────
     # Each of these rewrites what the assessment says or what it is about, so

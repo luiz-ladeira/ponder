@@ -767,3 +767,19 @@ def test_no_export_or_renderer_carries_a_validator(world):
         f"{offenders}")
     # inspect is imported so the failure above can be extended to call sites
     assert inspect is not None
+
+
+def test_the_bank_list_carries_the_papers_behind_each_statement(world):
+    """The table shows one quote per paper, each with its link, and a count."""
+    _seed_statement(world, ker_id="1688")
+    store = world["app"]._store
+    store.conn.execute(
+        "INSERT INTO evidence_item (id, statement_id, origin_evaluation_id, pmcid, "
+        "paragraph_index, char_start, char_end, section_xpath, quote, created_at) "
+        "VALUES ('item-S1b','stm-S1','EVAL-PRIVATE-001','PMC888',1,0,30,"
+        "'/article/body/sec[3]','A second paper reports the same.',now() + INTERVAL 1 SECOND)")
+    row = [s for s in world["c"].get("/statements", headers=world["owner"]).json()
+           if s["statement_id"] == "S1"][0]
+    assert row["n_papers"] == 2
+    assert [p["pmcid"] for p in row["papers"]] == ["PMC777", "PMC888"]
+    assert all(p["url"] and p["quote"] for p in row["papers"])

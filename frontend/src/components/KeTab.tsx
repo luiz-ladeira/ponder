@@ -20,12 +20,17 @@ import axios from 'axios'
 import { useEffect, useMemo, useState } from 'react'
 import { apiError } from '../session'
 import { aopWikiKeUrl } from '../links'
-import { hashFor } from '../useHashRoute'
+import { hashFor, navigate } from '../useHashRoute'
+import ItemList, { type ListGroup } from './ItemList'
+import { BTN_LINK } from './ItemActions'
+import ItemProjectsModal from './ItemProjectsModal'
+import ItemControls from './ItemControls'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
 
 export interface KeRow {
+  /** The key-event assessment's id; empty when the key event is only part of a KER or AOP. */
   id: string
   ke_id: string
   version: number
@@ -38,6 +43,10 @@ export interface KeRow {
   ratings?: Record<string, string>
   failed_topics?: string[]
   projects?: { id: string; name: string }[]
+  aops?: string[]
+  kers?: string[]
+  /** The caller may delete this assessment (administrator, project owner or author). */
+  can_manage?: boolean
 }
 
 interface KeDetail {
@@ -51,19 +60,6 @@ interface KeDetail {
 
 interface KeMethod { id: string; public_id: string; title: string; study_type?: string }
 
-const cell: React.CSSProperties = {
-  padding: '9px 11px', borderBottom: '1px solid #f6f7f4', fontSize: 13,
-  color: '#3f464c', verticalAlign: 'top',
-}
-const head: React.CSSProperties = {
-  padding: '8px 11px', borderBottom: '2px solid #d7d9d3', textAlign: 'left',
-  background: '#3f464c', fontSize: 12, fontWeight: 700, color: '#ffffff',
-  textTransform: 'uppercase', letterSpacing: '0.05em',
-}
-const openBtn: React.CSSProperties = {
-  fontSize: 12.5, padding: '5px 11px', borderRadius: 7, border: 'none',
-  background: '#3f464c', color: 'white', fontWeight: 600, cursor: 'pointer',
-}
 const plainBtn: React.CSSProperties = {
   fontSize: 12.5, padding: '5px 11px', borderRadius: 7, border: '1px solid #c9ccc6',
   background: 'white', color: '#3f464c', cursor: 'pointer',
@@ -83,21 +79,18 @@ function Chip({ text }: { text: string }) {
   )
 }
 
-/** The latest assessment of each key event, newest key event run first. */
-export function latestPerKe(rows: KeRow[]): KeRow[] {
-  const best = new Map<string, KeRow>()
-  for (const r of rows) {
-    const have = best.get(r.ke_id)
-    if (!have || r.version > have.version) best.set(r.ke_id, r)
-  }
-  return [...best.values()].sort((a, b) =>
-    String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
-}
-
 export function assessmentLabel(row: KeRow): string {
+  if (!row.id) return 'not assessed on its own'
   if (row.complete) return 'complete'
   const failed = row.failed_topics?.length ?? 0
   return failed ? `partial, ${failed} topic${failed === 1 ? '' : 's'} failed` : 'partial'
+}
+
+/** The AOPs and KERs a key event belongs to, in words. */
+export function partOf(row: KeRow): string {
+  const parts = [...(row.aops ?? []).map((a) => `AOP ${a}`),
+                 ...(row.kers ?? []).map((k) => `KER ${k}`)]
+  return parts.join(', ') || '-'
 }
 
 export function ratingSummary(ratings: Record<string, string> | undefined): string {
@@ -108,105 +101,117 @@ export function ratingSummary(ratings: Record<string, string> | undefined): stri
   return parts.length ? parts.join(', ') : 'none rated'
 }
 
-export default function KeTab({ isAdmin = false, rows }: {
+export default function KeTab({ isAdmin = false, rows, projects = [] }: {
   isAdmin?: boolean
   /** Supplied by a caller that already has them; otherwise fetched here. */
   rows?: KeRow[]
+  /** Every project, for the administrator's Edit. */
+  projects?: { id: string; name: string }[]
 }) {
   const [fetched, setFetched] = useState<KeRow[] | null>(rows ?? null)
   const [error, setError] = useState('')
-  const [filter, setFilter] = useState('')
-  const [openId, setOpenId] = useState('')
+  const [editing, setEditing] = useState<KeRow | null>(null)
 
+  const load = () => {
+    axios.get('/api/kes')
+      .then((r) => setFetched(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => setError(apiError(e, 'The key events could not be loaded.')))
+  }
   useEffect(() => {
     if (rows) { setFetched(rows); return }
     let live = true
-    axios.get('/api/ke-evals')
+    axios.get('/api/kes')
       .then((r) => { if (live) setFetched(Array.isArray(r.data) ? r.data : []) })
       .catch((e) => { if (live) setError(apiError(e, 'The key events could not be loaded.')) })
     return () => { live = false }
   }, [rows])
 
-  const all = useMemo(() => latestPerKe(fetched ?? []), [fetched])
-  const shown = useMemo(() => {
-    const needle = filter.trim().toLowerCase()
-    if (!needle) return all
-    return all.filter((r) => [r.ke_id, r.title, r.short_name, r.level,
-      ...(r.projects ?? []).map((p) => p.name)].join(' ').toLowerCase().includes(needle))
-  }, [all, filter])
-
-  const open = all.find((r) => r.ke_id === openId)
-  if (open) return <KeDetailView row={open} onBack={() => setOpenId('')} />
+  const groups = useMemo<ListGroup[] | null>(() => {
+    if (fetched === null) return null
+    return fetched.map((r) => {
+      const part = partOf(r)
+      const why = !r.id ? 'This key event has no assessment of its own: it only appears in a KER or an AOP.'
+        : !r.complete ? 'A partial run is not exported. Finish or re-run its topics.' : undefined
+      const stem = `KE-${r.ke_id}-v${r.version}`
+      return {
+        key: r.ke_id,
+        heading: `KE ${r.ke_id}`,
+        title: r.title || '',
+        number: Number(r.ke_id) || Number.MAX_SAFE_INTEGER,
+        project: (r.projects ?? []).map((p) => p.name).join(', '),
+        search: `${r.short_name ?? ''} ${r.level ?? ''} ${part}`,
+        headerNote: (<>
+          {r.level && <span style={{ fontSize: 12, color: MUTED }}>{r.level}</span>}
+          {part !== '-' && <span style={{ fontSize: 12, color: MUTED }}>{part}</span>}
+        </>),
+        versions: [{
+          key: r.id || r.ke_id, version: r.id ? `v${r.version}` : '—', code: '',
+          chips: <Chip text={assessmentLabel(r)} />,
+          statusText: assessmentLabel(r),
+          detail: r.id ? `${r.n_statements ?? 0} statements, ${ratingSummary(r.ratings)}` : '',
+          date: r.created_at ?? '',
+          actions: {
+            onEdit: r.id && ((isAdmin && projects.length) || r.can_manage) ? () => setEditing(r) : undefined,
+            open: { ariaLabel: `Open key event ${r.ke_id}`, onClick: () => navigate('ke', [r.ke_id]),
+                    title: 'Open this key event' },
+            pdf: r.id ? `/api/ke-eval/${r.id}/report?format=html` : undefined,
+            txt: r.id ? { href: `/api/ke-eval/${r.id}/report?format=md`, name: `${stem}.txt` } : undefined,
+            log: r.id ? { href: `/api/ke-eval/${r.id}/session-log`, name: `${stem}-session-log.txt` } : undefined,
+            why,
+            logWhy: r.id ? '' : why,
+          },
+        }],
+      }
+    })
+  }, [fetched, isAdmin, projects.length])
 
   return (
-    <div>
-      <div style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 21, margin: '0 0 4px', color: INK,
-                     letterSpacing: '-0.015em' }}>Key Events</h2>
-        <p style={{ fontSize: 13, color: MUTED, margin: 0, lineHeight: 1.6 }}>
-          {isAdmin ? 'Every key event assessed in any project.'
-                   : 'Every key event assessed in a project you belong to.'}{' '}
-          Each row is the key event&apos;s latest Ponder assessment.
-        </p>
-      </div>
-      {error && <p role="alert" style={{ color: '#8a2b2b', fontSize: 13 }}>{error}</p>}
-      {fetched === null && !error && <p style={{ color: MUTED, fontSize: 13 }}>Loading key events…</p>}
-      {fetched !== null && (
-        <>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12,
-                        flexWrap: 'wrap' }}>
-            <input aria-label="Filter key events"
-                   placeholder="Filter by number, title, level or project"
-                   value={filter} onChange={(e) => setFilter(e.target.value)}
-                   style={{ padding: '8px 10px', border: '1px solid #c9ccc6', background: 'white',
-                            borderRadius: 8, fontSize: 13, minWidth: 280, boxSizing: 'border-box' }} />
-            <span style={{ fontSize: 12.5, color: MUTED }} data-testid="ke-row-count">
-              {shown.length} of {all.length} shown
-            </span>
-          </div>
-          <div style={{ overflowX: 'auto', background: 'white', border: '1px solid #e4e5e0',
-                        borderRadius: 12 }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
-              <thead><tr>
-                {['Key event', 'Level', 'Assessment', 'Ratings', 'Statements', 'Project']
-                  .map((h) => <th key={h} scope="col" style={head}>{h}</th>)}
-                <th scope="col" style={head}>
-                  <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden',
-                                 clip: 'rect(0 0 0 0)' }}>Actions</span>
-                </th>
-              </tr></thead>
-              <tbody>
-                {shown.map((r) => (
-                  <tr key={r.ke_id} data-testid="ke-row">
-                    <td style={cell}>
-                      <span style={{ fontFamily: 'ui-monospace, monospace' }}>KE {r.ke_id}</span>
-                      {' · '}{r.title || '(untitled)'}
-                      <div style={{ color: MUTED, fontSize: 12 }}>version {r.version}</div>
-                    </td>
-                    <td style={cell}>{r.level || '-'}</td>
-                    <td style={cell}><Chip text={assessmentLabel(r)} /></td>
-                    <td style={cell}>{ratingSummary(r.ratings)}</td>
-                    <td style={cell}>{r.n_statements ?? 0}</td>
-                    <td style={cell}>{(r.projects ?? []).map((p) => p.name).join(', ') || '-'}</td>
-                    <td style={cell}>
-                      <button type="button" style={openBtn}
-                              aria-label={`Open key event ${r.ke_id}`}
-                              onClick={() => setOpenId(r.ke_id)}>Open</button>
-                    </td>
-                  </tr>
-                ))}
-                {shown.length === 0 && (
-                  <tr><td style={{ ...cell, color: MUTED }} colSpan={7}>
-                    {all.length === 0
-                      ? 'No key event has been assessed in a project you can open. A key event appears here once a project has assessed it.'
-                      : 'No key event matches this filter.'}
-                  </td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </>
+    <>
+      <ItemList
+        title="Key Events" noun="key event" numberLabel="KE number"
+        intro={<>{isAdmin ? 'Every key event in any project.'
+                          : 'Every key event in a project you belong to.'}{' '}
+          A key event is listed when a project assessed it, assessed a KER that ends in it,
+          or assembled an AOP that contains it.</>}
+        groups={groups} loading={groups === null} error={error}
+        filterLabel="Filter key events" placeholder="Search key event number, title, level or project"
+        countTestId="ke-row-count" rowTestId="ke-row"
+        emptyText="No key event in a project you can open. A key event appears here once a project has assessed it, assessed a KER that ends in it, or assembled an AOP that contains it." />
+      {editing && (
+        <ItemProjectsModal kind="ke_eval" itemId={editing.id}
+          title={`KE ${editing.ke_id} \u00B7 version ${editing.version}`}
+          current={(editing.projects ?? []).map((p) => p.id)}
+          projects={isAdmin ? projects : []} canDelete={!!editing.can_manage}
+          onClose={() => setEditing(null)}
+          onChanged={() => { setEditing(null); load() }} />
       )}
+    </>
+  )
+}
+
+/** The key event's own page, `#/ke/<ke_id>`: looks the row up, then shows it. */
+export function KePage({ keId, onBack }: { keId: string; onBack: () => void }) {
+  const [row, setRow] = useState<KeRow | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    axios.get('/api/kes')
+      .then((r) => {
+        if (!live) return
+        const found = (Array.isArray(r.data) ? r.data : []).find((k: KeRow) => k.ke_id === keId)
+        if (found) setRow(found)
+        else setError('This key event is not in a project you can open.')
+      })
+      .catch((e) => { if (live) setError(apiError(e, 'The key event could not be loaded.')) })
+    return () => { live = false }
+  }, [keId])
+  if (row) return <KeDetailView row={row} onBack={onBack} />
+  return (
+    <div>
+      <button type="button" style={plainBtn} onClick={onBack}>← All key events</button>
+      <p role={error ? 'alert' : undefined} style={{ fontSize: 13, color: error ? '#8a2b2b' : MUTED }}>
+        {error || 'Loading…'}
+      </p>
     </div>
   )
 }
@@ -219,9 +224,11 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
 
   useEffect(() => {
     let live = true
-    axios.get(`/api/ke-eval/${encodeURIComponent(row.id)}`)
-      .then((r) => { if (live) setDetail(r.data) })
-      .catch((e) => { if (live) setError(apiError(e, 'This assessment could not be opened.')) })
+    if (row.id) {
+      axios.get(`/api/ke-eval/${encodeURIComponent(row.id)}`)
+        .then((r) => { if (live) setDetail(r.data) })
+        .catch((e) => { if (live) setError(apiError(e, 'This assessment could not be opened.')) })
+    }
     axios.get('/api/ke/topics')
       .then((r) => {
         if (live) setTopics(Object.fromEntries(
@@ -244,6 +251,7 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
     ['Title', row.title || ''],
     ['Short name', row.short_name || ''],
     ['Level of biological organisation', row.level || ''],
+    ['Part of', partOf(row) === '-' ? '' : partOf(row)],
   ]
   const ratings = Object.entries(row.ratings ?? {})
   const wikiUrl = aopWikiKeUrl(row.ke_id)
@@ -251,6 +259,7 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
   return (
     <div>
       <button type="button" style={plainBtn} onClick={onBack}>← All key events</button>
+      {row.id && <ItemControls kind="ke_eval" id={row.id} onDeleted={onBack} />}
       <h2 style={{ fontSize: 21, margin: '14px 0 4px', color: INK, letterSpacing: '-0.015em' }}>
         {row.title || `KE ${row.ke_id}`}
       </h2>
@@ -263,6 +272,18 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
       </p>
       {error && <p role="alert" style={{ color: '#8a2b2b', fontSize: 13 }}>{error}</p>}
 
+      <div style={{ display: 'flex', gap: 6, margin: '0 0 14px' }} aria-label="Key event actions">
+        {([['PDF', `/api/ke-eval/${row.id}/report?format=html`, undefined],
+           ['TXT', `/api/ke-eval/${row.id}/report?format=md`, `KE-${row.ke_id}-v${row.version}.txt`],
+           ['Log', `/api/ke-eval/${row.id}/session-log`, `KE-${row.ke_id}-v${row.version}-session-log.txt`],
+        ] as const).map(([label, href, name]) => row.id ? (
+          <a key={label} href={href} style={BTN_LINK} {...(name ? { download: name } : { target: '_blank', rel: 'noreferrer' })}>{label}</a>
+        ) : (
+          <span key={label} aria-disabled="true" title="This key event has no assessment of its own."
+                style={{ ...BTN_LINK, opacity: 0.5, cursor: 'not-allowed' }}>{label}</span>
+        ))}
+      </div>
+
       <section style={card} aria-label="Key event identity">
         <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 14px',
                      fontSize: 13, margin: 0 }}>
@@ -274,6 +295,17 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
         </dl>
       </section>
 
+      {!row.id && (
+        <section style={card} aria-label="Ponder assessment">
+          <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>Ponder assessment</h3>
+          <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
+            This key event has not been assessed on its own. It is listed because a KER or AOP
+            in {(row.projects ?? []).map((p) => p.name).join(', ') || 'a project'} contains it.
+          </p>
+        </section>
+      )}
+
+      {row.id && (
       <section style={card} aria-label="Ponder assessment">
         <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>Ponder assessment</h3>
         <p style={{ fontSize: 13, color: '#3f464c', margin: '0 0 8px' }}>
@@ -299,6 +331,7 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
           </table>
         )}
       </section>
+      )}
 
       {written.length > 0 && (
         <section style={card} aria-label="Fields written by Ponder">
@@ -315,12 +348,12 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
       )}
 
       <section style={card} aria-label="How the key event is measured">
-        <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>How it is measured</h3>
+        <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>Methods</h3>
         {methods === null ? (
           <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>Loading…</p>
         ) : methods.length === 0 ? (
           <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
-            No method in the catalogue is linked to this key event yet.
+            No methods recorded for this key event yet.
           </p>
         ) : (
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.7 }}>

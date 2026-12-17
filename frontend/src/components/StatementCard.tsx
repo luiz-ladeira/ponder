@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import axios from 'axios'
+import { useState, type ReactNode } from 'react'
 import { paperUrl } from '../links'
 import { HeldBack, RejectPicker, type VoteSummary } from './RejectReason'
 
@@ -9,6 +10,7 @@ export interface PaperRow {
   quote: string
   key_start?: number | null
   key_end?: number | null
+  paragraph_index?: number | null
   /** A review or guideline: secondary evidence. */
   secondary?: boolean
 }
@@ -53,11 +55,18 @@ interface Statement {
   claim: string
   status: string
   supports: boolean
-  study_design_tier: number
-  /** The paper's design as chips: "Primary research, Animal in vivo, Controlled experiment",
-   *  with a trailing "(unverified)" or "(disputed)" until a person has confirmed it. */
-  study_type?: string
-  span: { pmcid: string; verbatim_quote: string; section_xpath: string }
+  /** The paper's design record (record_type, system, design, design_status), or null. */
+  paper_design?: Record<string, string | null> | null
+  /** The paper's design as text, derived from paper_design: "Primary research, Animal in
+   *  vivo, Controlled experiment", with a trailing "(unverified)" or "(disputed)". */
+  study_type?: string | null
+  /** Why the stance was chosen: shown under Details. */
+  stance_basis?: string | null
+  /** Quality gates the quote passed or failed, and the claim-against-quote verdict. */
+  gate?: string[] | null
+  entailment?: string | null
+  evaluation_id?: string | null
+  span: { pmcid: string; verbatim_quote: string; section_xpath?: string | null; paragraph_index?: number | null }
   /** Where the key phrase sits in the quote (end exclusive), located by the server. */
   key_start?: number | null
   key_end?: number | null
@@ -99,12 +108,78 @@ const COUNTER_REASON_LABEL: Record<string, string> = {
 
 /** The design chips of a paper: one chip per label, and an amber mark while the
  *  design is unverified or disputed. Empty when the paper has no design record. */
-export function designChips(studyType?: string): { text: string; waiting?: boolean }[] {
-  const m = (studyType || '').match(/^(.*?)(?: \((unverified|disputed)\))?$/)
+export function designChips(studyType?: string | null, design?: Record<string, string | null> | null): { text: string; waiting?: boolean }[] {
+  // The server derives the text from the paper record. When only the record came
+  // (no text), its codes are shown as words rather than hiding the design.
+  let text = studyType || ''
+  if (!text && design) {
+    const words = [design.record_type, design.system, design.design && design.design !== 'NA' ? design.design : null]
+      .filter(Boolean).map((x) => String(x).replace(/_/g, ' '))
+    const mark = design.design_status === 'unverified' || design.design_status === 'disputed' ? ` (${design.design_status})` : ''
+    text = words.length ? words.join(', ') + mark : ''
+  }
+  const m = text.match(/^(.*?)(?: \((unverified|disputed)\))?$/)
   const labels = (m?.[1] || '').split(', ').map((x) => x.trim()).filter(Boolean)
   const chips: { text: string; waiting?: boolean }[] = labels.map((text) => ({ text }))
   if (labels.length && m?.[2]) chips.push({ text: m[2], waiting: true })
   return chips
+}
+
+/** A paper with no design record yet (the call failed or has not been made). */
+export const DESIGN_PENDING = { text: 'study design pending', waiting: true }
+
+/** The tooltip of a design chip that is waiting on something. */
+export function chipHint(c: { text: string; waiting?: boolean }): string | undefined {
+  if (!c.waiting) return undefined
+  return c.text === DESIGN_PENDING.text
+    ? 'The study design of this paper has not been assigned yet.'
+    : 'Study design assigned automatically and not yet checked by a reviewer.'
+}
+
+interface ParagraphReply {
+  cited_first: number
+  cited_last: number
+  sentences: { index: number; text: string }[]
+}
+
+/** The sentences around a cited quote, loaded on click, the cited ones marked. */
+function NeighbouringSentences({ evaluationId, pmcid, paragraphIndex }:
+  { evaluationId: string; pmcid: string; paragraphIndex?: number | null }) {
+  const [shown, setShown] = useState(false)
+  const [reply, setReply] = useState<ParagraphReply | null>(null)
+  const [error, setError] = useState('')
+  const toggle = () => {
+    if (shown) { setShown(false); return }
+    setShown(true)
+    if (reply) return
+    axios.get(`/api/evaluation/${encodeURIComponent(evaluationId)}/paragraph`,
+      { params: { pmcid, paragraph_index: paragraphIndex } })
+      .then((r) => { setReply(r.data); setError('') })
+      .catch((e) => setError(e?.response?.data?.detail || 'Neighbouring sentences could not be loaded.'))
+  }
+  const usable = Boolean(evaluationId) && paragraphIndex != null
+  return (
+    <>
+      <button
+        type="button"
+        onClick={toggle}
+        disabled={!usable}
+        aria-expanded={shown}
+        title={usable ? 'The sentences before and after the quote' : 'This statement does not record its paragraph'}
+        style={{ fontSize: 11, color: usable ? '#3f464c' : '#8a9096', background: 'none', border: '1px solid #e4e5e0', borderRadius: 4, padding: '0 6px', marginRight: 8, cursor: usable ? 'pointer' : 'not-allowed' }}
+      >{shown ? 'Hide neighbouring sentences' : 'Show neighbouring sentences'}</button>
+      {shown && error && <div role="alert" style={{ margin: '3px 0', color: '#8d3621' }}>{error}</div>}
+      {shown && reply && (
+        <div data-testid="neighbouring-sentences" style={{ margin: '3px 0', lineHeight: 1.5, color: '#4b5157', fontSize: 12.5 }}>
+          {reply.sentences.map((x) => {
+            const cited = x.index >= reply.cited_first && x.index <= reply.cited_last
+            return <span key={x.index} data-cited={cited ? 'true' : undefined}
+                         style={cited ? { fontWeight: 600, color: '#1f2328', background: '#fbefd0' } : undefined}>{x.text}{' '}</span>
+          })}
+        </div>
+      )}
+    </>
+  )
 }
 
 /** The one stance chip: its text and colours. */
@@ -133,9 +208,6 @@ export function KeyedQuote({ quote, start, end }: { quote: string; start?: numbe
   )
 }
 
-/** A quote longer than this is clamped behind "Show full quote". */
-const QUOTE_CLAMP_CHARS = 360
-
 /**
  * The section path as a readable locator. The backend stores an xpath-like path
  * ("body/sec[1]/sec[2]/table-wrap[1]"); it carries section NUMBERS, not names,
@@ -158,11 +230,6 @@ export function sectionLabel(xpath?: string | null): string {
   return parts.join(' ')
 }
 
-/** True for a table row flattened to "a | b | c", which reads badly as prose. */
-function isTableExcerpt(q: string): boolean {
-  return (q.match(/\s\|\s/g) || []).length >= 2
-}
-
 interface Props {
   statement: Statement
   // 'pending' withdraws an earlier decision: pressing the active button again
@@ -175,10 +242,14 @@ interface Props {
   // The evaluation on screen. When given, it is left out of the "also used in"
   // list: a reader viewing KER 31 does not need KER 31 offered as another one.
   currentEvaluationId?: string
+  /** A line above the chips (the citation, or the relationship) and a row below the quote. */
+  header?: ReactNode
+  footer?: ReactNode
+  /** Also show the quote on the collapsed card (the 'Show quotes' choice). */
+  showQuote?: boolean
 }
 
-export default function StatementCard({ statement: s, onValidate, sourceUrl, currentEvaluationId }: Props) {
-  const [fullQuote, setFullQuote] = useState(false)
+export default function StatementCard({ statement: s, onValidate, sourceUrl, currentEvaluationId, header, footer, showQuote }: Props) {
   const [open, setOpen] = useState(false)
   const [rejecting, setRejecting] = useState(false)
   const ss = STATUS_STYLE[s.status] || STATUS_STYLE.pending
@@ -191,10 +262,14 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
     ? allKers.filter((k) => k.evaluation_id !== currentEvaluationId)
     : allKers
   const chip = stanceChip(s)
-  const section = sectionLabel(s.span.section_xpath)
-  const quote = s.span.verbatim_quote
-  const clamp = quote.length > QUOTE_CLAMP_CHARS && !fullQuote
-  const table = isTableExcerpt(quote)
+  // One row per paper; a statement with a single paper has one row built from its span.
+  const rows: PaperRow[] = s.papers?.length ? s.papers : [{
+    pmcid: s.span.pmcid, section_xpath: s.span.section_xpath, quote: s.span.verbatim_quote || '',
+    key_start: s.key_start, key_end: s.key_end, paragraph_index: s.span.paragraph_index,
+  }]
+  // A paper with no design record is marked, not left blank.
+  const design = designChips(s.study_type, s.paper_design)
+  if (design.length === 0) design.push(DESIGN_PENDING)
   return (
     <div style={{
       border: '1px solid #e4e5e0', borderRadius: 8, padding: 12, marginBottom: 8,
@@ -202,6 +277,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1 }}>
+          {header}
           <div style={{ display: 'flex', gap: 6, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: 11, background: chip.bg, color: chip.color, padding: '1px 6px', borderRadius: 10 }}>
               {chip.text}
@@ -212,11 +288,6 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
                 style={{ fontSize: 11, background: '#fbefd0', color: '#7a5a12', border: '1px solid #e8d49a', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }}
               >Check</span>
             )}
-            {s.corroboration_count != null && s.corroboration_count > 1 && (
-              <span title={`Independently re-derived in ${s.corroboration_count} runs. Advisory provenance only — it does not raise a rating or replace human validation.`} style={{
-                fontSize: 11, background: '#f0f1ee', color: '#3f464c', padding: '1px 8px', borderRadius: 10,
-              }}>✓×{s.corroboration_count} corroborated</span>
-            )}
             {(s.n_papers ?? 0) > 0 && (
               <span
                 title={independenceTitle(s.independence)}
@@ -224,11 +295,11 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
               >{s.n_papers} {s.n_papers === 1 ? 'paper' : 'papers'}
                 {s.independence && `, ${s.independence.n_independent_groups} independent`}</span>
             )}
-            {designChips(s.study_type).map((c) => (
+            {design.map((c) => (
               <span key={c.text} style={c.waiting
                 ? { fontSize: 11, background: '#fbefd0', color: '#7a5a12', border: '1px solid #e8d49a', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }
                 : { fontSize: 11, background: '#f0f1ee', color: '#1f2328', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }}
-                title={c.waiting ? 'The design of this paper has not been confirmed by a person.' : undefined}
+                title={chipHint(c)}
               >{c.text}</span>
             ))}
             {s.origin === 'bank' && (
@@ -242,88 +313,72 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
           </div>
           <p style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>{s.claim}</p>
           <HeldBack validation={s.validation} />
-          {table && (
-            <span style={{ fontSize: 10.5, background: '#f0f1ee', color: '#3f464c', padding: '0 6px', borderRadius: 8, marginBottom: 3, display: 'inline-block' }}>
-              table excerpt
-            </span>
+          {showQuote && !open && rows[0].quote && (
+            <div data-testid="collapsed-quote" style={{ fontStyle: 'italic', borderLeft: '3px solid #c9ccc6', paddingLeft: 8, margin: '0 0 4px', lineHeight: 1.5, color: '#3f464c', fontSize: 12.5, overflowWrap: 'anywhere' }}>
+              "<KeyedQuote quote={rows[0].quote} start={rows[0].key_start} end={rows[0].key_end} />"
+            </div>
           )}
-          <blockquote style={{
-            fontSize: 12.5, color: '#3f464c', borderLeft: '3px solid #c9ccc6',
-            paddingLeft: 8, margin: 0, lineHeight: 1.5,
-            fontStyle: table ? 'normal' : 'italic',
-            fontFamily: table ? 'ui-monospace, monospace' : undefined,
-            overflowWrap: 'anywhere',
-            ...(clamp ? { display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical' as const, overflow: 'hidden' } : {}),
-          }}>
-            "<KeyedQuote quote={quote} start={s.key_start} end={s.key_end} />"
-          </blockquote>
-          {quote.length > QUOTE_CLAMP_CHARS && (
-            <button
-              type="button"
-              onClick={() => setFullQuote((v) => !v)}
-              aria-expanded={fullQuote}
-              style={{ fontSize: 11.5, color: '#3f464c', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', padding: '2px 0 0 11px' }}
-            >{fullQuote ? 'Show less' : `Show full quote (${quote.length} characters)`}</button>
-          )}
+          {footer}
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
+            title="Opens the quote, section and link for each paper behind this statement"
             style={{ fontSize: 11.5, color: '#3f464c', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', padding: '4px 0 0' }}
-          >{open ? 'Hide details' : 'Details'}</button>
+          >{open ? 'Hide evidence' : 'Show evidence'}</button>
           {open && (
-            <p style={{ fontSize: 11.5, color: '#4b5157', marginTop: 4 }}>
-              <a
-                href={href}
-                target="_blank"
-                rel="noreferrer"
-                title={s.pmid ? `PubMed ${s.pmid}` : 'Europe PMC article page (no PMID recorded)'}
-                style={{ color: '#3f464c', textDecoration: 'none' }}
-              >open in paper ↗</a>
-              {section && (
-                <>
-                  {' · '}
-                  <span title={`Section path: ${s.span.section_xpath}`}>{section}</span>
-                </>
-              )}
-              {s.public_id && (
-                <>
-                  {' · '}
-                  <code
-                    title="Statement code. Stable across reuse in other relationships."
-                    style={{ fontSize: 10.5, color: '#4b5157' }}
-                  >{s.public_id}</code>
-                  {' '}
-                  <button
-                    type="button"
-                    onClick={() => { void navigator.clipboard?.writeText(s.public_id || '') }}
-                    title="Copy the statement code"
-                    style={{ fontSize: 10.5, color: '#3f464c', background: 'none', border: '1px solid #c9ccc6', borderRadius: 4, cursor: 'pointer', padding: '0 5px' }}
-                  >copy</button>
-                </>
-              )}
-            </p>
-          )}
-          {open && (s.papers?.length ?? 0) > 1 && (
             <ul data-testid="paper-rows" style={{ listStyle: 'none', margin: '6px 0 0', padding: 0 }}>
-              {s.papers!.map((p) => (
-                <li key={p.pmcid} style={{ fontSize: 11.5, color: '#4b5157', marginBottom: 4, overflowWrap: 'anywhere' }}>
+              {rows.map((p) => (
+                <li key={p.pmcid} style={{ fontSize: 11.5, color: '#4b5157', marginBottom: 8, overflowWrap: 'anywhere' }}>
                   <a href={p.url || paperUrl(p.pmcid)} target="_blank" rel="noreferrer"
                      style={{ color: '#3f464c' }}>{p.pmcid}</a>
-                  {sectionLabel(p.section_xpath) && ` · ${sectionLabel(p.section_xpath)}`}
+                  {sectionLabel(p.section_xpath) && (
+                    <> · <span title={`Section path: ${p.section_xpath}`}>{sectionLabel(p.section_xpath)}</span></>
+                  )}
                   {p.secondary && (
                     <span title="A review or guideline: secondary evidence"
                           style={{ marginLeft: 6, fontSize: 10.5, background: '#fbefd0', color: '#7a5a12', padding: '0 6px', borderRadius: 8 }}>secondary</span>
                   )}
-                  {' · '}
-                  <a href={p.url || paperUrl(p.pmcid)} target="_blank" rel="noreferrer"
+                  {p.quote && (
+                    <div style={{ fontStyle: 'italic', borderLeft: '3px solid #c9ccc6', paddingLeft: 8, margin: '3px 0', lineHeight: 1.5, color: '#3f464c', fontSize: 12.5 }}>
+                      "<KeyedQuote quote={p.quote} start={p.key_start} end={p.key_end} />"
+                    </div>
+                  )}
+                  <NeighbouringSentences evaluationId={currentEvaluationId || s.evaluation_id || ''}
+                                         pmcid={p.pmcid} paragraphIndex={p.paragraph_index} />
+                  <a href={p.url || (rows.length === 1 ? href : paperUrl(p.pmcid))} target="_blank" rel="noreferrer"
+                     title={s.pmid ? `PubMed ${s.pmid}` : 'Europe PMC article page'}
                      style={{ color: '#3f464c', textDecoration: 'none' }}>open in paper ↗</a>
-                  <div style={{ fontStyle: 'italic', borderLeft: '3px solid #c9ccc6', paddingLeft: 8 }}>
-                    "<KeyedQuote quote={p.quote} start={p.key_start} end={p.key_end} />"
-                  </div>
                 </li>
               ))}
             </ul>
+          )}
+          {open && s.public_id && (
+            <p style={{ fontSize: 11.5, color: '#4b5157', marginTop: 4 }}>
+              <code
+                title="Statement code. Stable across reuse in other relationships."
+                style={{ fontSize: 10.5, color: '#4b5157' }}
+              >{s.public_id}</code>
+              {' '}
+              <button
+                type="button"
+                onClick={() => { void navigator.clipboard?.writeText(s.public_id || '') }}
+                title="Copy the statement code"
+                style={{ fontSize: 10.5, color: '#3f464c', background: 'none', border: '1px solid #c9ccc6', borderRadius: 4, cursor: 'pointer', padding: '0 5px' }}
+              >copy</button>
+            </p>
+          )}
+          {open && (
+            <p data-testid="provenance" style={{ fontSize: 11.5, color: '#4b5157', marginTop: 4 }}>
+              {s.span.pmcid}
+              {s.origin && ` · origin: ${s.origin}`}
+              {s.entailment && ` · entailment: ${s.entailment}`}
+              {(s.gate?.length ?? 0) > 0 && ` · gates: ${s.gate!.join(', ')}`}
+              {s.stance_basis && <><br />Stance basis: {s.stance_basis}</>}
+              {s.corroboration_count != null && s.corroboration_count > 1 && (
+                <><br />Independently re-derived in {s.corroboration_count} runs. Advisory only; it does not raise a rating.</>
+              )}
+            </p>
           )}
           {(s.related?.length ?? 0) > 0 && (
             <p style={{ fontSize: 11.5, color: '#4b5157', marginTop: 4 }}>

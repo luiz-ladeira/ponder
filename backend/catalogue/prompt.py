@@ -23,11 +23,25 @@ from __future__ import annotations
 
 import hashlib
 
+from backend import llm_types as types
+
 PROMPT_ID = "methods_extract"
-PROMPT_VERSION = 1
+#: 2: the paper's text is part of the prompt, every quoted field carries its own
+#: quote, and the reply has a closed schema (catalogue phase 3).
+PROMPT_VERSION = 2
 
 #: The method kinds the catalogue allocates identifiers for.
 METHOD_KINDS = ("assay", "imaging", "sequencing", "other")
+
+#: Fields that each carry their own quote in a reply (see ``methods.QUOTED_FIELDS``).
+QUOTED_FIELDS = ("measurement_principle", "analyte", "sample_matrix", "limit_of_detection",
+                 "limit_of_quantification", "controls", "test_guideline")
+
+CONFIDENCES = ("high", "medium", "low")
+RELATIONS = ("measures", "perturbs", "reports")
+
+#: Most characters of paper text one call reads.
+MAX_PAPER_CHARS = 60_000
 
 INSTRUCTION = """\
 You are reading the methods of one open-access research paper for Ponder's
@@ -40,11 +54,21 @@ For every method, return an object with these fields:
 
   title          a short name for the method, as the paper uses it
   method_kind    one of: assay, imaging, sequencing, other
+  study_type     one of: in vitro, in vivo, in chemico, in silico, human, ecological, other, or "" when unclear
   endpoint       what the method reads out, in the paper's own terms
   test_system    the species, tissue, cell line or preparation it was run in
+  detection_technology  how the readout is detected, or ""
   description    one or two sentences, descriptive, no judgement of quality
   quote          a VERBATIM span from the paper that states the method
-  paragraph_id   the identifier of the paragraph the quote came from
+  paragraph_id   the identifier of the paragraph the quote came from, as written in the text, for example "§12"
+  confidence     how clearly the paper states the method: high, medium or low
+  fields         a list of objects, one per detail the paper STATES, each:
+                   field      measurement_principle | analyte | sample_matrix |
+                              limit_of_detection | limit_of_quantification |
+                              controls | test_guideline
+                   value      the detail in a few words, copied from the paper
+                   quote      a VERBATIM span that states it
+                   paragraph_id  where that span came from
   key_events     a list of objects, each:
                    ke_id      the key event identifier you were given
                    relation   measures | perturbs | reports
@@ -56,19 +80,47 @@ Rules:
 - Every quote must appear in the paper exactly as you write it. A quote that
   cannot be found in the text is rejected server-side, and the row with it.
 - A method you cannot quote is a method you do not return.
+- A detail the paper does not state is left out of fields. Never estimate a
+  limit, never convert a unit, never fill a detail from your own knowledge.
 - Do not rate, score or rank a method. Do not say a method is good, robust,
   sensitive, gold-standard or validated. Describe what it measures.
 - Do not infer a key event the paper does not support. If a method measures
   none of the key events you were given, return an empty key_events list and
   keep the method.
 - Use only the paper. Do not add methods from your own knowledge.
+- The key events are named by identifier and title only. Take nothing else
+  about them from anywhere but the paper.
 
 Return JSON only: {"methods": [ ... ]}.
 """
 
 
+def response_schema() -> types.Schema:
+    """The closed reply shape. Every property is required; empty text is allowed."""
+    S, T = types.Schema, types.Type
+    quoted = S(type=T.OBJECT, properties={
+        "field": S(type=T.STRING, enum=list(QUOTED_FIELDS)),
+        "value": S(type=T.STRING), "quote": S(type=T.STRING),
+        "paragraph_id": S(type=T.STRING)},
+        required=["field", "value", "quote", "paragraph_id"])
+    link = S(type=T.OBJECT, properties={
+        "ke_id": S(type=T.STRING), "relation": S(type=T.STRING, enum=list(RELATIONS)),
+        "quote": S(type=T.STRING), "paragraph_id": S(type=T.STRING)},
+        required=["ke_id", "relation", "quote", "paragraph_id"])
+    names = ("title", "study_type", "endpoint", "test_system", "detection_technology",
+             "description", "quote", "paragraph_id")
+    props = {n: S(type=T.STRING) for n in names}
+    props["method_kind"] = S(type=T.STRING, enum=list(METHOD_KINDS))
+    props["confidence"] = S(type=T.STRING, enum=list(CONFIDENCES))
+    props["fields"] = S(type=T.ARRAY, items=quoted)
+    props["key_events"] = S(type=T.ARRAY, items=link)
+    method = S(type=T.OBJECT, properties=props, required=list(props))
+    return S(type=T.OBJECT, properties={"methods": S(type=T.ARRAY, items=method)},
+             required=["methods"])
+
+
 def render(key_events: list[dict] | None = None,
-           paper_title: str = "", pmcid: str = "") -> str:
+           paper_title: str = "", pmcid: str = "", paper_text: str = "") -> str:
     """The full prompt for one paper, with the key events in scope named."""
     parts = [INSTRUCTION]
     if paper_title or pmcid:
@@ -81,6 +133,8 @@ def render(key_events: list[dict] | None = None,
     else:
         parts.append("\nKey events in scope: none were supplied; return methods "
                      "with an empty key_events list.")
+    if paper_text:
+        parts.append(f"\nTEXT\n{paper_text}")
     return "\n".join(parts)
 
 

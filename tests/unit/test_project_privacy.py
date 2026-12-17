@@ -467,6 +467,40 @@ def test_the_ke_list_carries_structure_ratings_and_project(world):
     assert "AOP-Wiki prose" not in json.dumps(row)
 
 
+def test_the_ke_directory_lists_aop_and_ker_key_events_scoped_to_members(world):
+    """A KE appears from an assembled AOP or an assessed KER, with no ke_eval row."""
+    conn = world["store"].conn
+    ke = lambda i, t: {"structure": {"aop_wiki_id": i, "id": f"k{i}", "title": t,
+                                     "short_name": "s",
+                                     "biological_organization_level": "Organ"}}
+    conn.execute(
+        "INSERT INTO aop_evaluations (id,aop_id,version,snapshot_ver,payload,created_at) "
+        "VALUES ('A-1','277',1,'t',?,?)",
+        [json.dumps({"key_events": [ke("1700", "Liver injury"), ke("202", "Other")]}),
+         datetime.now(timezone.utc)])
+    entities_db.add_item_to_project(conn, project_id=world["pid"],
+                                    kind="aop_eval", item_id="A-1")
+    c = world["c"]
+    rows = {r["ke_id"]: r for r in c.get("/kes", headers=world["owner"]).json()}
+    assert set(rows) == {"1700", "202"}
+    assert rows["1700"]["title"] == "Liver injury" and rows["1700"]["level"] == "Organ"
+    assert rows["1700"]["aops"] == ["277"] and rows["1700"]["id"] == ""
+    assert rows["1700"]["projects"][0]["id"] == world["pid"]
+    assert c.get("/kes", headers=world["outsider"]).json() == []
+
+
+def test_the_ke_directory_lists_authored_key_events_scoped_to_members(world):
+    eid = _create_authored_ke(world)
+    c = world["c"]
+    rows = {r["ke_id"]: r for r in c.get("/kes", headers=world["owner"]).json()}
+    assert rows[eid]["title"] == "Reduced testosterone synthesis"
+    assert rows[eid]["level"] == "Cellular" and rows[eid]["id"] == ""
+    assert rows[eid]["projects"][0]["id"] == world["pid"]
+    assert c.get("/kes", headers=world["outsider"]).json() == []
+    assert c.delete(f"/authored/ke/{eid}", headers=world["owner"]).status_code == 200
+    assert c.get("/kes", headers=world["owner"]).json() == []
+
+
 # ── review fixes: ker_id, project deletion ──────────────────────────────────
 
 def test_evaluate_drops_a_client_chosen_ker_id_from_another_project(world, monkeypatch):
@@ -488,13 +522,15 @@ def test_evaluate_drops_a_client_chosen_ker_id_from_another_project(world, monke
     assert store.list_evaluations_for_ker("PR0009", [world["pid"]]) == []
 
 
-def test_a_project_holding_items_cannot_be_deleted(world):
+def test_a_project_holding_a_shared_item_is_deleted_and_the_item_stays(world):
     c, conn = world["c"], world["store"].conn
     _aop_row(world, "29", "AE-HELD")
     r = c.delete(f"/admin/projects/{world['pid']}", headers=world["admin"])
-    assert r.status_code == 409, r.text
+    assert r.status_code == 200, r.text
     assert conn.execute("SELECT COUNT(*) FROM projects WHERE id=?",
-                        [world["pid"]]).fetchone()[0] == 1
+                        [world["pid"]]).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM aop_evaluations WHERE id='AE-HELD'"
+                        ).fetchone()[0] == 1
 
 
 def test_deleting_a_project_removes_its_requests_and_links(world):

@@ -337,7 +337,7 @@ app.include_router(make_aop_router(lambda: _store, lambda: _snapshot, _jobs,
 # holds (NA-16). Separate routers for the reason the AOP layer is one: this
 # file carries one line per layer instead of the layer's handlers.
 app.include_router(make_authored_router(lambda: _store, lambda: _snapshot))
-app.include_router(make_project_items_router(lambda: _store))
+app.include_router(make_project_items_router(lambda: _store, lambda r: _build_html_report(r)))
 app.include_router(make_annotation_router(lambda: _store))
 
 # NA-10 / NA-14: the key-event routes. Mounted beside the AOP router and before
@@ -345,6 +345,8 @@ app.include_router(make_annotation_router(lambda: _store))
 # templates over the routes that are registered when it is installed.
 from backend.api.ke_routes import make_ke_router  # noqa: E402
 app.include_router(make_ke_router(lambda: _store))
+from backend.api.item_routes import make_item_router  # noqa: E402
+app.include_router(make_item_router(lambda: _store))
 
 # NM-07: the methods catalogue, read-only but for the confirmation route.
 from backend.api.catalogue_routes import make_catalogue_router   # noqa: E402
@@ -1289,7 +1291,28 @@ async def list_my_jobs(request: Request):
             view["error"] = None      # a colleague's failure text stays theirs
         out.append(view)
     out.sort(key=lambda j: j.get("started_at") or 0, reverse=True)
-    return {"jobs": out[:10]}
+    return {"jobs": out[:10], **_duration_stats(visible)}
+
+
+def _duration_stats(visible: list[str] | None) -> dict:
+    """Average time to completion over the stored assessments the caller can see.
+
+    Only completed runs carry a duration, so cancelled and failed ones are never
+    counted.
+    """
+    scope = ""
+    params: list = []
+    if visible is not None:
+        if not visible:
+            return {"avg_seconds": None, "n_timed": 0}
+        scope = ("AND id IN (SELECT evaluation_id FROM evaluation_projects "
+                 f"WHERE project_id IN ({','.join('?' * len(visible))}))")
+        params = list(visible)
+    avg, n = _store.conn.execute(
+        "SELECT avg(d), count(d) FROM (SELECT TRY_CAST(json_extract_string("
+        "payload, '$.duration_seconds') AS DOUBLE) AS d FROM evaluations "
+        f"WHERE true {scope}) WHERE d IS NOT NULL", params).fetchone()
+    return {"avg_seconds": round(avg, 1) if avg is not None else None, "n_timed": n}
 
 
 def _project_name(project_id: str | None) -> str:
@@ -1392,6 +1415,59 @@ async def get_evidence_anchors(eval_id: str):
         ],
         "cards": cards,
         "report": report,
+    }
+
+
+@app.get("/evaluation/{eval_id}/paragraph")
+async def get_cited_paragraph(eval_id: str, pmcid: str, paragraph_index: int,
+                              request: Request):
+    """The sentences of one cited paragraph, with the cited ones marked.
+
+    Only a paragraph this assessment cites can be asked for. The text comes from
+    the caller's own session cache (full texts are never stored), so it is 404
+    once the session has gone. A paper whose licence does not allow a verbatim
+    release returns the cited sentences and one neighbour on each side only.
+    """
+    from backend.assessment.span_canonical import sentence_bounds
+    from backend.export.source_licence import ALLOWED_FOR_VERBATIM_RELEASE, as_licence
+    from backend.retrieval.jats import JatsChunker
+    from backend.store import claim_links
+
+    if not _store.get_evaluation(eval_id):
+        raise HTTPException(404, "Evaluation not found")
+    cited = [(s.span.pmcid, s.span.paragraph_index, s.span.verbatim_quote)
+             for s in _store.get_statements(eval_id) if s.span]
+    cited += [(p["pmcid"], p.get("paragraph_index"), p.get("quote") or "")
+              for use in claim_links.card_evidence(
+                  _store.conn, eval_id,
+                  _store.visible_project_ids(request.state.caller)).values()
+              for p in use["papers"]]
+    quotes = [q for pm, idx, q in cited if pm == pmcid and idx == paragraph_index]
+    gone = HTTPException(
+        404, "Neighbouring sentences are not available for this paper any more.")
+    if not quotes:
+        raise gone
+    from backend.api.caller_key import CURRENT_SESSION_DIGEST, CURRENT_USER_ID
+    workspace = fulltext_cache.workspace_for(
+        CURRENT_SESSION_DIGEST.get() or None, CURRENT_USER_ID.get() or None)
+    xml = workspace.get(pmcid) if workspace else None
+    para = next((p for p in JatsChunker().chunk(pmcid, xml or "")
+                 if p.paragraph_index == paragraph_index), None) if xml else None
+    if para is None:
+        raise gone
+    bounds = sentence_bounds(para.text)
+    hit = para.span_for_quote(quotes[0]) if quotes[0] else None
+    cited_idx = ([i for i, (a, b) in enumerate(bounds) if hit and a < hit[1] and b > hit[0]]
+                 if hit else [])
+    first, last = (cited_idx[0], cited_idx[-1]) if cited_idx else (0, len(bounds) - 1)
+    lo, hi = 0, len(bounds) - 1
+    if as_licence(workspace.licence(pmcid)) not in ALLOWED_FOR_VERBATIM_RELEASE:
+        lo, hi = max(0, first - 1), min(len(bounds) - 1, last + 1)
+    return {
+        "evaluation_id": eval_id, "pmcid": pmcid, "paragraph_index": paragraph_index,
+        "cited_first": first, "cited_last": last,
+        "sentences": [{"index": i, "text": para.text[bounds[i][0]:bounds[i][1]].strip()}
+                      for i in range(lo, hi + 1)],
     }
 
 
@@ -1539,6 +1615,7 @@ async def _run_retry_unread_job(job_id: str, eval_id: str, pmcids: list[str]) ->
     """
     job = _jobs[job_id]
     job["status"] = "running"
+    _started = time.time()
 
     def progress(msg: str) -> None:
         job["progress"].append(msg)
@@ -1610,6 +1687,10 @@ async def _run_retry_unread_job(job_id: str, eval_id: str, pmcids: list[str]) ->
             threshold_fraction=(record.completeness.threshold_fraction
                                 if record.completeness else 0.05),
         )
+        if not _cancelled(job_id):
+            # The retry is more work on the same assessment: its time is added.
+            record.duration_seconds = round(
+                (record.duration_seconds or 0) + time.time() - _started, 1)
         # update_, not save_: save_evaluation SKIPS a record that already exists
         # (db.py:149-153), so this override would have been accepted in the
         # response and silently lost from the database.
@@ -3335,7 +3416,7 @@ _BANK_PUBLIC_FIELDS = (
     "statement_id", "public_id", "claim", "quote", "section_xpath",
     "consideration", "supports", "stance", "counter_reason", "stance_status",
     "key_start", "key_end",
-    "study_type", "pmcid", "pmid", "doi",
+    "study_type", "pmcid", "pmid", "doi", "papers", "n_papers",
     "validation_status", "created_at", "source_licence", "source_licence_url",
     "locator",      # QL-2: verify-at-source line, with the quote hash
 )
@@ -3597,10 +3678,20 @@ async def list_bank_statements(request: Request, status: str | None = None,
                                        project_ids=mine,
                                        also_statement_ids=carried)
     mine_set = set(mine)
+    from backend.retrieval.links import paper_url
+    from backend.store import claim_links
+    behind = claim_links.papers_for_uses(
+        _store.conn, [r.get("statement_id") for r in rows if r.get("statement_id")], mine)
     out = []
     for row in rows:
         member = bool(set(_store.projects_of_evaluation(
             row.get("evaluation_id") or "")) & mine_set)
+        papers = [{k: v for k, v in p.items() if k != "source_licence"}
+                  | {"url": paper_url(p["pmcid"], None, None),
+                     "quote": p["quote"] if member
+                     else quote_for_release(p["quote"], p.get("source_licence"))}
+                  for p in behind.get(row.get("statement_id"), [])]
+        row = {**row, "papers": papers, "n_papers": len(papers)}
         out.append(_bank_projection(row, member=member))
     return out
 
@@ -4014,6 +4105,7 @@ async def _run_reassess_job(job_id: str, eval_id: str,
 
     try:
         _jobs[job_id]["status"] = "running"
+        _started = time.time()
         step("load")
         record = _store.get_evaluation(eval_id)
         if record is None:
@@ -4070,6 +4162,9 @@ async def _run_reassess_job(job_id: str, eval_id: str,
         record.ratings_stale = False
         step("topics", "done")
         step("save")
+        if not _cancelled(job_id):
+            # The new run's time replaces the old one; a cancelled run keeps it.
+            record.duration_seconds = round(time.time() - _started, 1)
         _store.update_evaluation(record)
         step("save", "done")
         step("done", "done")
@@ -4283,6 +4378,13 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         for _axis_key, _axis_q in axis_queries.items():
             progress(f"Also searching for the {_axis_key.replace('_', ' ')} corpus…")
             _passes.append((_axis_key, _axis_q, max(5, eff_max_articles // 4), eff_date_range))
+        # Counter-intent pass: negation wording on the two event names, to reach
+        # papers the mechanism queries never return. Its admission is capped below.
+        from backend.retrieval.counter_search import build_counter_query
+        _counter_q = build_counter_query(up_ke.title, dn_ke.title)
+        if _counter_q:
+            progress("Also searching for counter-evidence (negation wording)…")
+            _passes.append(("counter", _counter_q, max(5, eff_max_articles // 4), eff_date_range))
         # The main pass reports the query string and date clause it actually sent,
         # so the record can be re-executed verbatim. Only date_window_years was
         # stored before, and the clause is computed from today's date at run time —
@@ -4318,7 +4420,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         # fields, so two runs of the same settings are recognisably the same
         # search and a changed window, type filter or ceiling is visible (R-05).
         from backend.retrieval.spec import (
-            SOURCE_BP_RELAXED, SOURCE_MAIN, axis_source, spec_from_resolved,
+            SOURCE_BP_RELAXED, SOURCE_COUNTER, SOURCE_MAIN, axis_source, spec_from_resolved,
         )
         record.retrieval_specs.append(spec_from_resolved(
             _resolved_main, source=SOURCE_MAIN, epmc_total_hit_count=total_hits))
@@ -4333,6 +4435,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         # no use if the main pool exhausts the budget before it is ever read.
         axis_pmcids: set[str] = set()
         bp_pmcids: set[str] = set()
+        counter_pmcids: set[str] = set()
         for _pi, ((_label, _q, _n, _d), _res) in enumerate(
                 zip(_passes[1:], search_results[1:]), start=1):
             if isinstance(_res, BaseException):
@@ -4349,6 +4452,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
                 _resolved[_pi],
                 source=(SOURCE_BP_RELAXED
                         if _label == "biological_plausibility_relaxed"
+                        else SOURCE_COUNTER if _label == "counter"
                         else axis_source(_label)),
                 epmc_total_hit_count=_hits,
             ))
@@ -4367,6 +4471,11 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
                         f"admitting the top {_quant_cap} (MAX_QUANT_FULL_TEXT)."
                     )
                     merged = merged[:_quant_cap]
+            if _label == "counter":
+                # Bounded by its share of MAX_FULL_TEXT, so the pass cannot enlarge
+                # the corpus beyond the configured cap.
+                from backend.retrieval.fulltext import counter_slots
+                merged = merged[:counter_slots(eff_max_full_text)]
             if not merged:
                 progress(f"  {_label}: no additional sources.")
                 continue
@@ -4382,6 +4491,9 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             if _label == "biological_plausibility_relaxed":
                 bp_pmcids.update(a.pmcid for a in merged)
                 progress(f"  +{len(merged)} older biological-plausibility source(s) merged.")
+            elif _label == "counter":
+                counter_pmcids.update(a.pmcid for a in merged)
+                progress(f"  +{len(merged)} source(s) from the counter-evidence pass.")
             else:
                 axis_pmcids.update(a.pmcid for a in merged)
                 progress(f"  +{len(merged)} source(s) from the {_label} pass.")
@@ -4451,8 +4563,10 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         _axis_candidates = [a for a in candidates if a.pmcid in axis_pmcids]
         _bp_candidates = [a for a in candidates
                           if a.pmcid in bp_pmcids and a.pmcid not in axis_pmcids]
+        _counter_candidates = [a for a in candidates if a.pmcid in counter_pmcids]
         _main_candidates = [a for a in candidates
-                            if a.pmcid not in axis_pmcids and a.pmcid not in bp_pmcids]
+                            if a.pmcid not in axis_pmcids and a.pmcid not in bp_pmcids
+                            and a.pmcid not in counter_pmcids]
         progress(
             f"No abstract screening: all {len(candidates)} retrieved candidate(s) are "
             f"eligible for full-text retrieval (the full-text cap bounds the corpus)."
@@ -4469,6 +4583,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         # the "screened" phase of the funnel is the whole candidate pool.
         record.prisma_counts["abstract_screened"] = (
             len(_main_candidates) + len(_axis_candidates) + len(_bp_candidates)
+            + len(_counter_candidates)
         )
 
         # Guarantee every secondary pass a share of the full-text budget. Appending a
@@ -4484,7 +4599,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         from backend.retrieval.fulltext import reserve_secondary_slots
         candidates, _candidate_sources = reserve_secondary_slots(
             _main_candidates, _axis_candidates, _bp_candidates, target_ft,
-            progress=progress,
+            progress=progress, counter_candidates=_counter_candidates,
         )
 
         step("search", "done")
@@ -4646,6 +4761,19 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         # verification rate it actually measured, and record.grounding_funnel
         # carries every other exit as its own count.
         diagnostics.save()
+        # What the counter-intent pass came to, recorded whatever it found: an empty
+        # pass is the finding "searched, found none", not an absence of a search.
+        if _counter_q:
+            from backend.retrieval.counter_search import (
+                count_counter_findings, counter_pass_finding,
+            )
+            _n_counter = len(counter_pmcids & set(record.pmcids_retrieved))
+            _n_contra = count_counter_findings(record.statements, counter_pmcids)
+            record.prisma_counts["counter_pass_sources"] = _n_counter
+            record.prisma_counts["counter_pass_contradictions"] = _n_contra
+            record.prisma_exclusion_reasons["counter_pass"] = counter_pass_finding(
+                _n_counter, _n_contra)
+            progress(record.prisma_exclusion_reasons["counter_pass"])
         if record.grounding_funnel is not None:
             progress(record.grounding_funnel.sentence())
             _svr = record.grounding_funnel.span_verification_rate
@@ -4742,6 +4870,9 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         record.progress_log = _progress_log
         # Into the project the run was started from, not the Legacy default:
         # work saved outside the caller's projects is work they cannot reopen.
+        _started = _jobs.get(job_id, {}).get("started_at")
+        if _started:
+            record.duration_seconds = round(time.time() - _started, 1)
         _store.save_evaluation(record, project_id=_jobs.get(job_id, {}).get("project_id"))
         # One claim, many papers: match the stored statements to the claims already
         # held. Needs the rows in the store, never fails the run (statement engine P7).

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import axios from 'axios'
 import AdminEditModal, { ProjectChecklist } from './AdminEditModal'
+import ItemActions from './ItemActions'
 
 /**
  * Narrow-viewport layout (P-20, CP-02).
@@ -233,49 +234,14 @@ export default function DatabasePanel({
   }
 
   const actionLink = (e: EvalSummary, kerId: string) => (
-    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-      {admin && (
-        <button
-          onClick={() => setEditing(e)}
-          title="Change the project, or remove this assessment"
-          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'white', color: '#3f464c', border: '1px solid #c9ccc6', cursor: 'pointer' }}
-        >
-          Edit
-        </button>
-      )}
-      <button
-        onClick={() => onOpen(e.id)}
-        title="Open this evaluation in the app"
-        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: '#1f2328', color: 'white', border: 'none', cursor: 'pointer' }}
-      >
-        Open
-      </button>
-      <a
-        href={`/api/evaluation/${e.id}/report.html`}
-        target="_blank"
-        rel="noreferrer"
-        title="Print-ready report (File → Print → Save as PDF)"
-        style={BTN_LINK}
-      >
-        PDF
-      </a>
-      <a
-        href={`/api/evaluation/${e.id}/report`}
-        download={`KER-${kerId}-v${e.version}.txt`}
-        title="Report as plain text"
-        style={BTN_LINK}
-      >
-        TXT
-      </a>
-      <a
-        href={`/api/evaluation/${e.id}/session-log`}
-        download={`KER-${kerId}-v${e.version}-session-log.txt`}
-        title="Session log: every step of the run, as plain text"
-        style={BTN_LINK}
-      >
-        Log
-      </a>
-    </div>
+    <ItemActions
+      onEdit={admin ? () => setEditing(e) : undefined}
+      open={{ title: 'Open this evaluation in the app', onClick: () => onOpen(e.id) }}
+      pdf={`/api/evaluation/${e.id}/report.html`}
+      txt={{ href: `/api/evaluation/${e.id}/report`, name: `KER-${kerId}-v${e.version}.txt` }}
+      log={{ href: `/api/evaluation/${e.id}/session-log`,
+             name: `KER-${kerId}-v${e.version}-session-log.txt` }}
+    />
   )
 
   return (
@@ -318,9 +284,9 @@ export default function DatabasePanel({
           padding: '4px 12px', cursor: 'pointer', fontSize: 13, color: '#4b5157',
         }}>✕ Close</button>}
 
-        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>PonderDB — Evaluated KERs</h2>
+        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>Key Event Relationships</h2>
         <p style={{ fontSize: 13, color: '#6b7178', marginBottom: 12 }}>
-          {evals.length} evaluation{evals.length !== 1 ? 's' : ''} in {Object.keys(groupedAll).length} relationship{Object.keys(groupedAll).length !== 1 ? 's' : ''}, stored locally in PonderDB.
+          {evals.length} evaluation{evals.length !== 1 ? 's' : ''} in {Object.keys(groupedAll).length} relationship{Object.keys(groupedAll).length !== 1 ? 's' : ''}.
           {search.trim() && ` ${filtered.length} match${filtered.length === 1 ? 'es' : ''} the search.`}
         </p>
 
@@ -586,11 +552,6 @@ export default function DatabasePanel({
   )
 }
 
-const BTN_LINK: React.CSSProperties = {
-  fontSize: 12, padding: '4px 10px', borderRadius: 6, background: '#f6f7f4',
-  color: '#4b5157', border: '1px solid #e4e5e0', textDecoration: 'none',
-  whiteSpace: 'nowrap',
-}
 
 
 /** Reassign or remove one stored assessment. */

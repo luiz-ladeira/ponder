@@ -111,7 +111,34 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `limit_of_detection` | VARCHAR | The smallest amount the method detects, with its unit, as stated; empty when not stated. |
 | `limit_of_quantification` | VARCHAR | The smallest amount the method quantifies reliably, with its unit, as stated; empty when not stated. |
 | `controls` | VARCHAR | The controls the method runs, as stated (for example vehicle, positive, blank). |
-| `validation_state` | VARCHAR | Whether the method is validated, and by what, as stated; empty when not stated. |
+| `validation_state` | VARCHAR | Whether the method is validated, and by what, as stated; empty when not stated. A person enters it; an extraction never does. |
+| `measurement_principle` | VARCHAR | The physical or biological principle the readout rests on, as the paper states it; empty when not stated. |
+| `analyte` | VARCHAR | The entity actually measured (a protein, a transcript, an ion current), as the paper states it. |
+| `sample_matrix` | VARCHAR | The sample the method reads (plasma, culture medium, tissue homogenate), as the paper states it. |
+| `quote_sha256` | VARCHAR | SHA-256 of the stored quote, so a cut or edited quote can be told from the original. |
+| `extractor_confidence` | VARCHAR | How clearly the paper states the method: high, medium or low. Never a number; empty on a row nobody extracted. |
+| `extraction_version` | INTEGER | The extraction prompt version the row was written under; 0 for a row that was not extracted from a paper. |
+| `origin` | VARCHAR | How the row came to be: extracted from a paper, seeded from Methods2AOP, or user_entered (typed by a user, who owns the statement). |
+| `visibility` | VARCHAR | Who may see a user-entered row: private (the author), projects (members of the projects it was shared into) or platform (every approved user). catalogue for every other row, which the key-event scope rules govern. |
+| `created_by` | VARCHAR | The user who typed a user-entered row; empty on a withdrawn row and on every other row. Never exported. |
+| `created_at` | TIMESTAMP WITH TIME ZONE | When a user-entered row was typed. |
+| `source_kind` | VARCHAR | Where a user-entered method comes from: publication, in_house_sop, vendor or none. |
+| `source_url` | VARCHAR | A link to the method's source, as the user typed it (http or https only). |
+| `source_basis` | VARCHAR | A short free-text basis for a method with no DOI or link, such as an SOP number. |
+| `contribution_licence` | VARCHAR | The licence the author granted on the text of a platform-shared user entry. |
+| `licence_consent` | BOOLEAN | True when the author consented to that licence; required for platform sharing. |
+
+### `catalogue_method_field`
+
+| column | type | description |
+|---|---|---|
+| `method_id` | VARCHAR | The method the detail belongs to. |
+| `field` | VARCHAR | a quoted field of catalogue_method |
+| `value` | VARCHAR | The detail in a few words, as the paper states it, or as a reviewer corrected it. |
+| `quote` | VARCHAR | The verbatim span of the paper that states the detail. |
+| `paragraph_id` | VARCHAR | Where in the paper that span sits (a section sign and the paragraph number). |
+| `quote_sha256` | VARCHAR | SHA-256 of the quote. |
+| `recorded_at` | TIMESTAMP WITH TIME ZONE | When the detail was recorded. |
 
 ### `catalogue_method_ref`
 
@@ -785,3 +812,4 @@ Each file keeps its own migration history.
 |---|---|
 | `catalogue_assay` | EMOD's Assay, as a rename of catalogue_method. A view rather than a table so the two cannot drift (NM-03). |
 | `catalogue_observation` | EMOD's Observation, as a rename of method_ke_link (NM-03, NM-04). |
+
