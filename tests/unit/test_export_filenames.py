@@ -283,6 +283,10 @@ KNOWN_OFF_GRAMMAR_SITES = {
     "backend/api/app.py",
     "backend/synthesis/aop_page.py",
     "backend/agent/orchestrator.py",
+    # A project's export zip and a project's methods CSV are not versioned
+    # assessment records, so the record-based grammar has no subject for them.
+    "backend/api/project_items_routes.py",
+    "backend/api/catalogue_routes.py",
 }
 
 #: A literal file name inside a Content-Disposition header, or an f-string

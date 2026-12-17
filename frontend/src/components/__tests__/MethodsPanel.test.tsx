@@ -18,7 +18,8 @@ import axios from 'axios'
 import Console from '../Console'
 import MethodsPanel from '../MethodsPanel'
 import ProjectMethods from '../ProjectMethods'
-import { toCsv, type MethodRow } from '../methodsData'
+import { toCsv, toJson, type MethodRow } from '../methodsData'
+import { forgetUnits } from '../unitsData'
 import type { SessionState, User } from '../../session'
 
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
@@ -59,7 +60,7 @@ function serve(rows: MethodRow[] = [method()]) {
   })
 }
 
-beforeEach(() => { get.mockReset(); window.location.hash = '' })
+beforeEach(() => { forgetUnits(); get.mockReset(); window.location.hash = '' })
 
 describe('the Methods tab', () => {
   it('lists the methods with their attribution and no separate reference list', async () => {
@@ -143,6 +144,54 @@ describe('the Methods tab', () => {
     serve([method({ authority: 'ponder_llm_proposed', seed_key: null, attribution: undefined })])
     render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
     expect((await screen.findByTestId('authority-badge')).textContent).toMatch(/^Draft/)
+  })
+})
+
+describe('units in the method view', () => {
+  const UNITS = { groups: [], fields: {}, readout_scales: [], readout_bases: [],
+    units: [{ ucum: 'ng/mL', label: 'ng/mL', uo: 'UO:0000275', group: 'mass_concentration' }] }
+  function serveUnits(row: MethodRow) {
+    serve([row])
+    const base = get.getMockImplementation() as (url: string) => Promise<unknown>
+    get.mockImplementation((url: string) =>
+      url === '/api/catalogue/units' ? Promise.resolve({ data: UNITS }) : base(url))
+  }
+
+  it('shows a value with its unit, the UO id as a link, and a marker for free text', async () => {
+    serveUnits(method({
+      limit_of_detection: '0.4', lod_unit: 'ng/mL', lod_unit_uo: 'UO:0000275',
+      limit_of_quantification: '3', loq_unit: 'ug per 10^6 cells', loq_unit_free: true,
+      readout_unit: 'ng/mL', readout_unit_uo: 'UO:0000275', readout_scale: 'ratio',
+      readout_basis: 'relative_to_control', readout_basis_note: 'fold of vehicle' }))
+    render(<MethodsPanel methodId="PM00001A" onOpen={() => undefined} onClose={() => undefined} />)
+    expect(await screen.findByRole('heading', { name: 'hCLAT assay' })).toBeTruthy()
+    const links = await screen.findAllByRole('link', { name: 'UO:0000275' })
+    expect(links[0].getAttribute('href')).toBe('http://purl.obolibrary.org/obo/UO_0000275')
+    expect(screen.getByText('ug per 10^6 cells')).toBeTruthy()
+    expect(screen.getByText('free-text unit')).toBeTruthy()
+    expect(screen.getByText('Ratio (true zero)')).toBeTruthy()
+    expect(screen.getByText('Relative to a control: fold of vehicle')).toBeTruthy()
+    expect(screen.queryByText('unit not recorded')).toBeNull()
+  })
+
+  it('says "unit not recorded" for a row that has a value and no unit', async () => {
+    serveUnits(method({ limit_of_detection: '0.4 ng/mL' }))
+    render(<MethodsPanel methodId="PM00001A" onOpen={() => undefined} onClose={() => undefined} />)
+    expect(await screen.findByText('unit not recorded')).toBeTruthy()
+    expect(screen.getByText('0.4 ng/mL')).toBeTruthy()
+  })
+
+  it('exports the units, their UO ids and the free-text flag', () => {
+    const row = method({ lod_unit: 'ng/mL', lod_unit_uo: 'UO:0000275', readout_scale: 'ratio',
+                         readout_unit: 'bananas', readout_unit_free: true })
+    const [head, line] = toCsv([row]).trim().split('\r\n')
+    for (const col of ['lod_unit', 'lod_unit_uo', 'lod_unit_free', 'uloq', 'dynamic_range_unit',
+                       'readout_unit_free', 'readout_scale', 'readout_basis_note']) {
+      expect(head.split(',')).toContain(col)
+    }
+    expect(line).toContain('"UO:0000275"')
+    expect(line).toContain('"bananas","","true"')
+    expect(JSON.parse(toJson([row])).methods[0].lod_unit_uo).toBe('UO:0000275')
   })
 })
 

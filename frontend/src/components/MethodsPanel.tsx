@@ -19,6 +19,7 @@ import {
   toCsv, toJson,
   type Attribution, type Facets, type MethodRow,
 } from './methodsData'
+import { BASIS_LABEL, SCALE_LABEL, unitOf, useUnits, type UnitKey } from './unitsData'
 
 const MUTED = '#6b7178'
 const RULE = '#e4e5e0'
@@ -285,6 +286,28 @@ interface Detail {
   can_change?: boolean
 }
 
+/** A stored unit in words: its label and UO id, or a marker when it is free text or missing. */
+function UnitNote({ row, unitKey, quiet = false }: { row: MethodRow; unitKey: UnitKey; quiet?: boolean }) {
+  const list = useUnits()
+  const code = row[unitKey] || ''
+  const uo = row[`${unitKey}_uo` as const] || ''
+  const faint: React.CSSProperties = { color: MUTED, fontSize: 12 }
+  if (!code) return quiet ? null : <span style={faint}>unit not recorded</span>
+  if (row[`${unitKey}_free` as const]) {
+    return <><span>{code}</span> <span style={faint}>free-text unit</span></>
+  }
+  return (
+    <>
+      <span>{unitOf(list, code)?.label ?? code}</span>
+      {' '}
+      <span style={faint}>
+        ({code}{uo && <>, <a href={`http://purl.obolibrary.org/obo/${uo.replace(':', '_')}`}
+                             target="_blank" rel="noreferrer">{uo}</a></>})
+      </span>
+    </>
+  )
+}
+
 function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => void }) {
   const [data, setData] = useState<Detail | null>(null)
   const [error, setError] = useState('')
@@ -309,14 +332,23 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
     return <>{back}<p role={error ? 'alert' : undefined}>{error || 'Loading…'}</p></>
   }
   const { method: m } = data
-  const facts: [string, string | null | undefined][] = [
+  const withUnit = (value: string | null | undefined, unitKey: UnitKey): React.ReactNode =>
+    value ? <>{value} <UnitNote row={m} unitKey={unitKey} /></> : null
+  const facts: [string, React.ReactNode][] = [
     ['Study type', m.study_type], ['Method type', m.method_kind],
     ['Detection technology', m.detection_technology], ['Instrument', m.instrument],
     ['Endpoint', m.endpoint_free_text || m.endpoint], ['Test system', m.test_system],
     ['Measurement principle', m.measurement_principle], ['Analyte', m.analyte],
     ['Sample matrix', m.sample_matrix],
-    ['Limit of detection', m.limit_of_detection],
-    ['Limit of quantification', m.limit_of_quantification],
+    ['Limit of detection', withUnit(m.limit_of_detection, 'lod_unit')],
+    ['Limit of quantification', withUnit(m.limit_of_quantification, 'loq_unit')],
+    ['Upper limit of quantification', withUnit(m.uloq, 'uloq_unit')],
+    ['Dynamic range', withUnit(m.dynamic_range, 'dynamic_range_unit')],
+    ['Readout unit', m.readout_unit ? <UnitNote row={m} unitKey="readout_unit" quiet /> : null],
+    ['Readout scale', m.readout_scale ? SCALE_LABEL[m.readout_scale] ?? m.readout_scale : null],
+    ['Readout basis', m.readout_basis
+      ? `${BASIS_LABEL[m.readout_basis] ?? m.readout_basis}${m.readout_basis_note ? `: ${m.readout_basis_note}` : ''}`
+      : m.readout_basis_note || null],
     ['Controls', m.controls],
     ['Validation state', VALIDATION_OPTIONS.find(([v]) => v === m.validation_state)?.[1]
       ?? m.validation_state],

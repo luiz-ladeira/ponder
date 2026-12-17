@@ -17,6 +17,7 @@ vi.mock('axios', () => {
 import axios from 'axios'
 import MethodsPanel from '../MethodsPanel'
 import type { MethodRow } from '../methodsData'
+import { forgetUnits } from '../unitsData'
 
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
 const post = axios.post as unknown as ReturnType<typeof vi.fn>
@@ -45,6 +46,11 @@ function serve(rows: MethodRow[] = [], canChange = true) {
         { ke_id: '398', title: 'Cell activation', level: 'Cellular' },
         { ke_id: '400', title: 'Receptor binding', level: 'Molecular' }] })
     }
+    if (url === '/api/ke/search') {
+      return Promise.resolve({ data: { results: [
+        { guid: 'g1', aop_wiki_id: '1234', title: 'Aromatase inhibition', biological_organization_level: 'Molecular' },
+        { guid: 'g2', aop_wiki_id: null, title: 'No number yet' }] } })
+    }
     if (url === '/api/catalogue/explore') {
       return Promise.resolve({ data: { methods: rows, total: rows.length,
         facets: { levels: [], method_kinds: [], study_types: [] } } })
@@ -59,6 +65,7 @@ function serve(rows: MethodRow[] = [], canChange = true) {
 }
 
 beforeEach(() => {
+  forgetUnits()
   get.mockReset(); post.mockReset(); patch.mockReset(); del.mockReset()
   post.mockResolvedValue({ data: { method: { id: 'new', public_id: 'PMO00002' } } })
   patch.mockResolvedValue({ data: {} })
@@ -80,7 +87,7 @@ describe('Add a method', () => {
       'Controls', 'Validation state', 'Source kind', 'DOI', 'Link', 'Basis']) {
       expect(within(form).getByLabelText(label)).toBeTruthy()
     }
-    expect((within(form).getByLabelText(/Private: only you/) as HTMLInputElement).checked).toBe(true)
+    expect((within(form).getByLabelText(/Only me/) as HTMLInputElement).checked).toBe(true)
     // The key events come from the directory of the caller's projects.
     expect(await within(form).findByText(/KE 400 · Receptor binding/)).toBeTruthy()
     const options = within(within(form).getByLabelText('Validation state')).getAllByRole('option')
@@ -102,7 +109,7 @@ describe('Add a method', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
-  it('saves a private method into the chosen project', async () => {
+  it('saves a private method for the signed-in user', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
     await userEvent.type(within(form).getByLabelText('Limit of detection'), '0.1 nM')
@@ -112,30 +119,30 @@ describe('Add a method', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     const [url, body] = post.mock.calls[0]
-    expect(url).toBe('/api/catalogue/projects/p1/custom-methods')
+    expect(url).toBe('/api/catalogue/custom-methods')
     expect(body).toMatchObject({ title: 'My ELISA', limit_of_detection: '0.1 nM',
       source_kind: 'in_house_sop', source_basis: 'SOP 12', ke_ids: ['398'],
       validation_state: 'unknown' })
-    // Private is the server default: no second call is made.
+    expect(body).toMatchObject({ visibility: 'private', project_ids: [], consent: false })
     expect(post).toHaveBeenCalledTimes(1)
   })
 
-  it('needs the consent line for the whole platform, and sends it', async () => {
+  it('needs the consent line for all users, and sends it', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
     await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
     await userEvent.click(await within(form).findByLabelText(/KE 398/))
-    await userEvent.click(within(form).getByLabelText(/Whole platform/))
+    await userEvent.click(within(form).getByLabelText(/All users: every approved/))
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/consent line/)
     expect(post).not.toHaveBeenCalled()
     const consent = within(form).getByLabelText(/I agree that the text of this method/)
-    expect(consent.parentElement?.textContent).toMatch(/CC BY 4\.0/)
+    expect(consent.parentElement?.textContent).toMatch(/shared with all users of Ponder under\s+CC BY 4\.0/)
     await userEvent.click(consent)
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
-    expect(post.mock.calls[1][0]).toBe('/api/catalogue/custom-methods/new/visibility')
-    expect(post.mock.calls[1][1]).toEqual({ visibility: 'platform', project_ids: [], consent: true })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][0]).toBe('/api/catalogue/custom-methods')
+    expect(post.mock.calls[0][1]).toMatchObject({ visibility: 'platform', project_ids: [], consent: true })
   })
 
   it('shares with the projects picked', async () => {
@@ -149,8 +156,52 @@ describe('Add a method', () => {
     const group = within(form).getByRole('group', { name: 'Projects to share with' })
     await userEvent.click(within(group).getByLabelText('Liver'))
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
-    expect(post.mock.calls[1][1]).toEqual({ visibility: 'projects', project_ids: ['p2'], consent: false })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ visibility: 'projects', project_ids: ['p2'], consent: false })
+  })
+
+  it('adds an AOP-Wiki key event nobody has assessed, found by the lookup', async () => {
+    const form = await openForm()
+    await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+    await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
+    await userEvent.type(within(form).getByLabelText('Look up in AOP-Wiki'), 'aromatase')
+    expect(await within(form).findByText(/KE 1234 · Aromatase inhibition/)).toBeTruthy()
+    expect(within(form).queryByText(/No number yet/)).toBeNull()
+    await userEvent.click(within(form).getByRole('button', { name: 'Add KE 1234' }))
+    expect((within(form).getByLabelText(/KE 1234/) as HTMLInputElement).checked).toBe(true)
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ ke_ids: ['1234'] })
+  })
+
+  it('has a "?" with an explanation and an example beside every field', async () => {
+    const form = await openForm()
+    for (const topic of ['Limit of detection', 'Validation state', 'Source kind', 'Name of the method',
+      'Key events it measures', 'Who can see it', 'Basis']) {
+      expect(within(form).getByLabelText(`Help: ${topic}`).hasAttribute('title')).toBe(false)
+    }
+    const lod = within(form).getByLabelText('Help: Limit of detection')
+    expect(lod.getAttribute('tabindex')).toBe('0')
+    expect(within(form).queryByRole('tooltip')).toBeNull()
+    await userEvent.hover(lod)
+    expect((await within(form).findByRole('tooltip')).textContent).toMatch(/0\.5, with ng\/mL as the unit/)
+    expect(within(form).getAllByRole('tooltip')).toHaveLength(1)   // one balloon, not two
+    expect(form.querySelectorAll('[title]')).toHaveLength(0)
+    await userEvent.unhover(lod)
+    expect(within(form).queryByRole('tooltip')).toBeNull()
+    lod.focus()
+    expect(await within(form).findByRole('tooltip')).toBeTruthy()
+  })
+
+  it('"Other" as source kind needs the basis text', async () => {
+    const form = await openForm()
+    await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+    await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'other')
+    await userEvent.type(within(form).getByLabelText('DOI'), '10.1000/abc')
+    await userEvent.click(await within(form).findByLabelText(/KE 398/))
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Describe the source in Basis/)
+    expect(post).not.toHaveBeenCalled()
   })
 
   it('shows the server refusal', async () => {
@@ -217,6 +268,113 @@ describe('own entries', () => {
     await screen.findByText('My ELISA')
     expect(screen.queryByRole('button', { name: 'Edit or share' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
-    expect(screen.getByTestId('visibility-badge').textContent).toBe('Whole platform')
+    expect(screen.getByTestId('visibility-badge').textContent).toBe('All users')
+  })
+})
+
+const UNITS = {
+  groups: [{ id: 'mass_concentration', label: 'Concentration, mass per volume' },
+           { id: 'time', label: 'Time' }, { id: 'percent_ratio', label: 'Percent, ratio, fold' }],
+  units: [
+    { ucum: 'ng/mL', label: 'ng/mL', uo: 'UO:0000275', group: 'mass_concentration' },
+    { ucum: 'h', label: 'h', uo: 'UO:0000032', group: 'time' },
+    { ucum: '{fold}', label: 'fold', uo: '', group: 'percent_ratio' }],
+  fields: { lod_unit: ['mass_concentration'], loq_unit: ['mass_concentration'],
+            uloq_unit: ['mass_concentration'], dynamic_range_unit: ['mass_concentration'],
+            readout_unit: null },
+  readout_scales: ['ratio', 'ordinal'],
+  readout_bases: ['absolute', 'relative_to_control', 'other'],
+}
+
+async function openFormWithUnits() {
+  serve()
+  const base = get.getMockImplementation() as (url: string) => Promise<unknown>
+  get.mockImplementation((url: string) =>
+    url === '/api/catalogue/units' ? Promise.resolve({ data: UNITS }) : base(url))
+  render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Add a method' }))
+  const form = await screen.findByRole('form', { name: 'Add a method' })
+  await within(form).findAllByRole('option', { name: /ng\/mL · ng\/mL · UO:0000275/ })
+  return form
+}
+
+async function fillRequired(form: HTMLElement) {
+  await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+  await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
+  await userEvent.click(await within(form).findByLabelText(/KE 398/))
+}
+
+describe('units', () => {
+  it('offers a unit list beside each number, filtered to the dimensions the field takes', async () => {
+    const form = await openFormWithUnits()
+    const lod = within(form).getByLabelText('Limit of detection unit')
+    expect(within(lod).getAllByRole('option').map((o) => o.textContent)).toEqual(
+      ['Not recorded', 'ng/mL · ng/mL · UO:0000275', 'Other unit (free text)'])   // no time unit
+    const readout = within(form).getByLabelText('Readout unit')
+    expect(within(readout).getByRole('option', { name: /fold · \{fold\} · no UO term/ })).toBeTruthy()
+    expect(within(readout).getByRole('option', { name: /^h · h · UO:0000032/ })).toBeTruthy()
+    // Grouped by dimension, and searchable.
+    expect(within(readout).getAllByRole('group').map((g) => g.getAttribute('label'))).toEqual(
+      ['Concentration, mass per volume', 'Time', 'Percent, ratio, fold'])
+    await userEvent.type(within(form).getByLabelText('Search units for readout'), 'fold')
+    expect(within(readout).queryByRole('option', { name: /^h · h/ })).toBeNull()
+    expect(within(readout).getByRole('option', { name: /fold · \{fold\}/ })).toBeTruthy()
+  })
+
+  it('sends the chosen unit code, the scale and the basis', async () => {
+    const form = await openFormWithUnits()
+    await fillRequired(form)
+    await userEvent.type(within(form).getByLabelText('Limit of detection'), '0.4')
+    await userEvent.selectOptions(within(form).getByLabelText('Limit of detection unit'), 'ng/mL')
+    await userEvent.selectOptions(within(form).getByLabelText('Readout unit'), '{fold}')
+    await userEvent.selectOptions(within(form).getByLabelText('Readout scale'), 'ratio')
+    await userEvent.selectOptions(within(form).getByLabelText('Readout basis'), 'relative_to_control')
+    await userEvent.type(within(form).getByLabelText('Readout basis note'), 'fold of vehicle')
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({
+      limit_of_detection: '0.4', lod_unit: 'ng/mL', lod_unit_free: false,
+      readout_unit: '{fold}', readout_unit_free: false, readout_scale: 'ratio',
+      readout_basis: 'relative_to_control', readout_basis_note: 'fold of vehicle',
+      loq_unit: '', loq_unit_free: false })
+  })
+
+  it('keeps an unlisted unit as free text and flags it', async () => {
+    const form = await openFormWithUnits()
+    await fillRequired(form)
+    await userEvent.selectOptions(within(form).getByLabelText('Limit of detection unit'),
+      'Other unit (free text)')
+    expect(within(form).getByText(/Saved as free text and flagged/)).toBeTruthy()
+    await userEvent.type(within(form).getByLabelText('Free-text unit for limit of detection'),
+      'ug per 10^6 cells')
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({
+      lod_unit: 'ug per 10^6 cells', lod_unit_free: true })
+  })
+
+  it('has one "?" for the unit picker and no title attribute', async () => {
+    const form = await openFormWithUnits()
+    const help = within(form).getByLabelText('Help: Limit of detection unit')
+    await userEvent.hover(help)
+    expect((await within(form).findByRole('tooltip')).textContent).toMatch(/UCUM code/)
+    expect(within(form).getAllByRole('tooltip')).toHaveLength(1)
+    expect(form.querySelectorAll('[title]')).toHaveLength(0)
+  })
+
+  it('refills the unit and the free-text flag when editing', async () => {
+    const mine = { ...MINE, limit_of_detection: '3', lod_unit: 'furlongs', lod_unit_free: true,
+                   loq_unit: 'ng/mL', loq_unit_free: false }
+    serve([mine])
+    const base = get.getMockImplementation() as (url: string) => Promise<unknown>
+    get.mockImplementation((url: string) =>
+      url === '/api/catalogue/units' ? Promise.resolve({ data: UNITS }) : base(url))
+    render(<MethodsPanel methodId="PMO00001" onOpen={() => undefined} onClose={() => undefined} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit or share' }))
+    const form = await screen.findByRole('form', { name: 'Edit a method' })
+    expect((within(form).getByLabelText('Free-text unit for limit of detection') as HTMLInputElement).value)
+      .toBe('furlongs')
+    await waitFor(() => expect((within(form).getByLabelText('Limit of quantification unit') as HTMLSelectElement).value)
+      .toBe('ng/mL'))
   })
 })

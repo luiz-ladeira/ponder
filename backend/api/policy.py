@@ -38,6 +38,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # of curated content; the one write is the curator's confirmation of a
     # model-drafted row, which NM-10 requires be attributable to a person.
     ("GET", "/catalogue/fields"): "approved",
+    ("GET", "/catalogue/units"): "approved",
     # NM-05. Whether the Methods2AOP seed ran and whether its pinned data is
     # still intact. Read-only and carries no row contents, so it sits with the
     # other catalogue reads rather than behind admin: an operator looking at an
@@ -64,7 +65,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # Custom methods, typed by hand. Entering one is a curator's act in a project; the
     # edit, visibility and delete routes name the row, and the handler lets through only
     # its author or the owner of a project it is shared into (anybody else gets a 404).
-    ("POST", "/catalogue/projects/{project_id}/custom-methods"): "validate",
+    # A method is entered by any approved user, as its author owns it; sharing into a
+    # project is checked against the caller's membership in the handler.
+    ("POST", "/catalogue/custom-methods"): "approved",
     ("PATCH", "/catalogue/custom-methods/{method_id}"): "approved",
     ("POST", "/catalogue/custom-methods/{method_id}/visibility"): "approved",
     ("DELETE", "/catalogue/custom-methods/{method_id}"): "approved",

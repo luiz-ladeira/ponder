@@ -688,3 +688,14 @@ Owner request: a user can enter a method by hand in the Methods tab and choose t
 15. **Identity.** Another user's id never reaches an export, the list or the detail: `created_by` and the provenance agent are removed for a non-author. The public id sequence still counts private rows; accepted and documented (steward point 4).
 16. **Routes.** `POST /catalogue/projects/{project_id}/custom-methods` (curators and above in the project), `PATCH /catalogue/custom-methods/{method_id}`, `POST /catalogue/custom-methods/{method_id}/visibility`, `DELETE /catalogue/custom-methods/{method_id}`. The last three are open to any approved user and decide in the handler. Every change is logged in `catalogue_provenance` with activity `edit`.
 17. **Not done.** The ORCID and contact fields, a protocol link as a `sop` reference row, ontology terms for the assay, performance as value and unit pairs, and detaching platform rows when a project is deleted ("deleting a project only deletes private entries" is handled by the other agent's project removal).
+
+## Decisions taken: units (migration 47, 2026-12-17)
+
+Owner request: units are standardised. Built as recommended.
+
+1. **One list.** `backend/catalogue/units.py` holds about 100 units, each with a UCUM code, a label, a UO id (empty when UO has no term), a dimension group and aliases. The interface reads it from `GET /catalogue/units`; nothing is mirrored in the frontend.
+2. **Stored as a UCUM code, UO derived.** A unit column holds the UCUM code, or flagged free text (`<field>_free`). The UO id is read from the list when a row is read, so a corrected mapping reaches every row. No value is ever converted.
+3. **Columns (47).** `lod_unit`, `loq_unit`, `uloq` and `uloq_unit`, `dynamic_range` and `dynamic_range_unit`, `readout_unit`, each unit with its `_free` flag, plus `readout_scale`, `readout_basis` and `readout_basis_note`. Rows from before keep their text value and read as "unit not recorded"; nothing is back-filled.
+4. **Validation.** A typed unit must be a listed code that suits the field (an `h` as a limit of detection is refused), or be marked free text; free text the list already knows is refused with the code to pick. The scale and basis are closed lists.
+5. **Extraction.** The unit fields, `uloq` and `dynamic_range` are quoted fields (prompt version 3). The server maps the unit as the paper wrote it through the alias table and keeps an unmapped one as flagged free text. The prompt says to report no coefficient of variation or intra-assay or inter-assay precision. Figure captions are now read with paragraphs and tables.
+6. **Not done.** Concentration, duration and time-point columns do not exist on the catalogue tables yet, so they carry no unit; the unit list and the dimension groups are ready for them. A mass fraction such as µg/g tissue has no entry (free text covers it).

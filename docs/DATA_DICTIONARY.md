@@ -122,11 +122,26 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `visibility` | VARCHAR | Who may see a user-entered row: private (the author), projects (members of the projects it was shared into) or platform (every approved user). catalogue for every other row, which the key-event scope rules govern. |
 | `created_by` | VARCHAR | The user who typed a user-entered row; empty on a withdrawn row and on every other row. Never exported. |
 | `created_at` | TIMESTAMP WITH TIME ZONE | When a user-entered row was typed. |
-| `source_kind` | VARCHAR | Where a user-entered method comes from: publication, in_house_sop, vendor or none. |
+| `source_kind` | VARCHAR | Where a user-entered method comes from: publication, in_house_sop, vendor, other or none. |
 | `source_url` | VARCHAR | A link to the method's source, as the user typed it (http or https only). |
 | `source_basis` | VARCHAR | A short free-text basis for a method with no DOI or link, such as an SOP number. |
 | `contribution_licence` | VARCHAR | The licence the author granted on the text of a platform-shared user entry. |
 | `licence_consent` | BOOLEAN | True when the author consented to that licence; required for platform sharing. |
+| `lod_unit` | VARCHAR | Unit of the limit of detection: a UCUM code from the catalogue unit list, or free text when lod_unit_free is true; empty reads as 'unit not recorded'. |
+| `lod_unit_free` | BOOLEAN | True when lod_unit is free text that is not in the unit list, flagged as such. |
+| `loq_unit` | VARCHAR | Unit of the limit of quantification: a UCUM code, or free text when loq_unit_free is true. |
+| `loq_unit_free` | BOOLEAN | True when loq_unit is flagged free text. |
+| `uloq` | VARCHAR | The upper limit of quantification, as stated; empty when not stated. |
+| `uloq_unit` | VARCHAR | Unit of the upper limit of quantification: a UCUM code, or free text when uloq_unit_free is true. |
+| `uloq_unit_free` | BOOLEAN | True when uloq_unit is flagged free text. |
+| `dynamic_range` | VARCHAR | The working or dynamic range, as stated; empty when not stated. |
+| `dynamic_range_unit` | VARCHAR | Unit of the dynamic range: a UCUM code, or free text when dynamic_range_unit_free is true. |
+| `dynamic_range_unit_free` | BOOLEAN | True when dynamic_range_unit is flagged free text. |
+| `readout_unit` | VARCHAR | Unit the method's readout is reported in: a UCUM code, or free text when readout_unit_free is true. |
+| `readout_unit_free` | BOOLEAN | True when readout_unit is flagged free text. |
+| `readout_scale` | VARCHAR | The measurement scale of the readout: ratio, interval, ordinal, count, binary, nominal or censored; empty when not recorded. |
+| `readout_basis` | VARCHAR | What the readout is relative to: absolute, relative_to_control or other; empty when not recorded. |
+| `readout_basis_note` | VARCHAR | Free-text note on the basis, for example fold of vehicle, per cent of control or per mg protein. |
 
 ### `catalogue_method_field`
 
@@ -812,4 +827,3 @@ Each file keeps its own migration history.
 |---|---|
 | `catalogue_assay` | EMOD's Assay, as a rename of catalogue_method. A view rather than a table so the two cannot drift (NM-03). |
 | `catalogue_observation` | EMOD's Observation, as a rename of method_ke_link (NM-03, NM-04). |
-

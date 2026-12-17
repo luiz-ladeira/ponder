@@ -1,5 +1,10 @@
 # Ponder: Roadmap
 
+Gap report against the AOP Developers' Handbook, FAIR principles and the AOP literature (what
+Ponder handles well, implements, does weakly, and lacks, with a prioritised plan):
+[PONDER_vs_AOP_Handbook_FAIR_gap_report.md](PONDER_vs_AOP_Handbook_FAIR_gap_report.md)
+(PDF: [PONDER_vs_AOP_Handbook_FAIR_gap_report.pdf](PONDER_vs_AOP_Handbook_FAIR_gap_report.pdf)).
+
 ## Fourth week of December 2026: Projects and the project console
 
 Full plan: [PLAN_project_console.md](PLAN_project_console.md). User walkthrough, today and target:
@@ -142,9 +147,14 @@ run on the new engine, and its results decide the remaining caps.
 
 Full plan: [PLAN_methods_catalogue.md](PLAN_methods_catalogue.md)
 
+Specialist review of missing method information (units, upper limit of quantification, replicates,
+controls, identifiers, custom-method safeguards):
+[METHODS_missing_information.md](METHODS_missing_information.md)
+
 Methods are listed per KE, member-scoped, with limits of detection and quantification, controls and
-validation state. Phases 1 and 2 (Methods tab, member scoping) are built. Phases 3 to 5 (extraction
-from papers, KE coverage view, export) are not started.
+validation state. Phases 1 to 5 are built (Methods tab, member scoping, extraction from papers,
+curation, KE coverage view, export), plus hand-entered custom methods with private, project and
+platform visibility. The first extraction against a real model is still to run.
 
 ## Third week of December 2026: Full text only for open licences, only for the session
 

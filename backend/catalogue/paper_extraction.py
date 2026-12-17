@@ -47,8 +47,11 @@ def model_caller(client, model: str, *, stage: str = "methods extraction",
 
 
 def ordered_paragraphs(paragraphs: list) -> dict[str, str]:
-    """``{"§n": text}`` with the Methods section first, which is where methods are."""
-    keep = [p for p in paragraphs if getattr(p, "unit_kind", "paragraph") in ("paragraph", "table")]
+    """``{"§n": text}`` with the Methods section first, which is where methods are.
+
+    Figure captions are kept with the tables: units and ranges are often only there."""
+    keep = [p for p in paragraphs
+            if getattr(p, "unit_kind", "paragraph") in ("paragraph", "table", "figure")]
     keep.sort(key=lambda p: (0 if getattr(p, "section_type", "") == "Methods" else 1,
                              p.paragraph_index))
     return {f"§{p.paragraph_index}": p.text for p in keep}

@@ -221,6 +221,7 @@ def test_response_schema_sets_output_config(httpx_mock, client):
         "type": "object",
         "properties": {"verdict": {"type": "string"}},
         "required": ["verdict"],
+        "additionalProperties": False,
     }
 
 

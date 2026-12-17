@@ -110,7 +110,7 @@ interface Column {
   minWidth?: number
 }
 
-const DASH = <span style={{ color: '#c9ccc6' }}>—</span>
+const DASH = <span style={{ color: '#c9ccc6' }}>-</span>
 
 /** One definition per column: its heading, the value it sorts on and its cell.
  *  The header and the body are both drawn from this list, so a column cannot be

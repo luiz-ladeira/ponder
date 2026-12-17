@@ -31,7 +31,7 @@ const primaryBtn: React.CSSProperties = {
 
 export default function AdminEditModal({
   title, subtitle, children, onSave, onCancel, saving, dirty,
-  removeLabel, removeConsequence, onRemove, error,
+  removeLabel, removeConsequence, removeAck, onRemove, error,
 }: {
   title: string
   subtitle?: string
@@ -43,10 +43,13 @@ export default function AdminEditModal({
   dirty?: boolean
   removeLabel?: string
   removeConsequence?: string
+  /** When set, the remove button stays off until this checkbox statement is ticked. */
+  removeAck?: string
   onRemove?: () => void
   error?: string
 }) {
   const [armed, setArmed] = useState(false)
+  const [acked, setAcked] = useState(false)
   const dialog = useDialog<HTMLDivElement>({
     onDismiss: () => { if (dirty === false && !saving) onCancel() },
   })
@@ -103,15 +106,23 @@ export default function AdminEditModal({
                 padding: '11px 13px',
               }}>
                 <div style={{ fontSize: 12.5, color: '#8d3621', lineHeight: 1.55,
-                              marginBottom: 10 }}>
+                              marginBottom: 10, whiteSpace: 'pre-line' }}>
                   {removeConsequence || 'This cannot be undone.'}
                 </div>
+                {removeAck && (
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start',
+                                  fontSize: 12.5, color: '#8d3621', marginBottom: 10 }}>
+                    <input type="checkbox" checked={acked}
+                           onChange={(e) => setAcked(e.target.checked)} />
+                    <span>{removeAck}</span>
+                  </label>
+                )}
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button style={btn} disabled={saving}
-                          onClick={() => setArmed(false)}>Keep it</button>
+                          onClick={() => { setArmed(false); setAcked(false) }}>Keep it</button>
                   <button style={{ ...btn, background: '#8d3621', color: 'white',
                                    borderColor: '#8d3621', fontWeight: 600 }}
-                          disabled={saving} onClick={onRemove}>
+                          disabled={saving || (!!removeAck && !acked)} onClick={onRemove}>
                     Yes, remove permanently
                   </button>
                 </div>

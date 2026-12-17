@@ -145,7 +145,7 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
           {part !== '-' && <span style={{ fontSize: 12, color: MUTED }}>{part}</span>}
         </>),
         versions: [{
-          key: r.id || r.ke_id, version: r.id ? `v${r.version}` : '—', code: '',
+          key: r.id || r.ke_id, version: r.id ? `v${r.version}` : '-', code: '',
           chips: <Chip text={assessmentLabel(r)} />,
           statusText: assessmentLabel(r),
           detail: r.id ? `${r.n_statements ?? 0} statements, ${ratingSummary(r.ratings)}` : '',

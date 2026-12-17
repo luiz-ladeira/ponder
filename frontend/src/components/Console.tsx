@@ -32,6 +32,7 @@ import StatementsDatabasePanel from './StatementsDatabasePanel'
 import UserEditDrawer from './UserEditDrawer'
 import EvidenceBankNotice from './EvidenceBankNotice'
 import ProjectExportButton from './ProjectExportButton'
+import ProjectEditModal from './ProjectEditModal'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
@@ -329,6 +330,8 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
             {tab === 'projects' && (
               <ProjectsTab projects={projects} byProject={byProject} users={users}
                            isAdmin={isAdmin} busy={busy} act={act}
+                           meId={session.user?.id}
+                           onReload={() => { void load(); void session.refresh() }}
                            mayAdminister={(p) =>
                              isAdmin || (!!p.rights
                                && (session.matrix?.administer || ['full']).includes(p.rights))}
@@ -389,9 +392,13 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
 
 /* ── projects ─────────────────────────────────────────────────────────── */
 
-function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
+function ProjectsTab({ projects, byProject, users, isAdmin, busy, act, meId, onReload,
                        mayAdminister, onOpenProject, onOpenEvaluation, onOpenAop }: {
   projects: Project[]
+  /** The signed-in user: the owner of a project may edit it. */
+  meId?: string
+  /** Reload the console's data after the edit dialog saved or deleted. */
+  onReload: () => void
   byProject: Record<string, EvalRow[]>
   users: User[]
   isAdmin: boolean
@@ -406,11 +413,9 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
   onOpenAop?: (row: AopRow) => void
 }) {
   const narrow = useNarrow()
-  // The project whose Exclude has been pressed. Its confirmation is a row of
-  // its own under the card header rather than a fragment of the button group:
-  // armed inline it pushed Open project sideways and, at phone width, off the
-  // card (CP-03, CP-04).
-  const [excluding, setExcluding] = useState<string | null>(null)
+  // The project whose Edit dialog is open. Deleting a project lives in that
+  // dialog (administrators only), behind its own two-step confirmation.
+  const [editing, setEditing] = useState<Project | null>(null)
   // Collapsed by default past a handful: a console with twenty projects is a
   // list to scan, not twenty member tables to scroll past. The one project a
   // person has is open, because collapsing a list of one helps nobody.
@@ -480,28 +485,13 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
                 </button>
                 <ProjectExportButton projectId={p.id} name={p.name} style={btn}
                   disabledReason={isAdmin || p.rights ? undefined : 'Only members may export.'} />
-                {isAdmin && (
-                  <button style={{ ...btn, color: '#8d3621', borderColor: '#f3cdbd' }}
-                          disabled={busy || excluding === p.id}
-                          aria-label={`Exclude the project ${p.name}`}
-                          onClick={() => setExcluding(p.id)}>Exclude</button>
+                {(isAdmin || (!!meId && p.owner_id === meId)) && (
+                  <button style={btn} disabled={busy}
+                          aria-label={`Edit the project ${p.name}`}
+                          onClick={() => setEditing(p)}>Edit</button>
                 )}
               </div>
             </div>
-            {isAdmin && excluding === p.id && (
-              <div style={{ marginTop: 10 }}>
-                <ConfirmPanel
-                  question={`Permanently remove the project “${p.name}”?`}
-                  consequence="Its members lose access to it. Assessments inside it must be moved first."
-                  confirmLabel="Yes, remove" busy={busy} block
-                  onCancel={() => setExcluding(null)}
-                  onConfirm={() => {
-                    setExcluding(null)
-                    act(() => axios.delete(`/api/admin/projects/${p.id}`))
-                  }}
-                />
-              </div>
-            )}
             {p.description && (
               <p style={{ fontSize: 13, color: MUTED, margin: '6px 0 0' }}>{p.description}</p>
             )}
@@ -599,6 +589,12 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act,
           </section>
         )
       })}
+
+      {editing && (
+        <ProjectEditModal project={editing} isAdmin={isAdmin}
+                          onClose={() => setEditing(null)}
+                          onChanged={() => { setEditing(null); onReload() }} />
+      )}
 
       {/* Any approved user starts a project and owns it; the form is its own
           page. Access to somebody else's project is still asked for. */}

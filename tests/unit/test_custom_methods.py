@@ -6,7 +6,7 @@ Decisions under test (owner request of 2026-12-17, data steward's safeguards):
 * a hand-entered row is the user's statement: ``origin = user_entered``, never above
   ``ponder_proposed``, ``draft`` ("not reviewed") until a curator decides, a closed
   ``validation_state`` list, a recorded source kind;
-* it is private by default; sharing with projects or the whole platform is explicit,
+* it is private by default; sharing with projects or all users is explicit,
   and the platform needs a consent to the contribution licence;
 * ONE read-layer filter: a private row reaches no consumer of a non-author, not the
   lists, the detail, the by-key-event view, coverage, the three exports, the EMOD
@@ -74,7 +74,7 @@ def world(tmp_path: Path):
         request.state.rights = request.headers.get("x-rights") or None
         return await call_next(request)
 
-    app.include_router(make_catalogue_router(lambda: store))
+    app.include_router(make_catalogue_router(lambda: store, ke_lookup=_wiki_lookup))
     with TestClient(app) as client:
         client.store = store
         client.mine, client.shared, client.other = mine["id"], shared["id"], other["id"]
@@ -101,6 +101,33 @@ def _assess(store, project_ids: list[str], ke_id: str) -> None:
             "VALUES (?,?,?,?,?)", [pid, "ke_eval", eid, datetime.now(timezone.utc), "x"])
 
 
+class _Snapshot:
+    """An AOP-Wiki snapshot that knows one key event, 1234, which no project has assessed."""
+
+    def ke_summary(self, ke_id):
+        return {"title": "Aromatase inhibition", "level": "Molecular"} if ke_id == "1234" else None
+
+
+def _wiki_lookup(ke_id: str):
+    found = _Snapshot().ke_summary(ke_id)
+    return {"ke_id": ke_id, **found} if found else None
+
+
+def _authored_ke(store, project_id: str, ke_id: str) -> None:
+    now = datetime.now(timezone.utc)
+    store.conn.execute(
+        "INSERT INTO authored_entities (id, kind, current_ver, created_at) VALUES (?,?,?,?)",
+        [ke_id, "ke", 1, now])
+    store.conn.execute(
+        "INSERT INTO authored_entity_versions (entity_id, version, payload, etag, created_at) "
+        "VALUES (?,?,?,?,?)",
+        [ke_id, 1, json.dumps({"structure": {"title": "My own event",
+                                              "biological_organization_level": "Tissue"}}), "e", now])
+    store.conn.execute(
+        "INSERT INTO project_items (project_id, item_kind, item_id, added_at, added_by) "
+        "VALUES (?,?,?,?,?)", [project_id, "authored_ke", ke_id, now, "x"])
+
+
 def _body(**over) -> dict:
     body = {"title": TITLE, "description": "Reads oestrogen output.", "analyte": "estradiol",
             "sample_matrix": "cell medium", "limit_of_detection": "0.1 nM",
@@ -112,7 +139,7 @@ def _body(**over) -> dict:
 
 
 def _create(client, who=None, **over) -> dict:
-    response = client.post(f"/catalogue/projects/{client.mine}/custom-methods",
+    response = client.post("/catalogue/custom-methods",
                            json=_body(**over), headers=who or client.AUTHOR)
     assert response.status_code == 200, response.text
     return response.json()["method"]
@@ -196,6 +223,7 @@ def test_the_creation_is_logged(world):
     ({"source_kind": "rumour"}, "source_kind"),
     ({"source_basis": "", "source_kind": "vendor"}, "DOI, a link"),
     ({"source_kind": ""}, "where the method comes from"),
+    ({"source_kind": "other", "source_basis": "", "source_doi": "10.1000/abc"}, "describe the source"),
     ({"title": "  "}, "needs a name"),
     ({"source_url": "javascript:alert(1)"}, "http"),
     ({"source_doi": "not-a-doi"}, "DOI"),
@@ -206,9 +234,13 @@ def test_the_creation_is_logged(world):
     ({"ke_ids": []}, "key event"),
 ])
 def test_invalid_entries_are_refused(world, over, needle):
-    response = world.post(f"/catalogue/projects/{world.mine}/custom-methods",
+    response = world.post("/catalogue/custom-methods",
                           json=_body(**over), headers=world.AUTHOR)
     assert response.status_code == 400 and needle in response.json()["detail"]
+
+
+def test_other_is_a_source_kind_and_needs_its_basis_text(world):
+    assert _create(world, source_kind="other", source_basis="Colleague's bench protocol")["source_kind"] == "other"
 
 
 def test_none_is_a_recorded_source_and_needs_no_text(world):
@@ -217,9 +249,82 @@ def test_none_is_a_recorded_source_and_needs_no_text(world):
 
 
 def test_a_key_event_outside_the_callers_projects_is_refused(world):
-    response = world.post(f"/catalogue/projects/{world.mine}/custom-methods",
+    response = world.post("/catalogue/custom-methods",
                           json=_body(ke_ids=["9999"]), headers=world.AUTHOR)
     assert response.status_code == 400
+
+
+def test_an_unassessed_aop_wiki_key_event_is_accepted_and_shown_with_its_title(world):
+    row = _create(world, ke_ids=["1234"])
+    world.post(f"/catalogue/custom-methods/{row['id']}/visibility", headers=world.AUTHOR,
+               json={"visibility": "platform", "consent": True})
+    body = world.get("/catalogue/explore", headers=world.STRANGER).json()
+    link = body["methods"][0]["links"][0]
+    assert (link["ke_id"], link["ke_title"], link["ke_level"]) == ("1234", "Aromatase inhibition", "Molecular")
+    assert world.get(f"/catalogue/methods/{row['id']}", headers=world.STRANGER).status_code == 200
+
+
+def test_an_authored_key_event_of_the_callers_project_is_accepted(world):
+    _authored_ke(world.store, world.mine, "PK0001")
+    assert _create(world, ke_ids=["PK0001"])["visibility"] == "private"
+
+
+def test_an_unknown_key_event_is_refused_with_a_clear_message(world):
+    response = world.post("/catalogue/custom-methods",
+                          json=_body(ke_ids=["398", "777777"]), headers=world.AUTHOR)
+    assert response.status_code == 400 and "777777" in response.json()["detail"]
+    assert "AOP-Wiki" in response.json()["detail"]
+
+
+def test_a_private_authored_key_event_of_another_project_is_refused(world):
+    _authored_ke(world.store, world.other, "PK0002")
+    response = world.post("/catalogue/custom-methods", json=_body(ke_ids=["PK0002"]),
+                          headers=world.AUTHOR)
+    assert response.status_code == 400
+    row = _create(world)
+    edit = world.patch(f"/catalogue/custom-methods/{row['id']}", json={"ke_ids": ["PK0002"]},
+                       headers=world.AUTHOR)
+    assert edit.status_code == 400
+
+
+def test_edit_accepts_an_unassessed_wiki_key_event(world):
+    row = _create(world)
+    done = world.patch(f"/catalogue/custom-methods/{row['id']}", json={"ke_ids": ["398", "1234"]},
+                       headers=world.AUTHOR)
+    assert done.status_code == 200
+
+
+# ── a method entered by a user who belongs to no project ────────────────────────────────
+
+def test_a_user_in_no_project_may_enter_a_method_for_all_users_and_owns_it(world):
+    refused = world.post("/catalogue/custom-methods", json=_body(ke_ids=["1234"], visibility="platform"), headers=world.STRANGER)
+    assert refused.status_code == 400 and "consent" in refused.json()["detail"]
+    # A user in no project may enter one: the author owns the row.
+    row = world.post("/catalogue/custom-methods", headers=world.STRANGER,
+                     json=_body(ke_ids=["1234"], consent=True, visibility="platform")).json()["method"]
+    assert row["visibility"] == "platform" and row["licence_consent"] is True
+    for who in (world.AUTHOR, world.RIVAL):
+        assert [r["title"] for r in world.get("/catalogue/explore", headers=who).json()["methods"]] == [TITLE]
+    assert world.store.conn.execute(
+        "SELECT COUNT(*) FROM project_items WHERE item_kind='catalogue_row' AND item_id=?",
+        [row["id"]]).fetchone()[0] == 0
+    url = f"/catalogue/custom-methods/{row['id']}"
+    assert world.patch(url, json={"title": "Hijack"}, headers=world.AUTHOR).status_code == 404
+    assert world.patch(url, json={"title": "Mine"}, headers=world.STRANGER).status_code == 200
+    assert world.delete(url, headers=world.STRANGER).json() == {"outcome": "withdrawn"}
+
+
+def test_sharing_into_a_project_needs_membership_of_that_project(world):
+    refused = world.post("/catalogue/custom-methods", headers=world.AUTHOR,
+                         json=_body(visibility="projects", project_ids=[world.other]))
+    assert refused.status_code == 403
+    ok = world.post("/catalogue/custom-methods", headers=world.AUTHOR,
+                    json=_body(visibility="projects", project_ids=[world.shared]))
+    assert ok.status_code == 200 and ok.json()["method"]["visibility"] == "projects"
+
+
+def test_the_create_route_needs_a_signed_in_user(world):
+    assert world.post("/catalogue/custom-methods", json=_body(consent=True)).status_code == 401
 
 
 # ── private means private: every consumer ─────────────────────────────────────
@@ -349,12 +454,12 @@ def test_platform_sharing_needs_consent_and_reaches_every_approved_user(world):
 
 
 def test_create_with_platform_visibility_checks_consent_before_storing(world):
-    response = world.post(f"/catalogue/projects/{world.mine}/custom-methods",
+    response = world.post("/catalogue/custom-methods",
                           json=_body(visibility="platform"), headers=world.AUTHOR)
     assert response.status_code == 400
     assert world.store.conn.execute(
         "SELECT COUNT(*) FROM catalogue_method WHERE origin='user_entered'").fetchone()[0] == 0
-    row = world.post(f"/catalogue/projects/{world.mine}/custom-methods",
+    row = world.post("/catalogue/custom-methods",
                      json=_body(visibility="platform", consent=True),
                      headers=world.AUTHOR).json()["method"]
     assert row["visibility"] == "platform"

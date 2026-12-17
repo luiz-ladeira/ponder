@@ -28,14 +28,17 @@ from backend import llm_types as types
 PROMPT_ID = "methods_extract"
 #: 2: the paper's text is part of the prompt, every quoted field carries its own
 #: quote, and the reply has a closed schema (catalogue phase 3).
-PROMPT_VERSION = 2
+#: 3: units, the upper limit and the dynamic range are quoted fields of their own.
+PROMPT_VERSION = 3
 
 #: The method kinds the catalogue allocates identifiers for.
 METHOD_KINDS = ("assay", "imaging", "sequencing", "other")
 
 #: Fields that each carry their own quote in a reply (see ``methods.QUOTED_FIELDS``).
 QUOTED_FIELDS = ("measurement_principle", "analyte", "sample_matrix", "limit_of_detection",
-                 "limit_of_quantification", "controls", "test_guideline")
+                 "limit_of_quantification", "controls", "test_guideline",
+                 "lod_unit", "loq_unit", "uloq", "uloq_unit", "dynamic_range",
+                 "dynamic_range_unit", "readout_unit")
 
 CONFIDENCES = ("high", "medium", "low")
 RELATIONS = ("measures", "perturbs", "reports")
@@ -65,7 +68,9 @@ For every method, return an object with these fields:
   fields         a list of objects, one per detail the paper STATES, each:
                    field      measurement_principle | analyte | sample_matrix |
                               limit_of_detection | limit_of_quantification |
-                              controls | test_guideline
+                              controls | test_guideline | uloq | dynamic_range |
+                              lod_unit | loq_unit | uloq_unit | dynamic_range_unit |
+                              readout_unit
                    value      the detail in a few words, copied from the paper
                    quote      a VERBATIM span that states it
                    paragraph_id  where that span came from
@@ -82,6 +87,14 @@ Rules:
 - A method you cannot quote is a method you do not return.
 - A detail the paper does not state is left out of fields. Never estimate a
   limit, never convert a unit, never fill a detail from your own knowledge.
+- A number and its unit are separate details. Put the number in limit_of_detection,
+  limit_of_quantification, uloq (upper limit of quantification) or dynamic_range, and
+  its unit in lod_unit, loq_unit, uloq_unit or dynamic_range_unit. readout_unit is the
+  unit the method's readout is reported in. Copy each unit exactly as the paper writes
+  it, for example "ng/mL" or "µM". Never convert a unit or a value, and never supply a
+  unit the paper does not state; the server matches the written unit to a standard list.
+- Do not report a coefficient of variation, or any intra-assay or inter-assay
+  precision. It is out of scope here.
 - Do not rate, score or rank a method. Do not say a method is good, robust,
   sensitive, gold-standard or validated. Describe what it measures.
 - Do not infer a key event the paper does not support. If a method measures

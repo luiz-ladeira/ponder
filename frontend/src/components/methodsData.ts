@@ -6,6 +6,8 @@
  * screen did not show.
  */
 
+import { UNIT_ROWS } from './unitsData'
+
 export interface MethodLink {
   ke_id: string
   ke_title: string
@@ -33,6 +35,27 @@ export interface MethodRow {
   instrument?: string | null
   limit_of_detection?: string | null
   limit_of_quantification?: string | null
+  /** Units are UCUM codes from the server's list, or flagged free text. Empty reads as "unit not recorded". */
+  lod_unit?: string
+  lod_unit_free?: boolean
+  lod_unit_uo?: string
+  loq_unit?: string
+  loq_unit_free?: boolean
+  loq_unit_uo?: string
+  uloq?: string
+  uloq_unit?: string
+  uloq_unit_free?: boolean
+  uloq_unit_uo?: string
+  dynamic_range?: string
+  dynamic_range_unit?: string
+  dynamic_range_unit_free?: boolean
+  dynamic_range_unit_uo?: string
+  readout_unit?: string
+  readout_unit_free?: boolean
+  readout_unit_uo?: string
+  readout_scale?: string
+  readout_basis?: string
+  readout_basis_note?: string
   controls?: string | null
   validation_state?: string | null
   measurement_principle?: string | null
@@ -124,6 +147,10 @@ export const FIELD_LABEL: Record<string, string> = {
   sample_matrix: 'Sample matrix', limit_of_detection: 'Limit of detection',
   limit_of_quantification: 'Limit of quantification', controls: 'Controls',
   test_guideline: 'Test guideline',
+  lod_unit: 'Unit of the limit of detection', loq_unit: 'Unit of the limit of quantification',
+  uloq: 'Upper limit of quantification', uloq_unit: 'Unit of the upper limit of quantification',
+  dynamic_range: 'Dynamic range', dynamic_range_unit: 'Unit of the dynamic range',
+  readout_unit: 'Readout unit',
 }
 
 export const AUTHORITY_LABEL: Record<string, string> = {
@@ -142,20 +169,27 @@ export const VALIDATION_OPTIONS: [string, string][] = [
 
 export const SOURCE_KIND_OPTIONS: [string, string][] = [
   ['publication', 'Publication'], ['in_house_sop', 'In-house SOP'],
-  ['vendor', 'Vendor protocol'], ['none', 'None stated'],
+  ['vendor', 'Vendor protocol'], ['other', 'Other (describe in Basis)'], ['none', 'None stated'],
 ]
 
 export const VISIBILITY_LABEL: Record<string, string> = {
   catalogue: 'Catalogue', private: 'Private', projects: 'Shared with projects',
-  platform: 'Whole platform',
+  platform: 'All users',
 }
 
-/** The licence a user grants on text shared with the whole platform. */
+/** The licence a user grants on text shared with all users. */
 export const CONTRIBUTION_LICENCE = 'CC BY 4.0'
 
 export const isUserEntered = (r: { origin?: string }) => r.origin === 'user_entered'
 
 export const isDraft = (authority: string) => authority === 'ponder_llm_proposed'
+
+/** Per unit column the export carries the stored unit, its UO id and the free-text flag. */
+const UNIT_COLUMNS: [string, (r: MethodRow) => string][] = UNIT_ROWS.flatMap(({ unit }) => [
+  [unit, (r: MethodRow) => r[unit] || ''] as [string, (r: MethodRow) => string],
+  [`${unit}_uo`, (r: MethodRow) => r[`${unit}_uo` as const] || ''] as [string, (r: MethodRow) => string],
+  [`${unit}_free`, (r: MethodRow) => (r[`${unit}_free` as const] ? 'true' : 'false')] as [string, (r: MethodRow) => string],
+])
 
 const COLUMNS: [string, (r: MethodRow) => string][] = [
   ['public_id', (r) => r.public_id],
@@ -171,6 +205,12 @@ const COLUMNS: [string, (r: MethodRow) => string][] = [
   ['sample_matrix', (r) => r.sample_matrix || ''],
   ['limit_of_detection', (r) => r.limit_of_detection || ''],
   ['limit_of_quantification', (r) => r.limit_of_quantification || ''],
+  ['uloq', (r) => r.uloq || ''],
+  ['dynamic_range', (r) => r.dynamic_range || ''],
+  ...UNIT_COLUMNS,
+  ['readout_scale', (r) => r.readout_scale || ''],
+  ['readout_basis', (r) => r.readout_basis || ''],
+  ['readout_basis_note', (r) => r.readout_basis_note || ''],
   ['controls', (r) => r.controls || ''],
   ['validation_state', (r) => r.validation_state || ''],
   ['key_events', (r) => r.links.map((l) => l.ke_id).join('; ')],

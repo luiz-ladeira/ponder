@@ -27,6 +27,7 @@ from pathlib import Path
 from backend.catalogue import authority as auth
 from backend.catalogue import methods as m
 from backend.catalogue import sources as src
+from backend.catalogue import units
 from backend.catalogue import visibility as vis
 from backend.export import attribution as attrib
 from backend.export import identifiers_org as idorg
@@ -265,11 +266,18 @@ def validate_ro_crate(directory: Path) -> list[str]:
 # for every reader, member or not. Draft rows stay out unless the caller may see
 # them and asks. A row built from the Methods2AOP seed carries its credit.
 
+#: The unit columns travel as three cells each: the stored unit (a UCUM code, or the free text),
+#: its UO term, and whether it is free text. The scale and basis follow.
+PERFORMANCE_COLUMNS: tuple[str, ...] = (
+    "uloq", "dynamic_range", "readout_scale", "readout_basis", "readout_basis_note",
+    *(c for f in units.UNIT_FIELDS for c in (f, units.uo_of(f), units.flag_of(f))),
+)
+
 PROJECT_COLUMNS: tuple[str, ...] = (
     "method_public_id", "method_title", "study_type", "method_kind", "detection_technology",
     "endpoint", "test_system", "test_guideline", "measurement_principle", "analyte",
-    "sample_matrix", "limit_of_detection", "limit_of_quantification", "controls",
-    "validation_state", "origin", "key_event", "key_event_title", "key_event_level", "relation",
+    "sample_matrix", "limit_of_detection", "limit_of_quantification", *PERFORMANCE_COLUMNS,
+    "controls", "validation_state", "origin", "key_event", "key_event_title", "key_event_level", "relation",
     "polarity", "relevance", "link_status", "authority", "source_pmcid", "source_doi",
     "source_licence", "quote", "attribution",
 )
@@ -317,6 +325,7 @@ def project_rows(conn, ke_scope: dict[str, dict], *, include_drafts: bool = Fals
                 "analyte": row.get("analyte"), "sample_matrix": row.get("sample_matrix"),
                 "limit_of_detection": row.get("limit_of_detection"),
                 "limit_of_quantification": row.get("limit_of_quantification"),
+                **{k: row.get(k) for k in PERFORMANCE_COLUMNS},
                 "controls": row.get("controls"), "validation_state": row.get("validation_state"),
                 "origin": row.get("origin"),
                 "key_event": ke_id, "key_event_title": ke_scope[ke_id]["title"],
@@ -357,7 +366,11 @@ def project_emod(conn, rows: list[dict]) -> dict:
     authority = {r["method_public_id"]: r["authority"] for r in rows}
     cursor = conn.execute("SELECT * FROM catalogue_assay")
     names = [c[0] for c in cursor.description]
-    assays = [dict(zip(names, v), authority=authority[v[names.index("external_assay_id_ponder")]])
+    performance = {r["method_public_id"]: {k: r.get(k) for k in PERFORMANCE_COLUMNS
+                                           + ("limit_of_detection", "limit_of_quantification")}
+                   for r in rows}
+    assays = [dict(zip(names, v), authority=authority[v[names.index("external_assay_id_ponder")]],
+                   **performance[v[names.index("external_assay_id_ponder")]])
               for v in cursor.fetchall() if v[names.index("external_assay_id_ponder")] in authority]
     observations = [{
         "assay": r["method_public_id"], "event_id": r["key_event"], "relation": r["relation"],

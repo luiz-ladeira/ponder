@@ -350,7 +350,17 @@ app.include_router(make_item_router(lambda: _store))
 
 # NM-07: the methods catalogue, read-only but for the confirmation route.
 from backend.api.catalogue_routes import make_catalogue_router   # noqa: E402
-app.include_router(make_catalogue_router(lambda: _store, current_caller))
+
+
+def _wiki_key_event(ke_id: str) -> dict | None:
+    """Id, title and level of an AOP-Wiki key event in the loaded snapshot (structure only)."""
+    from backend.sources.aopwiki.snapshot import get_active_snapshot
+    snap = get_active_snapshot()
+    found = snap.ke_summary(ke_id) if snap is not None else None
+    return {"ke_id": ke_id, **found} if found else None
+
+
+app.include_router(make_catalogue_router(lambda: _store, current_caller, ke_lookup=_wiki_key_event))
 # Default-deny policy over every route. Installed AFTER the router so the auth
 # routes are registered when the middleware resolves templates.
 install_policy_middleware(app, _live_store)

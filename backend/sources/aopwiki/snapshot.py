@@ -252,6 +252,20 @@ class AopWikiSnapshot:
             self._ke_index = self._build_ke_index()
         return self._ke_index
 
+    def ke_summary(self, ke_id: str) -> dict | None:
+        """``{"title", "level"}`` of the key event with this AOP-Wiki number, or ``None``.
+
+        STRUCTURE ONLY: the title and the biological level, nothing else.
+        """
+        guid = self._ke_guid_map.get(str(ke_id))
+        if not guid:
+            return None
+        for entry in self.ke_index():
+            if entry["guid"] == guid:
+                return {"title": entry["title"] or entry["short_name"],
+                        "level": entry["biological_organization_level"] or ""}
+        return None
+
     def search_kes(self, query: str, limit: int = 12) -> list[dict]:
         """
         Key events whose title or short name matches *query*, best first.

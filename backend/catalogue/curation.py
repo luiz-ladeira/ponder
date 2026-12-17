@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from backend.catalogue import methods as m
 from backend.catalogue import scope
+from backend.catalogue import units
 from backend.catalogue import visibility as vis
 from backend.catalogue.store import curate
 
@@ -111,7 +112,12 @@ def _edit(conn, method_id: str, edits: dict, user_id: str) -> None:
         m._check("m2a_study_type", edits["study_type"], "study_type")
     for name, value in edits.items():
         value = (value or "").strip()
-        conn.execute(f"UPDATE catalogue_method SET {name}=? WHERE id=?", [value, method_id])
+        if name in units.UNIT_FIELDS:
+            stored, free = units.map_written(value)
+            conn.execute(f"UPDATE catalogue_method SET {name}=?, {units.flag_of(name)}=? WHERE id=?",
+                         [stored, free, method_id])
+        else:
+            conn.execute(f"UPDATE catalogue_method SET {name}=? WHERE id=?", [value, method_id])
         if name in m.QUOTED_FIELDS:
             conn.execute("UPDATE catalogue_method_field SET value=? WHERE method_id=? AND field=?",
                          [value, method_id, name])

@@ -25,8 +25,9 @@ export default function ProjectExportButton({ projectId, name, disabledReason, s
       URL.revokeObjectURL(url)
     } catch (e) {
       const status = (e as { response?: { status?: number } })?.response?.status
-      setError(status === 403 || status === 404
-        ? 'You may not export this project.' : 'The export failed. Try again in a moment.')
+      setError(status === 403 ? 'You may not export this project.'
+        : status === 404 ? 'Export is not available here. The server may need an update or a restart.'
+        : 'The export failed. Try again in a moment.')
     } finally { setBusy(false) }
   }
 

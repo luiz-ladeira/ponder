@@ -139,7 +139,7 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("visibility", "VARCHAR NOT NULL DEFAULT 'catalogue'"),  # catalogue|private|projects|platform
     ("created_by", "VARCHAR"),
     ("created_at", "TIMESTAMPTZ"),
-    ("source_kind", "VARCHAR NOT NULL DEFAULT ''"),          # publication|in_house_sop|vendor|none
+    ("source_kind", "VARCHAR NOT NULL DEFAULT ''"),          # publication|in_house_sop|vendor|other|none
     ("source_url", "VARCHAR NOT NULL DEFAULT ''"),
     ("source_basis", "VARCHAR NOT NULL DEFAULT ''"),         # free-text basis of the method
     ("contribution_licence", "VARCHAR NOT NULL DEFAULT ''"),
@@ -312,6 +312,27 @@ ASSAY_VIEW_DDL_46 = ASSAY_VIEW_DDL.replace(
     "FROM catalogue_method;",
     "FROM catalogue_method\nWHERE NOT (origin = 'user_entered' AND visibility = 'private');")
 
+#: Migration 47: units on the numbers a method carries. A unit column holds a UCUM code from
+#: ``backend/catalogue/units.py``, or flagged free text (its ``_free`` column is true). Rows that
+#: existed before keep their text value and read as "unit not recorded": nothing is guessed.
+UNIT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("lod_unit", "VARCHAR NOT NULL DEFAULT ''"),
+    ("lod_unit_free", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("loq_unit", "VARCHAR NOT NULL DEFAULT ''"),
+    ("loq_unit_free", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("uloq", "VARCHAR NOT NULL DEFAULT ''"),
+    ("uloq_unit", "VARCHAR NOT NULL DEFAULT ''"),
+    ("uloq_unit_free", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("dynamic_range", "VARCHAR NOT NULL DEFAULT ''"),
+    ("dynamic_range_unit", "VARCHAR NOT NULL DEFAULT ''"),
+    ("dynamic_range_unit_free", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("readout_unit", "VARCHAR NOT NULL DEFAULT ''"),
+    ("readout_unit_free", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("readout_scale", "VARCHAR NOT NULL DEFAULT ''"),        # ratio|interval|ordinal|count|binary|nominal|censored
+    ("readout_basis", "VARCHAR NOT NULL DEFAULT ''"),        # absolute|relative_to_control|other
+    ("readout_basis_note", "VARCHAR NOT NULL DEFAULT ''"),   # for example "fold of vehicle"
+)
+
 
 def _columns(conn, table: str) -> set[str]:
     # Filtered on the catalogue: a split store lists every attached file here,
@@ -393,6 +414,17 @@ def _migrate_46(conn) -> None:
                  "WHERE seed_key IS NOT NULL AND origin='extracted'")
 
 
+def _apply_migration_47(conn) -> None:
+    """Units on the limits, the range and the readout; readout scale and basis."""
+    _add_columns(conn, "catalogue_method", UNIT_COLUMNS)
+
+
+def _migrate_47(conn) -> None:
+    """The registered migration: the earlier schema, then this one."""
+    _migrate_46(conn)
+    _apply_migration_47(conn)
+
+
 def _apply_migration_16(conn) -> None:
     from backend.store.catalogue_db import ensure_catalogue_tables
     ensure_catalogue_tables(conn)
@@ -423,7 +455,8 @@ def ensure_methods_tables(conn) -> None:
     """Create every 7F table, column and view. Idempotent, in any order."""
     for apply in (_apply_migration_14, _apply_migration_15, _apply_migration_16,
                   _apply_migration_17, _apply_migration_18, _apply_migration_19,
-                  _apply_migration_42, _apply_migration_45, _apply_migration_46):
+                  _apply_migration_42, _apply_migration_45, _apply_migration_46,
+                  _apply_migration_47):
         apply(conn)
 
 
@@ -449,6 +482,8 @@ def register_store_migrations() -> None:
                        _migrate_45, dbs=("assessments",))
     register_migration(46, "catalogue_method: origin, owner, visibility, source kind and "
                        "licence consent (custom methods)", _migrate_46, dbs=("assessments",))
+    register_migration(47, "catalogue_method: units on the limits, range and readout; "
+                       "readout scale and basis", _migrate_47, dbs=("assessments",))
     register_migration(37, "drop the AOP-Wiki span table: AOP-Wiki text is structure only",
                        _apply_migration_37, dbs=("assessments",))
 

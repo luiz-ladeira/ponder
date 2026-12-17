@@ -237,7 +237,7 @@ export default function ItemList({ title, intro, noun, numberLabel, groups, load
                         borderBottom: '1px solid #f6f7f4', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 13, color: '#4b5157', minWidth: 32 }}>{v.version}</span>
                     <span style={{ fontSize: 11.5, color: MUTED, minWidth: 104,
-                                   fontFamily: 'ui-monospace, monospace' }}>{v.code || '—'}</span>
+                                   fontFamily: 'ui-monospace, monospace' }}>{v.code || '-'}</span>
                     {v.chips}
                     <span style={{ fontSize: 12, color: MUTED }}>{v.detail}</span>
                     <span style={{ fontSize: 12, color: MUTED, marginLeft: 'auto' }}>
@@ -269,7 +269,7 @@ export default function ItemList({ title, intro, noun, numberLabel, groups, load
                 <tbody>
                   {rows.map(({ g, v }) => (
                     <tr key={`${g.key}:${v.key}`} data-testid={rowTestId}>
-                      <td style={{ ...td, fontFamily: 'ui-monospace, monospace' }}>{v.code || '—'}</td>
+                      <td style={{ ...td, fontFamily: 'ui-monospace, monospace' }}>{v.code || '-'}</td>
                       <td style={td}><strong>{g.heading}</strong> {g.title || '(untitled)'}</td>
                       <td style={td}>{g.project || '-'}</td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>{v.version}</td>

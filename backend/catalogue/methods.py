@@ -24,6 +24,7 @@ import uuid
 from datetime import datetime, timezone
 
 from backend.catalogue import authority as auth
+from backend.catalogue import units
 from backend.catalogue import visibility as vis
 from backend.catalogue.store import _METHOD_COLUMNS, get_method
 from backend.store.methods_db import ensure_methods_tables
@@ -45,6 +46,10 @@ EMOD_METHOD_FIELDS: tuple[str, ...] = (
     "limit_of_detection", "limit_of_quantification", "controls", "validation_state",
     "measurement_principle", "analyte", "sample_matrix", "quote_sha256",
     "extractor_confidence", "extraction_version",
+    "lod_unit", "lod_unit_free", "loq_unit", "loq_unit_free", "uloq", "uloq_unit",
+    "uloq_unit_free", "dynamic_range", "dynamic_range_unit", "dynamic_range_unit_free",
+    "readout_unit", "readout_unit_free", "readout_scale", "readout_basis",
+    "readout_basis_note",
 )
 
 #: Columns migration 46 adds (custom methods). ``created_at`` is read as text.
@@ -59,6 +64,8 @@ USER_FIELDS: tuple[str, ...] = (
 QUOTED_FIELDS: tuple[str, ...] = (
     "measurement_principle", "analyte", "sample_matrix", "limit_of_detection",
     "limit_of_quantification", "controls", "test_guideline",
+    "lod_unit", "loq_unit", "uloq", "uloq_unit", "dynamic_range", "dynamic_range_unit",
+    "readout_unit",
 )
 
 #: Columns NM-04 adds to the key-event link (migration 16).
@@ -151,6 +158,8 @@ def read_method(conn, method_id: str) -> dict | None:
         f"SELECT {', '.join(EMOD_METHOD_FIELDS + USER_FIELDS)}, CAST(created_at AS VARCHAR) "
         "FROM catalogue_method WHERE id=?", [method_id]).fetchone()
     base.update(dict(zip(keys, row)))
+    for field in units.UNIT_FIELDS:
+        base[units.uo_of(field)] = units.uo_for(base[field], base[units.flag_of(field)])
     base["effective_authority"] = auth.effective_authority(base)
     return base
 
@@ -383,7 +392,13 @@ def set_quoted_field(conn, method_id: str, field: str, value: str, *, quote: str
     if not (quote or "").strip():
         raise ValueError(f"{field} has no quote; an unquoted field is left empty")
     ensure_methods_tables(conn)
-    conn.execute(f"UPDATE catalogue_method SET {field}=? WHERE id=?", [value, method_id])
+    if field in units.UNIT_FIELDS:
+        # The quote keeps the unit as the paper wrote it; the row keeps the listed code.
+        stored, free = units.map_written(value)
+        conn.execute(f"UPDATE catalogue_method SET {field}=?, {units.flag_of(field)}=? WHERE id=?",
+                     [stored, free, method_id])
+    else:
+        conn.execute(f"UPDATE catalogue_method SET {field}=? WHERE id=?", [value, method_id])
     conn.execute(
         "INSERT OR REPLACE INTO catalogue_method_field "
         "(method_id, field, value, quote, paragraph_id, quote_sha256, recorded_at) "

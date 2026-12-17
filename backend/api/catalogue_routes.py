@@ -34,6 +34,7 @@ from backend.catalogue import paper_extraction
 from backend.catalogue import scope
 from backend.catalogue import seed_methods2aop as seed
 from backend.catalogue import sources as src
+from backend.catalogue import units
 from backend.catalogue import user_methods
 from backend.catalogue import visibility as vis
 
@@ -68,6 +69,21 @@ class CustomMethod(BaseModel):
     limit_of_detection: str | None = None
     limit_of_quantification: str | None = None
     controls: str | None = None
+    uloq: str | None = None
+    dynamic_range: str | None = None
+    lod_unit: str | None = None
+    loq_unit: str | None = None
+    uloq_unit: str | None = None
+    dynamic_range_unit: str | None = None
+    readout_unit: str | None = None
+    lod_unit_free: bool | None = None
+    loq_unit_free: bool | None = None
+    uloq_unit_free: bool | None = None
+    dynamic_range_unit_free: bool | None = None
+    readout_unit_free: bool | None = None
+    readout_scale: str | None = None
+    readout_basis: str | None = None
+    readout_basis_note: str | None = None
     study_type: str | None = None
     validation_state: str | None = None
     source_kind: str | None = None
@@ -155,7 +171,7 @@ def _matches(row: dict, f: dict) -> bool:
 
 def _scoped(conn, ke_scope: dict[str, dict], inside: set[str], *, floor: str,
             whole: bool = False, viewer: vis.Viewer | None = None,
-            all_kes: dict[str, dict] | None = None) -> list[dict]:
+            all_kes: dict[str, dict] | None = None, wiki_ke=None) -> list[dict]:
     """Method rows linked to at least one key event of ``ke_scope``.
 
     ``whole`` is the platform administrator's reading: every catalogue row, with
@@ -187,8 +203,9 @@ def _scoped(conn, ke_scope: dict[str, dict], inside: set[str], *, floor: str,
                                                          and row["created_by"] == viewer.user_id)
         links = []
         for link in _links(conn, method_id):
-            if link["ke_id"] in known_kes or whole:
-                known = known_kes.get(link["ke_id"], {})
+            known = known_kes.get(link["ke_id"]) or (
+                wiki_ke(link["ke_id"]) if shared and wiki_ke else None) or {}
+            if known or whole:
                 links.append(dict(link, ke_title=known.get("title", ""),
                                   ke_level=known.get("level", "")))
         if not links and not whole:
@@ -274,13 +291,17 @@ def _default_call_model():
 
 def make_catalogue_router(get_store: Callable[[], object],
                           current_caller=None,
-                          get_call_model: Callable[[], tuple | None] | None = None) -> APIRouter:
+                          get_call_model: Callable[[], tuple | None] | None = None,
+                          ke_lookup: Callable[[str], dict | None] | None = None) -> APIRouter:
     """Build the catalogue router over the application's live store.
 
     ``get_call_model()`` returns ``(call, model name)`` for the extraction route, or
     ``None`` when no model is configured; the default uses the caller's own key.
     """
     get_call_model = get_call_model or _default_call_model
+    # ``ke_lookup(ke_id)`` gives the id, title and level of an AOP-Wiki key event, or ``None``.
+    # It is injected: the catalogue never imports the AOP-Wiki source itself.
+    wiki_ke = ke_lookup or (lambda _ke_id: None)
     router = APIRouter(prefix="/catalogue", tags=["catalogue"])
 
     def _conn():
@@ -312,6 +333,11 @@ def make_catalogue_router(get_store: Callable[[], object],
                 "licence_url": "https://creativecommons.org/licenses/by/4.0/",
                 "attribution": attribution,
                 "adaptation": seed.attribution_lines()["adaptation"]}
+
+    @router.get("/units")
+    def list_units():
+        """The one list of units (UCUM code, label, UO id, dimension group) the forms pick from."""
+        return units.as_payload()
 
     @router.get("/seed-status")
     def seed_status():
@@ -387,9 +413,11 @@ def make_catalogue_router(get_store: Callable[[], object],
         user_row = row["origin"] == vis.USER_ENTERED
         # A user-entered row that was shared with the reader shows all its key events.
         assessed = scope.assessed_kes(conn, None) if user_row else _visible_kes(conn, request)
-        links = [dict(l, ke_title=assessed[l["ke_id"]]["title"],
-                      ke_level=assessed[l["ke_id"]]["level"])
-                 for l in _links(conn, method_id) if l["ke_id"] in assessed]
+        def _known(ke_id: str) -> dict | None:
+            # An AOP-Wiki key event nobody has assessed: id, title and level from the snapshot.
+            return assessed.get(ke_id) or (wiki_ke(ke_id) if user_row else None)
+        links = [dict(l, ke_title=_known(l["ke_id"])["title"], ke_level=_known(l["ke_id"])["level"])
+                 for l in _links(conn, method_id) if _known(l["ke_id"])]
         if not links:
             # Not linked to a key event the caller's projects assessed: the
             # same answer as for a row that does not exist.
@@ -472,7 +500,7 @@ def make_catalogue_router(get_store: Callable[[], object],
         rows = _scoped(conn, ke_scope, set(ke_scope), floor=floor,
                        whole=bool(getattr(caller, "is_admin", False)),
                        viewer=_viewer(request, get_store()),
-                       all_kes=scope.assessed_kes(conn, None))
+                       all_kes=scope.assessed_kes(conn, None), wiki_ke=wiki_ke)
         filters = {"ke": ke, "level": level, "system": system, "method_kind": method_kind,
                    "study_type": study_type, "guideline": guideline}
         return {"methods": [r for r in rows if _matches(r, filters)],
@@ -635,11 +663,15 @@ def make_catalogue_router(get_store: Callable[[], object],
         return user_id
 
     def _own_ke_ids(conn, request: Request, ke_ids: list[str]) -> list[str]:
-        """The key events picked, each one of the caller's own projects'."""
+        """The key events picked: one of the caller's own projects' (authored ones
+        included), or an AOP-Wiki key event, assessed or not. Anything else is refused."""
         allowed = scope.assessed_kes(conn, _member_projects(request, get_store()))
-        unknown = [k for k in ke_ids if str(k) not in allowed]
+        unknown = [k for k in ke_ids
+                   if str(k) not in allowed and wiki_ke(str(k)) is None]
         if unknown:
-            raise HTTPException(400, f"Not a key event of your projects: {', '.join(unknown)}.")
+            raise HTTPException(
+                400, f"Not an AOP-Wiki key event, and not a key event of your projects: "
+                     f"{', '.join(unknown)}.")
         return [str(k) for k in ke_ids]
 
     def _own_project_ids(request: Request, project_ids: list[str]) -> list[str]:
@@ -660,9 +692,14 @@ def make_catalogue_router(get_store: Callable[[], object],
         viewer = _viewer(request, get_store())
         return vis.present(m.read_method(conn, method_id), viewer)
 
-    @router.post("/projects/{project_id}/custom-methods")
-    def create_custom_method(project_id: str, body: CustomMethod, request: Request):
-        """Enter a method by hand, in the name of the caller. Private unless asked otherwise."""
+    @router.post("/custom-methods")
+    def create_custom_method(body: CustomMethod, request: Request):
+        """Enter a method by hand, in the name of the caller. Private unless asked otherwise.
+
+        Any approved user may: the author owns the row. ``visibility`` is ``private``,
+        ``projects`` (with ``project_ids``, each a project the caller belongs to) or
+        ``platform`` (all users, with ``consent`` to the contribution licence).
+        """
         conn = _conn()
         user_id = _user_id(request)
         ke_ids = _own_ke_ids(conn, request, body.ke_ids or [])
@@ -670,7 +707,7 @@ def make_catalogue_router(get_store: Callable[[], object],
         if body.visibility == "projects" and not projects:
             raise HTTPException(400, "Pick the projects to share the method with.")
         if body.visibility == "platform" and not body.consent:
-            raise HTTPException(400, "Sharing with the whole platform needs your consent "
+            raise HTTPException(400, "Sharing with all users needs your consent "
                                 f"to the {user_methods.CONTRIBUTION_LICENCE} licence.")
         row = _custom(user_methods.create, conn, body.fields(), user_id=user_id, ke_ids=ke_ids)
         if body.visibility != "private":
@@ -689,7 +726,7 @@ def make_catalogue_router(get_store: Callable[[], object],
 
     @router.post("/custom-methods/{method_id}/visibility")
     def set_custom_visibility(method_id: str, body: Visibility, request: Request):
-        """Make a custom method private, share it with projects, or with the whole platform."""
+        """Make a custom method private, share it with projects, or with all users."""
         conn = _conn()
         user_id = _user_id(request)
         projects = _own_project_ids(request, body.project_ids)

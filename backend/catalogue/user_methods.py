@@ -8,8 +8,10 @@ A hand-entered row is the user's statement, and the catalogue labels it so:
 * its authority never rises above ``ponder_proposed`` (``authority.effective_authority``),
   and its ``share_state`` stays ``draft`` ("not reviewed") until a curator decides;
 * ``validation_state`` is a closed list, picked by the user, and never inferred;
+* a unit is a UCUM code from ``units.py`` that suits its field, or free text the author
+  flags as such; ``readout_scale`` and ``readout_basis`` are closed lists too;
 * it is private until its author says otherwise. Sharing with projects, or with the
-  whole platform, is an explicit act, and the platform needs a written consent to the
+  all users, is an explicit act, and the platform needs a written consent to the
   contribution licence. Every change is logged in ``catalogue_provenance``.
 
 Who may change or remove a row: its author, or the owner of a project it is shared
@@ -24,6 +26,7 @@ import re
 from datetime import datetime, timezone
 
 from backend.catalogue import methods as m
+from backend.catalogue import units
 from backend.catalogue.method_ids import allocate_method_id, new_method_id
 from backend.catalogue.store import link_method_to_ke
 from backend.catalogue.visibility import USER_ENTERED, VISIBILITIES
@@ -34,7 +37,7 @@ from backend.store.methods_db import ensure_methods_tables
 VALIDATION_STATES: tuple[str, ...] = (
     "oecd_tg", "iso_or_cen", "validated_not_tg", "published_method", "single_use", "unknown")
 
-SOURCE_KINDS: tuple[str, ...] = ("publication", "in_house_sop", "vendor", "none")
+SOURCE_KINDS: tuple[str, ...] = ("publication", "in_house_sop", "vendor", "other", "none")
 
 #: The licence a user grants on the text they share with the platform. Counsel
 #: decides whether it is adequate (plan, counsel question list); the wording of the
@@ -44,14 +47,14 @@ CONTRIBUTION_LICENCE = "CC-BY-4.0"
 TEXT_FIELDS: tuple[str, ...] = (
     "description", "measurement_principle", "analyte", "sample_matrix", "test_system",
     "detection_technology", "limit_of_detection", "limit_of_quantification", "controls",
-    "source_basis",
+    "source_basis", "uloq", "dynamic_range", "readout_basis_note",
 )
 _MAX_TITLE, _MAX_TEXT = 300, 2000
 
 #: What the author may change after creation.
 EDITABLE: tuple[str, ...] = (
     "title", "quote", "study_type", "validation_state", "source_kind", "source_doi",
-    "source_url", *TEXT_FIELDS)
+    "source_url", "readout_scale", "readout_basis", *units.UNIT_FIELDS, *TEXT_FIELDS)
 
 _DOI = re.compile(r"^10\.\d{4,9}/\S+$")
 
@@ -76,6 +79,14 @@ def _clean(fields: dict) -> dict:
         raise m.UnknownTerm(f"validation_state must be one of {', '.join(VALIDATION_STATES)}")
     if out.get("source_kind") and out["source_kind"] not in SOURCE_KINDS:
         raise m.UnknownTerm(f"source_kind must be one of {', '.join(SOURCE_KINDS)}")
+    for name in units.UNIT_FIELDS:
+        if name in out:
+            out[name], out[units.flag_of(name)] = units.check(
+                name, out[name], bool(fields.get(units.flag_of(name))))
+    if out.get("readout_scale") and out["readout_scale"] not in units.READOUT_SCALES:
+        raise m.UnknownTerm(f"readout_scale must be one of {', '.join(units.READOUT_SCALES)}")
+    if out.get("readout_basis") and out["readout_basis"] not in units.READOUT_BASES:
+        raise m.UnknownTerm(f"readout_basis must be one of {', '.join(units.READOUT_BASES)}")
     if out.get("study_type"):
         m._check("m2a_study_type", out["study_type"], "study_type")
     if out.get("source_doi"):
@@ -97,7 +108,9 @@ def _check_source(values: dict) -> None:
     kind = values.get("source_kind") or ""
     if not kind:
         raise ValueError("say where the method comes from: a publication, an in-house SOP, "
-                         "a vendor, or none")
+                         "a vendor, something else, or none")
+    if kind == "other" and not values.get("source_basis"):
+        raise ValueError("describe the source in the basis field when the source kind is 'other'")
     if kind != "none" and not any(values.get(f) for f in ("source_doi", "source_url", "source_basis")):
         raise ValueError("give a DOI, a link or a short basis for the method, "
                          "or choose 'none' as the source")
@@ -212,7 +225,7 @@ def set_visibility(conn, method_id: str, visibility: str, *, user_id: str,
     if visibility == "projects" and not projects:
         raise ValueError("pick the projects to share the method with")
     if visibility == "platform" and not consent:
-        raise ValueError("sharing with the whole platform needs your consent to the "
+        raise ValueError("sharing with all users needs your consent to the "
                          f"{CONTRIBUTION_LICENCE} licence on the text you wrote")
     conn.execute("DELETE FROM project_items WHERE item_kind='catalogue_row' AND item_id=?",
                  [method_id])
@@ -255,6 +268,9 @@ def remove(conn, method_id: str, *, user_id: str) -> str:
             "title": "[withdrawn]", "description": "", "measurement_principle": "", "analyte": "",
             "sample_matrix": "", "test_system": "", "detection_technology": "", "endpoint": "",
             "limit_of_detection": "", "limit_of_quantification": "", "controls": "",
+            **{k: "" for k in ("uloq", "dynamic_range", "readout_scale", "readout_basis",
+                               "readout_basis_note", *units.UNIT_FIELDS)},
+            **{units.flag_of(k): False for k in units.UNIT_FIELDS},
             "quote": "", "quote_sha256": "", "source_doi": None, "source_url": "",
             "source_basis": "", "validation_state": "", "visibility": "private",
             "created_by": "", "contribution_licence": "", "licence_consent": False,
