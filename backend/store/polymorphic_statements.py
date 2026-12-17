@@ -25,7 +25,10 @@ four-step rebuild: create the new table, copy, drop the old, rename. A row
 count is taken before and after and the migration RAISES if they differ, which
 is NA-09's third *Done when* made into a precondition instead of a hope.
 
-This module's is migration 13.
+This module's is migration 13. Statement engine P9 dropped ``grounded_statements``
+(migration 44) and the base DDL no longer creates it, so this rebuild only runs on a
+store that still has the table; the statements now live in ``statement`` and
+``statement_use`` (subject_kind and subject_id sit on the use).
 
 Migration numbering after the merge: 1-3 ``db.py``, 4-5 the AOP layer,
 6 the entities layer (NA-05), 7 ``entity_aliases`` (NA-04), 8-9 the
@@ -85,8 +88,7 @@ def _apply_migration_13(conn) -> None:
     """
     existing = _columns(conn, "grounded_statements")
     if not existing:
-        conn.execute(POLYMORPHIC_DDL)
-        return
+        return      # a store created since P9 never had the table
     if {"subject_kind", "subject_id"} <= existing:
         return
 
@@ -133,42 +135,6 @@ def subject_of(record) -> tuple[str, str]:
     if ke_id:
         return "ke", str(ke_id)
     return "ker", ""
-
-
-def statements_for_subject(conn, subject_kind: str, subject_id: str,
-                           *, status: str | None = None) -> list[dict]:
-    """Every statement about one subject, of either kind.
-
-    Columns are named: ``SELECT *`` on this table would also fetch the payload
-    for a caller that wanted the ids, which a columnar engine charges for.
-    """
-    if subject_kind not in SUBJECT_KINDS:
-        raise ValueError(
-            f"subject_kind must be one of {SUBJECT_KINDS}, not {subject_kind!r}")
-    where = "subject_kind=? AND subject_id=?"
-    params: list = [subject_kind, str(subject_id)]
-    if status:
-        where += " AND status=?"
-        params.append(status)
-    rows = conn.execute(
-        f"SELECT {', '.join(_NEW_COLUMNS)} FROM grounded_statements "
-        f"WHERE {where} ORDER BY public_id", params).fetchall()
-    return [dict(zip(_NEW_COLUMNS, r)) for r in rows]
-
-
-def sweep_all_subjects(conn) -> dict[str, int]:
-    """The DX-01 sweep's reach: how many statements of each kind it now covers.
-
-    Before NA-09 this could only ever have returned ``{'ker': n}``, because a
-    key-event statement could not be stored. A sweep reporting on one kind while
-    another existed unswept is the failure this makes impossible.
-    """
-    rows = conn.execute(
-        "SELECT subject_kind, COUNT(*) FROM grounded_statements "
-        "GROUP BY subject_kind ORDER BY subject_kind").fetchall()
-    census = {kind: 0 for kind in SUBJECT_KINDS}
-    census.update({r[0]: int(r[1]) for r in rows})
-    return census
 
 
 def register_store_migrations() -> None:

@@ -4,15 +4,14 @@ Both are dry runs unless ``apply=True``; the scripts in ``scripts/`` expose that
 as ``--apply``. Neither is run by the application. They are for an operator,
 with a backup, against a database the operator names.
 
-* ``backfill_quote_hashes``: statements written before the verification triple
+* ``backfill_quote_hashes``: evidence items written before the verification triple
   have no ``quote_sha256``. It is computed from the stored quote, and the offsets
-  from the stored span, in both statement tables (column and payload copy).
-* ``backfill_licences``: statements whose licence is UNKNOWN get the stricter of
-  the licence the metadata lookup gives and any licence already recorded for the
-  paper, in the three places the licence is kept: the statement table, the
-  statement bank and the evaluation payload. Licence fields only. The statement
-  text, quote, ratings and timestamps are not touched; one audit row records the
-  run.
+  from the stored span.
+* ``backfill_licences``: evidence items whose licence is UNKNOWN get the stricter
+  of the licence the metadata lookup gives and any licence already recorded for
+  the paper, in the two places the licence is kept: the evidence item and the
+  evaluation payload's paper metadata. Licence fields only. The statement text,
+  quote, ratings and timestamps are not touched; one audit row records the run.
 * ``backfill_votes``: bring stored bank statuses under the vote rule (P2).
 """
 from __future__ import annotations
@@ -26,10 +25,6 @@ from types import SimpleNamespace
 from backend.retrieval.licence import Licence, stricter
 
 log = logging.getLogger(__name__)
-
-#: (table, key column) of the two statement copies that carry the licence columns.
-STATEMENT_TABLES = (("grounded_statements", "id"),
-                    ("statement_bank", "statement_id"))
 
 ACTOR = SimpleNamespace(user_id=None, name="backfill script", email=None, orcid=None)
 
@@ -45,31 +40,6 @@ def backfill_quote_hashes(conn, *, apply: bool = False) -> dict:
     """Fill ``quote_sha256`` (and empty ``quote_offsets``) from the stored quote."""
     from backend.assessment.source_stamp import sha256_normalised
     report = {"applied": apply}
-    for table, key in STATEMENT_TABLES:
-        rows = conn.execute(
-            f"SELECT {key}, CAST(payload AS VARCHAR) FROM {table} "
-            "WHERE quote_sha256 IS NULL").fetchall()
-        n = 0
-        for row_id, payload in rows:
-            data = json.loads(payload)
-            span = data.get("span") or {}
-            quote = span.get("verbatim_quote")
-            if not quote:
-                continue
-            n += 1
-            if not apply:
-                continue
-            sha = sha256_normalised(quote)
-            offsets = f"{span.get('char_start')}:{span.get('char_end')}"
-            data["quote_sha256"] = sha
-            data["quote_offsets"] = data.get("quote_offsets") or offsets
-            conn.execute(
-                f"UPDATE {table} SET quote_sha256=?, "
-                "quote_offsets=COALESCE(quote_offsets, ?), "
-                f"payload=CAST(? AS JSON) WHERE {key}=?",
-                [sha, offsets, json.dumps(data, ensure_ascii=False), row_id])
-        report[table] = n
-    # The statement model's copy (``evidence_item``) carries the quote in a column.
     items = conn.execute(
         "SELECT id, quote, char_start, char_end FROM evidence_item "
         "WHERE quote_sha256 IS NULL").fetchall()
@@ -84,16 +54,13 @@ def backfill_quote_hashes(conn, *, apply: bool = False) -> dict:
 
 
 def _statement_pmcids(conn, evaluation_ids) -> dict[str, set[str]]:
-    """pmcid -> evaluation ids, for statements whose licence is UNKNOWN."""
-    sql = ("SELECT evaluation_id, json_extract_string(payload, '$.span.pmcid') "
-           "FROM grounded_statements WHERE COALESCE(source_licence, 'UNKNOWN') = 'UNKNOWN'")
-    params: list = []
-    if evaluation_ids:
-        sql += " AND evaluation_id IN (" + ",".join("?" * len(evaluation_ids)) + ")"
-        params = list(evaluation_ids)
+    """pmcid -> evaluation ids, for evidence items whose licence is UNKNOWN."""
+    sql = ("SELECT origin_evaluation_id, pmcid FROM evidence_item "
+           "WHERE COALESCE(source_licence, 'UNKNOWN') = 'UNKNOWN'"
+           + _in(evaluation_ids, "origin_evaluation_id"))
     out: dict[str, set[str]] = {}
-    for eval_id, pmcid in conn.execute(sql, params).fetchall():
-        if pmcid:
+    for eval_id, pmcid in conn.execute(sql, list(evaluation_ids or [])).fetchall():
+        if pmcid and eval_id:
             out.setdefault(pmcid, set()).add(eval_id)
     return out
 
@@ -137,35 +104,21 @@ def backfill_licences(conn, *, lookup: Callable[[list[str]], dict],
         plan[pmcid] = (licence, url if licence is found else None)
 
     report = {"applied": apply, "papers_unknown": len(papers),
-              "papers_resolved": len(plan), "grounded_statements": 0,
-              "statement_bank": 0, "evaluations": 0, "by_licence": {}}
+              "papers_resolved": len(plan), "evidence_item": 0,
+              "evaluations": 0, "by_licence": {}}
     for pmcid, (licence, url) in plan.items():
-        for table, key in STATEMENT_TABLES:
-            rows = conn.execute(
-                f"SELECT {key}, CAST(payload AS VARCHAR) FROM {table} WHERE "
-                "COALESCE(source_licence,'UNKNOWN')='UNKNOWN' AND "
-                "json_extract_string(payload,'$.span.pmcid')=?" + _in(evaluation_ids),
-                [pmcid, *(evaluation_ids or [])]).fetchall()
-            report[table] += len(rows)
-            if table == "grounded_statements":
-                report["by_licence"][licence.value] = (
-                    report["by_licence"].get(licence.value, 0) + len(rows))
-            if not apply:
-                continue
-            if table == "grounded_statements":
-                conn.execute(
-                    "UPDATE evidence_item SET source_licence=?, source_licence_url=? "
-                    "WHERE pmcid=? AND source_licence='UNKNOWN'"
-                    + _in(evaluation_ids, "origin_evaluation_id"),
-                    [licence.value, url, pmcid, *(evaluation_ids or [])])
-            for row_id, payload in rows:
-                data = json.loads(payload)
-                data["source_licence"] = licence.value
-                data["source_licence_url"] = url
-                conn.execute(
-                    f"UPDATE {table} SET source_licence=?, source_licence_url=?, "
-                    f"payload=CAST(? AS JSON) WHERE {key}=?",
-                    [licence.value, url, json.dumps(data, ensure_ascii=False), row_id])
+        where = ("pmcid=? AND source_licence='UNKNOWN'"
+                 + _in(evaluation_ids, "origin_evaluation_id"))
+        params = [pmcid, *(evaluation_ids or [])]
+        n = conn.execute(f"SELECT COUNT(*) FROM evidence_item WHERE {where}",
+                         params).fetchone()[0]
+        report["evidence_item"] += n
+        report["by_licence"][licence.value] = (
+            report["by_licence"].get(licence.value, 0) + n)
+        if apply:
+            conn.execute(
+                "UPDATE evidence_item SET source_licence=?, source_licence_url=? "
+                f"WHERE {where}", [licence.value, url, *params])
         for eval_id in papers[pmcid]:
             if apply:
                 report["evaluations"] += _stamp_evaluation(conn, eval_id, pmcid,
@@ -188,8 +141,8 @@ def _in(evaluation_ids, column: str = "evaluation_id") -> str:
 
 def _stamp_evaluation(conn, eval_id: str, pmcid: str, licence: Licence,
                       url: str | None) -> int:
-    """Licence fields in one evaluation payload: the paper's metadata entry and
-    the embedded statements of that paper. Returns 1 when the payload changed."""
+    """Licence fields in one evaluation payload: the paper's metadata entry.
+    Returns 1 when the payload changed."""
     row = conn.execute("SELECT CAST(payload AS VARCHAR) FROM evaluations WHERE id=?",
                        [eval_id]).fetchone()
     if not row:
@@ -199,11 +152,6 @@ def _stamp_evaluation(conn, eval_id: str, pmcid: str, licence: Licence,
     for meta in data.get("articles_metadata") or []:
         if meta.get("pmcid") == pmcid and _as_licence(meta.get("licence")) is Licence.UNKNOWN:
             meta["licence"], meta["licence_url"] = licence.value, url
-            changed = True
-    for stmt in data.get("statements") or []:
-        if (((stmt.get("span") or {}).get("pmcid") == pmcid)
-                and _as_licence(stmt.get("source_licence")) is Licence.UNKNOWN):
-            stmt["source_licence"], stmt["source_licence_url"] = licence.value, url
             changed = True
     if changed:
         conn.execute("UPDATE evaluations SET payload=CAST(? AS JSON) WHERE id=?",
@@ -236,10 +184,9 @@ def backfill_votes(store, *, apply: bool = False) -> dict:
     # d: copy votes missing under the origin.
     rows = conn.execute(
         "SELECT v.id, v.user_session, v.action, v.rationale, v.reason_code, "
-        "v.timestamp, v.statement_id, "
-        "json_extract_string(g.payload, '$.reused_from_statement_id') "
-        "FROM user_validations v JOIN grounded_statements g ON g.id = v.statement_id "
-        "WHERE json_extract_string(g.payload, '$.reused_from_statement_id') IS NOT NULL"
+        "v.timestamp, v.statement_id, u.reused_from_use_id "
+        "FROM user_validations v JOIN statement_use u ON u.id = v.statement_id "
+        "WHERE u.reused_from_use_id IS NOT NULL"
     ).fetchall()
     for vid, user, action, why, code, ts, copy_id, origin in rows:
         entry = store.get_bank_entry(origin)

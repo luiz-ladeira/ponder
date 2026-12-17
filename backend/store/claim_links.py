@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
+from backend.store import source_relations
 from backend.store.statement_model import _ITEM_COLS, _select, visible_clause, visible_items
 
 LINKS_DDL = """
@@ -354,7 +355,9 @@ def card_evidence(conn, evaluation_id: str, project_ids: list[str] | None) -> di
         for p in bucket:
             p["secondary"] = types.get(p["pmcid"]) in SECONDARY_RECORD_TYPES
     links = related(conn, statements, project_ids)
-    return {uid: {"papers": papers.get(sid, []), "related": links.get(sid, [])}
+    return {uid: {"papers": papers.get(sid, []), "related": links.get(sid, []),
+                  "independence": source_relations.summary(
+                      conn, [p["pmcid"] for p in papers.get(sid, [])])}
             for uid, sid in uses}
 
 

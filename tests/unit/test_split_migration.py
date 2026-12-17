@@ -205,10 +205,10 @@ def test_schema_meta_is_recorded_per_file(legacy, monkeypatch):
         assert got <= legacy_versions
     # Per-file ceilings: the console takes the global numbers 33 to 36, 37
     # drops wiki_span and 42 adds the method performance columns, so the assessments file ends at 42, users at 33 and
-    # statements ends at 41 (41: claim links; 38: the vote rule columns; 39: paper; 40: the statement model).
+    # statements ends at 44 (43: source relations; 44: P9 retired the legacy statement copies; 41: claim links; 38: the vote rule columns; 39: paper; 40: the statement model).
     assert max(r[0] for r in _rows(d / MAIN, "SELECT version FROM schema_meta")) == 42
     assert {r[0] for r in _rows(d / "causality.statements.duckdb",
-                                "SELECT version FROM schema_meta")} == {1, 13, 32, 38, 39, 40, 41}
+                                "SELECT version FROM schema_meta")} == {1, 13, 32, 38, 39, 40, 41, 43, 44}
     assert {r[0] for r in _rows(d / "causality.users.duckdb",
                                 "SELECT version FROM schema_meta")} == {1, 6, 28, 33}   # 28: users.deleted_at (step 5); 33: projects.start_mode (console)
 
@@ -305,7 +305,7 @@ def test_a_second_run_is_a_no_op(legacy, monkeypatch):
 
 STEPS = ["probe", "checkpoint", "backup_copied", "backup_manifest", "staged_ddl",
          "secrets_written", "copied:users", "copied:projects", "copied:sessions",
-         "copied:evaluations", "copied:grounded_statements",
+         "copied:evaluations", "copied:statement_use",
          "copied:statement_bank", "copied:user_validations",
          "seq_partitioned", "schema_meta_copied", "verified", "marker_written",
          "staging_checkpointed", "legacy_locked", "siblings_published",
@@ -432,8 +432,8 @@ def _corrupt(monkeypatch, table, sql):
 
 
 @pytest.mark.parametrize("table,sql", [
-    ("statement_bank", "UPDATE {statements}.main.statement_bank SET claim = claim || 'x'"),
-    ("grounded_statements", "DELETE FROM {statements}.main.grounded_statements WHERE rowid = 0"),
+    ("statement_bank", "UPDATE {statements}.main.statement_bank SET ker_id = ker_id || 'x'"),
+    ("statement_use", "DELETE FROM {statements}.main.statement_use WHERE rowid = 0"),
     ("evaluations", "UPDATE {assessments}.main.evaluations SET snapshot_ver = 'tampered'"),
     ("users", "UPDATE {users}.main.users SET name = name || 'x'"),
     ("user_validations", "UPDATE {statements}.main.user_validations SET legacy_session = NULL"),
@@ -553,7 +553,7 @@ def test_the_pre_split_backup_directory_can_be_restored(legacy, monkeypatch,
                                                          tmp_path):
     from backend.store import backup_set as bs
     before = {t: _rows(legacy["path"], f"SELECT count(*) FROM {t}")[0][0]
-              for t in ("users", "evaluations", "grounded_statements")}
+              for t in ("users", "evaluations", "statement_use")}
     _do_split(legacy, monkeypatch)
     d = legacy["dir"]
     bk = next(p for p in d.glob(MAIN + ".pre-split-backup-*") if p.is_dir())

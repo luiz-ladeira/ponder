@@ -173,32 +173,23 @@ def _record(statements):
     return rec
 
 
-def test_both_statement_tables_carry_the_licence_columns(store):
+def test_the_evidence_item_carries_the_licence_columns(store):
     s = _stmt()
     stamp_statement(s, licence=L.CC_BY_NC, licence_url=None, paragraph_text="para " + LONG_QUOTE)
     store.save_evaluation(_record([s]))
     row = store.conn.execute(
-        "SELECT source_licence, quote_sha256, context_sha256, quote_offsets "
-        "FROM grounded_statements WHERE id=?", [s.id]).fetchone()
+        "SELECT i.source_licence, i.quote_sha256, i.context_sha256, i.quote_offsets "
+        "FROM evidence_item i JOIN statement_use u ON u.statement_id = i.statement_id "
+        "WHERE u.id=?", [s.id]).fetchone()
     assert row == ("CC BY-NC", s.quote_sha256, s.context_sha256, s.quote_offsets)
-    bank = store.conn.execute(
-        "SELECT source_licence, quote_sha256 FROM statement_bank WHERE statement_id=?",
-        [s.id]).fetchone()
-    assert bank == ("CC BY-NC", s.quote_sha256)
     listed = store.list_bank_statements()
     assert listed[0]["source_licence"] == "CC BY-NC"
     assert listed[0]["quote"] == LONG_QUOTE      # the stored quote, for members
 
 
-def test_migration_32_backfills_existing_rows_as_unknown(store):
-    from backend.store.db import _m032_statement_licence
+def test_an_item_with_no_licence_on_record_lists_as_unknown(store):
     s = _stmt()
     store.save_evaluation(_record([s]))
-    for table, key in (("grounded_statements", "id"), ("statement_bank", "statement_id")):
-        store.conn.execute(f"UPDATE {table} SET source_licence = NULL")
-        _m032_statement_licence(store.conn)          # idempotent
-        assert store.conn.execute(
-            f"SELECT source_licence FROM {table} WHERE {key}=?", [s.id]).fetchone() == ("UNKNOWN",)
     assert store.list_bank_statements()[0]["source_licence"] == "UNKNOWN"
 
 
@@ -224,10 +215,10 @@ def test_the_xml_export_cuts_a_quote_unless_the_licence_allows_it():
 def test_the_release_export_cuts_stored_payloads(store):
     open_, closed = _stmt(), _stmt()
     open_.source_licence, closed.source_licence = "CC BY", "CC BY-NC"
-    store.save_evaluation(_record([open_, closed]))
+    rec = _record([open_, closed])
+    store.save_evaluation(rec)
     from backend.export import release
-    payloads = [json.loads(p) for (p,) in store.conn.execute(
-        "SELECT CAST(payload AS VARCHAR) FROM grounded_statements").fetchall()]
+    payloads = [json.loads(s.model_dump_json()) for s in store.get_statements(rec.id)]
     out = {p["id"]: release.release_quotes(p)["span"]["verbatim_quote"] for p in payloads}
     assert out[open_.id] == LONG_QUOTE and out[closed.id] != LONG_QUOTE
 

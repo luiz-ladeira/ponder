@@ -133,10 +133,9 @@ def build_release(store, dest_dir: str) -> dict:
                 continue
             data = json.loads(payload)
             if table == "evaluations":
-                # The embedded statements are the loader's, not the stored copy.
-                stmts = store.get_statements(eid)
-                if stmts:
-                    data["statements"] = [json.loads(x.model_dump_json()) for x in stmts]
+                # The stored payload holds no statements: they come from the loader.
+                data["statements"] = [json.loads(x.model_dump_json())
+                                      for x in store.get_statements(eid)]
             rec = _scrub(data)
             rec = release_quotes(rec, rec.get("articles_metadata"))
             assessments.append({"kind": kind, "id": eid, "record": rec})

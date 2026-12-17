@@ -34,12 +34,11 @@ from backend.assessment import statement_gate as gate  # noqa: E402
 
 
 def load_payloads(store, evaluation_ids: list[str] | None = None) -> list[dict]:
-    sql = "SELECT payload FROM grounded_statements"
-    params: list = []
-    if evaluation_ids:
-        sql += " WHERE evaluation_id IN (" + ", ".join("?" for _ in evaluation_ids) + ")"
-        params = list(evaluation_ids)
-    return [json.loads(r[0]) for r in store.conn.execute(sql, params).fetchall()]
+    ids = evaluation_ids or [r[0] for r in store.conn.execute(
+        "SELECT DISTINCT evaluation_id FROM statement_use "
+        "WHERE evaluation_id IS NOT NULL").fetchall()]
+    return [json.loads(s.model_dump_json())
+            for eid in ids for s in store.get_statements(eid)]
 
 
 def _share(n: int, total: int) -> float | None:

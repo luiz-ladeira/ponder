@@ -383,7 +383,7 @@ class AopEssentiality(BaseModel):
     evidence: list[KeEssentialityEvidence] = Field(default_factory=list)
     #: The grounded statements behind the evidence rows, each with its verbatim
     #: span. They live in this record's payload rather than in the
-    #: ``grounded_statements`` table because they belong to the AOP and not to
+    #: statement tables because they belong to the AOP and not to
     #: any one relationship's evaluation; the span invariant is identical.
     statements: list[GroundedStatement] = Field(default_factory=list)
     #: Why the call is Not Specified, when it is: "no_evidence" | "model_abstained"

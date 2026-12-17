@@ -13,6 +13,25 @@ export interface PaperRow {
   secondary?: boolean
 }
 
+export interface Independence {
+  n_papers: number
+  n_independent_groups: number
+  edges: { a: string; b: string; kind: string; evidence?: string | null }[]
+}
+
+const EDGE_LABEL: Record<string, string> = {
+  cites: 'cites', preprint_of: 'is the preprint of', same_dataset: 'shares a dataset with',
+  same_group: 'is from the same lab as',
+}
+
+/** The chip's tooltip: what is counted, and which edges join papers into one group. */
+function independenceTitle(ind?: Independence | null): string {
+  const base = 'Distinct papers behind this statement. A count only; it does not raise a rating.'
+  if (!ind || ind.edges.length === 0) return base
+  const lines = ind.edges.map((e) => `${e.a} ${EDGE_LABEL[e.kind] ?? e.kind} ${e.b}${e.evidence ? ` (${e.evidence})` : ''}`)
+  return `${base}\nPapers that may not be independent:\n${lines.join('\n')}`
+}
+
 const RELATED_LABEL: Record<string, string> = {
   narrower: 'narrower', broader: 'broader', conflict: 'conflicting',
 }
@@ -52,6 +71,8 @@ interface Statement {
   /** One row per paper behind this statement; counted, never folded into a rating. */
   n_papers?: number | null
   papers?: PaperRow[] | null
+  /** Present from two papers: how many are independent, and the edges that join the rest. */
+  independence?: Independence | null
   /** Narrower, broader or conflicting statements, shown but never counted. */
   related?: { public_id?: string | null; claim: string; kind: string }[] | null
   /** The vote tally the API returns, when it sends one. */
@@ -198,9 +219,10 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
             )}
             {(s.n_papers ?? 0) > 0 && (
               <span
-                title="Distinct papers behind this statement. A count only; it does not raise a rating."
+                title={independenceTitle(s.independence)}
                 style={{ fontSize: 11, background: '#f0f1ee', color: '#3f464c', padding: '1px 8px', borderRadius: 10, fontWeight: 500 }}
-              >{s.n_papers} {s.n_papers === 1 ? 'paper' : 'papers'}</span>
+              >{s.n_papers} {s.n_papers === 1 ? 'paper' : 'papers'}
+                {s.independence && `, ${s.independence.n_independent_groups} independent`}</span>
             )}
             {designChips(s.study_type).map((c) => (
               <span key={c.text} style={c.waiting

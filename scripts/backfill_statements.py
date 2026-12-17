@@ -8,10 +8,9 @@
 
 ``hashes`` fills ``quote_sha256`` from the stored quote. ``licences`` looks up
 each paper's licence ONCE at Europe PMC and stamps the stricter of that and any
-licence already recorded, on statements whose licence is UNKNOWN, in the
-statement table, the statement bank and the evaluation payload. It changes
-licence fields only, never statement text, ratings or timestamps, and writes one
-audit row.
+licence already recorded, on evidence items whose licence is UNKNOWN and in the
+evaluation payload's paper metadata. It changes licence fields only, never
+statement text, ratings or timestamps, and writes one audit row.
 
 Take a backup first (``scripts/backup_set.py``). Nothing is written without
 ``--apply``. Both actions are idempotent.

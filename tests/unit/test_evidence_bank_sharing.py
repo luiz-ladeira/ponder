@@ -111,21 +111,34 @@ def _seed_statement(world, *, ker_id: str, statement_id="S1",
                     evaluation_id="EVAL-PRIVATE-001"):
     """A bank row, with an evaluation placed in the private project."""
     store = world["app"]._store
-    payload = {"span": {"verbatim_quote": "Cadmium reduced nephrin staining "
-                                          "at 14 days.",
-                        "section_xpath": "/article/body/sec[2]",
-                        "pmcid": "PMC777"}}
+    # The statement model: the statement, its one item and the use the bank indexes.
+    stmt_id = f"stm-{statement_id}"
+    if not store.conn.execute("SELECT 1 FROM statement WHERE id=?", [stmt_id]).fetchone():
+        store.conn.execute(
+            "INSERT INTO statement (id, public_id, claim, created_at) VALUES (?,?,?,now())",
+            [stmt_id, f"ST-{statement_id}", "Cadmium reduces nephrin expression."])
+        store.conn.execute(
+            "INSERT INTO evidence_item (id, statement_id, origin_evaluation_id, pmcid, "
+            "paragraph_index, char_start, char_end, section_xpath, quote, created_at) "
+            "VALUES (?,?,?,?,0,0,44,?,?,now())",
+            [f"item-{statement_id}", stmt_id, evaluation_id, "PMC777",
+             "/article/body/sec[2]",
+             "Cadmium reduced nephrin staining at 14 days."])
+        store.conn.execute(
+            "INSERT INTO statement_use (id, statement_id, evaluation_id, subject_kind, "
+            "subject_id, axis, stance) VALUES (?,?,?,?,?,?,?)",
+            [statement_id, stmt_id, evaluation_id, "ker", ker_id,
+             "biological_plausibility", "supports"])
+    store.conn.execute(
+        "INSERT OR REPLACE INTO paper (pmcid, pmid, record_type, design_status) "
+        "VALUES ('PMC777', '12345678', 'OTH', 'unverified')")
     store.conn.execute(
         "INSERT OR REPLACE INTO statement_bank (statement_id,evaluation_id,"
-        "ker_id,upstream_title,downstream_title,consideration,claim,supports,"
-        "study_type,pmcid,mechanism,validation_status,payload,created_at,"
-        "public_id,pmid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        [statement_id, evaluation_id, ker_id, PRIVATE_KE_TITLE,
-         "Proteinuria", "biological_plausibility",
-         "Cadmium reduces nephrin expression.", True, "in vivo", "PMC777",
+        "ker_id,upstream_title,downstream_title,mechanism,validation_status,"
+        "created_at) VALUES (?,?,?,?,?,?,?,?)",
+        [statement_id, evaluation_id, ker_id, PRIVATE_KE_TITLE, "Proteinuria",
          "a mechanism note nobody outside the project should read",
-         "pending", json.dumps(payload), datetime.now(timezone.utc),
-         "ST-0001", "12345678"])
+         "pending", datetime.now(timezone.utc)])
     store.conn.execute(
         "INSERT OR REPLACE INTO evaluation_projects VALUES (?,?,?,?)",
         [evaluation_id, world["pid"], datetime.now(timezone.utc), None])
@@ -148,12 +161,6 @@ def _reuse_into(world, project_key, *, statement_id="S1",
                "reused_from_statement_id": statement_id,
                "reused_from_evaluation_id": "EVAL-PRIVATE-001",
                "claim": "Cadmium reduces nephrin expression."}
-    store.conn.execute(
-        "INSERT OR REPLACE INTO grounded_statements "
-        "(id, evaluation_id, subject_kind, subject_id, consideration, "
-        " status, payload, public_id) VALUES (?,?,?,?,?,?,?,?)",
-        [payload["id"], evaluation_id, "ker", "1688",
-         "biological_plausibility", "pending", json.dumps(payload), None])
     # The statement model: a use row (the link ``bank_ids_reused_into`` reads)
     # on a statement with its one evidence item.
     sid = acc.new_id()

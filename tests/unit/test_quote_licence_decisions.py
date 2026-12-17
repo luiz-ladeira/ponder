@@ -98,23 +98,19 @@ def test_the_bank_listing_carries_the_locator(store):  # noqa: F811
 def test_the_hash_backfill_is_dry_by_default_and_idempotent(store):  # noqa: F811
     s = _stmt()
     store.save_evaluation(_record([s]))
-    for table in ("grounded_statements", "statement_bank"):
-        assert store.conn.execute(
-            f"SELECT quote_sha256 FROM {table}").fetchone() == (None,)
-    dry = backfill.backfill_quote_hashes(store.conn)
-    assert dry["grounded_statements"] == 1 and dry["statement_bank"] == 1
     assert store.conn.execute(
-        "SELECT quote_sha256 FROM grounded_statements").fetchone() == (None,)
+        "SELECT quote_sha256 FROM evidence_item").fetchone() == (None,)
+    dry = backfill.backfill_quote_hashes(store.conn)
+    assert dry["evidence_item"] == 1
+    assert store.conn.execute(
+        "SELECT quote_sha256 FROM evidence_item").fetchone() == (None,)
     backfill.backfill_quote_hashes(store.conn, apply=True)
     want = sha256_normalised(LONG_QUOTE)
-    for table in ("grounded_statements", "statement_bank"):
-        sha, offsets, payload = store.conn.execute(
-            f"SELECT quote_sha256, quote_offsets, CAST(payload AS VARCHAR) FROM {table}"
-        ).fetchone()
-        assert sha == want and offsets == f"5:{5 + len(LONG_QUOTE)}"
-        assert json.loads(payload)["quote_sha256"] == want
+    sha, offsets = store.conn.execute(
+        "SELECT quote_sha256, quote_offsets FROM evidence_item").fetchone()
+    assert sha == want and offsets == f"5:{5 + len(LONG_QUOTE)}"
     again = backfill.backfill_quote_hashes(store.conn, apply=True)
-    assert again["grounded_statements"] == 0 and again["statement_bank"] == 0
+    assert again["evidence_item"] == 0
     assert store.get_statements("e1")[0].quote_sha256 == want
 
 
@@ -168,24 +164,21 @@ def _licence_world(store, metadata_licence):                     # noqa: F811
 
 
 def _content(store, s):                                          # noqa: F811
-    """Everything about the three copies except the licence fields."""
+    """Everything about the stored copies except the licence fields."""
     def strip(payload):
         data = json.loads(payload)
-        for key in ("source_licence", "source_licence_url"):
-            data.pop(key, None)
         for meta in data.get("articles_metadata", []):
             meta.pop("licence", None), meta.pop("licence_url", None)
-        for st in data.get("statements", []):
-            st.pop("source_licence", None), st.pop("source_licence_url", None)
         return data
     q = store.conn.execute
     return (
-        strip(q("SELECT CAST(payload AS VARCHAR) FROM grounded_statements").fetchone()[0]),
-        strip(q("SELECT CAST(payload AS VARCHAR) FROM statement_bank").fetchone()[0]),
+        q("SELECT id, statement_id, pmcid, quote, quote_sha256, paragraph_index, "
+          "char_start, char_end, CAST(created_at AS VARCHAR) FROM evidence_item").fetchone(),
+        q("SELECT claim FROM statement").fetchone(),
         strip(q("SELECT CAST(payload AS VARCHAR) FROM evaluations").fetchone()[0]),
-        q("SELECT claim, validation_status, CAST(created_at AS VARCHAR) "
+        q("SELECT validation_status, CAST(created_at AS VARCHAR) "
           "FROM statement_bank").fetchone(),
-        q("SELECT status FROM grounded_statements").fetchone(),
+        q("SELECT local_status FROM statement_use").fetchone(),
     )
 
 
@@ -199,26 +192,22 @@ def test_the_licence_backfill_is_dry_by_default_and_never_touches_content(store)
         return {"PMC1": (L.CC_BY, "https://creativecommons.org/licenses/by/4.0/")}
 
     dry = backfill.backfill_licences(store.conn, lookup=lookup)
-    assert dry["applied"] is False and dry["grounded_statements"] == 1
+    assert dry["applied"] is False and dry["evidence_item"] == 1
     assert dry["by_licence"] == {"CC BY": 1}
     assert store.conn.execute(
-        "SELECT source_licence FROM grounded_statements").fetchone() == ("UNKNOWN",)
+        "SELECT source_licence FROM evidence_item").fetchone() == ("UNKNOWN",)
 
     done = backfill.backfill_licences(store.conn, lookup=lookup, apply=True)
-    assert done["grounded_statements"] == done["statement_bank"] == done["evaluations"] == 1
+    assert done["evidence_item"] == done["evaluations"] == 1
     assert calls == [["PMC1"], ["PMC1"]]       # one lookup per run, one call for all papers
     assert _content(store, s) == before
-    for table in ("grounded_statements", "statement_bank"):
-        assert store.conn.execute(
-            f"SELECT source_licence, source_licence_url FROM {table}").fetchone() == (
-            "CC BY", "https://creativecommons.org/licenses/by/4.0/")
-        payload = json.loads(store.conn.execute(
-            f"SELECT CAST(payload AS VARCHAR) FROM {table}").fetchone()[0])
-        assert payload["source_licence"] == "CC BY"
+    assert store.conn.execute(
+        "SELECT source_licence, source_licence_url FROM evidence_item").fetchone() == (
+        "CC BY", "https://creativecommons.org/licenses/by/4.0/")
+    assert store.get_statements("e1")[0].source_licence == "CC BY"
     ev = json.loads(store.conn.execute("SELECT CAST(payload AS VARCHAR) FROM evaluations"
                                        ).fetchone()[0])
     assert ev["articles_metadata"][0]["licence"] == "CC BY"
-    assert ev["statements"][0]["source_licence"] == "CC BY"
     assert store.conn.execute(
         "SELECT count(*) FROM admin_audit WHERE action='licence.backfill'").fetchone() == (1,)
 
@@ -232,7 +221,7 @@ def test_the_backfill_stamps_the_stricter_of_lookup_and_recorded_licence(store):
         store.conn, lookup=lambda ids: {"PMC1": (L.CC_BY, None)}, apply=True)
     assert report["by_licence"] == {"CC BY-NC": 1}
     assert store.conn.execute(
-        "SELECT source_licence FROM statement_bank").fetchone() == ("CC BY-NC",)
+        "SELECT source_licence FROM evidence_item").fetchone() == ("CC BY-NC",)
 
 
 def test_a_paper_the_lookup_cannot_read_stays_unknown_and_is_not_written(store):  # noqa: F811
@@ -257,8 +246,8 @@ def test_the_script_defaults_to_a_dry_run_and_names_its_scope(store, capsys):  #
                     lookup=lookup) == 0
     assert "DRY RUN" in capsys.readouterr().out
     assert store.conn.execute(
-        "SELECT source_licence FROM grounded_statements").fetchone() == ("UNKNOWN",)
+        "SELECT source_licence FROM evidence_item").fetchone() == ("UNKNOWN",)
     mod.main(["licences", "--evaluation-id", "e1", "--apply"], store=store, lookup=lookup)
     assert store.conn.execute(
-        "SELECT source_licence FROM grounded_statements").fetchone() == ("CC BY",)
+        "SELECT source_licence FROM evidence_item").fetchone() == ("CC BY",)
     assert mod.main(["hashes"], store=store) == 0

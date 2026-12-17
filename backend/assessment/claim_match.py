@@ -29,6 +29,7 @@ import numpy as np
 
 from backend.assessment import prompts
 from backend.store import claim_links as cl
+from backend.store import source_relations
 from backend.store.statement_model import visible_clause
 
 log = logging.getLogger(__name__)
@@ -195,6 +196,7 @@ def _match_one(conn, stmt, projects, evaluation_id, later, judge, judge_model,
                         prompt_hash=prompt_hash())
             counts["related"] += 1
     if best_same:
+        _relate_papers(conn, stmt, best_same[1], projects)
         score, k, v = best_same
         link = cl.add_link(conn, item_id=stmt["item_id"], statement_id=k, from_statement_id=sid,
                            kind="same", method="llm_judge", score=score,
@@ -205,6 +207,14 @@ def _match_one(conn, stmt, projects, evaluation_id, later, judge, judge_model,
             counts["auto_merged"] += 1
         else:
             counts["queued"] += 1
+
+
+def _relate_papers(conn, stmt: dict, statement_id: str, projects) -> None:
+    """P8: the statement is about to get a second paper, so look up (once, cached
+    for good) whether that paper and the ones already there are independent. Never
+    fails the match; shown on the card, never counted into a rating."""
+    others = [i["pmcid"] for i in cl.visible_items(conn, statement_id, projects)]
+    source_relations.ensure_pairs(conn, stmt["pmcid"], others)
 
 
 def _judge(conn, stmt, near, pool, projects, judge, judge_model, counts) -> dict[str, dict]:

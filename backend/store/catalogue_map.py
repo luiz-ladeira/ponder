@@ -76,10 +76,11 @@ TABLE_FILE: dict[str, str] = {
         "public_id_seq", "split_state",
     ), ASSESSMENTS),
     **dict.fromkeys((
-        "grounded_statements", "statement_bank", "user_validations",
-        "statement_id_seq", "orphan_statements", "paper",
+        "statement_bank", "user_validations",
+        "statement_id_seq", "paper",
         "statement", "evidence_item", "statement_use",
         "claim_links", "claim_judgement", "statement_embedding",
+        "source_relations",
     ), STATEMENTS),
     **dict.fromkeys((
         "users", "sessions", "stream_tickets", "projects", "project_members",
@@ -104,11 +105,14 @@ TRANSIENT: frozenset[str] = frozenset({"grounded_statements_na09"})
 
 #: Tables that no file holds any more. The split neither copies nor refuses
 #: them (full-text plan 7b: article text lives in the session cache only).
-DROPPED_TABLES: frozenset[str] = frozenset({"pmcid_cache", "pmcid_cache_migrated"})
+DROPPED_TABLES: frozenset[str] = frozenset({
+    "pmcid_cache", "pmcid_cache_migrated",
+    # Statement engine P9: the statement tables are the only store.
+    "grounded_statements", "orphan_statements"})
 
 #: Tables that exist only when the layout is split (one allocator per file).
 SPLIT_ONLY_TABLES: frozenset[str] = frozenset({
-    "public_id_seq", "project_id_seq", "split_state", "orphan_statements"})
+    "public_id_seq", "project_id_seq", "split_state"})
 
 #: ``table.column`` pairs that exist only in a split store (rollout step 4).
 SPLIT_ONLY_COLUMNS: frozenset[str] = frozenset({"user_validations.legacy_session"})
@@ -131,22 +135,6 @@ SPLIT_ONLY_DDL: dict[str, str] = {
         "    key             VARCHAR PRIMARY KEY,\n"
         "    value           VARCHAR NOT NULL,\n"
         "    written_at      TIMESTAMPTZ NOT NULL\n"
-        ");\n"),
-    STATEMENTS: (
-        # Where reconcile(repair, move_orphans=True) parks a statement whose
-        # parent assessment is gone, instead of deleting it. Same columns as
-        # grounded_statements plus when and why it was moved.
-        "CREATE TABLE IF NOT EXISTS orphan_statements (\n"
-        "    id              VARCHAR PRIMARY KEY,\n"
-        "    evaluation_id   VARCHAR,\n"
-        "    subject_kind    VARCHAR,\n"
-        "    subject_id      VARCHAR,\n"
-        "    consideration   VARCHAR,\n"
-        "    status          VARCHAR,\n"
-        "    payload         JSON,\n"
-        "    public_id       VARCHAR,\n"
-        "    moved_at        TIMESTAMPTZ NOT NULL,\n"
-        "    reason          VARCHAR NOT NULL\n"
         ");\n"),
     USERS: _ALLOCATOR_DDL.format(name="project_id_seq"),
 }

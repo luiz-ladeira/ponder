@@ -546,9 +546,8 @@ def test_deleting_an_assessment_keeps_its_statements(client):
     eid = _an_evaluation(client, pid, "e-gone")
     client.store.conn.execute(
         "INSERT INTO statement_bank (statement_id,evaluation_id,ker_id,"
-        "consideration,claim,supports,validation_status,payload,created_at) "
-        "VALUES ('s-keep',?,'302','biological_plausibility','a claim',TRUE,"
-        "'accepted','{}',now())", [eid])
+        "validation_status,created_at) "
+        "VALUES ('s-keep',?,'302','accepted',now())", [eid])
     client.store.conn.execute(
         "INSERT INTO user_validations "
         "(id,evaluation_id,user_session,statement_id,action,rationale,timestamp) VALUES ('v-keep',?,'u','s-keep',"
@@ -574,9 +573,7 @@ def test_deleting_a_relationship_removes_every_version_and_keeps_statements(clie
     _an_evaluation(client, pid, "e-b")
     client.store.conn.execute(
         "INSERT INTO statement_bank (statement_id,evaluation_id,ker_id,"
-        "consideration,claim,supports,validation_status,payload,created_at) "
-        "VALUES ('s-live','e-a','302','biological_plausibility','c',TRUE,"
-        "'accepted','{}',now())")
+        "validation_status,created_at) VALUES ('s-live','e-a','302','accepted',now())")
 
     r = client.delete("/admin/kers/302", headers=admin)
     assert r.status_code == 200, r.text

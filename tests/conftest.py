@@ -56,3 +56,17 @@ def fresh_throttle_counters():
     throttle.reset_for_tests()
     yield
     throttle.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def no_europe_pmc_relations(monkeypatch):
+    """The paper-relations reader (P8) never reaches the network in a test. A test
+    of it passes its own stub; anything else finds the call raising, which the
+    matching step logs and survives."""
+    from backend.retrieval import relations
+
+    def _no_network(path, params):
+        raise RuntimeError("no network in tests")
+
+    monkeypatch.setattr(relations, "get_json", _no_network)
+    yield

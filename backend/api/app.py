@@ -3242,6 +3242,7 @@ async def get_statements(eval_id: str, request: Request):
                        for p in extra["papers"]]
         d["n_papers"] = len(d["papers"])
         d["related"] = extra["related"]
+        d["independence"] = extra.get("independence")
         out.append(d)
     return out
 
@@ -3554,8 +3555,8 @@ async def bank_stats(request: Request):
 async def validate_bank_statement(statement_id: str, req: BankValidationRequest,
                                   request: Request):
     """Validate/reject a statement directly from the bank. Routes through the same
-    validation path as the evaluation panel (updates grounded_statements +
-    statement_bank, marks the source evaluation stale)."""
+    validation path as the evaluation panel (updates the use's
+    status and the bank's cached verdict, marks the source evaluation stale)."""
     reviewer = _reviewer_id(request)
     entry = _store.get_bank_entry(statement_id)
     if not entry:

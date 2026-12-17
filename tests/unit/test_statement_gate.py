@@ -348,12 +348,12 @@ def test_report_reads_a_temp_store_and_only_reads(tmp_path, capsys):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         store.save_evaluation(bank_record("e1", "100", statements=[_stmt("e1", claim="Rats died.")]))
-        before = store.conn.execute("SELECT COUNT(*) FROM grounded_statements").fetchone()[0]
+        before = store.conn.execute("SELECT COUNT(*) FROM statement_use").fetchone()[0]
         assert rep.main([], store=store) == 0
         out = capsys.readouterr().out
         assert "1 statement(s) from 1 paper(s)" in out and "M4 pronoun-initial" in out
         assert rep.main(["--evaluation-id", "nope"], store=store) == 2
-        assert store.conn.execute("SELECT COUNT(*) FROM grounded_statements").fetchone()[0] == before
+        assert store.conn.execute("SELECT COUNT(*) FROM statement_use").fetchone()[0] == before
     finally:
         store.close()
 
@@ -373,7 +373,7 @@ def test_the_bank_listing_shows_the_live_paper_design(tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         store.save_evaluation(bank_record("e1", "100", statements=[_stmt("e1", pmcid="PMC1")]))
-        assert store.list_bank_statements()[0]["study_type"] == "Experimental \u2014 in vivo"
+        assert store.list_bank_statements()[0]["study_type"] is None   # no design on record yet
         store.save_paper({"pmcid": "PMC1", "pmid": None, "doi": None, "record_type": "PRI",
                           "system": "ANI", "design": "EXA", "design_status": "unverified",
                           "design_by": None, "design_quote": None, "design_paragraph": None})

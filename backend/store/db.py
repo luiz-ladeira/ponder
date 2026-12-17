@@ -45,22 +45,6 @@ CREATE TABLE IF NOT EXISTS evaluations (
     UNIQUE (ker_id, version)
 );
 
--- NA-09: a statement is about a SUBJECT, which is a relationship or a key
--- event. The foreign key to evaluations is gone: it made "about a KER" the only
--- thing a statement could be, and a key-event statement had nowhere to go.
--- evaluation_id stays, and stays populated for every KER statement, because
--- every query and every export reads it.
-CREATE TABLE IF NOT EXISTS grounded_statements (
-    id              VARCHAR PRIMARY KEY,
-    evaluation_id   VARCHAR,               -- the KER assessment, when there is one
-    subject_kind    VARCHAR NOT NULL DEFAULT 'ker',   -- 'ker' | 'ke'
-    subject_id      VARCHAR NOT NULL DEFAULT '',      -- the KER id or the KE id
-    consideration   VARCHAR NOT NULL,
-    status          VARCHAR NOT NULL DEFAULT 'pending',
-    payload         JSON NOT NULL,         -- full GroundedStatement JSON
-    public_id       VARCHAR                -- readable, reuse-stable code (statement_ids)
-);
-
 -- One sequence per public_id prefix (direction + topic + paper type). The table
 -- IS the allocator: a code is handed out once and never re-issued, which a hash
 -- of the content could not guarantee.
@@ -79,12 +63,11 @@ CREATE TABLE IF NOT EXISTS user_validations (
     timestamp       TIMESTAMPTZ NOT NULL
 );
 
--- Cross-evaluation statement bank: a reusable, mechanism-searchable knowledge
--- base of every originally-grounded statement (origin='epmc'), denormalised with
--- the KER context + mechanism needed to reuse it in a later assessment. Reused
--- copies (origin='bank') are NOT re-banked. validation_status mirrors
--- grounded_statements.status ('pending'=unvalidated, 'accepted'=human-validated,
--- 'rejected'=human-rejected; rejected statements are never reused).
+-- Cross-evaluation statement bank, as first created. Migration 44 (statement
+-- engine P9) cuts it down to the reuse index: one row per originally-grounded use
+-- (origin='epmc'; reused copies are NOT re-banked) holding the KER context for the
+-- mechanism match, the cached verdict (validation_status) and the admin override.
+-- The statement text lives in statement / evidence_item / statement_use only.
 CREATE TABLE IF NOT EXISTS statement_bank (
     statement_id      VARCHAR PRIMARY KEY,
     evaluation_id     VARCHAR NOT NULL,
@@ -98,10 +81,10 @@ CREATE TABLE IF NOT EXISTS statement_bank (
     pmcid             VARCHAR,
     mechanism         VARCHAR,               -- KER mechanism rationale (for similarity match)
     validation_status VARCHAR NOT NULL DEFAULT 'pending',
-    payload           JSON NOT NULL,         -- full GroundedStatement JSON (carries the span)
+    payload           JSON NOT NULL,
     created_at        TIMESTAMPTZ NOT NULL,
-    public_id         VARCHAR,               -- readable code, stable across reuse
-    pmid              VARCHAR                -- so the bank can link straight to PubMed
+    public_id         VARCHAR,
+    pmid              VARCHAR
 );
 """
 
@@ -169,6 +152,7 @@ MIGRATION_MODULES: tuple[str, ...] = (
     "backend.store.paper_db",      # migration 39: paper study design (statement engine P4)
     "backend.store.statement_model",  # migration 40: statement, evidence_item, statement_use (P6)
     "backend.store.claim_links",   # migration 41: claim_links, claim_judgement, statement_embedding (P7)
+    "backend.store.source_relations",  # migration 43: relations between papers (P8)
     # 27 is RESERVED for NRL-03's build-identity columns (owner decision D-10).
     # It was 6 until the merge: the owner's resolution gives 6 to the entities
     # layer, so the reservation moved to the end of the numbering rather than
@@ -450,6 +434,8 @@ def _m001_post_creation_columns(conn) -> None:
         ("users", "preferred_preset", "VARCHAR"),
         ("projects", "public_id", "VARCHAR"),
     ):
+        if not _table_columns(conn, table):
+            continue   # grounded_statements: a fresh store has none until migration 13
         conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {coltype}")
 
 
@@ -544,6 +530,8 @@ LICENCE_COLUMNS = (
 def _m032_statement_licence(conn) -> None:
     """The licence of each statement's source paper; existing rows are UNKNOWN."""
     for table in ("grounded_statements", "statement_bank"):
+        if not _table_columns(conn, table):
+            continue
         for col, coltype in LICENCE_COLUMNS:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {coltype}")
         conn.execute(f"UPDATE {table} SET source_licence = 'UNKNOWN' "
@@ -571,10 +559,11 @@ register_migration(
 # through the cursor's search path, so it works from any first catalogue.
 
 
-def _licence_values(stmt) -> list:
-    """The licence and verification columns of one statement, in column order."""
-    return [stmt.source_licence, stmt.source_licence_url, stmt.licence_checked_at,
-            stmt.quote_sha256, stmt.context_sha256, stmt.quote_offsets]
+def _payload_json(record) -> str:
+    """The evaluation as stored in ``evaluations.payload``: everything except the
+    statements, which live in ``statement``, ``evidence_item`` and ``statement_use``
+    (statement engine P9)."""
+    return record.model_copy(update={"statements": []}).model_dump_json()
 
 
 def _assert_prisma_flow(record) -> None:
@@ -613,7 +602,7 @@ def split_file_ddl() -> dict[str, str]:
         cmap.ASSESSMENTS: base[cmap.ASSESSMENTS]
         + cmap.SPLIT_ONLY_DDL[cmap.ASSESSMENTS],
         cmap.STATEMENTS: base[cmap.STATEMENTS]
-        + cmap.SPLIT_ONLY_DDL[cmap.STATEMENTS],
+        + cmap.SPLIT_ONLY_DDL.get(cmap.STATEMENTS, ""),
         cmap.USERS: ACCOUNTS_DDL + cmap.SPLIT_ONLY_DDL[cmap.USERS],
     }
 
@@ -1790,9 +1779,10 @@ class CausalityStore:
         statements and the bank rows, and the users-file link LAST. A crash can
         therefore leave an assessment without its link (invisible, fail closed,
         and re-linked by ``_seed_admin`` on the next open) or without some
-        statements or bank rows (reported by reconcile as ``statement_missing``
-        / ``bank_missing`` and completed by saving again or by its
-        ``complete_saves`` repair); it can never leave a statement or a
+        statements or bank rows. A missing bank row is reported by reconcile as
+        ``bank_missing`` and completed by its ``complete_saves`` repair; a
+        statement that never reached the store is only recovered by saving the
+        record again, which the job does. It can never leave a statement or a
         link pointing at an assessment that does not exist.
 
         RESUMABLE. Saving a record that is already stored no longer stops at
@@ -1862,7 +1852,7 @@ class CausalityStore:
                 record.version,
                 record.aop_wiki_snapshot_version,
                 record.is_canonical,
-                record.model_dump_json(),
+                _payload_json(record),
                 record.created_at,
                 project_id,
             ],
@@ -1885,27 +1875,18 @@ class CausalityStore:
         subject_kind, subject_id = subject_of(record)
         from backend.store import statement_model
         have_use: set[str] = set()
-        have_stmt: set[str] = set()
         have_bank: set[str] = set()
         if only_missing:
             have_use = statement_model.use_ids_of(self.conn, record.id)
-            have_stmt = {r[0] for r in self.conn.execute(
-                "SELECT id FROM grounded_statements WHERE evaluation_id=?",
-                [record.id]).fetchall()}
             have_bank = {r[0] for r in self.conn.execute(
                 "SELECT statement_id FROM statement_bank WHERE evaluation_id=?",
                 [record.id]).fetchall()}
         for position, stmt in enumerate(record.statements):
-            # The statement model is the source of truth; the legacy copies
-            # below are written beside it until P9 retires them.
             if stmt.id not in have_use:
                 self._ensure_public_id(stmt)
                 statement_model.write_use(
                     self.conn, stmt, subject_kind=subject_kind,
                     subject_id=subject_id, position=position)
-            if stmt.id not in have_stmt:
-                self._upsert_statement(stmt, subject_kind=subject_kind,
-                                       subject_id=subject_id)
             # Bank only ORIGINALLY-grounded statements; reused copies (origin='bank')
             # already have their original in the bank, so re-banking would duplicate.
             if (getattr(stmt, "origin", "epmc") != "bank"
@@ -1913,11 +1894,12 @@ class CausalityStore:
                 self._upsert_bank_entry(record, stmt)
 
     def update_evaluation(self, record: EvaluationRecord) -> None:
-        """Overwrite payload after re-assessment or override (statements unchanged)."""
+        """Overwrite payload after re-assessment or override. The statements are
+        not part of it: they live in the statement tables."""
         _assert_prisma_flow(record)
         self.conn.execute(
             "UPDATE evaluations SET payload=? WHERE id=?",
-            [record.model_dump_json(), record.id],
+            [_payload_json(record), record.id],
         )
 
     def mark_stale(self, eval_id: str) -> None:
@@ -1935,10 +1917,8 @@ class CausalityStore:
         if not row:
             return None
         record = EvaluationRecord.model_validate_json(row[0])
-        # The statement model is the source of truth for the statements: the
-        # payload copy keeps the status and the paper design it was saved with.
-        loaded = {s.id: s for s in self.get_statements(eval_id)}
-        record.statements = [loaded.get(s.id, s) for s in record.statements]
+        # The statement tables are the only store of the statements.
+        record.statements = self.get_statements(eval_id)
         return record
 
     def visible_project_ids(self, caller) -> list[str] | None:
@@ -1983,6 +1963,9 @@ class CausalityStore:
                 f"evaluation_projects WHERE project_id IN ({marks})) "
                 "ORDER BY created_at DESC", project_ids).fetchall()
 
+        n_uses = dict(self.conn.execute(
+            "SELECT evaluation_id, COUNT(*) FROM statement_use "
+            "GROUP BY evaluation_id").fetchall())
         results = []
         for row in rows:
             eval_id, ker_id, version, created_at, payload_raw, project_id = row
@@ -2017,7 +2000,7 @@ class CausalityStore:
                     "downstream_aop_wiki_id": dn.get("aop_wiki_id"),
                     "overall_woe": woe,
                     "ratings_stale": p.get("ratings_stale", False),
-                    "n_statements": len(p.get("statements", [])),
+                    "n_statements": int(n_uses.get(eval_id, 0)),
                     # So a console can group assessments under their project
                     # without a second, admin-only call.
                     "project_id": project_id,
@@ -2051,7 +2034,10 @@ class CausalityStore:
                 "(SELECT evaluation_id FROM evaluation_projects WHERE "
                 f"project_id IN ({marks})) ORDER BY version",
                 [*forms, *project_ids]).fetchall()
-        return [EvaluationRecord.model_validate_json(r[0]) for r in rows]
+        records = [EvaluationRecord.model_validate_json(r[0]) for r in rows]
+        for rec in records:
+            rec.statements = self.get_statements(rec.id)
+        return records
 
     def next_version(self, ker_id: str) -> int:
         from backend.store.entity_ids import equivalent_ids
@@ -2093,38 +2079,6 @@ class CausalityStore:
         from .statement_ids import STATEMENT_PREFIX
 
         stmt.public_id = self._next_public_id(STATEMENT_PREFIX)
-
-    def _upsert_statement(self, stmt: GroundedStatement, *,
-                          subject_kind: str = "", subject_id: str = "") -> None:
-        self._ensure_public_id(stmt)
-        # The caller's subject wins; a statement carrying its own (a future
-        # model field) is honoured next; 'ker' is the backfill default, which is
-        # what every row written before NA-09 is.
-        subject_kind = (subject_kind or getattr(stmt, "subject_kind", None)
-                        or "ker")
-        subject_id = (subject_id or getattr(stmt, "subject_id", None) or "")
-        self.conn.execute(
-            """INSERT INTO grounded_statements
-                   (id, evaluation_id, subject_kind, subject_id, consideration,
-                    status, payload, public_id, source_licence, source_licence_url,
-                    licence_checked_at, quote_sha256, context_sha256, quote_offsets)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET
-                   subject_kind=excluded.subject_kind,
-                   subject_id=excluded.subject_id,
-                   status=excluded.status,
-                   payload=excluded.payload,
-                   public_id=COALESCE(grounded_statements.public_id, excluded.public_id),
-                   source_licence=excluded.source_licence,
-                   source_licence_url=excluded.source_licence_url,
-                   licence_checked_at=excluded.licence_checked_at,
-                   quote_sha256=excluded.quote_sha256,
-                   context_sha256=excluded.context_sha256,
-                   quote_offsets=excluded.quote_offsets""",
-            [stmt.id, stmt.evaluation_id, subject_kind, str(subject_id),
-             stmt.consideration_key, stmt.status.value, stmt.model_dump_json(),
-             stmt.public_id, *_licence_values(stmt)],
-        )
 
     def kers_for_public_ids(self, public_ids: list[str]) -> dict[str, list[dict]]:
         """
@@ -2188,37 +2142,13 @@ class CausalityStore:
 
         renamed = 0
         stored = self.conn.execute(
-            "SELECT id, public_id, payload FROM grounded_statements "
+            "SELECT id, public_id FROM statement "
             "WHERE public_id IS NOT NULL AND SUBSTR(public_id, 1, 2) = 'ps'",
         ).fetchall()
-        for stmt_id, public_id, payload in stored:
-            upper = public_id[:2].upper() + public_id[2:]
-            new_payload = payload
-            try:
-                data = json.loads(payload or "{}")
-                data["public_id"] = upper
-                new_payload = json.dumps(data)
-            except Exception as exc:   # noqa: BLE001 — the column still gets fixed
-                log.warning("could not rewrite the payload of %s: %s", stmt_id, exc)
+        for stmt_id, public_id in stored:
             self.conn.execute(
-                "UPDATE grounded_statements SET public_id=?, payload=? WHERE id=?",
-                [upper, new_payload, stmt_id],
-            )
-            self.conn.execute(
-                "UPDATE statement_bank SET public_id=?, payload=? WHERE statement_id=?",
-                [upper, new_payload, stmt_id],
-            )
-            renamed += 1
-        # A bank row whose grounded_statements twin is gone still needs fixing.
-        orphans = self.conn.execute(
-            "SELECT statement_id, public_id FROM statement_bank "
-            "WHERE public_id IS NOT NULL AND SUBSTR(public_id, 1, 2) = 'ps'",
-        ).fetchall()
-        for stmt_id, public_id in orphans:
-            self.conn.execute(
-                "UPDATE statement_bank SET public_id=? WHERE statement_id=?",
-                [public_id[:2].upper() + public_id[2:], stmt_id],
-            )
+                "UPDATE statement SET public_id=? WHERE id=?",
+                [public_id[:2].upper() + public_id[2:], stmt_id])
             renamed += 1
         if renamed:
             log.info("statement codes re-prefixed to PS: %d", renamed)
@@ -2236,29 +2166,14 @@ class CausalityStore:
         """
         self.normalise_public_id_prefixes()
         rows = self.conn.execute(
-            "SELECT id, payload FROM grounded_statements "
-            "WHERE public_id IS NULL ORDER BY id",
+            "SELECT id FROM statement WHERE public_id IS NULL ORDER BY created_at, id",
         ).fetchall()
-        done = 0
-        for stmt_id, payload in rows:
-            try:
-                stmt = GroundedStatement.model_validate_json(payload)
-            except Exception as exc:   # noqa: BLE001 — a bad row must not stop the rest
-                log.warning("backfill skipped statement %s: %s", stmt_id, exc)
-                continue
-            stmt.public_id = None
-            self._ensure_public_id(stmt)
-            self.conn.execute(
-                "UPDATE grounded_statements SET public_id=?, payload=? WHERE id=?",
-                [stmt.public_id, stmt.model_dump_json(), stmt_id],
-            )
-            self.conn.execute(
-                "UPDATE statement_bank SET public_id=?, payload=? WHERE statement_id=?",
-                [stmt.public_id, stmt.model_dump_json(), stmt_id],
-            )
-            done += 1
-        log.info("public_id backfill: %d statement(s) coded", done)
-        return done
+        for (stmt_id,) in rows:
+            from .statement_ids import STATEMENT_PREFIX
+            self.conn.execute("UPDATE statement SET public_id=? WHERE id=?",
+                              [self._next_public_id(STATEMENT_PREFIX), stmt_id])
+        log.info("public_id backfill: %d statement(s) coded", len(rows))
+        return len(rows)
 
     def get_statements(self, evaluation_id: str) -> list[GroundedStatement]:
         """The use view of every statement of one assessment, built from
@@ -2315,53 +2230,43 @@ class CausalityStore:
     # ── statement bank (cross-evaluation reuse) ─────────────────────────────────
 
     def _upsert_bank_entry(self, record: EvaluationRecord, stmt: GroundedStatement) -> None:
-        """Denormalise one originally-grounded statement into the reusable bank."""
-        pmid = None
-        if stmt.span:
-            meta = next(
-                (m for m in (record.articles_metadata or [])
-                 if m.get("pmcid") == stmt.span.pmcid),
-                None,
-            )
-            pmid = (meta or {}).get("pmid") or None
+        """Index one originally-grounded use for reuse: the relationship context for
+        the mechanism match and the cached verdict. The statement itself stays in
+        ``statement`` and ``statement_use``; an existing row (and its votes) is
+        never overwritten."""
         self.conn.execute(
             """INSERT INTO statement_bank
-                   (statement_id, evaluation_id, ker_id, upstream_title, downstream_title,
-                    consideration, claim, supports, study_type, pmcid, mechanism,
-                    validation_status, payload, created_at, public_id, pmid,
-                    source_licence, source_licence_url, licence_checked_at,
-                    quote_sha256, context_sha256, quote_offsets)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(statement_id) DO UPDATE SET
-                 payload=excluded.payload,
-                 source_licence=excluded.source_licence,
-                 source_licence_url=excluded.source_licence_url,
-                 licence_checked_at=excluded.licence_checked_at,
-                 quote_sha256=excluded.quote_sha256,
-                 context_sha256=excluded.context_sha256,
-                 quote_offsets=excluded.quote_offsets,
-                 public_id=COALESCE(statement_bank.public_id, excluded.public_id),
-                 pmid=COALESCE(statement_bank.pmid, excluded.pmid)""",
-            [
-                stmt.id,
-                record.id,
-                record.ker_id,
-                record.upstream_ke.title,
-                record.downstream_ke.title,
-                stmt.consideration_key,
-                stmt.claim,
-                stmt.supports,
-                stmt.study_type or None,
-                stmt.span.pmcid if stmt.span else None,
-                record.query_mechanism_rationale or None,
-                stmt.status.value,
-                stmt.model_dump_json(),
-                record.created_at,
-                getattr(stmt, "public_id", None),
-                pmid,
-                *_licence_values(stmt),
-            ],
+                   (statement_id, evaluation_id, ker_id, upstream_title,
+                    downstream_title, mechanism, validation_status, created_at)
+               VALUES (?,?,?,?,?,?,?,?)
+               ON CONFLICT(statement_id) DO NOTHING""",
+            [stmt.id, record.id, record.ker_id, record.upstream_ke.title,
+             record.downstream_ke.title, record.query_mechanism_rationale or None,
+             stmt.status.value, record.created_at],
         )
+
+    #: The bank as rows to read: each index row joined to its use, the statement
+    #: (the one it was merged into, when it was) and one evidence item. Column
+    #: names are the ones the filters below use, so they read as a table.
+    _BANK_ROWS = (
+        "(SELECT b.statement_id, b.evaluation_id, b.ker_id, b.upstream_title, "
+        "b.downstream_title, b.mechanism, b.validation_status, b.created_at, "
+        "u.axis AS consideration, s.claim, (u.stance = 'supports') AS supports, "
+        "s.public_id, "
+        "(SELECT i.pmcid FROM evidence_item i WHERE i.statement_id = s.id "
+        " ORDER BY (i.origin_evaluation_id = u.evaluation_id) DESC, i.created_at, "
+        " i.id LIMIT 1) AS pmcid, "
+        "COALESCE((SELECT i.source_licence FROM evidence_item i "
+        " WHERE i.statement_id = s.id ORDER BY (i.origin_evaluation_id = "
+        " u.evaluation_id) DESC, i.created_at, i.id LIMIT 1), 'UNKNOWN') "
+        " AS source_licence, "
+        "(SELECT i.source_licence_url FROM evidence_item i "
+        " WHERE i.statement_id = s.id ORDER BY (i.origin_evaluation_id = "
+        " u.evaluation_id) DESC, i.created_at, i.id LIMIT 1) AS source_licence_url "
+        "FROM statement_bank b "
+        "JOIN statement_use u ON u.id = b.statement_id "
+        "JOIN statement s0 ON s0.id = u.statement_id "
+        "JOIN statement s ON s.id = COALESCE(s0.merged_into, s0.id)) AS bank")
 
     #: A bank row may leave its own project only if its relationship is
     #: AOP-Wiki's (a bare number) and its assessment was not set private.
@@ -2409,8 +2314,8 @@ class CausalityStore:
         params: list = list(statuses)
         sql = (
             "SELECT statement_id, evaluation_id, ker_id, upstream_title, downstream_title, "
-            "consideration, claim, supports, study_type, pmcid, mechanism, "
-            "validation_status, payload FROM statement_bank "
+            "consideration, claim, supports, pmcid, mechanism, "
+            f"validation_status FROM {self._BANK_ROWS} "
             f"WHERE validation_status IN ({placeholders})"
         )
         own = ("evaluation_id IN (SELECT evaluation_id FROM evaluation_projects "
@@ -2426,24 +2331,22 @@ class CausalityStore:
         rows = self.conn.execute(sql, params).fetchall()
         cols = [
             "statement_id", "evaluation_id", "ker_id", "upstream_title", "downstream_title",
-            "consideration", "claim", "supports", "study_type", "pmcid", "mechanism",
-            "validation_status", "payload",
+            "consideration", "claim", "supports", "pmcid", "mechanism",
+            "validation_status",
         ]
         out = [dict(zip(cols, r)) for r in rows]
         self._use_view_payloads(out)
         return out
 
     def _use_view_payloads(self, rows: list[dict]) -> None:
-        """Replace each bank row's payload with the use view built from the
-        statement model, so the bank hands out the object everything else reads.
-        A bank row with no use row keeps the payload it was banked with."""
+        """Give each bank row the use view built from the statement model, as its
+        ``payload``, so the bank hands out the object everything else reads."""
         from backend.store import statement_model
         views = statement_model.load_by_use_ids(
             self.conn, (r["statement_id"] for r in rows))
         for r in rows:
             view = views.get(r["statement_id"])
-            if view is not None:
-                r["payload"] = view.model_dump_json()
+            r["payload"] = view.model_dump_json() if view is not None else "{}"
 
     def bank_ids_reused_into(self, project_ids: list[str] | None) -> set[str]:
         """Bank statement ids that were REUSED into any of these projects.
@@ -2482,10 +2385,9 @@ class CausalityStore:
         """
         sql = (
             "SELECT statement_id, evaluation_id, ker_id, upstream_title, downstream_title, "
-            "consideration, claim, supports, study_type, pmcid, validation_status, "
-            "CAST(created_at AS VARCHAR), public_id, pmid, "
-            "COALESCE(source_licence, 'UNKNOWN'), source_licence_url, payload "
-            "FROM statement_bank"
+            "consideration, claim, supports, pmcid, validation_status, "
+            "CAST(created_at AS VARCHAR), public_id, source_licence, "
+            f"source_licence_url FROM {self._BANK_ROWS}"
         )
         clauses: list[str] = []
         params: list = []
@@ -2514,7 +2416,6 @@ class CausalityStore:
                 "OR LOWER(COALESCE(ker_id, '')) LIKE ? "
                 "OR LOWER(COALESCE(public_id, '')) LIKE ? "
                 "OR LOWER(COALESCE(pmcid, '')) LIKE ? "
-                "OR LOWER(COALESCE(study_type, '')) LIKE ? "
                 "OR LOWER(COALESCE(consideration, '')) LIKE ? "
                 # The interface prints topics with spaces ("empirical support"),
                 # so a user typing what they see must match the stored key.
@@ -2522,7 +2423,7 @@ class CausalityStore:
                 ")"
             )
             like = f"%{search.strip().lower()}%"
-            params += [like] * 9
+            params += [like] * 8
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY validation_status = 'accepted' DESC, created_at DESC LIMIT ?"
@@ -2530,20 +2431,21 @@ class CausalityStore:
         rows = self.conn.execute(sql, params).fetchall()
         cols = [
             "statement_id", "evaluation_id", "ker_id", "upstream_title", "downstream_title",
-            "consideration", "claim", "supports", "study_type", "pmcid",
-            "validation_status", "created_at", "public_id", "pmid",
-            "source_licence", "source_licence_url", "payload",
+            "consideration", "claim", "supports", "pmcid",
+            "validation_status", "created_at", "public_id",
+            "source_licence", "source_licence_url",
         ]
         out = [dict(zip(cols, r)) for r in rows]
         self._use_view_payloads(out)
         # The study type is the paper's CURRENT design (a person may have confirmed
-        # it since the statement was written), as ``get_statements`` shows it.
+        # it since the statement was written), as ``get_statements`` shows it; the
+        # PubMed id is the paper's too.
         from backend.assessment.paper_design import compact, display
         papers = self.papers_by_pmcid(d["pmcid"] for d in out)
         for d in out:
             row = papers.get(d["pmcid"])
-            if row:
-                d["study_type"] = display(compact(row))
+            d["study_type"] = display(compact(row)) if row else None
+            d["pmid"] = (row or {}).get("pmid")
         # The verbatim quotation is the evidence; the claim is the reading of it.
         # It lives in the payload, so it is lifted out here rather than leaving the
         # panel to parse stored JSON.
@@ -2594,7 +2496,7 @@ class CausalityStore:
             "COUNT(*) FILTER (WHERE validation_status='accepted'), "
             "COUNT(*) FILTER (WHERE validation_status='pending'), "
             "COUNT(*) FILTER (WHERE validation_status='rejected'), "
-            "COUNT(DISTINCT ker_id) FROM statement_bank" + where, params
+            f"COUNT(DISTINCT ker_id) FROM {self._BANK_ROWS}" + where, params
         ).fetchone()
         total, accepted, pending, rejected, kers = row if row else (0, 0, 0, 0, 0)
         return {
@@ -2639,13 +2541,9 @@ class CausalityStore:
         self.refresh_bank_status(v.statement_id)
 
     def _set_status(self, statement_id: str, status: str) -> None:
-        """A statement's own status: its use row (the source of truth) and the
-        legacy copy beside it."""
+        """A statement's own status: its use row."""
         from backend.store import statement_model
         statement_model.set_status(self.conn, statement_id, status)
-        self.conn.execute(
-            "UPDATE grounded_statements SET status=? WHERE id=?",
-            [status, statement_id])
 
     def _insert_vote(self, vote_id, evaluation_id, user_session, statement_id,
                      action, rationale, reason_code, timestamp) -> None:

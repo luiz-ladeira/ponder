@@ -229,19 +229,6 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "visibility_confirmed_at": "When the level was widened.",
         "visibility_confirmed_by": "Who widened the level, since widening is never implicit.",
     },
-    "grounded_statements": {
-        "consideration": "Which rubric consideration the statement speaks to.",
-        "id": "Primary key of one grounded statement.",
-        "payload": "The full statement as JSON, including its spans.",
-        "public_id": "The citable PS\u2026 code of the statement.",
-        "source_licence": "Licence of the source paper when the statement was grounded (CC0, PD, CC BY, ...); UNKNOWN for older rows. A full quote is released only for CC0, PD and CC BY.",
-        "source_licence_url": "The licence URL the metadata gave for the source paper, when there was one.",
-        "licence_checked_at": "When the licence was read.",
-        "quote_sha256": "SHA-256 of the normalised quote (NFC, whitespace collapsed), for re-checking it against the paper.",
-        "context_sha256": "SHA-256 of the normalised paragraph the quote sits in.",
-        "quote_offsets": "The quote's character offsets in that paragraph, as start:end.",
-        "status": "pending, accepted or rejected.",
-    },
     "ke_component": {
         "action": "The action term, as the wiki writes it.",
         "ke_id": "The key event the component belongs to.",
@@ -382,23 +369,13 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "url": "Where the source was read from.",
     },
     "statement_bank": {
-        "claim": "The claim the statement makes.",
-        "consideration": "Which rubric consideration it speaks to.",
+        "statement_id": "The use the bank row indexes: the id of a statement_use row, and the id votes are cast under.",
+        "evaluation_id": "The assessment that grounded the statement.",
+        "ker_id": "The relationship the statement was grounded for; decides who may reuse it.",
+        "upstream_title": "Title of the upstream key event, for the mechanism match.",
+        "downstream_title": "Title of the downstream key event, for the mechanism match.",
+        "mechanism": "The relationship's mechanism text, for the similarity match against a new assessment.",
         "created_at": "When the bank row was written.",
-        "downstream_title": "Title of the downstream key event.",
-        "evaluation_id": "The assessment the statement came from.",
-        "ker_id": "The relationship the statement speaks to.",
-        "pmcid": "The paper the statement was extracted from.",
-        "statement_id": "The statement this bank row is about.",
-        "source_licence": "Licence of the source paper when the statement was grounded (CC0, PD, CC BY, ...); UNKNOWN for older rows. A full quote is released only for CC0, PD and CC BY.",
-        "source_licence_url": "The licence URL the metadata gave for the source paper, when there was one.",
-        "licence_checked_at": "When the licence was read.",
-        "quote_sha256": "SHA-256 of the normalised quote (NFC, whitespace collapsed), for re-checking it against the paper.",
-        "context_sha256": "SHA-256 of the normalised paragraph the quote sits in.",
-        "quote_offsets": "The quote's character offsets in that paragraph, as start:end.",
-        "study_type": "The kind of study the passage comes from.",
-        "supports": "Derived from the stance in the payload: true when the stance is supports; false for contradicts and context.",
-        "upstream_title": "Title of the upstream key event.",
         "validation_status": "Where the statement stands after review: a cache written only by refresh_bank_status from the votes and admin_override.",
         "admin_override": "An administrator's ruling (accepted or rejected) that wins over the votes; empty when the votes decide. Every change is in the admin audit.",
     },
@@ -408,18 +385,6 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "key": "The name of the fact recorded ('split_complete').",
         "value": "The JSON record of it: hashes, counts and the backup used.",
         "written_at": "When it was written.",
-    },
-    "orphan_statements": {
-        "consideration": "The consideration the statement was filed under.",
-        "evaluation_id": "The assessment the statement used to belong to.",
-        "id": "Primary key of the parked statement.",
-        "moved_at": "When reconciliation parked it.",
-        "payload": "The full statement as it was stored.",
-        "public_id": "The readable statement code.",
-        "reason": "Why it was parked.",
-        "status": "The statement's status when it was parked.",
-        "subject_id": "The relationship or key event it was about.",
-        "subject_kind": "Whether the subject was a relationship or a key event.",
     },
     "paper": {
         "pmcid": "Primary key: the paper's PMCID. One row per paper, shared by every project.",
@@ -572,7 +537,7 @@ def stale_entries(conn, directory: Path | None = None) -> list[str]:
                  for table, columns in entries(directory).items()
                  for column in columns}
     # The two per-file allocators exist only in a split store.
-    views = set(VIEW_NOTES) | set(cmap.SPLIT_ONLY_TABLES)
+    views = set(VIEW_NOTES) | set(cmap.SPLIT_ONLY_TABLES) | cmap.DROPPED_TABLES
     return sorted(name for name in described - live
                   if name.split(".")[0] not in views
                   and name not in cmap.SPLIT_ONLY_COLUMNS)

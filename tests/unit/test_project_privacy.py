@@ -272,15 +272,7 @@ def _bank(world, name, ker_id, *, private=False):
 def _carry(world, statement_id, evaluation_id):
     """A reuse into the other project: the link ``bank_ids_reused_into`` reads."""
     store = world["store"]
-    payload = {"id": acc.new_id(), "evaluation_id": evaluation_id,
-               "reused_from_statement_id": statement_id}
-    store.conn.execute(
-        "INSERT INTO grounded_statements (id, evaluation_id, subject_kind, "
-        "subject_id, consideration, status, payload, public_id) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        [payload["id"], evaluation_id, "ker", "1", "x", "pending",
-         json.dumps(payload), None])
-    # The statement model: a use of the same statement (what the link is read from).
+    # A use of the same statement (what the link is read from).
     from backend.store import statement_model
     origin = next(s for s in store.get_statements(
         store.get_bank_entry(statement_id)["evaluation_id"]) if s.id == statement_id)

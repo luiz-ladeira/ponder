@@ -1,7 +1,7 @@
 """
 NA-09: a grounded statement is about a relationship OR a key event.
 
-``grounded_statements`` carried a foreign key to ``evaluations``
+``grounded_statements`` (since dropped, P9) carried a foreign key to ``evaluations``
 (``db.py:45``), and ``evaluations`` is a table of KER assessments, so a
 statement could only ever be about a relationship. The three *Done when* items
 are asserted below: both kinds are stored, the sweep reaches both, and the
@@ -19,11 +19,8 @@ import pytest
 
 from backend.store.db import CausalityStore
 from backend.store.polymorphic_statements import (
-    SUBJECT_KINDS,
     _apply_migration_13,
-    statements_for_subject,
     subject_of,
-    sweep_all_subjects,
 )
 
 
@@ -34,41 +31,25 @@ def store(tmp_path: Path):
     s.close()
 
 
-def _insert(conn, sid: str, kind: str, subject: str, *, evaluation_id=None,
-            status: str = "pending") -> None:
-    conn.execute(
-        "INSERT INTO grounded_statements "
-        "(id, evaluation_id, subject_kind, subject_id, consideration, status, "
-        " payload, public_id) VALUES (?,?,?,?,?,?,?,?)",
-        [sid, evaluation_id, kind, subject, "biological_plausibility", status,
-         json.dumps({"id": sid}), f"PS{sid}"])
+def test_both_kinds_of_use_are_stored_and_found_by_subject(store):
+    from backend.store import statement_model
+    from tests.unit.test_statement_bank import _stmt
+    ker, ke = _stmt("e1"), _stmt("")
+    for stmt, kind, subject in ((ker, "ker", "2039"), (ke, "ke", "1496")):
+        stmt.public_id = f"PSX{stmt.id[:6]}"
+        statement_model.write_use(store.conn, stmt, subject_kind=kind, subject_id=subject)
+    assert [s.id for s in store.get_subject_statements("ker", "2039")] == [ker.id]
+    assert [s.id for s in store.get_subject_statements("ke", "1496")] == [ke.id]
 
 
-# ── Done when 1: KE and KER statements are both stored ────────────────────────
-
-def test_both_kinds_of_statement_are_stored(store):
-    _insert(store.conn, "s1", "ker", "2039", evaluation_id="e1")
-    _insert(store.conn, "s2", "ke", "1496")
-    assert [r["id"] for r in statements_for_subject(store.conn, "ker", "2039")] == ["s1"]
-    assert [r["id"] for r in statements_for_subject(store.conn, "ke", "1496")] == ["s2"]
-
-
-def test_a_key_event_statement_needs_no_evaluation(store):
-    """The foreign key is gone; a KE statement belongs to no KER assessment."""
-    _insert(store.conn, "s2", "ke", "1496")
-    row = statements_for_subject(store.conn, "ke", "1496")[0]
-    assert row["evaluation_id"] is None
-
-
-def test_a_statement_pointing_at_no_evaluation_is_accepted(store):
-    """Without the FK this is a row, not an error. With it, it was an error."""
-    _insert(store.conn, "s3", "ker", "2039", evaluation_id="no-such-evaluation")
-    assert len(statements_for_subject(store.conn, "ker", "2039")) == 1
-
-
-def test_an_unknown_subject_kind_is_refused_at_the_query(store):
-    with pytest.raises(ValueError, match="subject_kind must be one of"):
-        statements_for_subject(store.conn, "aop", "1")
+def test_a_key_event_use_needs_no_evaluation(store):
+    from backend.store import statement_model
+    from tests.unit.test_statement_bank import _stmt
+    ke = _stmt("")
+    ke.public_id = "PSX000001"
+    statement_model.write_use(store.conn, ke, subject_kind="ke", subject_id="1496")
+    assert store.conn.execute(
+        "SELECT evaluation_id FROM statement_use WHERE id=?", [ke.id]).fetchone()[0] == ""
 
 
 def test_the_subject_comes_from_the_record_not_the_statement():
@@ -85,22 +66,6 @@ def test_the_subject_comes_from_the_record_not_the_statement():
     assert subject_of(KerRecord()) == ("ker", "2039")
     assert subject_of(KeRecord()) == ("ke", "1496")
     assert subject_of(Neither()) == ("ker", "")
-
-
-# ── Done when 2: the DX-01 sweep covers both ──────────────────────────────────
-
-def test_the_sweep_reports_both_kinds(store):
-    _insert(store.conn, "s1", "ker", "2039", evaluation_id="e1")
-    _insert(store.conn, "s2", "ke", "1496")
-    _insert(store.conn, "s3", "ke", "1497")
-    assert sweep_all_subjects(store.conn) == {"ker": 1, "ke": 2}
-
-
-def test_the_sweep_names_every_kind_even_at_zero(store):
-    """A kind reported as absent is different from a kind the sweep forgot."""
-    census = sweep_all_subjects(store.conn)
-    assert set(census) == set(SUBJECT_KINDS)
-    assert census == {"ker": 0, "ke": 0}
 
 
 # ── Done when 3: row counts are preserved on a copy of the database ───────────
@@ -142,8 +107,9 @@ def test_the_rebuild_preserves_every_row_and_derives_the_subject(tmp_path: Path)
             "SELECT COUNT(*) FROM grounded_statements").fetchone()[0]
         assert after == before, "the rebuild lost or duplicated rows"
 
-        census = sweep_all_subjects(conn)
-        assert census == {"ker": 37, "ke": 0}, "every pre-NA-09 row is a KER statement"
+        census = dict(conn.execute(
+            "SELECT subject_kind, COUNT(*) FROM grounded_statements GROUP BY 1").fetchall())
+        assert census == {"ker": 37}, "every pre-NA-09 row is a KER statement"
         subjects = {r[0] for r in conn.execute(
             "SELECT DISTINCT subject_id FROM grounded_statements").fetchall()}
         assert subjects == {"2039", "3356"}, "the subject was derived from the KER id"
@@ -210,22 +176,11 @@ def test_a_statement_whose_evaluation_is_missing_is_carried_not_dropped(
         conn.close()
 
 
-def test_a_fresh_database_and_a_migrated_one_have_the_same_shape(
-        store, tmp_path: Path):
-    """The creation DDL and migration 13 must agree, or the two diverge."""
-    fresh = {r[1] for r in store.conn.execute(
-        "PRAGMA table_info('grounded_statements')").fetchall()}
-    conn = _pre_na09_database(tmp_path / "pre4.duckdb")
-    try:
-        _apply_migration_13(conn)
-        from backend.store.db import _m032_statement_licence
-        conn.execute("CREATE TABLE IF NOT EXISTS statement_bank (statement_id VARCHAR)")
-        _m032_statement_licence(conn)
-        migrated = {r[1] for r in conn.execute(
-            "PRAGMA table_info('grounded_statements')").fetchall()}
-    finally:
-        conn.close()
-    assert fresh == migrated
+def test_a_fresh_store_has_no_grounded_statements_table(store):
+    """Migration 44 dropped it; the statement tables are the only store."""
+    assert store.conn.execute(
+        "SELECT count(*) FROM duckdb_tables() WHERE table_name IN "
+        "('grounded_statements', 'orphan_statements')").fetchone()[0] == 0
 
 
 def test_migration_13_is_recorded(tmp_path, monkeypatch):

@@ -50,7 +50,7 @@ def _n(s, table, where="1=1", params=()):
 
 def _invariant(s):
     """Never a statement, bank row or link without its assessment."""
-    assert _n(s, "grounded_statements",
+    assert _n(s, "statement_use",
               "evaluation_id NOT IN (SELECT id FROM evaluations)") == 0
     assert _n(s, "statement_bank",
               "evaluation_id NOT IN (SELECT id FROM evaluations)") == 0
@@ -63,29 +63,32 @@ def _record3():
 
 
 def test_the_assessment_is_written_before_statements_before_the_link(store, monkeypatch):
+    from backend.store import statement_model
     order = []
-    for name in ("_insert_evaluation", "_upsert_statement", "_upsert_bank_entry",
-                 "_share"):
-        real = getattr(store, name)
+    for obj, name in ((store, "_insert_evaluation"), (statement_model, "write_use"),
+                      (store, "_upsert_bank_entry"), (store, "_share")):
+        real = getattr(obj, name)
 
         def spy(*a, _real=real, _name=name, **k):
             order.append(_name)
             return _real(*a, **k)
-        store.__dict__[name] = spy
+        monkeypatch.setattr(obj, name, spy)
     store.save_evaluation(_record3(), project_id=store.pid)
     assert order[0] == "_insert_evaluation" and order[-1] == "_share"
-    assert order.index("_upsert_statement") < order.index("_share")
+    assert order.index("write_use") < order.index("_share")
     assert order.count("_share") == 1
 
 
 @pytest.mark.parametrize("where,after", [
-    ("_insert_evaluation", 1), ("_upsert_statement", 2), ("_upsert_statement", 3),
+    ("_insert_evaluation", 1), ("write_use", 2), ("write_use", 3),
     ("_upsert_bank_entry", 1), ("_upsert_bank_entry", 3), ("_share", 1),
 ])
 def test_a_crash_at_every_point_leaves_no_child_of_nothing_and_a_retry_completes(
         store, monkeypatch, where, after):
+    from backend.store import statement_model
     rec = _record3()
-    real = getattr(store, where)
+    obj = statement_model if where == "write_use" else store
+    real = getattr(obj, where)
     calls = {"n": 0}
 
     def flaky(*a, **k):
@@ -93,22 +96,22 @@ def test_a_crash_at_every_point_leaves_no_child_of_nothing_and_a_retry_completes
         if calls["n"] == after:
             raise Crash(where)
         return real(*a, **k)
-    store.__dict__[where] = flaky
+    monkeypatch.setattr(obj, where, flaky)
     with pytest.raises(Crash):
         store.save_evaluation(rec, project_id=store.pid)
-    del store.__dict__[where]
+    monkeypatch.setattr(obj, where, real)
     _invariant(store)
     # every state is one of: nothing / assessment only / partial / full
     assert _n(store, "evaluations") in (0, 1)
     if _n(store, "evaluations") == 0:
-        assert _n(store, "grounded_statements") == 0
+        assert _n(store, "statement_use") == 0
     if _n(store, "evaluations") == 0:
         # a crash inside the very first INSERT: a normal save works
         store.save_evaluation(rec, project_id=store.pid)
     else:
         store.save_evaluation(rec, project_id=store.pid)   # the retry completes
     assert _n(store, "evaluations") == 1
-    assert _n(store, "grounded_statements") == 3
+    assert _n(store, "statement_use") == 3
     assert _n(store, "statement_bank") == 3
     assert store.projects_of_evaluation("e1") == [store.pid]
     _invariant(store)
@@ -124,14 +127,14 @@ def test_a_retry_does_not_stop_at_already_stored_and_keeps_later_validations(sto
         timestamp=__import__("datetime").datetime.now(
             __import__("datetime").timezone.utc)))
     # lose one statement and the link, as a crash might
-    store.conn.execute("DELETE FROM grounded_statements WHERE id=?",
+    store.conn.execute("DELETE FROM statement_use WHERE id=?",
                        [rec.statements[2].id])
     store.conn.execute("DELETE FROM evaluation_projects")
     store.save_evaluation(rec, project_id=store.pid)
-    assert _n(store, "grounded_statements") == 3
+    assert _n(store, "statement_use") == 3
     assert store.projects_of_evaluation("e1") == [store.pid]
     # the accepted status was NOT overwritten by the stale in-memory record
-    assert store.conn.execute("SELECT status FROM grounded_statements WHERE id=?",
+    assert store.conn.execute("SELECT local_status FROM statement_use WHERE id=?",
                               [sid]).fetchone()[0] == "accepted"
 
 
@@ -192,7 +195,7 @@ def test_the_new_modules_open_no_transaction_and_no_executemany():
 
 
 def test_every_write_in_the_new_modules_is_a_single_autocommit_statement():
-    """reconcile moves an orphan with two statements in ONE file; the split
+    """reconcile removes an orphan copy with one statement in ONE file; the split
     copies with one INSERT ... SELECT per table. Neither batches."""
     text = (ROOT / "backend/store/reconcile.py").read_text(encoding="utf-8")
-    assert text.count("INSERT OR IGNORE INTO orphan_statements") == 1
+    assert text.count("DELETE FROM statement_use WHERE id = ?") == 1

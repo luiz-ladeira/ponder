@@ -56,7 +56,7 @@ def test_flag_off_is_the_single_file_it_always_was(tmp_path, monkeypatch):
         tables = _tables(store)
         assert {c for c, _ in tables} == {"t"}
         names = {t for _, t in tables}
-        assert {"evaluations", "grounded_statements", "users",
+        assert {"evaluations", "statement_use", "users",
                 "statement_id_seq", "schema_meta"} <= names
         assert "public_id_seq" not in names and "project_id_seq" not in names
     finally:
@@ -149,7 +149,7 @@ def test_unqualified_names_resolve_from_a_worker_thread(tmp_path, split_on):
         cur = store.conn
         out.append(cur.execute(
             "SELECT (SELECT count(*) FROM evaluations),"
-            "       (SELECT count(*) FROM grounded_statements),"
+            "       (SELECT count(*) FROM statement_use),"
             "       (SELECT count(*) FROM users),"
             "       (SELECT count(*) FROM evaluations e "
             "          JOIN evaluation_projects ep ON ep.evaluation_id = e.id)"
@@ -397,7 +397,7 @@ def test_migration_13_rebuilds_a_legacy_statements_table_in_its_own_file(
         "INSERT INTO evaluations (id, ker_id, version, snapshot_ver, "
         "is_canonical, payload, created_at) "
         "VALUES ('e1','KER-9',1,'s',FALSE,'{}', now())")
-    store.conn.execute("DROP TABLE stm.main.grounded_statements")
+    store.conn.execute("DROP TABLE IF EXISTS stm.main.grounded_statements")
     store.conn.execute(
         "CREATE TABLE stm.main.grounded_statements (id VARCHAR PRIMARY KEY, "
         "evaluation_id VARCHAR, consideration VARCHAR NOT NULL, "

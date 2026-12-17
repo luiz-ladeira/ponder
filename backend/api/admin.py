@@ -757,9 +757,8 @@ def make_admin(store, current_caller, require_admin, public_user):
             store.conn.execute(
                 "DELETE FROM evaluation_projects WHERE evaluation_id=?", [eid])
             store.conn.execute(
-                "DELETE FROM statement_use WHERE evaluation_id=?", [eid])
-            store.conn.execute(
-                "DELETE FROM grounded_statements WHERE evaluation_id=?", [eid])
+                "DELETE FROM statement_use WHERE evaluation_id=? AND origin='bank'",
+                [eid])
             store.conn.execute(
                 "DELETE FROM corpus_manifest WHERE evaluation_id=?", [eid])
             store.conn.execute("DELETE FROM evaluations WHERE id=?", [eid])
@@ -774,13 +773,12 @@ def make_admin(store, current_caller, require_admin, public_user):
                                 caller: acc.Caller = Depends(current_caller)):
         """Remove a stored assessment. STATEMENTS ARE NEVER DELETED.
 
-        What goes: the evaluation record, and the per-run copy of its
-        statements in ``grounded_statements`` — that table carries a foreign
-        key to the evaluation and is part of the record rather than a thing of
-        its own.
+        What goes: the evaluation record, and the uses it imported from the
+        bank (a reused copy belongs to the assessment that reused it).
 
-        What stays, deliberately: every ``statement_bank`` entry cut from this
-        run, and every accept or reject recorded against it. A bank statement
+        What stays, deliberately: every statement this run grounded, with its
+        ``statement_use`` and its ``statement_bank`` index row, and every accept
+        or reject recorded against it. A bank statement
         is evidence read out of a published paper — a verbatim span with its
         PMCID — and the paper does not stop existing because an assessment of
         it was deleted. Removing them would silently shrink the evidence
@@ -809,10 +807,9 @@ def make_admin(store, current_caller, require_admin, public_user):
         # statements (statements file), then the assessment (assessments file).
         store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id=?",
                            [eval_id])
-        store.conn.execute("DELETE FROM statement_use WHERE evaluation_id=?",
-                           [eval_id])
-        store.conn.execute("DELETE FROM grounded_statements WHERE evaluation_id=?",
-                           [eval_id])
+        store.conn.execute(
+            "DELETE FROM statement_use WHERE evaluation_id=? AND origin='bank'",
+            [eval_id])
         store.conn.execute("DELETE FROM corpus_manifest WHERE evaluation_id=?",
                            [eval_id])
         store.conn.execute("DELETE FROM evaluations WHERE id=?", [eval_id])

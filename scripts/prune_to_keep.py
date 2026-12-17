@@ -90,11 +90,17 @@ def _rules(plan: dict) -> list[tuple]:
          "'ke_eval' AND NOT list_contains(?::VARCHAR[], item_id))", [P, A, E]),
         ("s", "user_validations", ev, [E]),
         ("s", "statement_bank", ev, [E]),
+        # The statement model, children first. An item stays when its assessment
+        # stays or when a kept use still shows its statement; a statement stays
+        # while a kept use or a kept item belongs to it.
+        ("s", "claim_links", "list_contains(?::VARCHAR[], item_id)", [plan["items"]]),
+        ("s", "claim_judgement", "list_contains(?::VARCHAR[], item_id)",
+         [plan["items"]]),
+        ("s", "statement_embedding", "list_contains(?::VARCHAR[], statement_id)",
+         [plan["statements"]]),
         ("s", "statement_use", ev, [E]),
-        ("s", "evidence_item",
-         "origin_evaluation_id IS NULL OR list_contains(?::VARCHAR[], origin_evaluation_id)",
-         [E]),
-        ("s", "grounded_statements", ev, [E]),
+        ("s", "evidence_item", "list_contains(?::VARCHAR[], id)", [plan["items"]]),
+        ("s", "statement", "list_contains(?::VARCHAR[], id)", [plan["statements"]]),
         ("a", "corpus_manifest", "list_contains(?::VARCHAR[], evaluation_id)", [E]),
         ("a", "aop_ker_links", "list_contains(?::VARCHAR[], aop_eval_id)", [A]),
         ("a", "aop_evaluations", "list_contains(?::VARCHAR[], id)", [A]),
@@ -103,6 +109,22 @@ def _rules(plan: dict) -> list[tuple]:
         ("u", "membership_requests", "list_contains(?::VARCHAR[], project_id)", [P]),
         ("u", "projects", "list_contains(?::VARCHAR[], id)", [P]),
     ]
+
+
+def _kept_statement_ids(con, evals: list[str]) -> tuple[list[str], list[str]]:
+    """(evidence item ids, statement ids) that survive: those of the kept
+    assessments, and everything a kept use still shows."""
+    used = [r[0] for r in con.execute(
+        "SELECT DISTINCT statement_id FROM s.main.statement_use WHERE "
+        "evaluation_id IS NULL OR list_contains(?::VARCHAR[], evaluation_id)",
+        [evals]).fetchall()]
+    items = con.execute(
+        "SELECT id, statement_id FROM s.main.evidence_item WHERE "
+        "origin_evaluation_id IS NULL OR list_contains(?::VARCHAR[], "
+        "origin_evaluation_id) OR list_contains(?::VARCHAR[], statement_id)",
+        [evals, used]).fetchall()
+    return ([i[0] for i in items],
+            sorted({i[1] for i in items} | set(used)))
 
 
 def make_plan(paths: dict[str, str], keep_aop: str) -> dict:
@@ -164,6 +186,7 @@ def make_plan(paths: dict[str, str], keep_aop: str) -> dict:
         ).fetchone()[0]
         if bad:
             raise Refused("a project that must be kept is not owned by the admin")
+        plan["items"], plan["statements"] = _kept_statement_ids(con, plan["evals"])
         plan["counts"] = {}
         for alias, t, keep, params in _rules(plan):
             total = con.execute(f"SELECT count(*) FROM {alias}.main.{t}").fetchone()[0]

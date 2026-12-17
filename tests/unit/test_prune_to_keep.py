@@ -92,8 +92,10 @@ def test_apply_keeps_the_aop189_set_and_archives_the_rest(data):
     assert _count(main, "aop_evaluations") == 1
     assert _count(main, "aop_evaluations", "aop_id = '189'") == 1
     assert _count(main, "aop_ker_links") == 2
-    assert _count(stm, "grounded_statements", "evaluation_id IN ('k1','k2')") == 4
-    assert _count(stm, "grounded_statements") == 4
+    assert _count(stm, "statement_use", "evaluation_id IN ('k1','k2')") == 4
+    assert _count(stm, "statement_use") == 4
+    assert _count(stm, "evidence_item") == 4
+    assert _count(stm, "statement") == 4
     assert _count(stm, "statement_bank") == 4
     assert _count(usr, "projects") == 1
     assert _count(usr, "evaluation_projects") == 2
@@ -117,7 +119,7 @@ def test_apply_keeps_the_aop189_set_and_archives_the_rest(data):
     legacy = d / "legacy"
     assert _count(legacy / "assessments.duckdb", "evaluations") == 5
     assert _count(legacy / "assessments.duckdb", "aop_evaluations") == 2
-    assert _count(legacy / "statements.duckdb", "grounded_statements") == 10
+    assert _count(legacy / "statements.duckdb", "statement_use") == 10
     con = duckdb.connect(str(legacy / "assessments.duckdb"), read_only=True)
     try:
         assert not con.execute("SELECT count(*) FROM duckdb_tables() WHERE "

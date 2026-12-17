@@ -24,8 +24,11 @@ Visibility: an item belongs to the assessment that introduced it
 those of their own projects, and those of a shareable relationship (an AOP-Wiki
 relationship whose assessment is not private), the same rule as the bank.
 
-The legacy ``grounded_statements`` and ``statement_bank`` rows are still written
-beside these (dual write, retired in P9); the bank also keeps the reuse index.
+These three tables are the only store of statements (P9). ``statement_bank`` stays
+as the reuse index: one row per originally-grounded use, with the relationship
+context for the mechanism match, the cached verdict and the admin override, and no
+statement text. ``grounded_statements`` and the statement list inside
+``evaluations.payload`` are gone.
 """
 
 from __future__ import annotations
@@ -476,6 +479,25 @@ def _apply_migration_40(conn) -> None:
         conn.execute(stmt)
 
 
+#: Statement text the bank held beside the statement tables until P9.
+_BANK_TEXT_COLUMNS = (
+    "consideration", "claim", "supports", "study_type", "pmcid", "payload",
+    "public_id", "pmid", "source_licence", "source_licence_url",
+    "licence_checked_at", "quote_sha256", "context_sha256", "quote_offsets")
+
+
+def _apply_migration_44(conn) -> None:
+    """Cut ``statement_bank`` down to the reuse index and drop the legacy copies.
+
+    The old text is not carried over: the statement tables hold the statements, and
+    a store that still has rows only in the legacy tables is re-filled with
+    ``scripts/backfill_statements.py`` BEFORE this migration."""
+    for col in _BANK_TEXT_COLUMNS:
+        conn.execute(f"ALTER TABLE statement_bank DROP COLUMN IF EXISTS {col}")
+    for table in ("grounded_statements", "grounded_statements_na09", "orphan_statements"):
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+
+
 def register_store_migrations() -> None:
     from backend.store import catalogue_map as cmap
     from backend.store.db import register_migration
@@ -483,6 +505,10 @@ def register_store_migrations() -> None:
     register_migration(
         40, "statement, evidence_item, statement_use: the statement model (statement engine P6)",
         _apply_migration_40, dbs=(cmap.STATEMENTS,))
+    register_migration(
+        44, "statement_bank cut to the reuse index; grounded_statements and "
+            "orphan_statements dropped (statement engine P9)",
+        _apply_migration_44, dbs=(cmap.STATEMENTS,))
 
 
 register_store_migrations()

@@ -161,14 +161,28 @@ def test_get_evaluation_carries_the_loaded_statements(store):
     assert store.get_evaluation("e1").statements[0].status is StatementStatus.ACCEPTED
 
 
-def test_a_vote_updates_the_use_and_the_legacy_copy(store):
+def test_a_vote_updates_the_use(store):
     s = _stmt("e1")
     _save(store, "e1", "100", [s])
     _vote(store, "e1", s.id, StatementStatus.REJECTED)
     assert store.get_statements("e1")[0].status is StatementStatus.REJECTED
-    assert store.conn.execute("SELECT status FROM grounded_statements WHERE id=?",
-                              [s.id]).fetchone()[0] == "rejected"
     assert [x.id for x in store.get_accepted_statements("e1")] == []
+
+
+def test_the_stored_payload_holds_no_statements_and_the_loader_returns_them(store):
+    s = _stmt("e1")
+    _save(store, "e1", "100", [s])
+    stored = json.loads(store.conn.execute(
+        "SELECT CAST(payload AS VARCHAR) FROM evaluations WHERE id='e1'").fetchone()[0])
+    assert stored["statements"] == []
+    assert [x.id for x in store.get_evaluation("e1").statements] == [s.id]
+    assert [x.id for x in store.list_evaluations_for_ker("100")[0].statements] == [s.id]
+    # A later overwrite of the payload (a rating change, a stale flag) keeps it so.
+    store.mark_stale("e1")
+    stored = json.loads(store.conn.execute(
+        "SELECT CAST(payload AS VARCHAR) FROM evaluations WHERE id='e1'").fetchone()[0])
+    assert stored["statements"] == [] and stored["ratings_stale"] is True
+    assert [x.id for x in store.get_evaluation("e1").statements] == [s.id]
 
 
 def test_saving_again_completes_and_overwrites_nothing(store):
@@ -297,9 +311,6 @@ def test_the_release_reads_status_and_design_through_the_loader(store, tmp_path,
                       "design": "EXA", "design_status": "confirmed",
                       "design_by": store.admin_id})
     _vote(store, "e1", s.id, StatementStatus.ACCEPTED)
-    # A stale payload copy, as the legacy rows hold it: the release must not read it.
-    store.conn.execute("UPDATE grounded_statements SET payload = json_merge_patch("
-                       "payload, '{\"status\": \"pending\"}') WHERE id=?", [s.id])
     build_release(store, str(tmp_path / "out"))
     rows = [json.loads(line) for line in
             (tmp_path / "out" / "statements.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -311,29 +322,39 @@ def test_the_release_reads_status_and_design_through_the_loader(store, tmp_path,
 
 # ── reconcile ────────────────────────────────────────────────────────────────
 
-def test_a_missing_use_is_reported_and_completed_by_saving_again(store):
+def test_a_missing_bank_row_is_reported_and_completed_by_saving_again(store):
     s = _stmt("e1")
     _save(store, "e1", "100", [s])
     assert rec.reconcile(store, min_age_s=0).consistent
-    store.conn.execute("DELETE FROM statement_use WHERE id=?", [s.id])
+    store.conn.execute("DELETE FROM statement_bank WHERE statement_id=?", [s.id])
     report = rec.reconcile(store, min_age_s=0)
-    assert report.actionable == {"use_missing": 1}
+    assert report.actionable == {"bank_missing": 1}
     rec.reconcile(store, min_age_s=0, mode="repair", repair={"complete_saves"})
     assert rec.reconcile(store, min_age_s=0).consistent
     assert [x.id for x in store.get_statements("e1")] == [s.id]
 
 
-def test_a_use_whose_assessment_is_gone_is_an_orphan_and_is_removed_on_request(store):
+def test_a_bank_row_whose_use_is_missing_is_reported(store):
     s = _stmt("e1")
     _save(store, "e1", "100", [s])
-    store.conn.execute("DELETE FROM grounded_statements WHERE id=?", [s.id])
-    store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id='e1'")
-    store.conn.execute("DELETE FROM evaluations WHERE id='e1'")
+    store.conn.execute("DELETE FROM statement_use WHERE id=?", [s.id])
+    assert rec.reconcile(store, min_age_s=0).actionable == {"bank_without_statement": 1}
+
+
+def test_a_surviving_use_is_information_and_an_orphan_copy_is_removed_on_request(store):
+    origin = _stmt("e1")
+    _save(store, "e1", "100", [origin])
+    seed = _reuse(store, store.get_statements("e1")[0], "e2")
+    _save(store, "e2", "200", [seed])
+    for eid in ("e1", "e2"):
+        store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id=?", [eid])
+        store.conn.execute("DELETE FROM evaluations WHERE id=?", [eid])
     kinds = rec.reconcile(store, min_age_s=0).counts
-    assert kinds["orphan_use"] == 1
+    assert kinds["orphan_use"] == 1 and kinds["bank_survivor"] == 1
     rec.reconcile(store, min_age_s=0, mode="repair", move_orphans=True)
-    assert _count(store, "statement_use") == 0
+    assert _count(store, "statement_use") == 1      # the grounding use survives
     assert _count(store, "statement") == 1          # the evidence itself stays
+    assert rec.reconcile(store, min_age_s=0).consistent
 
 
 # ── the hash backfill reaches the evidence item ──────────────────────────────
@@ -347,3 +368,45 @@ def test_the_hash_backfill_reaches_the_evidence_item(store):
     backfill.backfill_quote_hashes(store.conn, apply=True)
     assert store.get_statements("e1")[0].quote_sha256
     assert backfill.backfill_quote_hashes(store.conn, apply=True)["evidence_item"] == 0
+
+
+# ── migration 44: the statement tables are the only store ────────────────────
+
+_SLIM_BANK = {"statement_id", "evaluation_id", "ker_id", "upstream_title",
+              "downstream_title", "mechanism", "validation_status", "created_at",
+              "admin_override"}
+
+
+def _columns(store, table):
+    return {r[1] for r in store.conn.execute(f"PRAGMA table_info('{table}')").fetchall()}
+
+
+def test_a_fresh_store_has_the_slim_bank_and_no_legacy_tables(store):
+    assert _columns(store, "statement_bank") == _SLIM_BANK
+    assert store.conn.execute(
+        "SELECT count(*) FROM duckdb_tables() WHERE table_name IN "
+        "('grounded_statements', 'grounded_statements_na09', 'orphan_statements')"
+    ).fetchone()[0] == 0
+
+
+def test_migration_44_cuts_a_store_that_still_has_the_legacy_shape(tmp_path, monkeypatch):
+    import duckdb
+    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+    path = str(tmp_path / "old.duckdb")
+    CausalityStore(path).close()
+    con = duckdb.connect(path)
+    for col in ("claim", "consideration", "payload", "pmcid", "public_id", "pmid"):
+        con.execute(f"ALTER TABLE statement_bank ADD COLUMN {col} VARCHAR")
+    con.execute("CREATE TABLE grounded_statements (id VARCHAR PRIMARY KEY)")
+    con.execute("CREATE TABLE orphan_statements (id VARCHAR PRIMARY KEY)")
+    con.execute("INSERT INTO statement_bank (statement_id, evaluation_id, ker_id, "
+                "validation_status, created_at, claim) VALUES ('s','e','1','accepted',now(),'x')")
+    con.execute("DELETE FROM schema_meta WHERE version=44")
+    con.close()
+    s = CausalityStore(path)
+    assert _columns(s, "statement_bank") == _SLIM_BANK
+    assert s.get_bank_entry("s")["validation_status"] == "accepted"
+    assert s.conn.execute(
+        "SELECT count(*) FROM duckdb_tables() WHERE table_name IN "
+        "('grounded_statements', 'orphan_statements')").fetchone()[0] == 0
+    s.close()

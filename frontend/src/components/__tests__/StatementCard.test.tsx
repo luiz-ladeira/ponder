@@ -42,6 +42,20 @@ describe('StatementCard', () => {
     expect(screen.getByText(/broader PS9/)).toBeTruthy()
   })
 
+  it('shows how many papers are independent, with the edges in the tooltip', () => {
+    const papers = [
+      { pmcid: 'PMC999', quote: 'X.' },
+      { pmcid: 'PMC555', quote: 'Y.' },
+    ]
+    const independence = {
+      n_papers: 2, n_independent_groups: 1,
+      edges: [{ a: 'PMC555', b: 'PMC999', kind: 'cites', evidence: 'reference list' }],
+    }
+    render(<StatementCard statement={{ ...stmt, n_papers: 2, papers, independence }} onValidate={vi.fn()} />)
+    const chip = screen.getByText('2 papers, 1 independent')
+    expect(chip.getAttribute('title')).toContain('PMC555 cites PMC999')
+  })
+
   it('shows one Context chip for a context stance', () => {
     render(<StatementCard statement={{ ...stmt, supports: false, stance: 'context' }} onValidate={vi.fn()} />)
     expect(screen.getByText('Context')).toBeTruthy()

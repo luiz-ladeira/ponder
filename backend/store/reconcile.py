@@ -8,33 +8,24 @@ the possible leftovers few and recognisable. This module finds them.
 The checks (every query is a plain autocommit SELECT, which may read all three
 catalogues; flag-off, the same queries run on the one file):
 
-``orphan_statement``
-    a ``grounded_statements`` row (subject_kind 'ker') whose assessment is gone.
 ``orphan_use``
-    a ``statement_use`` row (subject_kind 'ker') whose assessment is gone. The
-    statement and its evidence items stay (they are the reusable evidence);
-    ``move_orphans`` deletes the use.
-``use_missing``
-    an assessment whose stored payload lists a statement that has no
-    ``statement_use`` row: a save stopped part-way. Resumed like
-    ``statement_missing``.
-``bank_without_statement``
-    a ``statement_bank`` row with no ``grounded_statements`` row while its
-    assessment STILL EXISTS: a writer stopped between the two. Resumed by
-    saving the evaluation again (``save_evaluation`` completes what is missing).
-``statement_missing``
-    an assessment whose stored payload lists a statement that has no
-    ``grounded_statements`` row: a save stopped part-way (statements are written
-    one at a time, after the assessment). Resumed by saving the record again
-    (``save_evaluation`` completes what is missing) or by the repair rule
-    ``complete_saves``.
-``bank_missing``
-    a statement of the payload that was grounded by this run (origin other than
-    ``bank``; reused copies legitimately have no bank row of their own) and has
-    a ``grounded_statements`` row but no ``statement_bank`` row. Same remedy.
+    a ``statement_use`` row (subject_kind 'ker', a reused copy: origin 'bank')
+    whose assessment is gone. A copy belongs to its assessment, so ``move_orphans``
+    deletes it. The statement and its evidence items stay.
 ``bank_survivor`` (information only, never repaired)
-    a bank row whose assessment was deleted. By design: admin delete keeps the
-    bank and the validations (backend/api/admin.py), so this is not a defect.
+    a use that was grounded by an assessment that was deleted. By design: admin
+    delete keeps those uses, the bank row that indexes them and the validations
+    (backend/api/admin.py), so reuse keeps working.
+``bank_without_statement``
+    a ``statement_bank`` row with no ``statement_use`` row, whatever became of its
+    assessment: the reuse index points at nothing. Not repaired (there is no
+    statement to rebuild it from); reported so it can be removed.
+``bank_missing``
+    a use grounded by an assessment that still exists (origin other than ``bank``;
+    reused copies legitimately have no bank row of their own) with no
+    ``statement_bank`` row: a save stopped part-way. Resumed by saving the record
+    again (``save_evaluation`` completes what is missing) or by the repair rule
+    ``complete_saves``.
 ``dangling_link`` / ``dangling_item``
     ``evaluation_projects`` / ``project_items`` rows pointing at a missing
     assessment, AOP evaluation, key-event evaluation or authored entity.
@@ -49,8 +40,8 @@ catalogues; flag-off, the same queries run on the one file):
     column exists to mark exactly those).
 
 Rows younger than ``min_age_s`` seconds are skipped (a writer may be between its
-steps). ``grounded_statements`` has no timestamp; a statement is judged by its
-bank row's ``created_at`` when it has one, otherwise it is reported at once.
+steps). A bank row is judged by its own ``created_at``, a use without a bank row by
+the age of its assessment.
 
 REPAIR (``mode='repair'``, explicit; each rule opt-in through ``repair``):
 
@@ -59,13 +50,10 @@ REPAIR (``mode='repair'``, explicit; each rule opt-in through ``repair``):
   ``project_items`` rows (users file, one autocommit DELETE each).
 * ``relink_from_origin``: insert the missing link from ``evaluations.project_id``
   when that project exists.
-* ``complete_saves``: re-run the missing half of an interrupted save from the
-  stored payload (``save_evaluation`` resume path): writes only the statements
-  and bank rows that are absent, touches nothing that exists.
-* orphan statements are only REPORTED unless ``move_orphans=True``, which copies
-  each into ``orphan_statements`` (statements file, split layout only) and then
-  deletes it from ``grounded_statements``: copy first, delete second, so a crash
-  repeats harmlessly.
+* ``complete_saves``: re-run the missing half of an interrupted save
+  (``save_evaluation`` resume path): writes only the bank rows that are absent,
+  touches nothing that exists.
+* orphan uses are only REPORTED unless ``move_orphans=True``, which deletes them.
 * a run that changed anything is written to ``admin_audit`` once
   (``reconcile.repair``) and logged at INFO by id, never by e-mail.
 
@@ -84,9 +72,8 @@ log = logging.getLogger(__name__)
 
 #: Kinds that block an export and need attention.
 ACTIONABLE = frozenset({
-    "orphan_statement", "orphan_use", "use_missing", "bank_without_statement",
-    "dangling_link", "dangling_item", "unlinked_assessment",
-    "statement_missing", "bank_missing"})
+    "orphan_use", "bank_without_statement", "dangling_link", "dangling_item",
+    "unlinked_assessment", "bank_missing"})
 #: Reported, never blocking.
 INFORMATION = frozenset({"bank_survivor", "unknown_user_id", "non_user_label"})
 
@@ -202,72 +189,44 @@ def reconcile(store, *, min_age_s: int = 300, now: datetime | None = None,
     def add(kind, table, id_, detail="", age=None):
         report.findings.append(Finding(kind, table, str(id_), detail, age))
 
-    # 1. statements whose assessment is gone ---------------------------------
-    for sid, eid, bank_age in cur.execute(
-            "SELECT g.id, g.evaluation_id, date_diff('second', b.created_at, "
-            "?::TIMESTAMPTZ) FROM grounded_statements g "
-            "LEFT JOIN statement_bank b ON b.statement_id = g.id "
-            "WHERE g.subject_kind = 'ker' AND g.evaluation_id IS NOT NULL "
-            "AND NOT EXISTS (SELECT 1 FROM evaluations e "
-            "WHERE e.id = g.evaluation_id)", [now]).fetchall():
-        age = _age(bank_age)
-        if young(age):
-            report.skipped_young += 1
-            continue
-        add("orphan_statement", "grounded_statements", sid,
-            f"assessment {eid} is missing", age)
-
-    # 1b. uses whose assessment is gone (the statement model) -----------------
-    for uid, eid in cur.execute(
-            "SELECT u.id, u.evaluation_id FROM statement_use u "
+    # 1. uses whose assessment is gone. A use that grounded the statement stays
+    # (the bank keeps it reusable); a reused copy has no life of its own ----------
+    for uid, eid, origin in cur.execute(
+            "SELECT u.id, u.evaluation_id, u.origin FROM statement_use u "
             "WHERE u.subject_kind = 'ker' AND u.evaluation_id IS NOT NULL "
             "AND NOT EXISTS (SELECT 1 FROM evaluations e "
             "WHERE e.id = u.evaluation_id)").fetchall():
-        add("orphan_use", "statement_use", uid, f"assessment {eid} is missing")
-
-    # 2. bank rows without statements ----------------------------------------
-    for sid, eid, age_raw, has_eval in cur.execute(
-            "SELECT b.statement_id, b.evaluation_id, date_diff('second', "
-            "b.created_at, ?::TIMESTAMPTZ), EXISTS (SELECT 1 FROM evaluations "
-            "e WHERE e.id = b.evaluation_id) FROM statement_bank b WHERE NOT "
-            "EXISTS (SELECT 1 FROM grounded_statements g "
-            "WHERE g.id = b.statement_id)", [now]).fetchall():
-        age = _age(age_raw)
-        if not has_eval:
-            add("bank_survivor", "statement_bank", sid,
-                f"its assessment {eid} was deleted (kept by design)", age)
-        elif young(age):
-            report.skipped_young += 1
+        if origin == "bank":
+            add("orphan_use", "statement_use", uid, f"assessment {eid} is missing")
         else:
-            add("bank_without_statement", "statement_bank", sid,
-                f"assessment {eid} exists but the statement is missing", age)
+            add("bank_survivor", "statement_use", uid,
+                f"its assessment {eid} was deleted (kept by design)")
 
-    # 2b. a save that stopped part-way: the payload (written first) lists
-    # statements or bank rows the later writes never produced ----------------
-    for eid, sid, origin, age_raw, has_stmt, has_bank, has_use in cur.execute(
-            "SELECT e.id, je.value->>'id', coalesce(je.value->>'origin', "
-            "'epmc'), date_diff('second', e.created_at, ?::TIMESTAMPTZ), "
-            "EXISTS (SELECT 1 FROM grounded_statements g WHERE g.id = "
-            "je.value->>'id'), EXISTS (SELECT 1 FROM statement_bank b WHERE "
-            "b.statement_id = je.value->>'id'), EXISTS (SELECT 1 FROM "
-            "statement_use u WHERE u.id = je.value->>'id') FROM evaluations e, "
-            "json_each(e.payload::JSON, '$.statements') je "
-            "WHERE je.value->>'id' IS NOT NULL", [now]).fetchall():
-        if has_use and has_stmt and (has_bank or origin == "bank"):
-            continue
+    # 2. the reuse index against the uses --------------------------------------
+    for sid, eid, age_raw in cur.execute(
+            "SELECT b.statement_id, b.evaluation_id, date_diff('second', "
+            "b.created_at, ?::TIMESTAMPTZ) FROM statement_bank b WHERE NOT "
+            "EXISTS (SELECT 1 FROM statement_use u WHERE u.id = b.statement_id)",
+            [now]).fetchall():
         age = _age(age_raw)
         if young(age):
             report.skipped_young += 1
             continue
-        if not has_use:
-            add("use_missing", "statement_use", sid,
-                f"assessment {eid} lists it but it was never stored", age)
-        if not has_stmt:
-            add("statement_missing", "grounded_statements", sid,
-                f"assessment {eid} lists it but it was never stored", age)
-        elif not (has_bank or origin == "bank"):
-            add("bank_missing", "statement_bank", sid,
-                f"statement of assessment {eid} has no bank row", age)
+        add("bank_without_statement", "statement_bank", sid,
+            f"assessment {eid}: the use it indexes is missing", age)
+    for uid, eid, age_raw in cur.execute(
+            "SELECT u.id, u.evaluation_id, date_diff('second', e.created_at, "
+            "?::TIMESTAMPTZ) FROM statement_use u JOIN evaluations e ON e.id = "
+            "u.evaluation_id WHERE u.origin <> 'bank' AND NOT EXISTS (SELECT 1 "
+            "FROM statement_bank b WHERE b.statement_id = u.id)",
+            [now]).fetchall():
+        age = _age(age_raw)
+        if young(age):
+            report.skipped_young += 1
+            continue
+        add("bank_missing", "statement_bank", uid,
+            f"statement of assessment {eid} has no bank row", age)
+
     # 3. links to nothing -----------------------------------------------------
     for eid, pid, age_raw in cur.execute(
             "SELECT ep.evaluation_id, ep.project_id, date_diff('second', "
@@ -390,8 +349,7 @@ def _repair(store, report: ReconcileReport, *, move_orphans: bool,
             ok = cur.execute("SELECT count(*) FROM evaluation_projects WHERE "
                              "evaluation_id = ?", [f.id]).fetchone()[0]
             f.action = "relinked" if ok else "no origin project to link to"
-        elif (f.kind in ("statement_missing", "bank_missing", "use_missing")
-              and "complete_saves" in rules):
+        elif f.kind == "bank_missing" and "complete_saves" in rules:
             eid = _assessment_of(cur, f)
             record = store.get_evaluation(eid) if eid else None
             if record is None:
@@ -402,23 +360,6 @@ def _repair(store, report: ReconcileReport, *, move_orphans: bool,
         elif f.kind == "orphan_use" and move_orphans:
             cur.execute("DELETE FROM statement_use WHERE id = ?", [f.id])
             f.action = "deleted"
-        elif f.kind == "orphan_statement" and move_orphans:
-            if not cur.execute(
-                    "SELECT count(*) FROM duckdb_tables() WHERE table_name = "
-                    "'orphan_statements'").fetchone()[0]:
-                raise ReconcileError(
-                    "moving orphan statements needs the split layout "
-                    "(table orphan_statements)")
-            cur.execute(
-                "INSERT OR IGNORE INTO orphan_statements (id, evaluation_id, "
-                "subject_kind, subject_id, consideration, status, payload, "
-                "public_id, moved_at, reason) SELECT id, evaluation_id, "
-                "subject_kind, subject_id, consideration, status, payload, "
-                "public_id, ?, 'parent assessment missing' FROM "
-                "grounded_statements WHERE id = ?",
-                [datetime.now(timezone.utc), f.id])
-            cur.execute("DELETE FROM grounded_statements WHERE id = ?", [f.id])
-            f.action = "moved"
         if f.action:
             done += 1
             log.info("reconcile repair: %s %s %s -> %s", f.kind, f.table,
@@ -435,8 +376,8 @@ def _repair(store, report: ReconcileReport, *, move_orphans: bool,
 
 
 def _assessment_of(cur, f: Finding) -> str | None:
-    """The assessment named in a statement_missing / bank_missing finding (its
-    detail starts 'assessment <id> ...' or ends 'of assessment <id> has ...')."""
+    """The assessment named in a bank_missing finding (its detail reads
+    'statement of assessment <id> has no bank row')."""
     import re
     m = re.search(r"assessment ([0-9A-Za-z-]+)", f.detail)
     return m.group(1) if m else None

@@ -54,50 +54,51 @@ def test_a_clean_store_is_consistent(store):
     assert rec.assert_consistent(store, min_age_s=0).consistent
 
 
-def test_orphan_statement_is_found_and_never_auto_deleted(store):
-    store.conn.execute(
-        "INSERT INTO grounded_statements (id,evaluation_id,subject_kind,"
-        "subject_id,consideration,status,payload,public_id) VALUES "
-        "('orph','gone','ker','1','plausibility','pending','{}','X1')")
+def _orphan_copy(store):
+    """A reused copy whose assessment is gone."""
+    from backend.models import StatementStatus
+    import uuid
+    origin = store.get_statements("e1")[0]
+    seed = origin.model_copy(update={
+        "id": str(uuid.uuid4()), "evaluation_id": "gone", "origin": "bank",
+        "status": StatementStatus.PENDING, "reused_from_statement_id": origin.id})
+    from backend.store import statement_model
+    statement_model.write_use(store.conn, seed, subject_kind="ker", subject_id="1")
+    return seed.id
+
+
+def test_orphan_copy_is_found_and_never_auto_deleted(store):
+    uid = _orphan_copy(store)
     r = rec.reconcile(store, min_age_s=0)
-    assert r.counts["orphan_statement"] == 1
+    assert r.counts["orphan_use"] == 1
     r2 = rec.reconcile(store, min_age_s=0, mode="repair")
     assert store.conn.execute(
-        "SELECT count(*) FROM grounded_statements WHERE id='orph'"
-    ).fetchone()[0] == 1
-    assert all(f.action == "" for f in r2.findings if f.kind == "orphan_statement")
+        "SELECT count(*) FROM statement_use WHERE id=?", [uid]).fetchone()[0] == 1
+    assert all(f.action == "" for f in r2.findings if f.kind == "orphan_use")
 
 
-def test_orphan_statement_can_be_moved_in_the_split_layout(store):
-    store.conn.execute(
-        "INSERT INTO grounded_statements (id,evaluation_id,subject_kind,"
-        "subject_id,consideration,status,payload,public_id) VALUES "
-        "('orph','gone','ker','1','plausibility','pending','{}','X1')")
-    if not store._split:
-        with pytest.raises(rec.ReconcileError):
-            rec.reconcile(store, min_age_s=0, mode="repair", move_orphans=True)
-        return
+def test_orphan_copy_is_deleted_on_request(store):
+    uid = _orphan_copy(store)
     r = rec.reconcile(store, min_age_s=0, mode="repair", move_orphans=True)
-    assert [f.action for f in r.findings if f.kind == "orphan_statement"] == ["moved"]
+    assert [f.action for f in r.findings if f.kind == "orphan_use"] == ["deleted"]
     assert store.conn.execute(
-        "SELECT count(*) FROM grounded_statements WHERE id='orph'"
-    ).fetchone()[0] == 0
-    assert store.conn.execute(
-        "SELECT reason FROM orphan_statements WHERE id='orph'").fetchone()[0]
+        "SELECT count(*) FROM statement_use WHERE id=?", [uid]).fetchone()[0] == 0
     assert rec.reconcile(store, min_age_s=0).consistent
-    again = rec.reconcile(store, min_age_s=0, mode="repair", move_orphans=True)
-    assert again.repaired == 0
+    assert rec.reconcile(store, min_age_s=0, mode="repair",
+                         move_orphans=True).repaired == 0
 
 
-def test_bank_without_statement_and_the_survivor_difference(store):
+def test_bank_row_without_its_use_is_reported(store):
     sid = store.get_statements("e1")[0].id
-    store.conn.execute("DELETE FROM grounded_statements WHERE id=?", [sid])
+    store.conn.execute("DELETE FROM statement_use WHERE id=?", [sid])
     r = rec.reconcile(store, min_age_s=0)
-    assert r.counts["bank_without_statement"] == 1
-    # Admin delete (child first) keeps the bank: survivors, by design.
+    assert r.counts["bank_without_statement"] == 1 and not r.consistent
+
+
+def test_the_uses_of_a_deleted_assessment_are_survivors_not_defects(store):
+    # Admin delete (child first) keeps what the run grounded, by design.
     store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id='e1'")
-    store.conn.execute("DELETE FROM statement_use WHERE evaluation_id='e1'")
-    store.conn.execute("DELETE FROM grounded_statements WHERE evaluation_id='e1'")
+    store.conn.execute("DELETE FROM statement_use WHERE evaluation_id='e1' AND origin='bank'")
     store.conn.execute("DELETE FROM evaluations WHERE id='e1'")
     r = rec.reconcile(store, min_age_s=0)
     assert r.counts.get("bank_without_statement", 0) == 0
@@ -108,6 +109,8 @@ def test_bank_without_statement_and_the_survivor_difference(store):
                   move_orphans=True)
     assert store.conn.execute(
         "SELECT count(*) FROM statement_bank").fetchone()[0] == 2
+    assert store.conn.execute(
+        "SELECT count(*) FROM statement_use").fetchone()[0] == 2
 
 
 def test_dangling_links_and_items_are_found_and_removed(store):
@@ -162,7 +165,7 @@ def test_unlinked_assessment_is_reported_and_relinkable(store):
 def test_young_rows_are_skipped(store):
     store.conn.execute("DELETE FROM evaluation_projects WHERE evaluation_id='e1'")
     sid = store.get_statements("e1")[0].id
-    store.conn.execute("DELETE FROM grounded_statements WHERE id=?", [sid])
+    store.conn.execute("DELETE FROM statement_use WHERE id=?", [sid])
     earlier = datetime.now(timezone.utc) - timedelta(days=30)
     r = rec.reconcile(store, min_age_s=3600, now=earlier)
     assert r.consistent and r.skipped_young >= 2
@@ -232,22 +235,23 @@ def test_an_interrupted_save_is_reported_and_completed(store, monkeypatch):
         " added_at, added_by) VALUES ('e9', ?, now(), NULL)", [store.pid])
     r = rec.reconcile(store, min_age_s=0)
     kinds = _kinds(r)
-    assert kinds.get("statement_missing") == 1, kinds
     assert kinds.get("bank_missing") == 1, kinds
     assert not r.consistent
     with pytest.raises(rec.ReconcileFailed):
         rec.assert_consistent(store, min_age_s=0)
-    # default repair leaves it; the opt-in rule completes it from the payload
+    # default repair leaves it; the opt-in rule completes the bank row
     rec.reconcile(store, min_age_s=0, mode="repair")
     assert not rec.reconcile(store, min_age_s=0).consistent
     out = rec.reconcile(store, min_age_s=0, mode="repair",
                         repair={"complete_saves"})
-    assert {f.action for f in out.findings
-            if f.kind in ("statement_missing", "bank_missing")} == {"completed"}
+    assert {f.action for f in out.findings if f.kind == "bank_missing"} == {"completed"}
     assert rec.reconcile(store, min_age_s=0).consistent
-    n = store.conn.execute("SELECT count(*) FROM grounded_statements WHERE "
-                           "evaluation_id='e9'").fetchone()[0]
-    assert n == 3
+    # The third statement never reached the store; only saving the record again
+    # (the job's resume path) brings it in.
+    assert len(store.get_statements("e9")) == 2
+    store.save_evaluation(rec_, project_id=store.pid)
+    assert len(store.get_statements("e9")) == 3
+    assert rec.reconcile(store, min_age_s=0).consistent
 
 
 def test_a_reused_statement_needs_no_bank_row(store):

@@ -182,7 +182,7 @@ def test_a_backup_refuses_while_a_writer_holds_the_gate(store, tmp_path):
 
 def test_backup_and_restore_round_trip(store, tmp_path, monkeypatch):
     res = bs.backup_set(store, str(tmp_path / "bk"))
-    before = {t: _count(store, t) for t in ("evaluations", "grounded_statements",
+    before = {t: _count(store, t) for t in ("evaluations", "statement_use",
                                             "statement_bank", "users")}
     # later changes that the restore must undo
     store.save_evaluation(_record("e2", "200", statements=[_stmt("e2")]),

@@ -507,40 +507,6 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `system_override_quote` | VARCHAR | the exact sentence that shows that other system |
 | `created_at` | TIMESTAMP WITH TIME ZONE | when the item was stored |
 
-### `grounded_statements`
-
-| column | type | description |
-|---|---|---|
-| `id` | VARCHAR | Primary key of one grounded statement. |
-| `evaluation_id` | VARCHAR | the KER assessment, when there is one |
-| `subject_kind` | VARCHAR | 'ker' | 'ke' |
-| `subject_id` | VARCHAR | the KER id or the KE id |
-| `consideration` | VARCHAR | Which rubric consideration the statement speaks to. |
-| `status` | VARCHAR | pending, accepted or rejected. |
-| `payload` | JSON | full GroundedStatement JSON |
-| `public_id` | VARCHAR | readable, reuse-stable code (statement_ids) |
-| `source_licence` | VARCHAR | Licence of the source paper when the statement was grounded (CC0, PD, CC BY, ...); UNKNOWN for older rows. A full quote is released only for CC0, PD and CC BY. |
-| `source_licence_url` | VARCHAR | The licence URL the metadata gave for the source paper, when there was one. |
-| `licence_checked_at` | TIMESTAMP WITH TIME ZONE | When the licence was read. |
-| `quote_sha256` | VARCHAR | SHA-256 of the normalised quote (NFC, whitespace collapsed), for re-checking it against the paper. |
-| `context_sha256` | VARCHAR | SHA-256 of the normalised paragraph the quote sits in. |
-| `quote_offsets` | VARCHAR | The quote's character offsets in that paragraph, as start:end. |
-
-### `orphan_statements`
-
-| column | type | description |
-|---|---|---|
-| `id` | VARCHAR | Primary key of the parked statement. |
-| `evaluation_id` | VARCHAR | The assessment the statement used to belong to. |
-| `subject_kind` | VARCHAR | Whether the subject was a relationship or a key event. |
-| `subject_id` | VARCHAR | The relationship or key event it was about. |
-| `consideration` | VARCHAR | The consideration the statement was filed under. |
-| `status` | VARCHAR | The statement's status when it was parked. |
-| `payload` | JSON | The full statement as it was stored. |
-| `public_id` | VARCHAR | The readable statement code. |
-| `moved_at` | TIMESTAMP WITH TIME ZONE | When reconciliation parked it. |
-| `reason` | VARCHAR | Why it was parked. |
-
 ### `paper`
 
 | column | type | description |
@@ -557,6 +523,17 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 | `design_paragraph` | INTEGER | Index of the paragraph that holds that sentence. |
 | `checked_at` | TIMESTAMP WITH TIME ZONE | When the design was assigned or last confirmed. |
 
+### `source_relations`
+
+| column | type | description |
+|---|---|---|
+| `pmcid_a` | VARCHAR | the first paper (the citing or preprint paper for those kinds) |
+| `pmcid_b` | VARCHAR | the second paper |
+| `kind` | VARCHAR | cites, preprint_of, same_dataset, same_group, or none (looked at, nothing found) |
+| `evidence` | VARCHAR | a short plain reason, for example the shared accession |
+| `source` | VARCHAR | where the fact came from: europepmc |
+| `fetched_at` | TIMESTAMP WITH TIME ZONE | when the pair was fetched |
+
 ### `statement`
 
 | column | type | description |
@@ -571,28 +548,14 @@ Statements and the validation votes cast on them (`user_validations`). Shareable
 
 | column | type | description |
 |---|---|---|
-| `statement_id` | VARCHAR | The statement this bank row is about. |
-| `evaluation_id` | VARCHAR | The assessment the statement came from. |
-| `ker_id` | VARCHAR | The relationship the statement speaks to. |
-| `upstream_title` | VARCHAR | Title of the upstream key event. |
-| `downstream_title` | VARCHAR | Title of the downstream key event. |
-| `consideration` | VARCHAR | Which rubric consideration it speaks to. |
-| `claim` | VARCHAR | The claim the statement makes. |
-| `supports` | BOOLEAN | Derived from the stance in the payload: true when the stance is supports; false for contradicts and context. |
-| `study_type` | VARCHAR | The kind of study the passage comes from. |
-| `pmcid` | VARCHAR | The paper the statement was extracted from. |
+| `statement_id` | VARCHAR | The use the bank row indexes: the id of a statement_use row, and the id votes are cast under. |
+| `evaluation_id` | VARCHAR | The assessment that grounded the statement. |
+| `ker_id` | VARCHAR | The relationship the statement was grounded for; decides who may reuse it. |
+| `upstream_title` | VARCHAR | Title of the upstream key event, for the mechanism match. |
+| `downstream_title` | VARCHAR | Title of the downstream key event, for the mechanism match. |
 | `mechanism` | VARCHAR | KER mechanism rationale (for similarity match) |
 | `validation_status` | VARCHAR | Where the statement stands after review: a cache written only by refresh_bank_status from the votes and admin_override. |
-| `payload` | JSON | full GroundedStatement JSON (carries the span) |
 | `created_at` | TIMESTAMP WITH TIME ZONE | When the bank row was written. |
-| `public_id` | VARCHAR | readable code, stable across reuse |
-| `pmid` | VARCHAR | so the bank can link straight to PubMed |
-| `source_licence` | VARCHAR | Licence of the source paper when the statement was grounded (CC0, PD, CC BY, ...); UNKNOWN for older rows. A full quote is released only for CC0, PD and CC BY. |
-| `source_licence_url` | VARCHAR | The licence URL the metadata gave for the source paper, when there was one. |
-| `licence_checked_at` | TIMESTAMP WITH TIME ZONE | When the licence was read. |
-| `quote_sha256` | VARCHAR | SHA-256 of the normalised quote (NFC, whitespace collapsed), for re-checking it against the paper. |
-| `context_sha256` | VARCHAR | SHA-256 of the normalised paragraph the quote sits in. |
-| `quote_offsets` | VARCHAR | The quote's character offsets in that paragraph, as start:end. |
 | `admin_override` | VARCHAR | An administrator's ruling (accepted or rejected) that wins over the votes; empty when the votes decide. Every change is in the admin audit. |
 
 ### `statement_embedding`
