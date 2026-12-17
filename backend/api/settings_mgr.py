@@ -488,6 +488,11 @@ def _segmenter_version():
     return segmenter_version()
 
 
+def _caller_key() -> str:
+    from backend.api.caller_key import CURRENT_API_KEY
+    return CURRENT_API_KEY.get()
+
+
 def settings_status() -> dict[str, Any]:
     s = load_settings()
     snap = _AOPWIKI_SNAPSHOT_PATH
@@ -512,6 +517,9 @@ def settings_status() -> dict[str, Any]:
         "aopwiki_snapshot_mtime": datetime.fromtimestamp(snap.stat().st_mtime, tz=timezone.utc).isoformat() if snap.exists() else None,
         "aopwiki_snapshot_release": (_read_snapshot_meta() or {}).get("release"),
         "is_configured": is_configured(),
+        # The caller's own key (this session's or saved) is in force, so
+        # their runs do not need the installation key. Only the fact.
+        "caller_key_set": bool(_caller_key()),
         #: None when pysbd is missing; runs are refused in that state.
         "sentence_segmenter": _segmenter_version(),
         # Effective cap values (user-saved or recommended defaults)

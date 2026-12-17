@@ -50,7 +50,7 @@ function session(over: Partial<SessionState> = {}): SessionState {
     setProject: () => undefined, refresh: async () => undefined, signOut: async () => undefined, ...over }
 }
 
-function mount(s: Summary, sess = session()) {
+function mount(s: Summary, sess = session(), extra: Record<string, unknown> = {}) {
   get.mockImplementation((url: string) => {
     if (url.endsWith('/summary')) return Promise.resolve({ data: s })
     if (url === '/api/annotate/ontologies') return Promise.resolve({ data: { ontologies: [{ id: 'GO', loaded: true }] } })
@@ -58,11 +58,32 @@ function mount(s: Summary, sess = session()) {
   })
   const cb = { onBack: vi.fn(), onSettings: vi.fn(), onNewKer: vi.fn(), onAssembleAop: vi.fn(),
     onOpenAop: vi.fn(), onOpenEvaluation: vi.fn(), onJob: vi.fn() }
-  render(<ProjectConsole projectId="p1" session={sess} {...cb} />)
+  render(<ProjectConsole projectId="p1" session={sess} {...cb} {...extra} />)
   return cb
 }
 
-beforeEach(() => { get.mockReset(); patch.mockReset() })
+const post = axios.post as unknown as ReturnType<typeof vi.fn>
+beforeEach(() => { get.mockReset(); patch.mockReset(); post.mockReset() })
+
+describe('reassess is gated on a key', () => {
+  it('without a key the gate holds the run: nothing is posted', async () => {
+    const beforeStart = vi.fn()   // never calls go(): the key step opened instead
+    mount(summary(), session(), { beforeStart })
+    await screen.findByRole('heading', { name: 'Liver study' })
+    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: 'Reassess' }))
+    expect(beforeStart).toHaveBeenCalledOnce()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('with a key the run is posted and the job opened', async () => {
+    post.mockResolvedValue({ data: { job_id: 'j1' } })
+    const cb = mount(summary(), session(), { beforeStart: (go: () => void) => go() })
+    await screen.findByRole('heading', { name: 'Liver study' })
+    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: 'Reassess' }))
+    await waitFor(() => expect(cb.onJob).toHaveBeenCalledWith('j1'))
+    expect(post).toHaveBeenCalledWith('/api/evaluation/ev1/reassess')
+  })
+})
 
 describe('the project console page', () => {
   it('shows the header facts', async () => {

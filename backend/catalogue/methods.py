@@ -84,6 +84,7 @@ def set_emod_fields(conn, method_id: str, fields: dict) -> dict:
         _check("m2a_study_type", fields["study_type"], "study_type")
     if fields.get("authority"):
         auth._check(fields["authority"])
+        auth.refuse_on_method(fields["authority"])
     if fields.get("biological_action"):
         _check_biological_action(fields["biological_action"])
     sets, params = [], []
@@ -206,6 +207,7 @@ def record_observation(conn, method_id: str, ke_id: str, *,
     _check("catalogue_status", status, "status")
     _check_biological_action(direction)
     auth._check(authority)
+    auth.refuse_on_method(authority)
     conn.execute(
         "INSERT OR REPLACE INTO method_ke_link "
         "(method_id, ke_id, relation, quote, paragraph_id, source_pmcid, "

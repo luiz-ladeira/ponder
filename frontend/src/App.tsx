@@ -20,6 +20,7 @@ import EvidencePanel, { AnchorsProvider, clampEvidenceWidth, useAnchors } from '
 import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry } from './components/SideNav'
 import PromptManagerPanel from './components/PromptManagerPanel'
 import SetupWizard from './components/SetupWizard'
+import KeyStep from './components/KeyStep'
 import AboutPanel from './components/AboutPanel'
 import LandingPage from './components/LandingPage'
 import ExplorerPage from './components/ExplorerPage'
@@ -45,7 +46,7 @@ const PROBE_MAX_RETRIES = 4
 // assessment app proper only opens once a project has been chosen, which is
 // why 'landing' is gone: the console IS the landing place for a signed-in
 // user, and the public page is a separate screen entirely.
-type View = 'loading' | 'setup' | 'console' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
+type View = 'loading' | 'console' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
 
 interface SettingsStatus {
   llm_provider?: 'anthropic'
@@ -57,6 +58,8 @@ interface SettingsStatus {
   aopwiki_snapshot_mtime: string | null
   aopwiki_snapshot_release: string | null
   is_configured: boolean
+  /** The caller's own key (session or saved) is in force. */
+  caller_key_set?: boolean
   cap_max_articles?: number
   cap_max_full_text?: number
   cap_max_stmts_per_key?: number
@@ -101,9 +104,11 @@ export default function App() {
   // attempt number, so the second failure can point at the developer.
   const [jobRequest, setJobRequest] = useState<Record<string, unknown> | null>(null)
   const [jobAttempt, setJobAttempt] = useState(1)
-  const [settingsIsReopen, setSettingsIsReopen] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [showPlatform, setShowPlatform] = useState(false)
+  // Set while the key step stands in front of an assessment the user is
+  // starting; `go` is what they were starting, run once a key is in place.
+  const [keyGate, setKeyGate] = useState<{ go: () => void } | null>(null)
   // The build-status card is addressed to whoever decides what gets built
   // next, not to an assessor: a list of unfinished surfaces tells a curator
   // nothing they can act on. The count is read from FEATURES and stated in
@@ -146,9 +151,8 @@ export default function App() {
       // press Assess inside that window and the job view appeared and was
       // immediately replaced by the console — a blink straight back to the
       // screen you just left, with the run going on invisibly behind it.
-      setView((current) => (current === 'loading'
-        ? (r.data.is_configured ? 'console' : 'setup')
-        : current))
+      // Always the console: keys are asked for when an assessment starts.
+      setView((current) => (current === 'loading' ? 'console' : current))
     }).catch((e) => {
       if (stopped) return
       if (probeTry < PROBE_MAX_RETRIES) {
@@ -206,21 +210,6 @@ export default function App() {
     )
   }
 
-  if (view === 'setup' && settingsStatus) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ flex: 1 }}>
-          <SetupWizard
-            status={settingsStatus}
-            onComplete={() => { setSettingsIsReopen(false); setView('console') }}
-            isReopen={settingsIsReopen}
-          />
-        </div>
-        <Footer />
-      </div>
-    )
-  }
-
   // Reset to the session-configuration screen for a fresh KER, clearing state.
   // KER-page contents for the left panel: AOP-Wiki order, only topics produced.
   const toc: TocEntry[] = KER_PAGE_TOC.flatMap((e): TocEntry[] => {
@@ -229,11 +218,47 @@ export default function App() {
     return [{ key: e.key, label: TOPIC_LABELS[e.key] || e.key, indent: e.indent }]
   })
 
-  const startNewKer = () => {
+  // Starting an assessment needs a key: the caller's own (this session or
+  // saved) or the installation's. Read fresh, because the user may have just
+  // set one from the account menu. Browsing never goes through here. If the
+  // status cannot be read the start proceeds and the backend gives the reason.
+  const withKeys = async (go: () => void) => {
+    let status = settingsStatus
+    try {
+      status = (await axios.get('/api/settings/status')).data
+      setSettingsStatus(status)
+    } catch { /* fall through */ }
+    if (!status || status.is_configured || status.caller_key_set) go()
+    else setKeyGate({ go })
+  }
+
+  const startNewKer = () => void withKeys(() => {
     setEvalId(null)
     setJobId(null)
     setView('entry')
     navigate('ker')
+  })
+
+  if (keyGate && settingsStatus) {
+    const proceed = () => { const { go } = keyGate; setKeyGate(null); go() }
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flex: 1 }}>
+          {isAdmin ? (
+            <SetupWizard status={settingsStatus} onComplete={proceed} />
+          ) : (
+            <KeyStep session={session} onSaved={proceed} />
+          )}
+          <div style={{ textAlign: 'center', padding: 12 }}>
+            <button onClick={() => setKeyGate(null)}
+              style={{ background: 'none', border: 'none', color: '#6b7178', cursor: 'pointer', textDecoration: 'underline' }}>
+              Not now
+            </button>
+          </div>
+        </div>
+        <Footer />
+      </div>
+    )
   }
 
   // #/project/<id> is that project's console, #/project/<id>/settings its
@@ -257,7 +282,7 @@ export default function App() {
         onBack={() => { setView('console'); navigate('console') }}
         onSettings={(id) => navigate('project', [id, 'settings'])}
         onNewKer={startNewKer}
-        onAssembleAop={() => { setView('entry'); navigate('aop') }}
+        onAssembleAop={() => void withKeys(() => { setView('entry'); navigate('aop') })}
         onOpenAop={(id) => {
           localStorage.setItem(aopOpenKey(pid), id)
           setView('entry'); navigate('aop')
@@ -268,6 +293,8 @@ export default function App() {
         onJob={(jid) => {
           setJobId(jid); setJobRequest(null); setJobAttempt(1); setView('job'); navigate('ker')
         }}
+        beforeStart={(go) => void withKeys(go)}
+        onOpenMethod={(mid) => { setView('console'); navigate('console', ['methods', mid]) }}
       />
     )
   }
@@ -346,6 +373,7 @@ export default function App() {
               rights={session.rights}
               may={session.may}
               navWidth={navWidth}
+              beforeStart={(go) => void withKeys(go)}
               onLeave={() => { navigate('ker'); setView(evalId ? 'evaluation' : 'entry') }}
             />
           ) : (
@@ -377,7 +405,7 @@ export default function App() {
             onDestination={(d) => {
               if (d === 'settings') {
                 axios.get('/api/settings/status').then(r => {
-                  setSettingsStatus(r.data); setSettingsIsReopen(true); setView('settings')
+                  setSettingsStatus(r.data); setView('settings')
                 })
               } else {
                 setView(d)
@@ -416,7 +444,7 @@ export default function App() {
             )}
             {view === 'evaluation' && evalId && (
               <ErrorBoundary>
-                <EvaluationPanel evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
+                <EvaluationPanel beforeStart={(go) => void withKeys(go)} evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
               </ErrorBoundary>
             )}
             {view === 'prompts' && (
@@ -429,7 +457,7 @@ export default function App() {
                 embedded
                 status={settingsStatus}
                 isReopen
-                onComplete={() => { setSettingsIsReopen(false); setView(evalId ? 'evaluation' : 'entry') }}
+                onComplete={() => { setView(evalId ? 'evaluation' : 'entry') }}
               />
             )}
             {view === 'database' && (

@@ -43,6 +43,23 @@ def _check(value: str) -> str:
     return value
 
 
+class ForbiddenAuthority(ValueError):
+    """An authority a method row may never carry."""
+
+
+def refuse_on_method(value: str | None) -> None:
+    """A method row, and its link to a key event, is never ``aopwiki_authoritative``.
+
+    AOP-Wiki supplies key-event structure only (ids, titles, adjacency, level);
+    it publishes no method, so Ponder has nothing of the wiki's to report on a
+    method row. The value stays on the ladder for other kinds of row.
+    """
+    if (value or "").strip() == "aopwiki_authoritative":
+        raise ForbiddenAuthority(
+            "a method row or its key-event link is never aopwiki_authoritative: "
+            "AOP-Wiki supplies key-event structure, not methods")
+
+
 def rank(value: str) -> int:
     """Position on the ladder; lower is stronger."""
     return LADDER.index(_check(value))

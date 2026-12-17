@@ -221,7 +221,7 @@ const OVERRIDE_KEY: Record<string, string> = {
   'Quantitative Understanding': 'quantitative_understanding',
 }
 
-export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKerLoaded, rights, may }: {
+export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKerLoaded, rights, may, beforeStart }: {
   evalId: string
   section: Section
   /**
@@ -238,6 +238,8 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   onTopicsLoaded?: (keys: string[]) => void
   /** Reports the open KER so the left panel can name it. */
   onKerLoaded?: (info: { title: string; subtitle?: string; wikiUrl?: string | null }) => void
+  /** Gate for starting a model run: runs go() once a key is in place. */
+  beforeStart?: (go: () => void) => void
 }) {
   const [eval_, setEval] = useState<EvalData | null>(null)
   const [statements, setStatements] = useState<Statement[]>([])
@@ -338,7 +340,11 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
     }
   }
 
-  async function handleReassess() {
+  function handleReassess() {
+    (beforeStart ?? ((go) => go()))(() => void runReassess())
+  }
+
+  async function runReassess() {
     setReassessing(true)
     try {
       setReassessStep({})

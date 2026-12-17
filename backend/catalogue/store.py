@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from backend.catalogue.authority import refuse_on_method
 from backend.catalogue.method_ids import allocate_method_id, new_method_id
 from backend.store.catalogue_db import ensure_catalogue_tables
 
@@ -73,6 +74,7 @@ def add_method(conn, row: dict) -> dict:
     default of ``approved`` would make the curation step optional in practice.
     """
     ensure_catalogue_tables(conn)
+    refuse_on_method(row.get("authority"))
     _require_provenance(row)
     method_id = row.get("id") or new_method_id()
     kind = row.get("method_kind") or "other"

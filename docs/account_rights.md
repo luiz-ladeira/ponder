@@ -72,13 +72,13 @@ Their **email address** is not in that list: it is the login handle, so only a s
 |---|---:|---|
 | `public` | 9 | `GET /auth/mode`, `GET /auth/orcid/callback` … |
 | `signed_in` | 4 | `GET /auth/me`, `GET /auth/pending-status` … |
-| `read` | 19 | `GET /aop/{aop_eval_id}`, `GET /aop/{aop_eval_id}/assessment` … |
+| `read` | 20 | `GET /aop/{aop_eval_id}`, `GET /aop/{aop_eval_id}/assessment` … |
 | `export` | 16 | `GET /aop/{aop_eval_id}/aopwiki.zip`, `GET /aop/{aop_eval_id}/report` … |
 | `validate` | 7 | `DELETE /projects/{project_id}/items/{kind}/{item_id}/notes/{note_id}`, `DELETE /projects/{project_id}/items/{kind}/{item_id}/terms/{curie}` … |
 | `assess` | 19 | `DELETE /aop/{aop_eval_id}/ke/{ke_id}`, `DELETE /aop/{aop_eval_id}/ker/{ker_id}` … |
 | `administer` | 8 | `PATCH /aop/{aop_eval_id}/visibility`, `PATCH /authored/ke/{authored_id}/visibility` … |
 | `admin` | 31 | `DELETE /admin/evaluations/{eval_id}`, `DELETE /admin/kers/{ker_id}` … |
-| `approved` | 48 | `GET /annotate/ontologies`, `GET /annotate/suggest` … |
+| `approved` | 50 | `GET /annotate/ontologies`, `GET /annotate/suggest` … |
 | `integrity` | 4 | `GET /admin/reconcile`, `POST /admin/backup` … |
 
-Total classified: **165 routes**. A route absent from the table is refused with a 500 naming itself, so a new endpoint cannot be served unclassified.
+Total classified: **168 routes**. A route absent from the table is refused with a 500 naming itself, so a new endpoint cannot be served unclassified.

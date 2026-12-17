@@ -13,6 +13,7 @@ import { aopReportHref, aopWikiZipHref } from '../aop/api'
 import AnnotationDrawer, { type ItemKind } from './AnnotationDrawer'
 import AopEditPanel, { type AuthoredEntity } from './aop/AopEditPanel'
 import ExportMenu from './ExportMenu'
+import ProjectMethods from './ProjectMethods'
 import { VisibilityBadge, VisibilityControl, type ProjectVisibility } from './ProjectAopControls'
 import SidePanel from './SidePanel'
 
@@ -66,7 +67,7 @@ const chip = { display: 'inline-block', padding: '1px 7px', borderRadius: 10,
   border: `1px solid ${RULE}`, background: '#fbfbfa', fontSize: 11.5 } as const
 
 export default function ProjectConsole({ projectId, session, onBack, onSettings, onNewKer,
-  onAssembleAop, onOpenAop, onOpenEvaluation, onJob }: {
+  onAssembleAop, onOpenAop, onOpenEvaluation, onJob, onOpenMethod, beforeStart }: {
   projectId?: string
   session: SessionState
   onBack: () => void
@@ -77,6 +78,10 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
   onOpenAop: (aopEvalId: string) => void
   onOpenEvaluation: (evalId: string) => void
   onJob: (jobId: string) => void
+  /** Open a method in the console's Methods tab. */
+  onOpenMethod?: (publicId: string) => void
+  /** Gate for starting a model run: runs go() once a key is in place. */
+  beforeStart?: (go: () => void) => void
 }) {
   const [data, setData] = useState<Summary | null>(null)
   const [error, setError] = useState('')
@@ -144,10 +149,12 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
       case 'run': return kind === 'aop' ? onOpenAop(row.id) : onNewKer()
       case 'reassess':
         if (kind === 'aop') return onOpenAop(row.id)   // the workspace re-derives it
-        try {
-          const r = await axios.post(`/api/evaluation/${encodeURIComponent(row.id)}/reassess`)
-          return onJob(String(r.data?.job_id))
-        } catch (e) { return setError(apiError(e)) }
+        return (beforeStart ?? ((go) => go()))(async () => {
+          try {
+            const r = await axios.post(`/api/evaluation/${encodeURIComponent(row.id)}/reassess`)
+            onJob(String(r.data?.job_id))
+          } catch (e) { setError(apiError(e)) }
+        })
       case 'review': case 'visualise':
         return kind === 'aop' ? onOpenAop(row.id) : ev ? onOpenEvaluation(ev) : undefined
       case 'annotate': return setAnnotating({ kind, row })
@@ -282,6 +289,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
       {table('AOPs', 'aop', data.aops)}
       {table('KERs', 'ker', data.kers)}
       {table('KEs', 'ke', data.kes)}
+      <ProjectMethods projectId={project.id} onOpenMethod={onOpenMethod} />
 
       {annotating && (
         <AnnotationDrawer projectId={project.id} kind={annotating.kind as ItemKind}

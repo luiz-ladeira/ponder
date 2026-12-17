@@ -1,0 +1,54 @@
+/**
+ * The key step for a signed-in user who is not an administrator, shown when
+ * they start an assessment and have no key. The installation's keys are an
+ * administrator's to set, so this saves the user's own, via the same route as
+ * the account menu: for this session only, or kept for next time.
+ */
+import axios from 'axios'
+import { useState } from 'react'
+import { apiError, type SessionState } from '../session'
+
+export default function KeyStep({ session, onSaved }: { session: SessionState; onSaved: () => void }) {
+  const [apiKey, setApiKey] = useState('')
+  const [remember, setRemember] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save() {
+    setBusy(true); setError('')
+    try {
+      await axios.post('/api/auth/api-key', { api_key: apiKey.trim(), remember })
+      await session.refresh()
+      onSaved()
+    } catch (e) { setError(apiError(e)) } finally { setBusy(false) }
+  }
+
+  return (
+    <div style={{ maxWidth: 480, margin: '4rem auto', padding: '0 1rem' }}>
+      <h1 style={{ fontSize: '1.4rem', marginBottom: 6 }}>Add your API key to start</h1>
+      <p style={{ fontSize: 14, color: '#6b7178', lineHeight: 1.5 }}>
+        An assessment calls the language model, and this installation has no shared key.
+        Your key is stored encrypted and used only for your own runs.
+        Reading projects, evidence and the catalogue never needs one.
+      </p>
+      <label htmlFor="key-step-input" style={{ display: 'block', fontSize: 13, fontWeight: 600, margin: '14px 0 6px' }}>
+        Anthropic API key
+        <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer"
+           style={{ fontSize: 11, marginLeft: 8, fontWeight: 400 }}>Get key</a>
+      </label>
+      <input id="key-step-input" type="password" autoComplete="off" placeholder="sk-ant-…"
+             value={apiKey} onChange={(e) => setApiKey(e.target.value)}
+             onKeyDown={(e) => e.key === 'Enter' && apiKey.trim() && !busy && save()}
+             style={{ width: '100%', padding: '0.6rem 0.9rem', borderRadius: 8, border: '1.5px solid #c9ccc6', fontSize: 14, boxSizing: 'border-box' }} />
+      <label style={{ display: 'flex', gap: 6, fontSize: 12.5, color: '#4b5157', marginTop: 10 }}>
+        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        Keep it for next time. Unticked, it lasts this session only.
+      </label>
+      {error && <div role="alert" style={{ marginTop: 12, padding: '8px 12px', background: '#f3d0c3', borderRadius: 6, color: '#8d3621', fontSize: 13 }}>{error}</div>}
+      <button onClick={save} disabled={busy || !apiKey.trim()}
+              style={{ marginTop: 16, width: '100%', padding: '0.65rem', borderRadius: 8, background: '#1f2328', color: 'white', border: 'none', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
+        {busy ? 'Saving…' : 'Save and continue'}
+      </button>
+    </div>
+  )
+}

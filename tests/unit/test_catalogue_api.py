@@ -8,10 +8,12 @@ which is what the factory exists for.
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from backend.api.catalogue_routes import make_catalogue_router
@@ -43,9 +45,11 @@ def _require_seed() -> None:
 
 
 class _Caller:
+    """An administrator: the routes show a member only the key events of that member's projects."""
     def __init__(self, user_id="u-7", authenticated=True):
-        self.id = user_id
+        self.id = self.user_id = user_id
         self.is_authenticated = authenticated
+        self.is_admin = True
 
 
 @pytest.fixture()
@@ -54,7 +58,24 @@ def client(tmp_path: Path):
     store = CausalityStore(str(tmp_path / "api.duckdb"))
     ensure_methods_tables(store.conn)
     seed.seed(store.conn)
+    owner = store.create_user(name="Owner", email="o@example.test", password="pw-12345678")
+    project = store.create_project(name="Mine", owner_id=owner["id"])
+    payload = json.dumps({"structure": {"title": "Cell activation",
+                                        "biological_organization_level": "Cellular"}})
+    store.conn.execute(
+        "INSERT INTO ke_evaluations (id, ke_id, version, snapshot_ver, complete, payload, "
+        "created_at) VALUES (?,?,?,?,?,?,?)",
+        ["ke-398", "398", 1, "s", True, payload, datetime.now(timezone.utc)])
+    store.conn.execute(
+        "INSERT INTO project_items (project_id, item_kind, item_id, added_at, added_by) "
+        "VALUES (?,?,?,?,?)", [project["id"], "ke_eval", "ke-398", datetime.now(timezone.utc), "x"])
     app = FastAPI()
+
+    @app.middleware("http")
+    async def _who(request: Request, call_next):
+        request.state.caller = _Caller()
+        return await call_next(request)
+
     app.include_router(make_catalogue_router(lambda: store, _Caller()))
     with TestClient(app) as test_client:
         test_client.store = store
@@ -72,7 +93,8 @@ def test_the_field_list_is_served_with_its_licence(client):
 
 def test_methods_are_listed_with_their_effective_authority(client):
     body = client.get("/catalogue/methods").json()
-    assert len(body["methods"]) == 4
+    # Only the seeded row linked to the assessed key event (398) is listed.
+    assert len(body["methods"]) == 1
     assert {m["authority"] for m in body["methods"]} == {"ponder_curated"}
 
 
@@ -112,9 +134,10 @@ def test_every_route_is_a_get():
     writes = [route for route in router.routes
               if getattr(route, "methods", None) and route.methods - {"GET", "HEAD"}]
     assert writes == []
-    # Six routes. The count is pinned deliberately: a new route on this router
-    # has to be a conscious act.
-    assert len(router.routes) == 6
+    # Nine routes. The count is pinned deliberately: a new route on this router
+    # has to be a conscious act. The Methods tab added reference-methods,
+    # explore and the project view.
+    assert len(router.routes) == 9
 
 
 def test_the_router_never_imports_the_verdict_path():

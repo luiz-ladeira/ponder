@@ -367,7 +367,7 @@ function KeysStep({ provider, apiKey, setApiKey, model, setModel,
     <div>
       <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>API Keys</h2>
       <p style={{ fontSize: 13, color: '#6b7178', marginBottom: '1.5rem' }}>
-        Keys are saved locally in <code>data/settings.json</code> and never sent anywhere except the respective APIs.
+        These are the installation&apos;s keys, shared by everyone who has none of their own. They are stored encrypted in <code>data/settings.json</code> on this server and sent only to the respective APIs. A key you set for yourself from the account menu is kept separately, in the encrypted secrets store.
       </p>
 
       <label style={{ ...labelStyle, marginTop: '1rem' }}>

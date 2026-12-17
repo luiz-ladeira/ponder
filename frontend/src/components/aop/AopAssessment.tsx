@@ -59,12 +59,14 @@ function pathwayMeta(record: { aop_id: string; version: number; snapshot_version
   }
 }
 
-export default function AopAssessment({ record, onJobStarted, onOpenKer, canAssess, canExport }: {
+export default function AopAssessment({ record, onJobStarted, onOpenKer, canAssess, canExport, beforeStart }: {
   record: AopEvaluationRecord
   onJobStarted: (jobId: string) => void
   onOpenKer: (kerId: string) => void
   canAssess: boolean
   canExport: boolean
+  /** Gate for starting a model run: runs go() once a key is in place. */
+  beforeStart?: (go: () => void) => void
 }) {
   const [recomputing, setRecomputing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -72,7 +74,9 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
   const links = record.ker_links
   const nDone = links.filter((l) => l.status === 'done').length
 
-  const recompute = async () => {
+  const recompute = () => (beforeStart ?? ((go) => go()))(() => void runRecompute())
+
+  const runRecompute = async () => {
     setRecomputing(true); setError(null)
     try {
       const jobId = await assessAop(record.id)

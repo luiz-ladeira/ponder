@@ -47,6 +47,12 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/catalogue/methods"): "approved",
     ("GET", "/catalogue/methods/{method_id}"): "approved",
     ("GET", "/catalogue/key-events/{ke_id}/methods"): "approved",
+    # The Methods tab. Every approved user reads the explorer and the reference
+    # list (D1 C); a quote is cut for a reader outside the project that assessed
+    # the key event. The project view is read through project membership.
+    ("GET", "/catalogue/reference-methods"): "approved",
+    ("GET", "/catalogue/explore"): "approved",
+    ("GET", "/catalogue/projects/{project_id}/methods"): "read",
     # ── open ──────────────────────────────────────────────────────────────
     ("GET", "/health"): "public",
     ("GET", "/docs-page"): "public",

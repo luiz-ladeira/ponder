@@ -161,6 +161,25 @@ def manifest(seed_dir: Path | None = None) -> dict:
         encoding="utf-8"))
 
 
+#: CC BY 4.0 asks that changes be indicated. The TSVs are unchanged, but a
+#: catalogue row built from them is an adaptation (D8), so it carries this
+#: second line beside the credit. The wording lives in MANIFEST.json; this is
+#: the fallback when the file cannot be read.
+ADAPTATION = ("Adapted by Ponder: workbook cells mapped to catalogue columns, "
+              "whitespace normalised, a PMID moved into a reference, and "
+              "Direction mapped to a closed value.")
+
+
+def attribution_lines() -> dict:
+    """The credit and the adaptation note shown beside a row built from the seed."""
+    try:
+        info = manifest()
+        return {"credit": info["attribution"],
+                "adaptation": info.get("adaptation") or ADAPTATION}
+    except (OSError, KeyError, ValueError):
+        return {"credit": SOURCE.get("attribution", ""), "adaptation": ADAPTATION}
+
+
 def _direction(value: str) -> str:
     head = value.strip().lower().split(" ")[0].rstrip(".,;")
     return _DIRECTIONS.get(head, "")

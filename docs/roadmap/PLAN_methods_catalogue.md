@@ -39,6 +39,12 @@ curation screen. 4: extraction from papers in the assessment run. 5: KE coverage
 | D11 | **A** | The ten counsel questions in B.10 go into `docs/licensing_decisions_2026-12-16.md` as section 10. |
 | D12 | **C** | Build all five phases in order. |
 
+#### Owner answers of 2026-12-17
+
+1. The old catalogue routes (`/catalogue/methods`, `/catalogue/methods/{id}`, `/catalogue/key-events/{ke}/methods`) follow the same rule as the Methods tab: they list only key events that a project has assessed. A row linked to no such key event is a 404.
+2. **D1 C is narrowed.** A user sees catalogue rows, and the key-event list in the user-console explorer, only for key events assessed in projects the user is a member of. An administrator sees all, as elsewhere in the app. The Methods2AOP reference list (`/catalogue/reference-methods`, links not tied to key events) stays visible to every approved user. The quote cut for readers outside the originating project stays as a second line of defence, and QL-1 (sharing off) stands.
+3. `aopwiki_authoritative` is refused on the method-to-key-event link as well as on the method row (`record_observation`).
+
 ### Decisions that were offered (kept for the record)
 
 Each row gives the options and my recommendation (**Rec**). Defaults apply if you do not answer.

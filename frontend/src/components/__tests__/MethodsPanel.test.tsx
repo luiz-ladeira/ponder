@@ -1,0 +1,222 @@
+/**
+ * The Methods tab (phase 1): render, filter, empty state, keyboard, detail,
+ * the hash route, the project section and the export.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+vi.mock('axios', () => {
+  const instance = {
+    get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn(),
+    interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
+  }
+  return { default: instance }
+})
+
+import axios from 'axios'
+import Console from '../Console'
+import MethodsPanel from '../MethodsPanel'
+import ProjectMethods from '../ProjectMethods'
+import { toCsv, type MethodRow } from '../methodsData'
+import type { SessionState, User } from '../../session'
+
+const get = axios.get as unknown as ReturnType<typeof vi.fn>
+
+const ATTRIBUTION = {
+  credit: 'Methods2AOP Extended Data (Karmaus et al.), doi:10.5281/zenodo.18400991, CC BY 4.0.',
+  adaptation: 'Adapted by Ponder: workbook cells mapped to catalogue columns.',
+}
+
+function method(over: Partial<MethodRow> = {}): MethodRow {
+  return {
+    id: 'm1', public_id: 'PM00001A', title: 'hCLAT assay', description: 'Reads CD86.',
+    method_kind: 'assay', study_type: 'in vitro', detection_technology: 'flow cytometry',
+    endpoint: 'CD86 expression', test_system: 'THP-1', test_guideline: 'OECD TG 442E',
+    authority: 'ponder_curated', quote: 'A short quote.', paragraph_id: 'methods2aop:x',
+    source_licence: 'CC-BY-4.0', seed_key: 'methods2aop:hCLAT', attribution: ATTRIBUTION,
+    links: [{ ke_id: '398', ke_title: 'Cell activation', ke_level: 'Cellular', relation: 'measures',
+              polarity: 'supports', relevance: 'indirect', status: 'confirmed', direction: 'increased' }],
+    ...over,
+  }
+}
+
+const REFERENCE = {
+  methods: [{ id: 'm1', public_id: 'PM00001A', title: 'hCLAT assay', description: '',
+              study_type: 'in vitro', detection_technology: 'flow cytometry',
+              test_guideline: 'OECD TG 442E', endpoint: 'CD86', locator: 'methods2aop:hCLAT:x',
+              authority: 'ponder_curated' }],
+  record_url: 'https://doi.org/10.5281/zenodo.18400991', attribution: ATTRIBUTION,
+}
+
+function serve(rows: MethodRow[] = [method()]) {
+  get.mockImplementation((url: string) => {
+    if (url === '/api/projects') return Promise.resolve({ data: { projects: [] } })
+    if (url === '/api/evaluations') return Promise.resolve({ data: [] })
+    if (url === '/api/catalogue/explore') {
+      return Promise.resolve({ data: {
+        methods: rows, total: rows.length,
+        facets: { levels: ['Cellular'], method_kinds: ['assay'], study_types: ['in vitro'] } } })
+    }
+    if (url === '/api/catalogue/reference-methods') return Promise.resolve({ data: REFERENCE })
+    if (url.startsWith('/api/catalogue/methods/')) {
+      return Promise.resolve({ data: {
+        method: rows[0], missing_required: [], test_systems: [], references: [],
+        links: rows[0]?.links ?? [], provenance: [{ id: 'p1', activity: 'seed', agent: 'seed', generated_at: '', note: '' }] } })
+    }
+    return Promise.resolve({ data: {} })
+  })
+}
+
+beforeEach(() => { get.mockReset(); window.location.hash = '' })
+
+describe('the Methods tab', () => {
+  it('lists the methods with their attribution and the reference list apart', async () => {
+    serve()
+    render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
+    const row = await screen.findByTestId('method-row')
+    expect(within(row).getByText('hCLAT assay')).toBeTruthy()
+    expect(within(row).getByText('KE 398')).toBeTruthy()
+    expect(within(row).getByTestId('authority-badge').textContent).toMatch(/Curated by a named person/)
+    expect(within(row).getByTestId('attribution').textContent)
+      .toMatch(/CC BY 4\.0[\s\S]*Adapted by Ponder/)
+    const reference = await screen.findByTestId('reference-row')
+    expect(within(reference).getByRole('link', { name: /Methods2AOP record/ }).getAttribute('href'))
+      .toBe('https://doi.org/10.5281/zenodo.18400991')
+    expect(reference.textContent).not.toMatch(/KE \d/)
+    expect(within(reference).getByTestId('attribution').textContent).toMatch(/Adapted by Ponder/)
+  })
+
+  it('says the list is empty until a key event is assessed', async () => {
+    serve([])
+    render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
+    expect((await screen.findByTestId('methods-empty')).textContent)
+      .toMatch(/appears here once a project has assessed it/)
+    expect((screen.getByRole('button', { name: 'Export CSV' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('gives every filter a bound label and sends the filter to the server', async () => {
+    serve()
+    const user = userEvent.setup()
+    render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
+    await screen.findByTestId('method-row')
+    for (const name of ['Key event (id or title)', 'Level of organisation', 'Test system',
+                        'Method type', 'Study type', 'Has a test guideline']) {
+      expect(screen.getByLabelText(name)).toBeTruthy()
+    }
+    await user.type(screen.getByLabelText('Key event (id or title)'), '398')
+    await user.selectOptions(screen.getByLabelText('Level of organisation'), 'Cellular')
+    await user.click(screen.getByLabelText('Has a test guideline'))
+    await waitFor(() => {
+      const calls = get.mock.calls.filter((c) => c[0] === '/api/catalogue/explore')
+      expect(calls[calls.length - 1][1].params).toEqual({ ke: '398', level: 'Cellular', guideline: true })
+    })
+  })
+
+  it('says no method matches when a filter finds nothing', async () => {
+    serve([])
+    const user = userEvent.setup()
+    render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
+    await user.type(await screen.findByLabelText('Test system'), 'zebrafish')
+    expect((await screen.findByText('No method matches these filters.'))).toBeTruthy()
+  })
+
+  it('opens a method from the keyboard', async () => {
+    serve()
+    const onOpen = vi.fn()
+    const user = userEvent.setup()
+    render(<MethodsPanel methodId="" onOpen={onOpen} onClose={() => undefined} />)
+    const open = await screen.findByRole('button', { name: 'hCLAT assay' })
+    open.focus()
+    await user.keyboard('{Enter}')
+    expect(onOpen).toHaveBeenCalledWith('PM00001A')
+  })
+
+  it('shows a method in full, with its key events, and goes back', async () => {
+    serve()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<MethodsPanel methodId="PM00001A" onOpen={() => undefined} onClose={onClose} />)
+    expect(await screen.findByRole('heading', { name: 'hCLAT assay' })).toBeTruthy()
+    expect(get).toHaveBeenCalledWith('/api/catalogue/methods/PM00001A')
+    expect(screen.getByText(/KE 398 · Cell activation/)).toBeTruthy()
+    expect(screen.getByText('A short quote.')).toBeTruthy()
+    expect(screen.getByTestId('attribution').textContent).toMatch(/Adapted by Ponder/)
+    await user.click(screen.getByRole('button', { name: /All methods/ }))
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('marks a model-drafted row as a draft in words', async () => {
+    serve([method({ authority: 'ponder_llm_proposed', seed_key: null, attribution: undefined })])
+    render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
+    expect((await screen.findByTestId('authority-badge')).textContent).toMatch(/^Draft/)
+  })
+})
+
+describe('the export', () => {
+  it('writes a CSV with authority, licence and attribution, and defuses formulas', () => {
+    const csv = toCsv([method({ title: '=HYPERLINK("x")', quote: 'say "hi"' })])
+    const [head, line] = csv.trim().split('\r\n')
+    expect(head).toContain('authority')
+    expect(head).toContain('source_licence')
+    expect(head).toContain('attribution')
+    expect(line).toContain(`"'=HYPERLINK(""x"")"`)
+    expect(line).toContain('"say ""hi"""')
+    expect(line).toContain('CC-BY-4.0')
+    expect(line).toContain('Adapted by Ponder')
+    expect(line).toContain('"398"')
+  })
+})
+
+describe('inside the console', () => {
+  const USER: User = {
+    id: 'u-7', name: 'M. Example', email: 'm@example.test', affiliation: '',
+    role: 'user', must_change_password: false, memberships: [],
+  }
+  const session: SessionState = {
+    loading: false, authEnabled: true, user: USER, projects: [], activeProject: null,
+    rights: 'full', signedIn: true, matrix: null, may: () => true, isAdmin: false,
+    setProject: () => undefined, refresh: async () => undefined, signOut: async () => undefined,
+  }
+
+  it('offers Methods to a user who is not an administrator', async () => {
+    serve()
+    const user = userEvent.setup()
+    render(<Console session={session} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
+    await user.click(screen.getByRole('button', { name: 'Methods' }))
+    expect(await screen.findByTestId('method-row')).toBeTruthy()
+  })
+
+  it('opens the method named in the hash', async () => {
+    serve()
+    window.location.hash = '#/console/methods/PM00001A'
+    render(<Console session={session} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
+    expect(await screen.findByRole('heading', { name: 'hCLAT assay' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Methods' }).getAttribute('aria-current')).toBe('page')
+  })
+})
+
+describe('the project section', () => {
+  it('lists methods under each assessed key event and names the gap', async () => {
+    get.mockResolvedValue({ data: { key_events: [
+      { ke_id: '398', title: 'Cell activation', level: 'Cellular',
+        methods: [{ ...method(), link: method().links[0] }] },
+      { ke_id: '5', title: 'Other event', level: 'Tissue', methods: [] },
+    ] } })
+    const onOpenMethod = vi.fn()
+    const user = userEvent.setup()
+    render(<ProjectMethods projectId="p1" onOpenMethod={onOpenMethod} />)
+    const groups = await screen.findAllByTestId('project-ke-methods')
+    expect(groups).toHaveLength(2)
+    expect(get).toHaveBeenCalledWith('/api/catalogue/projects/p1/methods')
+    expect(within(groups[1]).getByText('No method on record.')).toBeTruthy()
+    await user.click(within(groups[0]).getByRole('button', { name: 'hCLAT assay' }))
+    expect(onOpenMethod).toHaveBeenCalledWith('PM00001A')
+  })
+
+  it('says so when the project has assessed nothing', async () => {
+    get.mockResolvedValue({ data: { key_events: [] } })
+    render(<ProjectMethods projectId="p1" />)
+    expect(await screen.findByText(/No key event has been assessed in this project yet/)).toBeTruthy()
+  })
+})

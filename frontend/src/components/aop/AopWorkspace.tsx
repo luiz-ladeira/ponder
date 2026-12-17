@@ -28,12 +28,14 @@ import AopRail, { type AopScreen } from './AopRail'
 export const aopOpenKey = (projectId: string = getActiveProject()) =>
   `ponder.aopEvalId.${projectId}`
 
-export default function AopWorkspace({ rights, may, onLeave, navWidth }: {
+export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeStart }: {
   rights: Rights | null
   may: (capability: Capability) => boolean
   /** Back to the single-relationship app. */
   onLeave: () => void
   navWidth: number
+  /** Gate for starting a model run: runs go() once a key is in place. */
+  beforeStart?: (go: () => void) => void
 }) {
   const [aopEvalId, setAopEvalId] = useState<string | null>(
     () => localStorage.getItem(aopOpenKey()) || null,
@@ -79,6 +81,8 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth }: {
     localStorage.removeItem(aopOpenKey())
     setAopEvalId(null); setRecord(null); setSelectedKerId(null); setJobId(null)
   }
+
+  const gate = beforeStart ?? ((go: () => void) => go())
 
   const runKer = async (kerId: string) => {
     if (!aopEvalId) return
@@ -222,13 +226,14 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth }: {
               record={record}
               onRecordChange={setRecord}
               onOpenKer={(kerId) => setSelectedKerId(kerId)}
-              onEvaluateKer={(kerId) => void runKer(kerId)}
+              onEvaluateKer={(kerId) => gate(() => void runKer(kerId))}
               canAssess={canAssess}
             />
           ) : (
             <AopAssessment
               record={record}
               onJobStarted={setJobId}
+              beforeStart={gate}
               onOpenKer={(kerId) => setSelectedKerId(kerId)}
               canAssess={canAssess}
               canExport={canExport}

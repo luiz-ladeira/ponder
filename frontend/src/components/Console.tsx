@@ -20,6 +20,7 @@ import AopAssessmentsPanel from './AopAssessmentsPanel'
 // The narrow-viewport hook lives beside the panel that shares the console's
 // breakpoint; this file imports it so there is one definition (P-20).
 import DatabasePanel, { useNarrow } from './DatabasePanel'
+import MethodsPanel from './MethodsPanel'
 import StatementsDatabasePanel from './StatementsDatabasePanel'
 import UserEditDrawer from './UserEditDrawer'
 import EvidenceBankNotice from './EvidenceBankNotice'
@@ -40,11 +41,13 @@ export interface EvalRow {
   overall_woe?: string
 }
 
-type Tab = 'projects' | 'account' | 'users' | 'rights' | 'assessments' | 'aops' | 'statements'
+type Tab = 'projects' | 'methods' | 'account' | 'users' | 'rights' | 'assessments' | 'aops' | 'statements'
 
 const TABS: { id: Tab; label: string; admin: boolean; hint: string }[] = [
   { id: 'projects', label: 'Projects', admin: false,
     hint: 'Your projects, who shares them, and what is in them' },
+  { id: 'methods', label: 'Methods', admin: false,
+    hint: 'How key events are measured, and the Methods2AOP reference methods' },
   { id: 'account', label: 'Account', admin: false,
     hint: 'Your details, password and API key' },
   { id: 'users', label: 'Users', admin: true, hint: 'Every account' },
@@ -168,6 +171,11 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
   }
   // A link straight into an account opens the tab that account belongs to.
   useEffect(() => { if (editingUserId) setTab('users') }, [editingUserId])
+  // `#/console/methods` and `#/console/methods/<public_id>` open the Methods tab,
+  // and the method named there.
+  const inMethods = routeParams[0] === 'methods'
+  const methodId = inMethods ? (routeParams[1] || '') : ''
+  useEffect(() => { if (inMethods) setTab('methods') }, [inMethods])
   const [users, setUsers] = useState<User[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [evaluations, setEvaluations] = useState<EvalRow[]>([])
@@ -265,7 +273,12 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
           display: 'flex', flexDirection: 'column', gap: 2,
         }}>
           {visible.map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)} title={t.hint}
+            <button key={t.id} title={t.hint}
+              onClick={() => {
+                setTab(t.id)
+                // Leaving Methods drops its address, so the hash names where you are.
+                if (inMethods && t.id !== 'methods') navigate('console')
+              }}
               aria-current={tab === t.id ? 'page' : undefined} style={{
               textAlign: 'left', fontSize: 13.5, padding: '9px 12px', borderRadius: 8,
               border: 'none', cursor: 'pointer', fontWeight: tab === t.id ? 650 : 500,
@@ -306,6 +319,11 @@ export default function Console({ session, onOpenProject, onOpenEvaluation }: {
                                && (session.matrix?.administer || ['full']).includes(p.rights))}
                            onOpenProject={onOpenProject}
                            onOpenEvaluation={onOpenEvaluation} />
+            )}
+            {tab === 'methods' && (
+              <MethodsPanel methodId={methodId}
+                            onOpen={(id) => navigate('console', ['methods', id])}
+                            onClose={() => navigate('console', ['methods'])} />
             )}
             {tab === 'account' && <AccountTab session={session} />}
             {tab === 'users' && (

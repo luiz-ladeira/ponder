@@ -13,6 +13,7 @@
  "publication_date": "2026-01-28",
  "licence": "CC-BY-4.0",
  "attribution": "Methods2AOP Extended Data (Karmaus, Bisson, Fostel, Masci, Wittwehr, Hogberg), doi:10.5281/zenodo.18400991, CC BY 4.0. Converted to TSV by Ponder; content unchanged.",
+ "adaptation": "Adapted by Ponder: workbook cells mapped to catalogue columns, whitespace and non-breaking spaces normalised, a PMID moved out of the test-guideline field into a reference, and Direction mapped to a closed value.",
  "upstream_file": {
   "name": "Methods2AOP_SUPPLEMENTAL_v2.xlsx",
   "bytes": 34777,
