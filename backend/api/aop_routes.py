@@ -17,6 +17,7 @@ endpoint ``/jobs/{job_id}/stream`` unchanged — an AOP job is an ordinary job.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Callable
@@ -577,7 +578,10 @@ def make_aop_router(get_store: Callable[[], object],
                     record = orch.attach_ker_evaluation(
                         aop_eval_id, ker_id, str(evaluation_id), store=_store())
             else:
-                record = orch.run_ker_in_aop(
+                # In a worker thread: the engine makes blocking network and
+                # model calls, which would otherwise stall every other request.
+                record = await asyncio.to_thread(
+                    orch.run_ker_in_aop,
                     aop_eval_id, ker_id, store=_store(), progress_cb=progress,
                     cancel_check=lambda: _cancelled(job_id))
 
@@ -637,7 +641,8 @@ def make_aop_router(get_store: Callable[[], object],
                 store=store, client=client, progress_cb=progress,
                 cache=workspace_for(jobs[job_id].get("session_digest"),
                                     jobs[job_id].get("owner_id")))
-            record = orch.derive_aop_assessment(
+            record = await asyncio.to_thread(
+                orch.derive_aop_assessment,
                 record, store=store,
                 llm_json=lambda prompt: _llm_json(client, prompt),
                 essentiality_collector=collector,

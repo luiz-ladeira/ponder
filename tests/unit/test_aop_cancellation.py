@@ -394,3 +394,38 @@ def test_run_ker_assessment_stops_between_full_text_fetches(monkeypatch, tmp_pat
     finally:
         check.close()
     assert not (tmp_path / "out").exists()
+
+
+async def test_the_ker_job_leaves_the_event_loop_free(aop_record, store, snapshot,
+                                                      monkeypatch):
+    """A slow engine call must not stall other requests (the server froze)."""
+    import asyncio
+    import threading
+    import time
+
+    jobs = {"j3": {"status": "queued", "progress": [], "evaluation_id": None,
+                   "aop_eval_id": aop_record.id, "ker_id": "1688",
+                   "error": None, "cancelled": False}}
+    router = _router(store, snapshot, jobs)
+    ran_in: list[int] = []
+
+    def slow_engine(*args, **kwargs):
+        ran_in.append(threading.get_ident())
+        time.sleep(0.5)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr("backend.agent.aop_orchestrator.run_ker_in_aop", slow_engine)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.05)
+            ticks += 1
+
+    task = asyncio.create_task(ticker())
+    await _job_fn(router, "_run_ker_job")("j3", aop_record.id, "1688")
+    task.cancel()
+
+    assert ran_in and ran_in[0] != threading.get_ident()
+    assert ticks >= 5
