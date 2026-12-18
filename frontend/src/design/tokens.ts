@@ -220,3 +220,32 @@ export const DASH = {
   /** Width of the ground-coloured core that hollows out a no-rating stroke. */
   hollowCore: ratingTokens.hollowCore,
 } as const
+
+/**
+ * The platform performance dashboard (admin console, Performance tab).
+ *
+ * Named DASHBOARD because `DASH` above already means stroke dash constants.
+ * Two groups, each used on its own chart and never together: the model that
+ * spent the tokens, and the source a paper came from. The model hues are the
+ * Okabe-Ito blue, vermillion and bluish green, chosen for colour-vision
+ * deficiency; `other` is the neutral grey and carries no model. The Europe PMC
+ * blue is the Okabe-Ito blue too, so one source never changes hue between
+ * charts. NCBI PMC is a darker amber than Okabe-Ito's #E69F00, which reaches
+ * only 2.25:1 on white; this one clears the 3:1 floor for a graphic.
+ *
+ * Status colours (up, slow, down) stay out of this namespace: they mean
+ * status and nothing else.
+ */
+export const DASHBOARD = {
+  models: { haiku: '#0072B2', sonnet: '#D55E00', opus: '#009E73', other: '#7a8087' },
+  sources: { europepmc: '#0072B2', pmc: '#B37400' },
+} as const
+
+/** The colour for a model id such as "claude-haiku-4-5"; unknown models are grey. */
+export function modelColour(model: string | null | undefined): string {
+  const m = (model || '').toLowerCase()
+  if (m.includes('haiku')) return DASHBOARD.models.haiku
+  if (m.includes('sonnet')) return DASHBOARD.models.sonnet
+  if (m.includes('opus')) return DASHBOARD.models.opus
+  return DASHBOARD.models.other
+}

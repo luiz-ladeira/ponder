@@ -20,6 +20,7 @@ import Footer from './Footer'
 import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
 import type { SummaryRow } from './ProjectConsole'
 import KeTab from './KeTab'
+import PerformanceTab from './PerformanceTab'
 import KeyStep from './KeyStep'
 import SetupWizard from './SetupWizard'
 // The narrow-viewport hook lives beside the panel that shares the console's
@@ -50,11 +51,11 @@ export interface EvalRow {
   overall_woe?: string
 }
 
-type Tab = 'projects' | 'methods' | 'ker' | 'ke' | 'aop' | 'statements' | 'account' | 'settings' | 'users' | 'rights'
+type Tab = 'projects' | 'methods' | 'ker' | 'ke' | 'aop' | 'statements' | 'account' | 'settings' | 'performance' | 'users' | 'rights'
 
 // The order the owner set (2026-12-17). KERs, KEs and AOPs are abbreviations, so
 // each carries its full name as the hover text. `after` marks a tab that starts
-// a new group, which is drawn with a light line above it. Users and Rights are
+// a new group, which is drawn with a light line above it. Performance, Users and Rights are
 // the platform administrator's alone; every other tab is open to a member and
 // shows what that member's projects hold.
 const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: boolean }[] = [
@@ -71,7 +72,9 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: bool
     hint: 'Your details, password and model' },
   { id: 'settings', label: 'Settings', admin: false,
     hint: 'The API key your runs are charged to and, for an administrator, the installation setup' },
-  { id: 'users', label: 'Users', admin: true, after: true, hint: 'Every account' },
+  { id: 'performance', label: 'Performance', admin: true, after: true,
+    hint: 'Platform health, running assessments, time and cost' },
+  { id: 'users', label: 'Users', admin: true, hint: 'Every account' },
   { id: 'rights', label: 'Rights', admin: true,
     hint: 'What each rights level may do, across the whole installation' },
 ]
@@ -79,7 +82,7 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: bool
 /** A soft shadow on whichever edge of a scrolling box has more behind it, so a
  *  table that is wider than its column says so (the standard background-
  *  attachment technique; no script). */
-const SCROLL_CUE: React.CSSProperties = {
+export const SCROLL_CUE: React.CSSProperties = {
   background: 'linear-gradient(to right, #fcfcfb 30%, rgba(252,252,251,0)) 0 0 / 28px 100% no-repeat local, '
     + 'linear-gradient(to left, #fcfcfb 30%, rgba(252,252,251,0)) 100% 0 / 28px 100% no-repeat local, '
     + 'linear-gradient(to right, rgba(31,35,40,.18), rgba(31,35,40,0)) 0 0 / 10px 100% no-repeat scroll, '
@@ -92,11 +95,11 @@ const RIGHTS: { value: Rights; label: string; hint: string }[] = [
   { value: 'read_only', label: 'Read only', hint: 'Read and export, change nothing' },
 ]
 
-const cell: React.CSSProperties = {
+export const cell: React.CSSProperties = {
   padding: '9px 11px', borderBottom: '1px solid #f6f7f4', fontSize: 13,
   color: '#3f464c', verticalAlign: 'top',
 }
-const th: React.CSSProperties = {
+export const th: React.CSSProperties = {
   padding: '8px 11px', borderBottom: '2px solid #d7d9d3', textAlign: 'left',
   background: '#3f464c', fontSize: 12, fontWeight: 700, color: '#ffffff', textTransform: 'uppercase',
   letterSpacing: '0.05em',
@@ -361,6 +364,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
             )}
             {tab === 'account' && <AccountTab session={session} />}
             {tab === 'settings' && <SettingsTab session={session} isAdmin={isAdmin} />}
+            {tab === 'performance' && isAdmin && <PerformanceTab />}
             {tab === 'users' && (
               <UsersTab users={users} meId={session.user?.id} busy={busy} act={act}
                         editingUserId={editingUserId} onEdit={openUser} />

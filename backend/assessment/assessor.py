@@ -192,13 +192,15 @@ def build_search_query(
             upstream_title=upstream_title,
             downstream_title=downstream_title,
         )
-        response = client.models.generate_content(
-            model=_model,
-            contents=prompt,
+        # One attempt, as before: the caller falls back to a plain query. Going
+        # through the gate is what counts the call against the run.
+        response = gated_generate(
+            client, model=_model, contents=prompt,
             config=types.GenerateContentConfig(
                 max_output_tokens=4096,
                 response_mime_type="application/json",
             ),
+            max_attempts=1, stage="search_query",
         )
         # Detect truncation BEFORE trusting response.text. Gemini 2.5 thinking
         # tokens can exhaust the budget and cut the query off mid-string.

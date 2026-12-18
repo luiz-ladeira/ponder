@@ -153,6 +153,7 @@ MIGRATION_MODULES: tuple[str, ...] = (
     "backend.store.statement_model",  # migration 40: statement, evidence_item, statement_use (P6)
     "backend.store.claim_links",   # migration 41: claim_links, claim_judgement, statement_embedding (P7)
     "backend.store.source_relations",  # migration 43: relations between papers (P8)
+    "backend.store.run_usage_db",  # migration 49: run_usage, run_llm_usage (platform performance)
     # 27 is RESERVED for NRL-03's build-identity columns (owner decision D-10).
     # It was 6 until the merge: the owner's resolution gives 6 to the entities
     # layer, so the reservation moved to the end of the numbering rather than

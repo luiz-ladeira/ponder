@@ -214,6 +214,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # added later that should have been narrower, and the point of this table
     # is that nothing is classified by accident.
     ("GET", "/admin/overview"): "admin",
+    ("GET", "/admin/performance"): "admin",   # platform performance: spend, timing, sources
     # Rollout step 4: the cross-file consistency check and its repair. A tier of
     # its own (administrators only) so the refusal can say what it protects.
     ("GET", "/admin/reconcile"): "integrity",

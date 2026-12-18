@@ -436,6 +436,39 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `retired_at` | TIMESTAMP WITH TIME ZONE | When it was retired. |
 | `retired_by` | VARCHAR | Who retired it. |
 
+### `run_llm_usage`
+
+| column | type | description |
+|---|---|---|
+| `run_id` | VARCHAR | the run in run_usage |
+| `model` | VARCHAR | the model that answered |
+| `stage` | VARCHAR | the pipeline stage that made the calls |
+| `calls` | BIGINT | answered calls, including ones whose answer was later rejected |
+| `input_tokens` | BIGINT | input tokens, not counting cache tokens |
+| `output_tokens` | BIGINT | output tokens, thinking included |
+| `cache_read_tokens` | BIGINT | input tokens served from the prompt cache |
+| `cache_write_tokens` | BIGINT | input tokens written to the prompt cache |
+| `retries` | BIGINT | attempts repeated after a transient failure |
+| `errors` | BIGINT | calls that failed for good |
+
+### `run_usage`
+
+| column | type | description |
+|---|---|---|
+| `run_id` | VARCHAR | the run's own id |
+| `kind` | VARCHAR | ker_evaluation, aop_derive, ke_evaluation, reassess, catalogue_extract or query_preview |
+| `user_id` | VARCHAR | who started it; NULL once that user is erased |
+| `evaluation_id` | VARCHAR | the assessment it produced or re-assessed, when there is one |
+| `aop_eval_id` | VARCHAR | the AOP assessment it belongs to, when there is one |
+| `ker_id` | VARCHAR | the relationship it assessed, when there is one |
+| `status` | VARCHAR | running, done, failed, cancelled or interrupted (the process stopped mid-run) |
+| `started_at` | TIMESTAMP WITH TIME ZONE | when the run began |
+| `ended_at` | TIMESTAMP WITH TIME ZONE | when it ended; NULL while running |
+| `duration_s` | DOUBLE | seconds from start to end |
+| `queue_wait_s` | DOUBLE | seconds between the request and the start |
+| `stage_seconds` | JSON | seconds spent in each progress stage, as a JSON object |
+| `model` | VARCHAR | the model that used most tokens in the run |
+
 ### `source_record`
 
 | column | type | description |

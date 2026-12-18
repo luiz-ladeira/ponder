@@ -37,6 +37,7 @@ from backend.catalogue import sources as src
 from backend.catalogue import units
 from backend.catalogue import user_methods
 from backend.catalogue import visibility as vis
+from backend.run_usage import metered_run
 
 #: The authority floor every read route applies unless the caller asks for a
 #: weaker one AND is allowed to.
@@ -573,15 +574,26 @@ def make_catalogue_router(get_store: Callable[[], object],
         key_events = _ker_key_events(record)
         if not key_events:
             raise HTTPException(409, "This assessment names no key event to link methods to.")
-        model = get_call_model()
+        caller = getattr(request.state, "caller", None)
+        # The client is built inside the metered run, which is what binds it to
+        # the run; a request with no key is refused after and is kept as a
+        # cancelled run with no calls, which is not an error.
+        with metered_run("catalogue_extract",
+                         getattr(caller, "user_id", None) or getattr(caller, "id", None),
+                         store=store, evaluation_id=eval_id) as meter:
+            model = get_call_model()
+            if model is None:
+                meter.status = "cancelled"
+            else:
+                cited = _cited_pmcids(store, eval_id, request)
+                papers = _read_papers(cited, record.articles_metadata)
+                call, model_name = model
+                report = paper_extraction.extract_papers(
+                    conn, papers=papers, key_events=key_events, call_model=call,
+                    model_name=model_name)
         if model is None:
             raise HTTPException(503, "No LLM API key is configured, so no methods can be proposed.")
-        cited = _cited_pmcids(store, eval_id, request)
-        papers = _read_papers(cited, record.articles_metadata)
         found = {p["pmcid"] for p in papers}
-        call, model_name = model
-        report = paper_extraction.extract_papers(
-            conn, papers=papers, key_events=key_events, call_model=call, model_name=model_name)
         report["unavailable"] = [p for p in cited if p not in found]
         report["key_events"] = [k["id"] for k in key_events]
         return report

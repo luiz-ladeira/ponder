@@ -19,6 +19,7 @@ Two rules hold throughout:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -32,7 +33,7 @@ from backend.store import accounts as acc
 log = logging.getLogger("ponder.admin")
 
 
-def make_admin(store, current_caller, require_admin, public_user):
+def make_admin(store, current_caller, require_admin, public_user, jobs=None):
     """Build the admin router plus the signed-in project listing."""
     router = APIRouter(prefix="/admin", tags=["admin"],
                        dependencies=[Depends(require_admin)])
@@ -83,6 +84,17 @@ def make_admin(store, current_caller, require_admin, public_user):
                 "api_keys_shown": False,
                 "note": ("API keys are never shown here, including to an "
                          "administrator. Only whether one is saved.")}
+
+    @router.get("/performance")
+    async def performance(range: str = Query("7d", pattern="^(24h|7d|30d|all)$")):
+        """Platform performance: sources, signed-in users, live runs, time and spend.
+
+        Administrators only, by the router dependency and the policy table.
+        Users appear by display name, never by address; no key or paper text
+        is in the payload. Dollars are estimates from token counts.
+        """
+        from backend.perf_report import build_payload
+        return await asyncio.to_thread(build_payload, store, jobs or {}, range)
 
     # ── users ─────────────────────────────────────────────────────────────
 

@@ -172,6 +172,11 @@ async def startup() -> None:
     apply_saved_settings()          # non-secret settings only; keys stay encrypted
     reset_caps_to_recommended()     # caps are session-scoped: start from recommended each run
     _store = CausalityStore()
+    try:
+        from backend.run_usage import sweep_interrupted
+        sweep_interrupted(_store.conn)   # a run left 'running' by a stopped process
+    except Exception as exc:             # noqa: BLE001 - never fatal to startup
+        log.warning("Could not sweep interrupted runs: %s", exc)
     _store.on_session_ended = _on_session_ended
     _store.cancel_user_jobs = _cancel_user_jobs
     asyncio.create_task(fulltext_cache.sweeper(_session_is_live))
@@ -312,7 +317,7 @@ app.include_router(_auth_router)
 # middleware for the same reason as the auth router: the middleware walks the
 # routes it can see at install time.
 _admin_router, _projects_router = make_admin(
-    _live_store, current_caller, require_admin, public_user)
+    _live_store, current_caller, require_admin, public_user, jobs=_jobs)
 app.include_router(_admin_router)
 app.include_router(_projects_router)
 async def _run_custom_ker_for_aop(job_id: str, spec: dict) -> str | None:
@@ -1197,14 +1202,18 @@ async def build_search_strategy_endpoint(req: KerRequest, request: Request):
             "(no snapshot loaded and the native AOP-Wiki JSON feed was unreachable). "
             "Download the AOP-Wiki snapshot via Settings \u2192 AOP-Wiki, then retry.",
         )
-    query, mechanism_rationale = await asyncio.to_thread(
-        build_search_query,
-        ker_id=ker_id,
-        upstream_title=up_ke.title,
-        downstream_title=dn_ke.title,
-        api_key=_llm_api_key(),
-        filter_experimental_only=req.filter_experimental_only,
-    )
+    from backend.run_usage import metered_run
+    _caller = getattr(request.state, "caller", None)
+    with metered_run("query_preview", getattr(_caller, "user_id", None) or getattr(_caller, "id", None),
+                     store=_store, ker_id=ker_id):
+        query, mechanism_rationale = await asyncio.to_thread(
+            build_search_query,
+            ker_id=ker_id,
+            upstream_title=up_ke.title,
+            downstream_title=dn_ke.title,
+            api_key=_llm_api_key(),
+            filter_experimental_only=req.filter_experimental_only,
+        )
     # The derived passes, composed by the SAME function the run uses, so what
     # is shown before the run is what will actually be sent. The docstring
     # promised these and the response never carried them, which is why only
@@ -4124,8 +4133,48 @@ async def release_override(eval_id: str, consideration_key: str):
     return {"ok": True, "stale": True}
 
 
+def _mark(job_id: str, key: str, state: str) -> None:
+    """Feed a progress step to the run's meter, when the job has one."""
+    meter = _jobs.get(job_id, {}).get("meter")
+    if meter is not None:
+        meter.mark(key, state)
+
+
+def _run_status_of(job_id: str) -> str:
+    return {"done": "done", "cancelled": "cancelled"}.get(
+        _jobs.get(job_id, {}).get("status"), "failed")
+
+
+async def _metered_job(job_id: str, kind: str, body, **fields) -> None:
+    """Run a job body inside a metered run (token spend, cost inputs, timing).
+
+    The meter stays on the job record, outside ``_JOB_PUBLIC_FIELDS``; the
+    platform performance endpoint reads it while the run is live.
+    """
+    from backend.run_usage import metered_run
+    job = _jobs.get(job_id, {})
+    started = job.get("started_at")
+    with metered_run(kind, job.get("owner_id"), store=_store,
+                     aop_eval_id=job.get("aop_eval_id"),
+                     queue_wait_s=(round(time.time() - started, 2) if started else None),
+                     **fields) as meter:
+        if job_id in _jobs:
+            _jobs[job_id]["meter"] = meter
+        try:
+            await body
+        finally:
+            meter.evaluation_id = _jobs.get(job_id, {}).get("evaluation_id") or meter.evaluation_id
+            meter.status = _run_status_of(job_id)
+
+
 async def _run_reassess_job(job_id: str, eval_id: str,
                             project_id: str | None = None) -> None:
+    await _metered_job(job_id, "reassess", _reassess_body(job_id, eval_id, project_id),
+                       evaluation_id=eval_id)
+
+
+async def _reassess_body(job_id: str, eval_id: str,
+                         project_id: str | None = None) -> None:
     from backend.assessment import derive_ratings
 
     def progress(msg: str) -> None:
@@ -4141,6 +4190,7 @@ async def _run_reassess_job(job_id: str, eval_id: str,
         a worse lie than no ladder at all.
         """
         _jobs[job_id]["progress"].append(f"[STEP] {key} {state}")
+        _mark(job_id, key, state)
 
     try:
         _jobs[job_id]["status"] = "running"
@@ -4150,6 +4200,9 @@ async def _run_reassess_job(job_id: str, eval_id: str,
         if record is None:
             raise RuntimeError("Evaluation not found")
         record.statements = _store.get_statements(eval_id)
+        meter = _jobs[job_id].get("meter")
+        if meter is not None:
+            meter.ker_id = record.ker_id
         # The team's notes, term annotations and overrides, as one delimited
         # block of untrusted context (annotators.context); only the project
         # that started this run is read, and only if the assessment is in it.
@@ -4218,6 +4271,11 @@ async def _run_reassess_job(job_id: str, eval_id: str,
 # ── background job ────────────────────────────────────────────────────────────
 
 async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
+    await _metered_job(job_id, "ker_evaluation", _evaluation_body(job_id, req),
+                       ker_id=req.ker_id)
+
+
+async def _evaluation_body(job_id: str, req: KerRequest) -> None:
     # The caller's key, model and preset, captured when the job was queued:
     # a background task runs after the response, outside the request context
     # the middleware set them in.
@@ -4245,6 +4303,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         human-readable session log.
         """
         _jobs[job_id]["progress"].append(f"[STEP] {key} {state}")
+        _mark(job_id, key, state)
 
     try:
         _jobs[job_id]["status"] = "running"

@@ -77,10 +77,10 @@ const names = () => within(screen.getByRole('navigation', { name: 'Console secti
   .getAllByRole('button').map((b) => b.textContent)
 
 describe('the left panel', () => {
-  it('lists the tabs in the owner\'s order, and Users and Rights for an administrator only', () => {
+  it('lists the tabs in the owner\'s order, and Performance, Users and Rights for an administrator only', () => {
     const { unmount } = render(<Console session={session(ADMIN)} onOpenProject={() => undefined}
                                         onOpenEvaluation={() => undefined} />)
-    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Users', 'Rights'])
+    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Performance', 'Users', 'Rights'])
     unmount()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
@@ -129,13 +129,13 @@ describe('the separators', () => {
     const nav = screen.getByRole('navigation', { name: 'Console sections' })
     expect(rules()).toHaveLength(1)
     expect(rules()[0].nextElementSibling?.textContent).toBe('Account')
-    expect(nav.textContent).not.toMatch(/Users|Rights/)
+    expect(nav.textContent).not.toMatch(/Performance|Users|Rights/)
   })
-  it('adds a second line before Users and Rights for an administrator only', () => {
+  it('adds a second line before Performance, Users and Rights for an administrator only', () => {
     render(<Console session={session(ADMIN)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
     expect(rules()).toHaveLength(2)
-    expect(rules()[1].nextElementSibling?.textContent).toBe('Users')
+    expect(rules()[1].nextElementSibling?.textContent).toBe('Performance')
   })
 })
 

@@ -96,6 +96,8 @@ def tombstone_user(store, user_id: str) -> None:
     _append_ledger(_main_path(store), user_id)
     store.delete_user_secrets(user_id)
     tombstone_rows(store.conn, user_id, store.on_session_ended)
+    from backend.run_usage import detach_user
+    detach_user(store.conn, user_id)    # their runs stay, the link to them does not
 
 
 def replay_erasures(restored: dict[str, str]) -> list[str]:
@@ -132,6 +134,20 @@ def replay_erasures(restored: dict[str, str]) -> list[str]:
         con.execute("CHECKPOINT")
     finally:
         con.close()
+    if main:
+        # run_usage lives in the assessments file, which may be another file.
+        con = duckdb.connect(main)
+        try:
+            from backend.run_usage import detach_user
+            for uid in ids:
+                try:
+                    detach_user(con, uid)
+                except Exception as exc:    # noqa: BLE001 - reported, not fatal
+                    notes.append(f"Runs of erased user {uid} could not be "
+                                 f"detached ({type(exc).__name__}).")
+            con.execute("CHECKPOINT")
+        finally:
+            con.close()
     if restored.get("secrets"):
         store = SecretsStore(restored["secrets"])
         for uid in ids:

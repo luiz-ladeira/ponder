@@ -218,7 +218,12 @@ def make_client(key: str | None = None, provider: str | None = None) -> Any | No
     if not resolved:
         log.warning("No API key configured for provider %s — LLM calls will be skipped.", prov)
         return None
-    return AnthropicClient(api_key=resolved)
+    client = AnthropicClient(api_key=resolved)
+    # Bound here, in the job's own context: the worker pools that use the client
+    # later do not inherit contextvars.
+    from backend.run_usage import CURRENT_RUN
+    client.meter = CURRENT_RUN.get()
+    return client
 
 
 # ── response objects (the surface the pipeline reads) ────────────────────────
@@ -271,11 +276,16 @@ class _Candidate:
 
 
 class _Usage:
-    __slots__ = ("candidates_token_count", "prompt_token_count", "total_token_count")
+    __slots__ = ("cache_read_tokens", "cache_write_tokens", "candidates_token_count",
+                 "model", "prompt_token_count", "total_token_count")
 
-    def __init__(self, raw: dict[str, Any]) -> None:
+    def __init__(self, raw: dict[str, Any], model: str | None = None) -> None:
         self.prompt_token_count = int(raw.get("input_tokens") or 0)
         self.candidates_token_count = int(raw.get("output_tokens") or 0)
+        # Input tokens do not include these two; they are priced separately.
+        self.cache_read_tokens = int(raw.get("cache_read_input_tokens") or 0)
+        self.cache_write_tokens = int(raw.get("cache_creation_input_tokens") or 0)
+        self.model = model
         self.total_token_count = self.prompt_token_count + self.candidates_token_count
 
 
@@ -308,7 +318,7 @@ class AnthropicResponse:
         self.candidates = [_Candidate(
             _Content("model", parts), _map_stop_reason(raw.get("stop_reason")),
         )]
-        self.usage_metadata = _Usage(raw.get("usage") or {})
+        self.usage_metadata = _Usage(raw.get("usage") or {}, model=raw.get("model"))
 
     @property
     def function_calls(self) -> list[_FunctionCall]:
@@ -676,6 +686,8 @@ class AnthropicClient:
                           or _ANTHROPIC_BASE_URL).rstrip("/")
         self._timeout = timeout
         self._http: Any | None = None
+        #: The run this client's calls count against (see ``make_client``).
+        self.meter: Any | None = None
         self.models = _AnthropicModels(self)
 
     # -- transport -----------------------------------------------------------

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Callable
 
@@ -30,6 +31,7 @@ from backend.agent import aop_orchestrator as orch
 from backend.agent.cancellation import JobCancelled
 from backend.sources.aopwiki import AdjacencyMissing, AopStructureUnavailable, fetch_aop
 from backend.models.aop import AopEvaluationRecord, AuthoredOrigin, LinkStatus
+from backend.run_usage import metered_run
 from backend.store.aop_db import AopStore
 
 log = logging.getLogger(__name__)
@@ -552,7 +554,34 @@ def make_aop_router(get_store: Callable[[], object],
 
     # ── background jobs ───────────────────────────────────────────────────────
 
+    def _mark(job_id: str, key: str, state: str) -> None:
+        meter = jobs.get(job_id, {}).get("meter")
+        if meter is not None:
+            meter.mark(key, state)
+
+    async def _metered(job_id: str, kind: str, body, **fields) -> None:
+        """The job body inside a metered run; the live meter stays on the job
+        record, outside the public job fields."""
+        job = jobs.get(job_id, {})
+        started = job.get("started_at")
+        with metered_run(kind, job.get("owner_id"), store=_store(),
+                         aop_eval_id=job.get("aop_eval_id"),
+                         queue_wait_s=(round(time.time() - started, 2) if started else None),
+                         **fields) as meter:
+            if job_id in jobs:
+                jobs[job_id]["meter"] = meter
+            try:
+                await body
+            finally:
+                meter.evaluation_id = jobs.get(job_id, {}).get("evaluation_id") or meter.evaluation_id
+                meter.status = {"done": "done", "cancelled": "cancelled"}.get(
+                    jobs.get(job_id, {}).get("status"), "failed")
+
     async def _run_ker_job(job_id: str, aop_eval_id: str, ker_id: str) -> None:
+        await _metered(job_id, "ker_evaluation", _ker_job_body(job_id, aop_eval_id, ker_id),
+                       ker_id=ker_id)
+
+    async def _ker_job_body(job_id: str, aop_eval_id: str, ker_id: str) -> None:
         from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
 
         job = jobs.get(job_id, {})
@@ -566,6 +595,7 @@ def make_aop_router(get_store: Callable[[], object],
         try:
             jobs[job_id]["status"] = "running"
             jobs[job_id]["progress"].append(f"[STEP] ker-{ker_id} running")
+            _mark(job_id, f"ker-{ker_id}", "running")
             record = _record(aop_eval_id)
             link = record.link(ker_id)
             if link is None:
@@ -607,6 +637,7 @@ def make_aop_router(get_store: Callable[[], object],
                 raise RuntimeError(link.error or "the relationship could not be assessed")
             jobs[job_id]["evaluation_id"] = link.evaluation_id if link else None
             jobs[job_id]["progress"].append(f"[STEP] ker-{ker_id} done")
+            _mark(job_id, f"ker-{ker_id}", "done")
             jobs[job_id]["status"] = "done"
         except JobCancelled:
             # The link already carries the cancelled status; the job says so too,
@@ -629,6 +660,9 @@ def make_aop_router(get_store: Callable[[], object],
             CURRENT_PRESET.reset(tokens[2])
 
     async def _run_derive_job(job_id: str, aop_eval_id: str) -> None:
+        await _metered(job_id, "aop_derive", _derive_job_body(job_id, aop_eval_id))
+
+    async def _derive_job_body(job_id: str, aop_eval_id: str) -> None:
         from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
 
         job = jobs.get(job_id, {})
@@ -642,6 +676,7 @@ def make_aop_router(get_store: Callable[[], object],
         try:
             jobs[job_id]["status"] = "running"
             jobs[job_id]["progress"].append("[STEP] aop-derive running")
+            _mark(job_id, "aop-derive", "running")
             record = _record(aop_eval_id)
             store = _store()
             client = _llm_client()
@@ -668,6 +703,7 @@ def make_aop_router(get_store: Callable[[], object],
             AopStore(store).save(record)
             jobs[job_id]["evaluation_id"] = record.id
             jobs[job_id]["progress"].append("[STEP] aop-derive done")
+            _mark(job_id, "aop-derive", "done")
             jobs[job_id]["status"] = "done"
         except JobCancelled:
             # The derivation writes nothing on the way out, so the stored record

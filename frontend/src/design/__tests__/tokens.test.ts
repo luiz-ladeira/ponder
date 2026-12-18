@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  BAR, BAR_HEXES, BAR_RAMP, DONUT_HEXES, PAGE_BACKGROUND, PATHWAY, PATHWAY_BACKGROUND,
+  BAR, BAR_HEXES, BAR_RAMP, DASHBOARD, DONUT_HEXES, modelColour, PAGE_BACKGROUND, PATHWAY, PATHWAY_BACKGROUND,
   STATUS_BAR, barColour,
 } from '../tokens'
 import {
@@ -107,5 +107,42 @@ describe('status lookup', () => {
 
   it('takes a name it does not know to the neutral rather than to a rung', () => {
     expect(barColour('Something nobody declared')).toBe(BAR.neutral)
+  })
+})
+
+describe('the performance dashboard palette', () => {
+  const visions: Vision[] = ['normal', 'protan', 'deutan', 'tritan']
+  const groups = {
+    models: Object.values(DASHBOARD.models) as string[],
+    sources: Object.values(DASHBOARD.sources) as string[],
+  }
+
+  it.each([...Object.values(DASHBOARD.models), ...Object.values(DASHBOARD.sources)])(
+    '%s reaches 3:1 on white', (hex) => {
+      expect(contrastRatio(hex, PAGE_BACKGROUND)).toBeGreaterThanOrEqual(3)
+    })
+
+  it.each(visions)('keeps every colour within a group apart under %s vision', (vision) => {
+    for (const [name, hexes] of Object.entries(groups)) {
+      for (let i = 0; i < hexes.length; i++) {
+        for (let j = i + 1; j < hexes.length; j++) {
+          expect(deltaE76Under(hexes[i], hexes[j], vision), `${name}: ${hexes[i]} vs ${hexes[j]}`)
+            .toBeGreaterThanOrEqual(15)
+        }
+      }
+    }
+  })
+
+  it('has no hex shared with the donut rings', () => {
+    const all = [...groups.models, ...groups.sources]
+    expect(all.filter((h) => DONUT_HEXES.includes(h.toLowerCase()))).toEqual([])
+  })
+
+  it('maps a model id to its colour, and an unknown one to grey', () => {
+    expect(modelColour('claude-haiku-4-5')).toBe(DASHBOARD.models.haiku)
+    expect(modelColour('claude-sonnet-4-5')).toBe(DASHBOARD.models.sonnet)
+    expect(modelColour('Claude-Opus-4')).toBe(DASHBOARD.models.opus)
+    expect(modelColour(null)).toBe(DASHBOARD.models.other)
+    expect(modelColour('something-else')).toBe(DASHBOARD.models.other)
   })
 })

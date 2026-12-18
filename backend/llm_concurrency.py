@@ -62,6 +62,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
+from backend import run_usage
+
 log = logging.getLogger(__name__)
 
 # Per-model input-tokens-per-minute (ITPM) ceilings — the raw account quota, before
@@ -726,13 +728,20 @@ def gated_generate(client: Any, *, model: str, contents: Any, config: Any = None
                     handle.reconcile_from_response(resp)
                 except Exception as exc:  # noqa: BLE001 — never fail a call on accounting
                     log.debug("Usage reconcile failed: %s", exc)
+                # Every answered call is billed once, including one the caller
+                # later rejects (MAX_TOKENS, bad JSON).
+                run_usage.call_made(client, stage, resp, model)
                 return resp
         except BaseException as exc:      # noqa: BLE001 — classified immediately below
             if not _is_transient(exc):
+                run_usage.call_failed(client, stage, model)
                 raise
             last_exc = exc
+            if attempt + 1 < attempts:
+                run_usage.call_retried(client, stage, model)
 
     from backend.llm_provider import LLMCallExhausted
+    run_usage.call_failed(client, stage, model)
     raise LLMCallExhausted(
         f"{label}LLM call failed after {attempts} attempt(s): {last_exc}",
         attempts=attempts, last_error=last_exc,
