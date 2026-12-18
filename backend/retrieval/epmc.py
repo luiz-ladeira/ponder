@@ -233,6 +233,20 @@ class _Breaker:
         self._lock = threading.Lock()
         self.failures = 0
         self.until = 0.0
+        self.by_probe = False   # opened by the status check, not by failed downloads
+
+    def trip(self) -> None:
+        """The status check found full text slow or down: use NCBI for the cooldown."""
+        with self._lock:
+            if self.failures < self.THRESHOLD:
+                self.failures, self.by_probe = self.THRESHOLD, True
+            self.until = max(self.until, time.monotonic() + self.COOLDOWN)
+
+    def release(self) -> None:
+        """The status check found full text healthy: undo a trip it made itself."""
+        with self._lock:
+            if self.by_probe:
+                self.failures, self.until, self.by_probe = 0, 0.0, False
 
     def is_open(self) -> bool:
         with self._lock:
@@ -247,12 +261,13 @@ class _Breaker:
     def failure(self) -> None:
         with self._lock:
             self.failures += 1
+            self.by_probe = False
             if self.failures >= self.THRESHOLD:
                 self.until = time.monotonic() + self.COOLDOWN
 
     def success(self) -> None:
         with self._lock:
-            self.failures, self.until = 0, 0.0
+            self.failures, self.until, self.by_probe = 0, 0.0, False
 
     def state(self) -> dict[str, Any]:
         """For the status page; does not change the breaker."""

@@ -470,6 +470,48 @@ def test_status_reports_the_breaker_and_degraded_full_text(monkeypatch):
     assert st["assessment_possible"]
 
 
+SLOW = (True, "answering", 20.0)
+
+
+def test_slow_full_text_is_degraded_and_sends_downloads_to_ncbi(monkeypatch):
+    _probes(monkeypatch, ft=SLOW)
+    st = source_status.get_status()
+    assert st["europe_pmc"]["fulltext"] == "degraded" and st["assessment_possible"]
+    assert st["message"] == ("Europe PMC full text is slow. Ponder will download "
+                             "papers from NCBI PMC instead.")
+    assert BREAKER.state()["open"]
+
+
+def test_down_full_text_opens_the_switch_to_ncbi(monkeypatch):
+    _probes(monkeypatch, ft=DOWN)
+    source_status.get_status()
+    assert BREAKER.state()["open"]
+
+
+def test_a_healthy_check_undoes_its_own_switch_but_not_one_from_failed_downloads(monkeypatch):
+    _probes(monkeypatch, ft=SLOW)
+    source_status.get_status()
+    assert BREAKER.state()["open"]
+    _probes(monkeypatch)
+    source_status.get_status()
+    assert not BREAKER.state()["open"] and BREAKER.state()["failures"] == 0
+    for _ in range(3):
+        BREAKER.failure()
+    _probes(monkeypatch)
+    source_status.get_status()
+    assert BREAKER.state()["open"]
+
+
+def test_no_switch_when_ncbi_is_not_answering_or_is_off(monkeypatch):
+    _probes(monkeypatch, ft=SLOW, ncbi=DOWN)
+    source_status.get_status()
+    assert not BREAKER.state()["open"]
+    monkeypatch.setenv("PMC_FALLBACK", "0")
+    _probes(monkeypatch, ft=SLOW)
+    source_status.get_status()
+    assert not BREAKER.state()["open"]
+
+
 def test_status_is_cached_and_refresh_is_rate_limited(monkeypatch):
     calls: list[str] = []
     _probes(monkeypatch, count=calls)

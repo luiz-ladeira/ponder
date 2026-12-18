@@ -21,11 +21,14 @@ import httpx
 from backend.retrieval import epmc, ncbi_pmc
 
 PROBE_PMCID = "PMC3257301"
-PROBE_TIMEOUT = 8.0
+PROBE_TIMEOUT = 8.0          # NCBI PMC
+SEARCH_TIMEOUT = 20.0        # Europe PMC search answers in 1 to 5 s on a normal day
+FULLTEXT_TIMEOUT = 35.0      # a small article can take 10 to 30 s on a busy day
 CACHE_SECONDS = 60.0
 MIN_REFRESH_GAP = 10.0
-#: A body that arrives but takes longer than this is "degraded".
-SLOW_SECONDS = 5.0
+#: Full text that arrives but takes longer than this is "degraded", and downloads
+#: go to NCBI PMC while it stays that way. "Down" means no answer within the timeout.
+SLOW_SECONDS = 15.0
 
 _lock = threading.Lock()
 _cached: dict[str, Any] | None = None
@@ -51,7 +54,7 @@ def _timed(call: Callable[[], str]) -> _Probe:
 
 def _probe_epmc_search() -> _Probe:
     def call() -> str:
-        r = httpx.get(epmc._SEARCH_URL, timeout=PROBE_TIMEOUT, params={
+        r = httpx.get(epmc._SEARCH_URL, timeout=SEARCH_TIMEOUT, params={
             "query": "OPEN_ACCESS:Y", "pageSize": 1, "format": "json"})
         r.raise_for_status()
         r.json()
@@ -61,7 +64,7 @@ def _probe_epmc_search() -> _Probe:
 
 def _probe_epmc_fulltext() -> _Probe:
     def call() -> str:
-        r = httpx.get(epmc._FT_URL.format(pmcid=PROBE_PMCID), timeout=PROBE_TIMEOUT)
+        r = httpx.get(epmc._FT_URL.format(pmcid=PROBE_PMCID), timeout=FULLTEXT_TIMEOUT)
         r.raise_for_status()
         if "<article" not in r.text:
             raise ValueError("no article")
@@ -107,6 +110,9 @@ def _assemble(search: _Probe, ft: _Probe, ncbi: _Probe | None,
     elif ft_state == "down":
         message = ("Neither Europe PMC nor NCBI PMC is serving full text, so the "
                    "assessment cannot start. Try again in a few minutes.")
+    elif ft_state == "degraded" and ncbi_state == "up":
+        message = ("Europe PMC full text is slow. Ponder will download papers "
+                   "from NCBI PMC instead.")
     elif ft_state == "degraded":
         message = "Europe PMC full text is slow or failing at times. Downloads may take longer."
     elif ncbi_state == "down":
@@ -133,8 +139,16 @@ def probe_all() -> dict[str, Any]:
         f_search = pool.submit(_probe_epmc_search)
         f_ft = pool.submit(_probe_epmc_fulltext)
         f_ncbi = pool.submit(_probe_ncbi) if fallback else None
-        return _assemble(f_search.result(), f_ft.result(),
-                         f_ncbi.result() if f_ncbi else None, fallback)
+        search, ft = f_search.result(), f_ft.result()
+        ncbi = f_ncbi.result() if f_ncbi else None
+    # Slow or down Europe PMC full text sends downloads to NCBI PMC at once, when
+    # NCBI PMC answers; a healthy check undoes a switch it made itself.
+    if ncbi is not None and ncbi[0]:
+        if ft[0] and ft[2] <= SLOW_SECONDS:
+            epmc.BREAKER.release()
+        else:
+            epmc.BREAKER.trip()
+    return _assemble(search, ft, ncbi, fallback)
 
 
 def get_status(refresh: bool = False) -> dict[str, Any]:

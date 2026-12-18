@@ -20,7 +20,7 @@ export interface SourceStatus {
 }
 
 export const FALLBACK_NOTICE =
-  'Europe PMC full text is not responding. Papers are downloaded from NCBI PMC instead.'
+  'Europe PMC full text is slow or not responding. Papers are downloaded from NCBI PMC instead.'
 
 /** The status, or null when the call fails or the answer has no usable shape. */
 export async function fetchSourceStatus(refresh = false): Promise<SourceStatus | null> {
@@ -38,9 +38,9 @@ export async function fetchSourceStatus(refresh = false): Promise<SourceStatus |
 /** Europe PMC full text is not fully up. */
 export const fulltextImpaired = (s: SourceStatus) => s.europe_pmc.fulltext !== 'up'
 
-/** The fallback will carry the downloads: Europe PMC full text is down and NCBI PMC is up. */
+/** The fallback will carry the downloads: Europe PMC full text is slow or down and NCBI PMC is up. */
 export const usingFallback = (s: SourceStatus) =>
-  s.europe_pmc.fulltext === 'down' && s.ncbi_pmc.fulltext === 'up'
+  s.europe_pmc.fulltext !== 'up' && s.ncbi_pmc.fulltext === 'up'
 
 // ---- a message from a start, shown once by <SourceToast /> ----
 
