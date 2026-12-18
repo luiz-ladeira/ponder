@@ -20,10 +20,12 @@ a verdict or prompt module, and ``tests/unit/test_catalogue_import_graph.py``
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from datetime import datetime, timezone
 
 from backend.catalogue import authority as auth
+from backend.catalogue import field_lists
 from backend.catalogue import units
 from backend.catalogue import visibility as vis
 from backend.catalogue.store import _METHOD_COLUMNS, get_method
@@ -50,23 +52,19 @@ EMOD_METHOD_FIELDS: tuple[str, ...] = (
     "uloq_unit_free", "dynamic_range", "dynamic_range_unit", "dynamic_range_unit_free",
     "readout_unit", "readout_unit_free", "readout_scale", "readout_basis",
     "readout_basis_note",
+    *field_lists.QUOTED_FIELDS_NEW, *field_lists.HUMAN_FIELDS,
 )
 
 #: Columns migration 46 adds (custom methods). ``created_at`` is read as text.
 USER_FIELDS: tuple[str, ...] = (
     "origin", "visibility", "created_by", "source_kind", "source_url", "source_basis",
-    "contribution_licence", "licence_consent",
+    "contribution_licence", "licence_consent", "entry_status",
 )
 
 #: The fields an extraction fills from a quoted sentence (catalogue phase 3). Each
 #: keeps its own quote in ``catalogue_method_field``. ``validation_state`` is not
 #: here: a status is conferred by a process, so a person enters it (plan 3.5).
-QUOTED_FIELDS: tuple[str, ...] = (
-    "measurement_principle", "analyte", "sample_matrix", "limit_of_detection",
-    "limit_of_quantification", "controls", "test_guideline",
-    "lod_unit", "loq_unit", "uloq", "uloq_unit", "dynamic_range", "dynamic_range_unit",
-    "readout_unit",
-)
+QUOTED_FIELDS: tuple[str, ...] = field_lists.QUOTED_FIELDS
 
 #: Columns NM-04 adds to the key-event link (migration 16).
 OBSERVATION_FIELDS: tuple[str, ...] = (
@@ -98,6 +96,34 @@ def _check(scheme: str, value: str, field: str) -> str:
     return value
 
 
+#: An assay term id as an OBO id string: OBI or BAO, seven digits. Syntax only; nothing is looked up.
+_ASSAY_TERM = re.compile(r"^(OBI|BAO):\d{7}$")
+
+
+def endpoint_relationship(relevance: str | None, proxy_for_effect: bool | None) -> str:
+    """The Methods2AOP Endpoint Relationship of one link: direct, indirect, proxy or unrated.
+
+    Read from the two columns the link already holds; nothing new is stored. A method that
+    measures a stand-in for the key event is a proxy whatever its relevance says.
+    """
+    if proxy_for_effect:
+        return "proxy"
+    return relevance if relevance in ("direct", "indirect") else "unrated"
+
+
+def check_closed_fields(fields: dict) -> None:
+    """Refuse a value outside a closed list (basis, domain match, validation state).
+
+    The empty string passes: it means not recorded, and is a different answer from ``unknown``.
+    """
+    for name, allowed in field_lists.CLOSED_VALUES.items():
+        if not field_lists.closed_ok(name, fields.get(name) or ""):
+            raise UnknownTerm(f"{name} must be one of {', '.join(allowed)}")
+    term = (fields.get("assay_term_id") or "").strip()
+    if term and not _ASSAY_TERM.match(term):
+        raise UnknownTerm("assay_term_id must be an OBI or BAO id such as OBI:0000070")
+
+
 def set_emod_fields(conn, method_id: str, fields: dict) -> dict:
     """Write the EMOD/Methods2AOP columns of one method row.
 
@@ -108,6 +134,7 @@ def set_emod_fields(conn, method_id: str, fields: dict) -> dict:
     ensure_methods_tables(conn)
     if "study_type" in fields and fields["study_type"]:
         _check("m2a_study_type", fields["study_type"], "study_type")
+    check_closed_fields(fields)
     if fields.get("authority"):
         auth._check(fields["authority"])
         auth.refuse_on_method(fields["authority"])
@@ -391,6 +418,7 @@ def set_quoted_field(conn, method_id: str, field: str, value: str, *, quote: str
         raise UnknownTerm(f"{field!r} is not a quoted field; one of {', '.join(QUOTED_FIELDS)}")
     if not (quote or "").strip():
         raise ValueError(f"{field} has no quote; an unquoted field is left empty")
+    check_closed_fields({field: value})
     ensure_methods_tables(conn)
     if field in units.UNIT_FIELDS:
         # The quote keeps the unit as the paper wrote it; the row keeps the listed code.
@@ -450,10 +478,12 @@ def add_method_ref(conn, method_id: str, source_id: str, *, role: str,
 
 def refs_of(conn, method_id: str) -> list[dict]:
     ensure_methods_tables(conn)
-    cols = ("method_id", "source_id", "role", "locator")
+    cols = ("method_id", "source_id", "role", "locator", "title", "doi", "url")
     rows = conn.execute(
-        f"SELECT {', '.join(cols)} FROM catalogue_method_ref WHERE method_id=? "
-        "ORDER BY role, source_id", [method_id]).fetchall()
+        "SELECT r.method_id, r.source_id, r.role, r.locator, COALESCE(s.title,''), "
+        "COALESCE(s.doi,''), COALESCE(s.url,'') FROM catalogue_method_ref r "
+        "LEFT JOIN source_record s ON s.id = r.source_id WHERE r.method_id=? "
+        "ORDER BY r.role, r.source_id", [method_id]).fetchall()
     return [dict(zip(cols, r)) for r in rows]
 
 

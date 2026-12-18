@@ -26,6 +26,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from backend.catalogue import field_lists
 from backend.catalogue import methods as methods_api
 from backend.catalogue import prompt as methods_prompt
 from backend.catalogue import sources as sources_api
@@ -148,6 +149,8 @@ class MethodsExtractor:
                 fpara = (item.get("paragraph_id") or "").strip()
                 if name not in methods_api.QUOTED_FIELDS or not value:
                     continue
+                if not field_lists.closed_ok(name, value):
+                    continue    # a basis the closed list does not know is left empty
                 if not _found(fquote, fpara, index, whole):
                     result.dropped_fields_not_found += 1
                     continue

@@ -87,3 +87,12 @@ queued on the `dev` branch.
   Options in the owner's hands.
 - **CR-3 Erased users' notes.** Notes stay attributed to the user id and the terms of service say so
   (clause 13.4). Counsel to confirm with QL-7.
+- **MC-1 Contribution licence for shared methods.** A user who shares a method with all users consents to
+  CC BY 4.0 on the text they wrote (decided 2026-12-18, shipped as is). *Counsel to confirm* that CC BY 4.0 is
+  adequate for text contributed by users, including who may withdraw it and what happens to copies after a
+  withdrawal. Plan: [PLAN_methods_missing_information.md](PLAN_methods_missing_information.md).
+- **MC-2 Licences still unverified for the methods catalogue.** The DB-ALM dataset and protocols (no licence
+  found; protocols may carry third-party rights), the OHT 201 template and picklists (no licence found), and
+  OECD guidance documents that predate 1 July 2024 (older OECD terms, said to be similar to CC BY 4.0, not
+  read). Until counsel or the owner of each source answers, cite and paraphrase headings only, quote nothing
+  long, and store a DB-ALM protocol as a number with the JRC dataset PID, not as a copy of its text.

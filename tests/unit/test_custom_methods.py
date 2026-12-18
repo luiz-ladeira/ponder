@@ -130,7 +130,8 @@ def _authored_ke(store, project_id: str, ke_id: str) -> None:
 
 def _body(**over) -> dict:
     body = {"title": TITLE, "description": "Reads oestrogen output.", "analyte": "estradiol",
-            "sample_matrix": "cell medium", "limit_of_detection": "0.1 nM",
+            "sample_matrix": "cell medium", "measurement_principle": "ELISA",
+            "limit_of_detection": "0.1 nM",
             "controls": "letrozole", "source_kind": "in_house_sop",
             "source_basis": "Our lab SOP 12", "validation_state": "single_use",
             "ke_ids": ["398"]}
@@ -221,9 +222,6 @@ def test_the_creation_is_logged(world):
 @pytest.mark.parametrize("over,needle", [
     ({"validation_state": "excellent"}, "validation_state"),
     ({"source_kind": "rumour"}, "source_kind"),
-    ({"source_basis": "", "source_kind": "vendor"}, "DOI, a link"),
-    ({"source_kind": ""}, "where the method comes from"),
-    ({"source_kind": "other", "source_basis": "", "source_doi": "10.1000/abc"}, "describe the source"),
     ({"title": "  "}, "needs a name"),
     ({"source_url": "javascript:alert(1)"}, "http"),
     ({"source_doi": "not-a-doi"}, "DOI"),
@@ -237,6 +235,15 @@ def test_invalid_entries_are_refused(world, over, needle):
     response = world.post("/catalogue/custom-methods",
                           json=_body(**over), headers=world.AUTHOR)
     assert response.status_code == 400 and needle in response.json()["detail"]
+
+
+@pytest.mark.parametrize("over", [{"source_basis": "", "source_kind": "vendor"},
+                                  {"source_kind": ""},
+                                  {"source_kind": "other", "source_basis": "", "source_doi": "10.1000/abc"},
+                                  {"measurement_principle": ""}])
+def test_an_entry_missing_a_required_field_is_saved_as_a_draft(world, over):
+    row = _create(world, **over)
+    assert row["entry_status"] == "draft"
 
 
 def test_other_is_a_source_kind_and_needs_its_basis_text(world):
@@ -541,3 +548,44 @@ def test_the_author_cannot_accept_their_own_method(world):
     assert world.post(url, json={"decision": "accept"}, headers=world.AUTHOR).status_code == 403
     assert world.post(url, json={"decision": "edit", "edits": {"controls": "x"}},
                       headers=world.RIVAL).status_code == 404
+
+
+# ── draft and complete ───────────────────────────────────────────────────────
+
+def _draft_store(tmp_path):
+    from backend.store.db import CausalityStore
+    return CausalityStore(str(tmp_path / "draft.duckdb"))
+
+
+def test_a_method_missing_a_required_field_is_saved_as_a_draft(tmp_path):
+    from backend.catalogue import user_methods as um
+    store = _draft_store(tmp_path)
+    row = um.create(store.conn, {"title": "Half-typed ELISA"}, user_id="u1", ke_ids=["1"])
+    assert row["entry_status"] == "draft" and row["visibility"] == "private"
+    with pytest.raises(ValueError, match="mark the method complete before sharing"):
+        um.set_visibility(store.conn, row["id"], "platform", user_id="u1", consent=True)
+    store.close()
+
+
+def test_filling_the_required_fields_makes_it_complete_and_shareable(tmp_path):
+    from backend.catalogue import user_methods as um
+    store = _draft_store(tmp_path)
+    row = um.create(store.conn, {"title": "ELISA"}, user_id="u1", ke_ids=["1"])
+    done = um.edit(store.conn, row["id"], {"measurement_principle": "sandwich immunoassay",
+                                           "source_kind": "none"}, user_id="u1")
+    assert done["entry_status"] == "complete"
+    shared = um.set_visibility(store.conn, row["id"], "projects", user_id="u1",
+                               project_ids=["p1"])
+    assert shared["visibility"] == "projects"
+    with pytest.raises(ValueError, match="keep its required fields"):
+        um.edit(store.conn, row["id"], {"measurement_principle": ""}, user_id="u1")
+    store.close()
+
+
+def test_the_required_list_names_what_is_missing():
+    from backend.catalogue import user_methods as um
+    assert um.missing_required({"title": "x"}, 0) == ["key_event", "measurement_principle", "source"]
+    assert um.missing_required({"title": "x", "measurement_principle": "p",
+                                "source_kind": "other"}, 1) == ["source"]
+    assert um.missing_required({"title": "x", "measurement_principle": "p",
+                                "source_kind": "none"}, 1) == []

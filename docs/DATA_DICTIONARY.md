@@ -105,12 +105,12 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `endpoint_label` | VARCHAR | Label of that endpoint term. |
 | `endpoint_free_text` | VARCHAR | The endpoint as the source wrote it, when no term applies. |
 | `endpoint_is_free_text` | BOOLEAN | True when the endpoint is free text and was flagged as such. |
-| `test_guideline` | VARCHAR | The published test guideline the method follows, when any. |
+| `test_guideline` | VARCHAR | Study Test Guideline (Methods2AOP name): the published test guideline the method follows, when any. |
 | `authority` | VARCHAR | Who stands behind the row: aopwiki_authoritative, ponder_curated, ponder_proposed or ponder_llm_proposed. |
 | `seed_key` | VARCHAR | Natural key of a seeded row, which is what makes seeding idempotent. |
 | `limit_of_detection` | VARCHAR | The smallest amount the method detects, with its unit, as stated; empty when not stated. |
 | `limit_of_quantification` | VARCHAR | The smallest amount the method quantifies reliably, with its unit, as stated; empty when not stated. |
-| `controls` | VARCHAR | The controls the method runs, as stated (for example vehicle, positive, blank). |
+| `controls` | VARCHAR | The controls the method itself requires, as its description or guideline states them (for example a positive and a negative control, a blank). Never the controls one experiment used. |
 | `validation_state` | VARCHAR | Whether the method is validated, and by what, as stated; empty when not stated. A person enters it; an extraction never does. |
 | `measurement_principle` | VARCHAR | The physical or biological principle the readout rests on, as the paper states it; empty when not stated. |
 | `analyte` | VARCHAR | The entity actually measured (a protein, a transcript, an ion current), as the paper states it. |
@@ -142,6 +142,25 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `readout_scale` | VARCHAR | The measurement scale of the readout: ratio, interval, ordinal, count, binary, nominal or censored; empty when not recorded. |
 | `readout_basis` | VARCHAR | What the readout is relative to: absolute, relative_to_control or other; empty when not recorded. |
 | `readout_basis_note` | VARCHAR | Free-text note on the basis, for example fold of vehicle, per cent of control or per mg protein. |
+| `lod_basis` | VARCHAR | How the limit of detection was obtained: determined_here, cited_from_source or manufacturer_stated; empty unless the quoted sentence shows it. |
+| `loq_basis` | VARCHAR | How the limit of quantification was obtained: determined_here, cited_from_source or manufacturer_stated; empty unless the quoted sentence shows it. |
+| `uloq_basis` | VARCHAR | How the upper limit of quantification was obtained: determined_here, cited_from_source or manufacturer_stated; empty unless the quoted sentence shows it. |
+| `saturation_note` | VARCHAR | A statement about signal saturation or a hook effect of the method, as the source states it; empty when not stated. |
+| `interference_note` | VARCHAR | A statement about substances or conditions that interfere with the readout, as the source states it; empty when not stated. Kept apart from limitations. |
+| `applicability_domain` | VARCHAR | What the method says it applies to, as the source states it; empty when not stated. |
+| `precision_intra_assay` | VARCHAR | The coefficient of variation the source calls intra-assay (within-run), as written, with its n only as the source states it; never estimated or computed. |
+| `precision_inter_assay` | VARCHAR | The coefficient of variation the source calls inter-assay (between-run), as written, with its n only as the source states it; never estimated or computed. |
+| `tg_number` | VARCHAR | The test guideline number as written, for example 442D; empty when the method follows none. A quote supports it. |
+| `demonstrated_taxon` | VARCHAR | The taxon the method was shown to work in, as the source states it; empty when not stated. |
+| `tg_version` | VARCHAR | The adoption year or version of that guideline, as text; a person enters it. |
+| `gd_number` | VARCHAR | The number of a guidance document (a separate series from test guidelines), as text; a person enters it. |
+| `domain_match` | VARCHAR | Whether demonstrated_taxon matches the key event's taxonomic applicability: match, mismatch or unknown; empty when nobody has assessed it. A person sets it. |
+| `window_of_sensitivity` | VARCHAR | The life stage or period in which the method works, as the source states it; empty when not stated. A quote supports it. |
+| `method_type` | VARCHAR | The kind of method, in the Methods2AOP sense, as a person types it (free text; no closed list is published). |
+| `complexity_level` | VARCHAR | How demanding the method is to run, in the Methods2AOP sense, as a person types it (free text). Not a rating of quality. |
+| `assay_term_id` | VARCHAR | The assay term from OBI or BAO as an OBO id such as OBI:0000070; syntax checked, nothing looked up. Empty when nobody set it. |
+| `assay_term_label` | VARCHAR | The label of that assay term, as typed. |
+| `entry_status` | VARCHAR | Whether the author has finished a hand-entered method: draft or complete. Every other row is complete. A draft stays private; only a complete entry can be shared. |
 
 ### `catalogue_method_field`
 
@@ -363,8 +382,8 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `linked_by` | VARCHAR | user id, or '' for an extraction run |
 | `polarity` | VARCHAR | Whether the reading supports the key event, is null, or contradicts it. |
 | `direction` | VARCHAR | The direction of change, from EMOD's BiologicalActionEnum. |
-| `relevance` | VARCHAR | How relevant the method is to this key event: direct, indirect or unrated. |
-| `proxy_for_effect` | BOOLEAN | True when the method measures a stand-in for the key event. |
+| `relevance` | VARCHAR | Endpoint Relationship (Methods2AOP name): how the method relates to this key event, direct, indirect or unrated. Together with proxy_for_effect it gives direct, indirect or proxy. |
+| `proxy_for_effect` | BOOLEAN | True when the method measures a stand-in for the key event. Read with relevance as the Methods2AOP Endpoint Relationship: a proxy is shown as 'proxy'. |
 | `status` | VARCHAR | proposed, confirmed or rejected. |
 | `authority` | VARCHAR | Who stands behind this observation. |
 | `confirmed_by` | VARCHAR | The person who confirmed it, when one did. |

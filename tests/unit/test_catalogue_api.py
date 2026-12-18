@@ -141,11 +141,12 @@ def test_only_the_named_routes_write():
         ("POST", "/catalogue/custom-methods/{method_id}/visibility"),
         ("POST", "/catalogue/evaluations/{eval_id}/extract"),
         ("POST", "/catalogue/projects/{project_id}/methods/{method_id}/decision")]
-    # Nineteen routes. The count is pinned deliberately: a new route on this router
+    # Twenty routes. The count is pinned deliberately: a new route on this router
     # has to be a conscious act. The Methods tab added the explorer and the project
     # view; phases 3 to 5 added extract, proposals, decision, coverage and export, and the
-    # custom methods added create, edit, visibility and delete.
-    assert len(router.routes) == 19
+    # custom methods added create, edit, visibility and delete, and the
+        # key-event check added one read-only administrator report.
+    assert len(router.routes) == 20
 
 
 def test_the_router_never_imports_the_verdict_path():

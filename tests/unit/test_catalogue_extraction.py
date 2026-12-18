@@ -244,9 +244,9 @@ def test_an_edit_keeps_the_row_a_draft_and_refuses_what_is_not_editable(store):
     method_id = _propose(store)["stored"][0]["method_id"]
     kes = set(scope.assessed_kes(store.conn, [project]))
     row = curation.decide(store.conn, method_id, kes, decision="edit", user_id="u-1",
-                          edits={"limit_of_detection": "0.4 nM", "validation_state": "OECD TG 456"})
+                          edits={"limit_of_detection": "0.4 nM", "validation_state": "oecd_tg"})
     assert row["share_state"] == "draft"
-    assert row["limit_of_detection"] == "0.4 nM" and row["validation_state"] == "OECD TG 456"
+    assert row["limit_of_detection"] == "0.4 nM" and row["validation_state"] == "oecd_tg"
     assert m.field_quotes_of(store.conn, method_id)["limit_of_detection"]["value"] == "0.4 nM"
     with pytest.raises(ValueError, match="not editable"):
         curation.decide(store.conn, method_id, kes, decision="edit", user_id="u-1", edits={"quote": "x"})

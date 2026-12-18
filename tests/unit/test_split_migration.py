@@ -204,9 +204,9 @@ def test_schema_meta_is_recorded_per_file(legacy, monkeypatch):
         assert got == {m.version for m in _MIGRATIONS if logical in m.dbs}
         assert got <= legacy_versions
     # Per-file ceilings: the console takes the global numbers 33 to 36, 37
-    # drops wiki_span, 42 adds the method performance columns, 45 the extraction columns and 46 the custom-method columns, 47 the unit columns, 48 the full-text source column, 49 the run usage tables, so the assessments file ends at 49, users at 33 and
+    # drops wiki_span, 42 adds the method performance columns, 45 the extraction columns and 46 the custom-method columns, 47 the unit columns, 48 the full-text source column, 49 the run usage tables, 50 the method performance detail columns, 51 the method type and assay term columns, 52 the entry status, so the assessments file ends at 52, users at 33 and
     # statements ends at 44 (43: source relations; 44: P9 retired the legacy statement copies; 41: claim links; 38: the vote rule columns; 39: paper; 40: the statement model).
-    assert max(r[0] for r in _rows(d / MAIN, "SELECT version FROM schema_meta")) == 49
+    assert max(r[0] for r in _rows(d / MAIN, "SELECT version FROM schema_meta")) == 52
     assert {r[0] for r in _rows(d / "causality.statements.duckdb",
                                 "SELECT version FROM schema_meta")} == {1, 13, 32, 38, 39, 40, 41, 43, 44}
     assert {r[0] for r in _rows(d / "causality.users.duckdb",

@@ -19,6 +19,7 @@ conferred by a process, not by a sentence in a paper (plan 3.5).
 
 from __future__ import annotations
 
+from backend.catalogue import field_lists
 from backend.catalogue import methods as m
 from backend.catalogue import scope
 from backend.catalogue import units
@@ -31,7 +32,7 @@ DECISIONS = ("accept", "reject", "edit")
 EDITABLE: tuple[str, ...] = (
     "title", "description", "endpoint", "test_system", "detection_technology",
     "study_type", "instrument", "validation_state",
-) + m.QUOTED_FIELDS
+) + m.QUOTED_FIELDS + field_lists.HUMAN_FIELDS
 
 
 def _links_in(conn, method_id: str, ke_ids) -> list[tuple[str, str]]:
@@ -110,6 +111,7 @@ def _edit(conn, method_id: str, edits: dict, user_id: str) -> None:
         raise ValueError(f"not editable: {', '.join(unknown)}; one of {', '.join(EDITABLE)}")
     if edits.get("study_type"):
         m._check("m2a_study_type", edits["study_type"], "study_type")
+    m.check_closed_fields(edits)      # validation_state, domain_match, the bases: one list each
     for name, value in edits.items():
         value = (value or "").strip()
         if name in units.UNIT_FIELDS:

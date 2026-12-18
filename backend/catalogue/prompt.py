@@ -24,21 +24,23 @@ from __future__ import annotations
 import hashlib
 
 from backend import llm_types as types
+from backend.catalogue import field_lists
 
 PROMPT_ID = "methods_extract"
 #: 2: the paper's text is part of the prompt, every quoted field carries its own
 #: quote, and the reply has a closed schema (catalogue phase 3).
 #: 3: units, the upper limit and the dynamic range are quoted fields of their own.
-PROMPT_VERSION = 3
+#: 4: performance basis, saturation, interference, applicability domain, intra- and inter-assay
+#: precision, guideline number, demonstrated taxon; ``controls`` means the controls the method
+#: requires; the precision rule replaces the ban on reporting a CV.
+#: 5: window_of_sensitivity, the life stage or period in which the method works.
+PROMPT_VERSION = 5
 
 #: The method kinds the catalogue allocates identifiers for.
 METHOD_KINDS = ("assay", "imaging", "sequencing", "other")
 
 #: Fields that each carry their own quote in a reply (see ``methods.QUOTED_FIELDS``).
-QUOTED_FIELDS = ("measurement_principle", "analyte", "sample_matrix", "limit_of_detection",
-                 "limit_of_quantification", "controls", "test_guideline",
-                 "lod_unit", "loq_unit", "uloq", "uloq_unit", "dynamic_range",
-                 "dynamic_range_unit", "readout_unit")
+QUOTED_FIELDS = field_lists.QUOTED_FIELDS
 
 CONFIDENCES = ("high", "medium", "low")
 RELATIONS = ("measures", "perturbs", "reports")
@@ -70,7 +72,10 @@ For every method, return an object with these fields:
                               limit_of_detection | limit_of_quantification |
                               controls | test_guideline | uloq | dynamic_range |
                               lod_unit | loq_unit | uloq_unit | dynamic_range_unit |
-                              readout_unit
+                              readout_unit | lod_basis | loq_basis | uloq_basis |
+                              saturation_note | interference_note | applicability_domain |
+                              precision_intra_assay | precision_inter_assay |
+                              tg_number | demonstrated_taxon | window_of_sensitivity
                    value      the detail in a few words, copied from the paper
                    quote      a VERBATIM span that states it
                    paragraph_id  where that span came from
@@ -93,8 +98,26 @@ Rules:
   unit the method's readout is reported in. Copy each unit exactly as the paper writes
   it, for example "ng/mL" or "µM". Never convert a unit or a value, and never supply a
   unit the paper does not state; the server matches the written unit to a standard list.
-- Do not report a coefficient of variation, or any intra-assay or inter-assay
-  precision. It is out of scope here.
+- controls is what the METHOD requires (for example a positive and a negative control, a
+  blank), as the method description or guideline states it. It is never the controls one
+  experiment happened to use.
+- A coefficient of variation goes in precision_intra_assay or precision_inter_assay, and
+  only when the paper itself calls it intra-assay (within-run) or inter-assay (between-run)
+  precision. Put in value the CV as written, with the n only when the paper says what that
+  n counts. If the paper does not say which kind it is, leave it out. Never estimate a CV,
+  never compute one from raw numbers, never convert a unit or a value.
+- "Maximum LOD", or any similar phrase, is NOT the uloq. Fill uloq only when the paper
+  defines the figure as the upper limit of quantification or the top of the linear range.
+- lod_basis, loq_basis and uloq_basis say how that figure was obtained. The value must be
+  exactly one of: determined_here (the paper measured it), cited_from_source (the paper
+  quotes it from a reference), manufacturer_stated (it comes from a kit insert or a vendor).
+  Fill one only when the quoted sentence shows it; otherwise leave it out.
+- saturation_note is a statement about signal saturation or a hook effect of the method.
+  interference_note is a statement about substances or conditions that interfere with the
+  readout. applicability_domain is what the method says it applies to. demonstrated_taxon is
+  the taxon the method was shown to work in. tg_number is the test guideline number as
+  written, for example "442D". window_of_sensitivity is the life stage or period in which the
+  method works, as the paper states it. Quote each; never infer it.
 - Do not rate, score or rank a method. Do not say a method is good, robust,
   sensitive, gold-standard or validated. Describe what it measures.
 - Do not infer a key event the paper does not support. If a method measures

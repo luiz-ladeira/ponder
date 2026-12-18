@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from backend.catalogue import authority as auth
 from backend.catalogue import coverage as coverage_view
 from backend.catalogue import curation
+from backend.catalogue import ke_check
 from backend.catalogue import methods as m
 from backend.catalogue import paper_extraction
 from backend.catalogue import scope
@@ -85,6 +86,25 @@ class CustomMethod(BaseModel):
     readout_scale: str | None = None
     readout_basis: str | None = None
     readout_basis_note: str | None = None
+    lod_basis: str | None = None
+    loq_basis: str | None = None
+    uloq_basis: str | None = None
+    saturation_note: str | None = None
+    interference_note: str | None = None
+    applicability_domain: str | None = None
+    precision_intra_assay: str | None = None
+    precision_inter_assay: str | None = None
+    tg_number: str | None = None
+    tg_version: str | None = None
+    gd_number: str | None = None
+    demonstrated_taxon: str | None = None
+    window_of_sensitivity: str | None = None
+    method_type: str | None = None
+    complexity_level: str | None = None
+    assay_term_id: str | None = None
+    assay_term_label: str | None = None
+    sop_reference: str | None = None
+    domain_match: str | None = None
     study_type: str | None = None
     validation_state: str | None = None
     source_kind: str | None = None
@@ -112,10 +132,10 @@ class Visibility(BaseModel):
 def _links(conn, method_id: str) -> list[dict]:
     # A rejected link is a decision somebody made; no list shows it again.
     rows = conn.execute(
-        "SELECT ke_id, relation, polarity, relevance, status, direction "
+        "SELECT ke_id, relation, polarity, relevance, status, direction, proxy_for_effect "
         "FROM method_ke_link WHERE method_id=? AND status<>'rejected' ORDER BY ke_id",
         [method_id]).fetchall()
-    keys = ("ke_id", "relation", "polarity", "relevance", "status", "direction")
+    keys = ("ke_id", "relation", "polarity", "relevance", "status", "direction", "proxy_for_effect")
     return [dict(zip(keys, r)) for r in rows]
 
 
@@ -293,7 +313,8 @@ def _default_call_model():
 def make_catalogue_router(get_store: Callable[[], object],
                           current_caller=None,
                           get_call_model: Callable[[], tuple | None] | None = None,
-                          ke_lookup: Callable[[str], dict | None] | None = None) -> APIRouter:
+                          ke_lookup: Callable[[str], dict | None] | None = None,
+                          snapshot_ready: Callable[[], bool] | None = None) -> APIRouter:
     """Build the catalogue router over the application's live store.
 
     ``get_call_model()`` returns ``(call, model name)`` for the extraction route, or
@@ -549,6 +570,20 @@ def make_catalogue_router(get_store: Callable[[], object],
         rows = [scope.cut_quotes(conn, r, inside=r.get("own", True)) for r in rows]
         return {"key_event": ke_id, "methods": rows,
                 "census": m.polarity_census(conn, ke_id, viewer)}
+
+    @router.get("/key-event-check")
+    def key_event_check(request: Request):
+        """Stored method links whose key event the AOP-Wiki snapshot no longer holds.
+
+        Read-only and for administrators. Refused when no snapshot is loaded, because every
+        link would then read as missing.
+        """
+        caller = getattr(request.state, "caller", None)
+        if not getattr(caller, "is_admin", False):
+            raise HTTPException(403, "The key-event check is for administrators.")
+        if snapshot_ready is not None and not snapshot_ready():
+            raise HTTPException(503, "No AOP-Wiki snapshot is loaded, so nothing can be checked.")
+        return {"missing": ke_check.missing_key_events(_conn(), wiki_ke)}
 
     @router.get("/sources")
     def list_sources():

@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.catalogue import authority as auth
+from backend.catalogue import field_lists
 from backend.catalogue import methods as m
 from backend.catalogue import sources as src
 from backend.catalogue import units
@@ -41,7 +42,7 @@ CSV_COLUMNS: tuple[str, ...] = (
     "method_public_id", "method_title", "study_type", "detection_technology",
     "instrument", "endpoint", "test_guideline", "key_event", "key_event_iri",
     "relation", "polarity", "direction", "relevance", "proxy_for_effect",
-    "status", "authority", "source_pmcid", "source_doi", "quote",
+    "endpoint_relationship", "status", "authority", "source_pmcid", "source_doi", "quote",
 )
 
 
@@ -125,6 +126,8 @@ def csv_export(conn, ke_ids: list[str], *, floor: str = "ponder_proposed", viewe
                 "direction": row.get("link_direction"),
                 "relevance": row.get("relevance"),
                 "proxy_for_effect": row.get("proxy_for_effect"),
+                "endpoint_relationship": m.endpoint_relationship(
+                    row.get("relevance"), row.get("proxy_for_effect")),
                 "status": row.get("status"),
                 "authority": row.get("authority"),
                 "source_pmcid": row.get("source_pmcid"),
@@ -270,6 +273,7 @@ def validate_ro_crate(directory: Path) -> list[str]:
 #: its UO term, and whether it is free text. The scale and basis follow.
 PERFORMANCE_COLUMNS: tuple[str, ...] = (
     "uloq", "dynamic_range", "readout_scale", "readout_basis", "readout_basis_note",
+    *field_lists.QUOTED_FIELDS_NEW, *field_lists.HUMAN_FIELDS,
     *(c for f in units.UNIT_FIELDS for c in (f, units.uo_of(f), units.flag_of(f))),
 )
 
@@ -278,7 +282,8 @@ PROJECT_COLUMNS: tuple[str, ...] = (
     "endpoint", "test_system", "test_guideline", "measurement_principle", "analyte",
     "sample_matrix", "limit_of_detection", "limit_of_quantification", *PERFORMANCE_COLUMNS,
     "controls", "validation_state", "origin", "key_event", "key_event_title", "key_event_level", "relation",
-    "polarity", "relevance", "link_status", "authority", "source_pmcid", "source_doi",
+    "polarity", "relevance", "endpoint_relationship", "link_status", "authority",
+    "source_pmcid", "source_doi",
     "source_licence", "quote", "attribution",
 )
 
@@ -309,8 +314,9 @@ def project_rows(conn, ke_scope: dict[str, dict], *, include_drafts: bool = Fals
         if not kept:
             continue
         row = kept[0]
-        for ke_id, relation, polarity, relevance, status in conn.execute(
-                "SELECT ke_id, relation, polarity, relevance, status FROM method_ke_link "
+        for ke_id, relation, polarity, relevance, proxy, status in conn.execute(
+                "SELECT ke_id, relation, polarity, relevance, proxy_for_effect, status "
+                "FROM method_ke_link "
                 "WHERE method_id=? AND status<>'rejected' ORDER BY ke_id", [method_id]).fetchall():
             if ke_id not in ke_scope:
                 continue
@@ -330,7 +336,9 @@ def project_rows(conn, ke_scope: dict[str, dict], *, include_drafts: bool = Fals
                 "origin": row.get("origin"),
                 "key_event": ke_id, "key_event_title": ke_scope[ke_id]["title"],
                 "key_event_level": ke_scope[ke_id]["level"], "relation": relation,
-                "polarity": polarity, "relevance": relevance, "link_status": status,
+                "polarity": polarity, "relevance": relevance,
+                "endpoint_relationship": m.endpoint_relationship(relevance, proxy),
+                "link_status": status,
                 "authority": row["authority"], "source_pmcid": row.get("source_pmcid"),
                 "source_doi": row.get("source_doi"), "source_licence": licence,
                 "quote": quote.replace("\n", " "),
@@ -374,7 +382,8 @@ def project_emod(conn, rows: list[dict]) -> dict:
               for v in cursor.fetchall() if v[names.index("external_assay_id_ponder")] in authority]
     observations = [{
         "assay": r["method_public_id"], "event_id": r["key_event"], "relation": r["relation"],
-        "polarity": r["polarity"], "relevance": r["relevance"], "status": r["link_status"],
+        "polarity": r["polarity"], "relevance": r["relevance"],
+        "endpoint_relationship": r["endpoint_relationship"], "status": r["link_status"],
         "authority": r["authority"], "quote": r["quote"], "source_pmcid": r["source_pmcid"],
     } for r in rows]
     return {"assays": assays, "observations": observations}

@@ -44,6 +44,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # other catalogue reads rather than behind admin: an operator looking at an
     # empty catalogue needs to know why without being an administrator.
     ("GET", "/catalogue/seed-status"): "approved",
+    # Read-only report of stored links to key events the snapshot lacks (administrators).
+    ("GET", "/catalogue/key-event-check"): "admin",
     ("GET", "/catalogue/sources"): "approved",
     ("GET", "/catalogue/methods"): "approved",
     ("GET", "/catalogue/methods/{method_id}"): "approved",

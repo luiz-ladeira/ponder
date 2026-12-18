@@ -10,7 +10,8 @@ import axios from 'axios'
 import { useEffect, useId, useState } from 'react'
 import { apiError } from '../session'
 import {
-  CONTRIBUTION_LICENCE, SOURCE_KIND_OPTIONS, VALIDATION_OPTIONS, VISIBILITY_LABEL,
+  CONTRIBUTION_LICENCE, DETAIL_FIELDS, DOMAIN_MATCH_OPTIONS, PERFORMANCE_BASIS_OPTIONS,
+  SOURCE_KIND_OPTIONS, VALIDATION_OPTIONS, VISIBILITY_LABEL,
   type MethodRow,
 } from './methodsData'
 import {
@@ -46,12 +47,16 @@ const HELP = {
   readoutUnit: 'The unit the read-out is reported in. Example: "RLU" for luminescence, "fold" for a ratio to the control.',
   scale: 'The kind of number the read-out is. Ratio has a true zero (a concentration); interval has none (a temperature); ordinal is a rank; count is a number of events; binary is yes or no; nominal is a category; censored is "below or above a limit".',
   readoutBasis: 'Whether the read-out is an absolute value or is relative to something, and to what. Example: relative to a control, with the note "fold of vehicle".',
-  controls: 'The positive and negative controls used. Example: "Letrozole (positive), 0.1% DMSO (vehicle)".',
+  controls: 'The controls the method itself requires, as its protocol or guideline states them. Example: "A positive control and a vehicle control on every plate". Not the controls one experiment used.',
+  perfBasis: 'How this figure was obtained: determined in the source you cite, cited there from another source, or stated by the manufacturer (a kit insert). Leave empty if you do not know.',
+  detail: 'Typed as the source states it. Leave empty when the source does not say.',
+  domainMatch: 'Whether the taxon the method was shown in matches the key event\'s taxonomic applicability. Pick Unknown when you cannot tell; leave empty if you have not checked.',
   validation: 'How far the method has been validated. OECD test guideline and ISO or CEN standard are formal standards; "Validated, not a test guideline" passed a formal validation study; "Published method" is described in a paper; "Used in one laboratory only" has no outside check.',
   sourceKind: 'Where the method comes from: a publication, your own SOP, a vendor protocol, something else (then describe it in Basis), or none stated.',
   doi: 'The DOI of the paper, if there is one. Example: 10.1016/j.tiv.2020.104912.',
   link: 'A web address for the protocol or the vendor page. It must start with https://.',
   basis: 'The SOP number or the vendor protocol name. Example: "SOP-ELISA-012, version 3".',
+  sop: 'Where the written protocol is. A protocols.io DOI (10.17504/protocols.io.xxxx), a DB-ALM protocol number (DB-ALM 115), a web link, or an RRID with its prefix (RRID:SCR_001905). Only the DOI and RRID forms are checked for their shape; anything else is kept as typed. Leave empty when there is none.',
   kes: 'The key events the method measures. Pick from your projects\' key events, or look up any AOP-Wiki key event, even one nobody has assessed yet. Only key events that exist in AOP-Wiki or in Ponder are accepted.',
   lookup: 'Type three or more characters of a key event title. Example: "aromatase inhibition". Only the id, title and level are kept from AOP-Wiki.',
   visibility: 'Only me: nobody else sees it. Share with projects: members of the projects you tick, from the projects you belong to. All users: every approved user of Ponder, which needs your consent to the licence.',
@@ -82,8 +87,29 @@ function Help({ topic, text }: { topic: string; text: string }) {
   )
 }
 
-function Labelled({ label, hint, help, children }: {
-  label: string; hint?: string; help?: string
+/** A red asterisk: this field is needed before the method counts as complete. */
+function Required() {
+  return <span aria-label="required"
+               style={{ color: '#c0392b', marginLeft: 3, fontWeight: 700 }}>*</span>
+}
+
+/** The fields a method needs before it can be shared; the server applies the same rule. */
+export function missingRequired(f: { title: string; measurement_principle: string
+  source_kind: string; source_doi: string; source_url: string; source_basis: string }, keCount: number): string[] {
+  const out: string[] = []
+  if (!f.title.trim()) out.push('name')
+  if (keCount < 1) out.push('key event')
+  if (!f.measurement_principle.trim()) out.push('measurement principle')
+  const kind = f.source_kind
+  if (!kind || (kind === 'other' && !f.source_basis.trim())
+      || (kind !== 'none' && !(f.source_doi.trim() || f.source_url.trim() || f.source_basis.trim()))) {
+    out.push('source')
+  }
+  return out
+}
+
+function Labelled({ label, hint, help, required, children }: {
+  label: string; hint?: string; help?: string; required?: boolean
   children: (id: string) => React.ReactNode
 }) {
   const id = useId()
@@ -91,6 +117,7 @@ function Labelled({ label, hint, help, children }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 220px', minWidth: 0 }}>
       <span>
         <label htmlFor={id} style={{ fontSize: 12, color: MUTED, fontWeight: 600 }}>{label}</label>
+        {required && <Required />}
         {help && <Help topic={label} text={help} />}
       </span>
       {children(id)}
@@ -108,9 +135,14 @@ export function OriginBadges({ method }: { method: MethodRow }) {
   }
   return (
     <span data-testid="origin-badges">
-      <span data-testid="visibility-badge" style={style}>
-        {VISIBILITY_LABEL[method.visibility || 'catalogue'] || method.visibility}
-      </span>
+      {(method.visibility || 'catalogue') !== 'catalogue' && (
+        <span data-testid="visibility-badge" style={style}>
+          {VISIBILITY_LABEL[method.visibility!] || method.visibility}
+        </span>
+      )}
+      {user && method.entry_status === 'draft' && (
+        <span data-testid="draft-badge" style={{ ...style, background: '#fde7e4' }}>Draft</span>
+      )}
       {user && <span data-testid="user-badge" style={{ ...style, background: '#f8eabe' }}>User-entered</span>}
       {user && (
         <span data-testid="review-badge" style={style}>
@@ -178,9 +210,11 @@ function UnitPicker({ label, unitKey, catalogue, state, onChange, help }: {
   )
 }
 
-export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel }: {
+export default function CustomMethodForm({ existing, sopText, ownKeIds, onSaved, onCancel }: {
   /** The method being edited; empty when adding a new one. */
   existing?: MethodRow
+  /** The protocol reference the method already has, as it was typed. */
+  sopText?: string
   /** Key events the method is already linked to, when editing. */
   ownKeIds?: string[]
   onSaved: (publicId: string) => void
@@ -207,6 +241,18 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
     readout_scale: existing?.readout_scale ?? '', readout_basis: existing?.readout_basis ?? '',
     readout_basis_note: existing?.readout_basis_note ?? '',
     controls: existing?.controls ?? '',
+    lod_basis: existing?.lod_basis ?? '', loq_basis: existing?.loq_basis ?? '',
+    uloq_basis: existing?.uloq_basis ?? '', domain_match: existing?.domain_match ?? '',
+    saturation_note: existing?.saturation_note ?? '', interference_note: existing?.interference_note ?? '',
+    applicability_domain: existing?.applicability_domain ?? '',
+    precision_intra_assay: existing?.precision_intra_assay ?? '',
+    precision_inter_assay: existing?.precision_inter_assay ?? '',
+    tg_number: existing?.tg_number ?? '', tg_version: existing?.tg_version ?? '',
+    gd_number: existing?.gd_number ?? '', demonstrated_taxon: existing?.demonstrated_taxon ?? '',
+    window_of_sensitivity: existing?.window_of_sensitivity ?? '',
+    method_type: existing?.method_type ?? '', complexity_level: existing?.complexity_level ?? '',
+    assay_term_id: existing?.assay_term_id ?? '', assay_term_label: existing?.assay_term_label ?? '',
+    sop_reference: sopText ?? '',
     source_kind: existing?.source_kind ?? '', source_doi: existing?.source_doi ?? '',
     source_url: existing?.source_url ?? '', source_basis: existing?.source_basis ?? '',
     validation_state: existing?.validation_state || 'unknown',
@@ -264,23 +310,22 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
   const shown = listed.filter((k) => !keFilter.trim()
     || `${k.ke_id} ${k.title}`.toLowerCase().includes(keFilter.trim().toLowerCase()))
 
+  const missing = missingRequired(f, picked.length)
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
     if (!f.title.trim()) return setError('A method needs a name.')
     if (picked.length === 0) return setError('Pick at least one key event the method measures.')
-    if (!f.source_kind) return setError('Say where the method comes from, or choose "None stated".')
-    if (f.source_kind === 'other' && !f.source_basis.trim()) {
-      return setError('Describe the source in Basis when the source kind is "Other".')
-    }
-    if (f.source_kind !== 'none' && !(f.source_doi.trim() || f.source_url.trim() || f.source_basis.trim())) {
-      return setError('Give a DOI, a link or a short basis for the method, or choose "None stated".')
-    }
     if (visibility === 'projects' && shareWith.length === 0 && existing?.visibility !== 'projects') {
       return setError('Pick the projects to share the method with.')
     }
     if (visibility === 'platform' && !consent) {
       return setError(`Tick the consent line to share with all users under ${CONTRIBUTION_LICENCE}.`)
+    }
+    if (visibility !== 'private' && missing.length > 0) {
+      return setError(`Fill the fields marked * before sharing (missing: ${missing.join(', ')}), `
+                      + 'or keep it private as a draft.')
     }
     const units = Object.fromEntries(UNIT_ROWS.flatMap(({ unit: k }) => [
       [k, unit[k].value.trim()], [`${k}_free`, unit[k].free && unit[k].value.trim() !== '']]))
@@ -319,11 +364,13 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
       <p style={{ margin: '0 0 12px', fontSize: 12.5, color: MUTED, lineHeight: 1.5 }}>
         What you type is your own statement. It is shown as user-entered and not reviewed
         until a curator checks it, and it is private until you share it.
+        Fields marked <span style={{ color: '#c0392b', fontWeight: 700 }}>*</span> are needed
+        before it can be shared; until then it is saved as a draft.
       </p>
       {error && <div role="alert" style={{ color: '#8d3621', margin: '0 0 10px', fontSize: 13 }}>{error}</div>}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-        <Labelled label="Name of the method" help={HELP.title}>
+        <Labelled label="Name of the method" help={HELP.title} required>
           {(id) => <input id={id} style={control} value={f.title} maxLength={300}
                           onChange={(e) => set('title', e.target.value)} />}
         </Labelled>
@@ -331,7 +378,7 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
           {(id) => <textarea id={id} style={control} rows={2} value={f.description}
                              onChange={(e) => set('description', e.target.value)} />}
         </Labelled>
-        <Labelled label="Measurement principle" help={HELP.principle}>
+        <Labelled label="Measurement principle" help={HELP.principle} required>
           {(id) => <input id={id} style={control} value={f.measurement_principle}
                           onChange={(e) => set('measurement_principle', e.target.value)} />}
         </Labelled>
@@ -397,9 +444,36 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
           {(id) => <input id={id} style={control} value={f.readout_basis_note} maxLength={300}
                           onChange={(e) => set('readout_basis_note', e.target.value)} />}
         </Labelled>
-        <Labelled label="Controls" help={HELP.controls}>
+        <Labelled label="Controls the method requires" help={HELP.controls}>
           {(id) => <input id={id} style={control} value={f.controls}
                           onChange={(e) => set('controls', e.target.value)} />}
+        </Labelled>
+        {([['lod_basis', 'Basis of the limit of detection'],
+           ['loq_basis', 'Basis of the limit of quantification'],
+           ['uloq_basis', 'Basis of the upper limit of quantification']] as const).map(([k, label]) => (
+          <Labelled key={k} label={label} help={HELP.perfBasis}>
+            {(id) => (
+              <select id={id} style={control} value={f[k]} onChange={(e) => set(k, e.target.value)}>
+                <option value="">Not recorded</option>
+                {PERFORMANCE_BASIS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            )}
+          </Labelled>
+        ))}
+        {DETAIL_FIELDS.map(([k, label]) => (
+          <Labelled key={k} label={label} help={HELP.detail}>
+            {(id) => <input id={id} style={control} value={f[k as keyof typeof f] ?? ''} maxLength={2000}
+                            onChange={(e) => set(k as keyof typeof f, e.target.value)} />}
+          </Labelled>
+        ))}
+        <Labelled label="Domain match" help={HELP.domainMatch}>
+          {(id) => (
+            <select id={id} style={control} value={f.domain_match}
+                    onChange={(e) => set('domain_match', e.target.value)}>
+              <option value="">Not recorded</option>
+              {DOMAIN_MATCH_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          )}
         </Labelled>
         <Labelled label="Validation state" help={HELP.validation}>
           {(id) => (
@@ -414,7 +488,7 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
       <fieldset style={{ margin: '12px 0 0', border: '1px solid #e4e5e0', borderRadius: 8, padding: '8px 12px' }}>
         <legend style={{ fontSize: 12.5, fontWeight: 600 }}>Source of the method</legend>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-          <Labelled label="Source kind" help={HELP.sourceKind}>
+          <Labelled label="Source kind" help={HELP.sourceKind} required>
             {(id) => (
               <select id={id} style={control} value={f.source_kind}
                       onChange={(e) => set('source_kind', e.target.value)}>
@@ -435,12 +509,17 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
             {(id) => <input id={id} style={control} value={f.source_basis}
                             onChange={(e) => set('source_basis', e.target.value)} />}
           </Labelled>
+          <Labelled label="Protocol reference (SOP)" help={HELP.sop}
+                    hint="A protocols.io DOI, DB-ALM number, link or RRID.">
+            {(id) => <input id={id} style={control} value={f.sop_reference} maxLength={500}
+                            onChange={(e) => set('sop_reference', e.target.value)} />}
+          </Labelled>
         </div>
       </fieldset>
 
       <fieldset style={{ margin: '12px 0 0', border: '1px solid #e4e5e0', borderRadius: 8, padding: '8px 12px' }}>
         <legend style={{ fontSize: 12.5, fontWeight: 600 }}>
-          Key events it measures<Help topic="Key events it measures" text={HELP.kes} />
+          Key events it measures<Required /><Help topic="Key events it measures" text={HELP.kes} />
         </legend>
         <div style={{ marginBottom: 8 }}>
           <label htmlFor="ke-lookup" style={{ fontSize: 12, color: MUTED, fontWeight: 600 }}>
@@ -517,7 +596,8 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
                           fontSize: 12.5, lineHeight: 1.5 }}>
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
             I agree that the text of this method is shared with all users of Ponder under
-            {' '}{CONTRIBUTION_LICENCE}, and that they will see it as user-entered and not reviewed.
+            {' '}{CONTRIBUTION_LICENCE}, and that they will see it as user-entered.
+            User data is only available to platform administrators.
           </label>
         )}
       </fieldset>
@@ -527,6 +607,11 @@ export default function CustomMethodForm({ existing, ownKeIds, onSaved, onCancel
           {busy ? 'Saving…' : editing ? 'Save changes' : 'Add method'}
         </button>
         <button type="button" style={button} onClick={onCancel}>Cancel</button>
+        <span data-testid="entry-status" role="status" style={{ alignSelf: 'center', fontSize: 12.5, color: MUTED }}>
+          {missing.length === 0
+            ? 'Complete: it can be shared.'
+            : `Saved as a draft until it has: ${missing.join(', ')}.`}
+        </span>
       </div>
     </form>
   )

@@ -151,6 +151,9 @@ Specialist review of missing method information (units, upper limit of quantific
 controls, identifiers, custom-method safeguards):
 [METHODS_missing_information.md](METHODS_missing_information.md)
 
+Owner decisions on that review and the build order (methods stay study-agnostic):
+[PLAN_methods_missing_information.md](PLAN_methods_missing_information.md)
+
 Methods are listed per KE, member-scoped, with limits of detection and quantification, controls and
 validation state. Phases 1 to 5 are built (Methods tab, member scoping, extraction from papers,
 curation, KE coverage view, export), plus hand-entered custom methods with private, project and

@@ -214,6 +214,16 @@ sources:
     used_for: "Ontology lookups (NO items)"
     verified: none
 
+  - name: "BioAssay Ontology (BAO)"
+    identifier: "https://github.com/BioAssayOntology/BAO (term ids BAO:nnnnnnn)"
+    version: "none stored; the catalogue keeps an id string and a typed label only"
+    licence: "CC-BY-4.0"
+    access_date: "2026-12-18"
+    checksum: null
+    checksum_applicable: false
+    used_for: "Optional assay term id on a method (assay_term_id), beside OBI. Attribution: BioAssay Ontology, CC BY 4.0. Licence read in the project README and LICENSE; the BioPortal and OLS licence fields were not read."
+    verified: partial
+
   # ── 7F and 7G additions (data-steward lane, 2026-12-11) ───────────────────
   # Each of these was FETCHED and read in this lane, not summarised: the
   # checksum below is of the bytes that were read.

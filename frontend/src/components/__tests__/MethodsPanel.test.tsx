@@ -132,7 +132,7 @@ describe('the Methods tab', () => {
     expect(get).toHaveBeenCalledWith('/api/catalogue/methods/PM00001A')
     expect(screen.getByText(/KE 398 · Cell activation/)).toBeTruthy()
     expect(screen.getByText('A short quote.')).toBeTruthy()
-    for (const label of ['Limit of detection', 'Limit of quantification', 'Controls',
+    for (const label of ['Limit of detection', 'Limit of quantification', 'Controls the method requires',
                          'Validation state']) expect(screen.getByText(label)).toBeTruthy()
     expect(screen.getByText('0.4 ng/mL')).toBeTruthy()
     expect(screen.getByTestId('attribution').textContent).toMatch(/Adapted by Ponder/)
@@ -172,6 +172,26 @@ describe('units in the method view', () => {
     expect(screen.getByText('Ratio (true zero)')).toBeTruthy()
     expect(screen.getByText('Relative to a control: fold of vehicle')).toBeTruthy()
     expect(screen.queryByText('unit not recorded')).toBeNull()
+  })
+
+  it('shows the basis, the precision, the guideline number and the domain match, and exports them', async () => {
+    const row = method({ lod_basis: 'cited_from_source', precision_inter_assay: 'CV 8% (n=5)',
+                         interference_note: 'biotin', tg_number: '442D', demonstrated_taxon: 'rat',
+                         domain_match: 'mismatch',
+                         field_quotes: { interference_note: { value: 'biotin', quote: 'Biotin interfered.',
+                                                              paragraph_id: '§3' } } })
+    serveUnits(row)
+    render(<MethodsPanel methodId="PM00001A" onOpen={() => undefined} onClose={() => undefined} />)
+    expect(await screen.findByText('Cited from another source')).toBeTruthy()
+    for (const text of ['CV 8% (n=5)', '442D', 'Does not match the key event']) {
+      expect(screen.getByText(text)).toBeTruthy()
+    }
+    expect(screen.getByText('Biotin interfered.', { exact: false })).toBeTruthy()
+    const [head, line] = toCsv([row]).trim().split('\r\n')
+    for (const col of ['lod_basis', 'precision_inter_assay', 'tg_number', 'gd_number', 'domain_match']) {
+      expect(head.split(',')).toContain(col)
+    }
+    expect(line).toContain('"cited_from_source"')
   })
 
   it('says "unit not recorded" for a row that has a value and no unit', async () => {
@@ -260,5 +280,64 @@ describe('the project section', () => {
     get.mockResolvedValue({ data: { key_events: [] } })
     render(<ProjectMethods projectId="p1" />)
     expect(await screen.findByText(/No key event has been assessed in this project yet/)).toBeTruthy()
+  })
+})
+
+describe('absent details and the quantification limits', () => {
+  const open = async (row: MethodRow) => {
+    serve([row])
+    render(<MethodsPanel methodId="PM00001A" onOpen={() => undefined} onClose={() => undefined} />)
+    expect(await screen.findByRole('heading', { name: 'hCLAT assay' })).toBeTruthy()
+  }
+
+  it('says "not stated in the source" for an empty field once an extraction has read the paper', async () => {
+    await open(method({ origin: 'extracted', extraction_version: 5, seed_key: null,
+                        attribution: undefined, analyte: 'CD86' }))
+    expect(screen.getAllByText('Not stated in the source').length).toBeGreaterThanOrEqual(5)
+    expect(screen.queryByText('Not yet extracted')).toBeNull()
+  })
+
+  it('says "not yet extracted" for an extracted row no extraction has reached', async () => {
+    await open(method({ origin: 'extracted', extraction_version: 0, seed_key: null,
+                        attribution: undefined }))
+    expect(screen.getAllByText('Not yet extracted').length).toBeGreaterThanOrEqual(5)
+    expect(screen.queryByText('Not stated in the source')).toBeNull()
+  })
+
+  it('shows nothing for an empty field of a hand-entered or seeded row', async () => {
+    await open(method({ origin: 'user_entered', extraction_version: 0 }))
+    expect(screen.queryByText('Not stated in the source')).toBeNull()
+    expect(screen.queryByText('Not yet extracted')).toBeNull()
+  })
+
+  it('never says a person-set field was not stated', async () => {
+    await open(method({ origin: 'extracted', extraction_version: 5, seed_key: null, attribution: undefined }))
+    const dt = screen.queryByText('Guidance document number')
+    expect(dt).toBeNull()                     // a person sets it, so an empty one is simply hidden
+  })
+
+  it('shows both quantification limits side by side and never computes a range', async () => {
+    await open(method({ limit_of_quantification: '1.5', uloq: '80' }))
+    const both = screen.getByTestId('quantification-limits')
+    expect(both.textContent).toMatch(/Lower: 1\.5.*Upper: 80/)
+    expect(screen.queryByText('Dynamic range')).toBeNull()
+    expect(screen.queryByText(/78\.5|53\.3/)).toBeNull()
+  })
+
+  it('names the Methods2AOP endpoint relationship and Study Test Guideline', async () => {
+    await open(method({ links: [{ ...method().links[0], proxy_for_effect: true }] }))
+    expect(screen.getByRole('columnheader', { name: 'Endpoint relationship' })).toBeTruthy()
+    expect(screen.getByText('proxy')).toBeTruthy()
+    expect(screen.getByText('Study Test Guideline')).toBeTruthy()
+  })
+
+  it('exports the endpoint relationship and the new details', () => {
+    const row = method({ method_type: 'imaging', assay_term_id: 'OBI:0000070',
+                         links: [{ ...method().links[0], relevance: 'direct' }] })
+    const [head, line] = toCsv([row]).trim().split('\r\n')
+    for (const col of ['endpoint_relationship', 'method_type', 'assay_term_id', 'window_of_sensitivity']) {
+      expect(head.split(',')).toContain(col)
+    }
+    expect(line).toContain('"398:direct"')
   })
 })

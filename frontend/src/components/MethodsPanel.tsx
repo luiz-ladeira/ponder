@@ -15,7 +15,9 @@ import { apiError } from '../session'
 import CustomMethodForm, { OriginBadges } from './CustomMethodForm'
 import { useNarrow } from './DatabasePanel'
 import {
-  AUTHORITY_LABEL, FIELD_LABEL, SOURCE_KIND_OPTIONS, VALIDATION_OPTIONS, download, isDraft,
+  AUTHORITY_LABEL, DETAIL_FIELDS, DOMAIN_MATCH_OPTIONS, EXTRACTED_FIELDS, FIELD_LABEL,
+  PERFORMANCE_BASIS_OPTIONS, SOURCE_KIND_OPTIONS, VALIDATION_OPTIONS, absenceText, download,
+  endpointRelationship, isDraft,
   toCsv, toJson,
   type Attribution, type Facets, type MethodRow,
 } from './methodsData'
@@ -243,7 +245,7 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
             <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}>
               <thead><tr>
                 {['Id', 'Method', 'Study type', 'Detection', 'Endpoint', 'Key events',
-                  'Guideline', 'Authority'].map((h) => <th key={h} scope="col" style={th}>{h}</th>)}
+                  'Study Test Guideline', 'Authority'].map((h) => <th key={h} scope="col" style={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {rows.map((r) => (
@@ -279,7 +281,7 @@ interface Detail {
   method: MethodRow
   missing_required: string[]
   test_systems: Record<string, string>[]
-  references: { source_id: string; role: string; locator: string }[]
+  references: { source_id: string; role: string; locator: string; title?: string; doi?: string; url?: string }[]
   links: MethodRow['links']
   provenance: { id: string; activity: string; agent: string; generated_at: string; note: string }[]
   /** The author, or the owner of a project the method is shared into. */
@@ -334,27 +336,46 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
   const { method: m } = data
   const withUnit = (value: string | null | undefined, unitKey: UnitKey): React.ReactNode =>
     value ? <>{value} <UnitNote row={m} unitKey={unitKey} /></> : null
+  // An empty extracted field says why it is empty; a hand-entered or seeded row says nothing.
+  const gap = absenceText(m)
+  const stated = (field: string, shown: React.ReactNode): React.ReactNode =>
+    shown || (EXTRACTED_FIELDS.has(field) && gap ? <span style={{ color: MUTED }}>{gap}</span> : null)
+  // Never a computed range: when both limits are known they are shown next to each other.
+  const quantification: [string, React.ReactNode][] = m.limit_of_quantification && m.uloq
+    ? [['Lower and upper limit of quantification', (
+        <span data-testid="quantification-limits">
+          Lower: {withUnit(m.limit_of_quantification, 'loq_unit')}{' · '}
+          Upper: {withUnit(m.uloq, 'uloq_unit')}
+        </span>)]]
+    : [['Limit of quantification', stated('limit_of_quantification', withUnit(m.limit_of_quantification, 'loq_unit'))],
+       ['Upper limit of quantification', stated('uloq', withUnit(m.uloq, 'uloq_unit'))]]
   const facts: [string, React.ReactNode][] = [
     ['Study type', m.study_type], ['Method type', m.method_kind],
     ['Detection technology', m.detection_technology], ['Instrument', m.instrument],
     ['Endpoint', m.endpoint_free_text || m.endpoint], ['Test system', m.test_system],
     ['Measurement principle', m.measurement_principle], ['Analyte', m.analyte],
     ['Sample matrix', m.sample_matrix],
-    ['Limit of detection', withUnit(m.limit_of_detection, 'lod_unit')],
-    ['Limit of quantification', withUnit(m.limit_of_quantification, 'loq_unit')],
-    ['Upper limit of quantification', withUnit(m.uloq, 'uloq_unit')],
-    ['Dynamic range', withUnit(m.dynamic_range, 'dynamic_range_unit')],
+    ['Limit of detection', stated('limit_of_detection', withUnit(m.limit_of_detection, 'lod_unit'))],
+    ...quantification,
+    ['Dynamic range', stated('dynamic_range', withUnit(m.dynamic_range, 'dynamic_range_unit'))],
     ['Readout unit', m.readout_unit ? <UnitNote row={m} unitKey="readout_unit" quiet /> : null],
     ['Readout scale', m.readout_scale ? SCALE_LABEL[m.readout_scale] ?? m.readout_scale : null],
     ['Readout basis', m.readout_basis
       ? `${BASIS_LABEL[m.readout_basis] ?? m.readout_basis}${m.readout_basis_note ? `: ${m.readout_basis_note}` : ''}`
       : m.readout_basis_note || null],
-    ['Controls', m.controls],
+    ['Controls the method requires', stated('controls', m.controls)],
+    ...([['lod_basis', 'Basis of the limit of detection'], ['loq_basis', 'Basis of the limit of quantification'],
+         ['uloq_basis', 'Basis of the upper limit of quantification']] as const).map(
+      ([k, label]): [string, React.ReactNode] =>
+        [label, PERFORMANCE_BASIS_OPTIONS.find(([v]) => v === m[k])?.[1] ?? m[k]]),
+    ...DETAIL_FIELDS.map(([k, label]): [string, React.ReactNode] =>
+      [label, stated(k, String(m[k] ?? ''))]),
+    ['Domain match', DOMAIN_MATCH_OPTIONS.find(([v]) => v === m.domain_match)?.[1] ?? m.domain_match],
     ['Validation state', VALIDATION_OPTIONS.find(([v]) => v === m.validation_state)?.[1]
       ?? m.validation_state],
     ['Source kind', SOURCE_KIND_OPTIONS.find(([v]) => v === m.source_kind)?.[1] ?? m.source_kind],
     ['Basis', m.source_basis], ['Link', m.source_url],
-    ['Test guideline', m.test_guideline], ['Source licence', m.source_licence],
+    ['Study Test Guideline', m.test_guideline], ['Source licence', m.source_licence],
   ]
   return (
     <>
@@ -387,6 +408,7 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
       {error && <p role="alert" style={{ color: '#8d3621', fontSize: 13 }}>{error}</p>}
       {editing && (
         <CustomMethodForm existing={m} ownKeIds={data.links.map((l) => l.ke_id)}
+                          sopText={data.references.find((r) => r.role === 'sop')?.title ?? ''}
                           onCancel={() => setEditing(false)}
                           onSaved={() => { setEditing(false); setVersion((v) => v + 1) }} />
       )}
@@ -427,7 +449,7 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
              aria-label="Key events table, scrolls sideways on a narrow screen">
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
             <thead><tr>
-              {['Key event', 'Level', 'Relation', 'Result', 'Relevance', 'Status']
+              {['Key event', 'Level', 'Relation', 'Result', 'Endpoint relationship', 'Status']
                 .map((h) => <th key={h} scope="col" style={th}>{h}</th>)}
             </tr></thead>
             <tbody>
@@ -437,7 +459,7 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
                   <td style={td}>{l.ke_level || '—'}</td>
                   <td style={td}>{l.relation}</td>
                   <td style={td}>{l.polarity}</td>
-                  <td style={td}>{l.relevance}</td>
+                  <td style={td}>{endpointRelationship(l)}</td>
                   <td style={td}>{l.status}</td>
                 </tr>
               ))}
@@ -461,7 +483,10 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
       {data.references.length > 0 && (
         <ul style={{ fontSize: 13, paddingLeft: 18 }}>
           {data.references.map((r) => (
-            <li key={`${r.source_id}:${r.role}`}>{r.role}{r.locator ? `: ${r.locator}` : ''}</li>
+            <li key={`${r.source_id}:${r.role}`}>
+              {r.role === 'sop' ? 'Protocol' : r.role}
+              {[r.title, r.doi && `doi:${r.doi}`, r.url, r.locator].filter(Boolean).map((s) => ` · ${s}`).join('')}
+            </li>
           ))}
         </ul>
       )}

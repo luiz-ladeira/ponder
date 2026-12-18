@@ -25,8 +25,9 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
+from backend.catalogue import field_lists
 from backend.catalogue import methods as m
-from backend.catalogue import units
+from backend.catalogue import sop_refs, units
 from backend.catalogue.method_ids import allocate_method_id, new_method_id
 from backend.catalogue.store import link_method_to_ke
 from backend.catalogue.visibility import USER_ENTERED, VISIBILITIES
@@ -34,8 +35,7 @@ from backend.export.source_licence import EXPORT_QUOTE_MAX_CHARS
 from backend.store.methods_db import ensure_methods_tables
 
 #: How a user's method is validated. Chosen from this list, never typed.
-VALIDATION_STATES: tuple[str, ...] = (
-    "oecd_tg", "iso_or_cen", "validated_not_tg", "published_method", "single_use", "unknown")
+VALIDATION_STATES: tuple[str, ...] = field_lists.VALIDATION_STATES
 
 SOURCE_KINDS: tuple[str, ...] = ("publication", "in_house_sop", "vendor", "other", "none")
 
@@ -48,13 +48,18 @@ TEXT_FIELDS: tuple[str, ...] = (
     "description", "measurement_principle", "analyte", "sample_matrix", "test_system",
     "detection_technology", "limit_of_detection", "limit_of_quantification", "controls",
     "source_basis", "uloq", "dynamic_range", "readout_basis_note",
+    "saturation_note", "interference_note", "applicability_domain", "precision_intra_assay",
+    "precision_inter_assay", "tg_number", "tg_version", "gd_number", "demonstrated_taxon",
+    "window_of_sensitivity", "method_type", "complexity_level", "assay_term_id",
+    "assay_term_label",
 )
 _MAX_TITLE, _MAX_TEXT = 300, 2000
 
 #: What the author may change after creation.
 EDITABLE: tuple[str, ...] = (
     "title", "quote", "study_type", "validation_state", "source_kind", "source_doi",
-    "source_url", "readout_scale", "readout_basis", *units.UNIT_FIELDS, *TEXT_FIELDS)
+    "source_url", "readout_scale", "readout_basis", "domain_match", "lod_basis", "loq_basis",
+    "uloq_basis", *units.UNIT_FIELDS, *TEXT_FIELDS)
 
 _DOI = re.compile(r"^10\.\d{4,9}/\S+$")
 
@@ -87,6 +92,7 @@ def _clean(fields: dict) -> dict:
         raise m.UnknownTerm(f"readout_scale must be one of {', '.join(units.READOUT_SCALES)}")
     if out.get("readout_basis") and out["readout_basis"] not in units.READOUT_BASES:
         raise m.UnknownTerm(f"readout_basis must be one of {', '.join(units.READOUT_BASES)}")
+    m.check_closed_fields(out)
     if out.get("study_type"):
         m._check("m2a_study_type", out["study_type"], "study_type")
     if out.get("source_doi"):
@@ -103,18 +109,30 @@ def _clean(fields: dict) -> dict:
     return out
 
 
-def _check_source(values: dict) -> None:
-    """A recorded answer: a DOI, a link or a basis, unless the author says there is none."""
+#: What a method needs before it counts as complete and may be shared. Anything less is saved as
+#: a draft. A name and a key event are needed to save at all (the list is per key event).
+REQUIRED_TO_COMPLETE: tuple[str, ...] = ("title", "key_event", "measurement_principle", "source")
+
+
+def missing_required(values: dict, ke_count: int) -> list[str]:
+    """The names in ``REQUIRED_TO_COMPLETE`` that ``values`` does not meet yet."""
+    missing = []
+    if not values.get("title"):
+        missing.append("title")
+    if ke_count < 1:
+        missing.append("key_event")
+    if not values.get("measurement_principle"):
+        missing.append("measurement_principle")
     kind = values.get("source_kind") or ""
-    if not kind:
-        raise ValueError("say where the method comes from: a publication, an in-house SOP, "
-                         "a vendor, something else, or none")
-    if kind == "other" and not values.get("source_basis"):
-        raise ValueError("describe the source in the basis field when the source kind is 'other'")
-    if kind != "none" and not any(values.get(f) for f in ("source_doi", "source_url", "source_basis")):
-        raise ValueError("give a DOI, a link or a short basis for the method, "
-                         "or choose 'none' as the source")
-    if values.get("quote") and kind != "publication":
+    if (not kind or (kind == "other" and not values.get("source_basis"))
+            or (kind != "none" and not any(values.get(f) for f in
+                                            ("source_doi", "source_url", "source_basis")))):
+        missing.append("source")
+    return missing
+
+
+def _check_quote(values: dict) -> None:
+    if values.get("quote") and (values.get("source_kind") or "") != "publication":
         raise ValueError("a quote needs a publication as its source")
 
 
@@ -129,12 +147,16 @@ def create(conn, fields: dict, *, user_id: str, ke_ids: list[str]) -> dict:
     if not ke_ids:
         raise ValueError("pick at least one key event the method measures")
     values = _clean(fields)
+    sop = fields.get("sop_reference")
+    if sop:
+        sop_refs.parse(sop)                  # refuse a malformed one before anything is stored
     values.setdefault("title", "")
     if not values["title"]:
         raise ValueError("a method needs a name")
     values.setdefault("validation_state", "unknown")
     values["validation_state"] = values["validation_state"] or "unknown"
-    _check_source(values)
+    _check_quote(values)
+    status = "draft" if missing_required(values, len(ke_ids)) else "complete"
     method_id = new_method_id()
     public_id = allocate_method_id(conn, "other")
     now = datetime.now(timezone.utc)
@@ -144,10 +166,13 @@ def create(conn, fields: dict, *, user_id: str, ke_ids: list[str]) -> dict:
         "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         [method_id, public_id, values["title"], "other", now, "draft", "ponder_proposed",
          USER_ENTERED, "private", user_id, now])
-    _write(conn, method_id, {k: v for k, v in values.items() if k != "title"})
+    _write(conn, method_id, {**{k: v for k, v in values.items() if k != "title"},
+                             "entry_status": status})
+    if sop:
+        sop_refs.set_sop(conn, method_id, sop)
     for ke_id in dict.fromkeys(str(k) for k in ke_ids):
         link_method_to_ke(conn, method_id, ke_id, relation="measures", linked_by=user_id)
-    _log(conn, method_id, user_id, "created, private")
+    _log(conn, method_id, user_id, f"created, private, {status}")
     return m.read_method(conn, method_id)
 
 
@@ -188,11 +213,23 @@ def edit(conn, method_id: str, fields: dict, *, user_id: str,
          ke_ids: list[str] | None = None) -> dict:
     row = _owned(conn, method_id, user_id)
     values = _clean(fields)
+    sop = fields.get("sop_reference")
+    if sop:
+        sop_refs.parse(sop)
     merged = {**{k: row.get(k) or "" for k in EDITABLE}, **values}
-    _check_source(merged)
+    _check_quote(merged)
+    if ke_ids is not None and not ke_ids:
+        raise ValueError("pick at least one key event the method measures")
+    kept_kes = len(ke_ids) if ke_ids is not None else len(m_links(conn, method_id))
+    status = "draft" if missing_required(merged, kept_kes) else "complete"
+    if status == "draft" and row["visibility"] != "private":
+        raise ValueError("a shared method must keep its required fields; make it private first")
+    values["entry_status"] = status
     if "validation_state" in values and not values["validation_state"]:
         values["validation_state"] = "unknown"
     _write(conn, method_id, values)
+    if sop is not None:
+        sop_refs.set_sop(conn, method_id, sop)       # an empty string removes it
     if ke_ids is not None:
         if not ke_ids:
             raise ValueError("pick at least one key event the method measures")
@@ -221,6 +258,8 @@ def set_visibility(conn, method_id: str, visibility: str, *, user_id: str,
     row = _owned(conn, method_id, user_id)
     if visibility not in VISIBILITIES:
         raise m.UnknownTerm(f"visibility must be one of {', '.join(VISIBILITIES)}")
+    if visibility != "private" and row.get("entry_status") != "complete":
+        raise ValueError("mark the method complete before sharing it")
     projects = list(dict.fromkeys(project_ids or [])) if visibility == "projects" else []
     if visibility == "projects" and not projects:
         raise ValueError("pick the projects to share the method with")
@@ -269,7 +308,8 @@ def remove(conn, method_id: str, *, user_id: str) -> str:
             "sample_matrix": "", "test_system": "", "detection_technology": "", "endpoint": "",
             "limit_of_detection": "", "limit_of_quantification": "", "controls": "",
             **{k: "" for k in ("uloq", "dynamic_range", "readout_scale", "readout_basis",
-                               "readout_basis_note", *units.UNIT_FIELDS)},
+                               "readout_basis_note", *field_lists.QUOTED_FIELDS_NEW,
+                               *field_lists.HUMAN_FIELDS, *units.UNIT_FIELDS)},
             **{units.flag_of(k): False for k in units.UNIT_FIELDS},
             "quote": "", "quote_sha256": "", "source_doi": None, "source_url": "",
             "source_basis": "", "validation_state": "", "visibility": "private",

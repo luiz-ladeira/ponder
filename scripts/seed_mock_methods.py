@@ -55,7 +55,7 @@ METHODS = (
      "description": _NOTE + "Sandwich immunoassay for the placeholder receptor in cell lysate.",
      "lod": "0.4 ng/mL", "loq": "1.2 ng/mL",
      "controls": "Vehicle control, a recombinant standard curve in every plate, a blank well.",
-     "validation": "Validated: follows a test guideline",
+     "validation": "oecd_tg",
      "study_type": "in vitro", "detection": "colorimetric immunoassay", "instrument": "plate reader",
      "endpoint": "Receptor protein concentration in lysate", "guideline": "MOCK-TG-9001 (fictional)",
      "system": ("MOCK human cell line, adherent culture", "Homo sapiens", "monolayer"),
@@ -66,7 +66,7 @@ METHODS = (
      "control band. Research-grade, no guideline.",
      "lod": "About 5 ng of total protein per lane", "loq": "Not set (semi-quantitative)",
      "controls": "Loading control band; a knock-down lysate as negative control.",
-     "validation": "Research-grade, not validated",
+     "validation": "single_use",
      "study_type": "in vitro", "detection": "chemiluminescence immunoblot", "instrument": "gel imager",
      "endpoint": "Relative receptor band intensity", "guideline": "",
      "system": ("MOCK rat primary cells", "Rattus norvegicus", "suspension"),
@@ -77,7 +77,7 @@ METHODS = (
      "Research-grade.",
      "lod": "2 reads per million", "loq": "10 reads per million",
      "controls": "Spike-in transcripts and a no-template control.",
-     "validation": "Research-grade, not validated",
+     "validation": "single_use",
      "study_type": "in vitro", "detection": "targeted RNA sequencing", "instrument": "short-read sequencer",
      "endpoint": "Receptor transcript abundance", "guideline": "",
      "system": ("MOCK human cell line, adherent culture", "Homo sapiens", "monolayer"),
@@ -88,7 +88,7 @@ METHODS = (
      "viability.",
      "lod": "150 cells per well", "loq": "400 cells per well",
      "controls": "Untreated, vehicle and a cytotoxic positive control on every plate.",
-     "validation": "Validated: follows a test guideline",
+     "validation": "oecd_tg",
      "study_type": "in vitro", "detection": "fluorescence", "instrument": "plate reader",
      "endpoint": "Fraction of viable cells relative to vehicle", "guideline": "MOCK-TG-9002 (fictional)",
      "system": ("MOCK human cell line, 96-well plate", "Homo sapiens", "monolayer"),
@@ -100,7 +100,7 @@ METHODS = (
      "Research-grade.",
      "lod": "50 cells per field", "loq": "120 cells per field",
      "controls": "Vehicle, a permeabilised dead-cell control and an unstained control.",
-     "validation": "Research-grade, not validated",
+     "validation": "single_use",
      "study_type": "in vitro", "detection": "automated fluorescence microscopy",
      "instrument": "high-content imager",
      "endpoint": "Count of dead cells per field", "guideline": "",
@@ -112,7 +112,7 @@ METHODS = (
      "one study found no leakage at the tested exposure.",
      "lod": "3 percent of total enzyme activity", "loq": "8 percent of total enzyme activity",
      "controls": "Medium blank, lysed-cell maximum and vehicle.",
-     "validation": "Research-grade, not validated",
+     "validation": "single_use",
      "study_type": "in vitro", "detection": "colorimetric enzyme activity", "instrument": "plate reader",
      "endpoint": "Enzyme activity in the medium", "guideline": "",
      "system": ("MOCK human cell line, 96-well plate", "Homo sapiens", "monolayer"),
@@ -123,7 +123,7 @@ METHODS = (
      "on a four-point scale by two blinded readers.",
      "lod": "One affected structure per section", "loq": "Not applicable (ordinal score)",
      "controls": "Vehicle-treated animals and a known-injury reference slide.",
-     "validation": "Validated: follows a test guideline",
+     "validation": "oecd_tg",
      "study_type": "in vivo", "detection": "light microscopy of stained sections",
      "instrument": "slide scanner",
      "endpoint": "Ordinal lesion score of the organ", "guideline": "MOCK-TG-9003 (fictional)",
@@ -135,12 +135,45 @@ METHODS = (
      "in serum. Research-grade.",
      "lod": "0.8 U/L", "loq": "2.5 U/L",
      "controls": "A pooled reference serum and a spiked recovery sample.",
-     "validation": "Research-grade, not validated",
+     "validation": "single_use",
      "study_type": "in vivo", "detection": "clinical chemistry analyser", "instrument": "chemistry analyser",
      "endpoint": "Serum marker activity", "guideline": "",
      "system": ("MOCK mouse, 14-day exposure", "Mus musculus", "dietary"),
      "links": (("9900003", "contradicts", "indirect", "proposed", "no change", True),)},
 )
+
+
+#: The newer catalogue fields, for a few methods (fictional values). ``plain`` go through the
+#: EMOD writer; ``quoted`` carry a placeholder quote, as an extraction would leave them.
+EXTRA = {
+    "mock-method-01": {
+        "plain": {"lod_unit": "ng/mL", "loq_unit": "ng/mL", "uloq": "200", "uloq_unit": "ng/mL",
+                  "readout_unit": "ng/mL", "readout_scale": "ratio", "readout_basis": "absolute",
+                  "lod_basis": "determined_here", "loq_basis": "determined_here",
+                  "uloq_basis": "manufacturer_stated", "tg_number": "9001", "tg_version": "2020",
+                  "method_type": "immunoassay", "complexity_level": "routine",
+                  "assay_term_id": "OBI:0000000", "assay_term_label": "MOCK assay term",
+                  "extraction_version": 1},
+        "quoted": {"saturation_note": "Signal falls again above 500 ng/mL (high-dose hook).",
+                   "precision_intra_assay": "Intra-assay CV 6% (n = 12 wells)",
+                   "precision_inter_assay": "Inter-assay CV 11% (n = 5 plates)",
+                   "interference_note": "Haemolysed samples read high.",
+                   "applicability_domain": "Mammalian cell lysate, not whole tissue.",
+                   "demonstrated_taxon": "Homo sapiens"},
+        "sop": "https://example.invalid/mock-sop-receptor-elisa"},
+    "mock-method-04": {
+        "plain": {"lod_unit": "{cells}/well", "loq_unit": "{cells}/well", "readout_unit": "%",
+                  "readout_scale": "ratio", "readout_basis": "relative_to_control",
+                  "readout_basis_note": "per cent of vehicle", "lod_basis": "cited_from_source",
+                  "tg_number": "9002", "gd_number": "211", "extraction_version": 1},
+        "quoted": {"interference_note": "Reducing compounds can convert the dye without cells.",
+                   "window_of_sensitivity": "Reliable after 24 h exposure or longer."}},
+    "mock-method-07": {
+        "plain": {"readout_scale": "ordinal", "readout_basis": "absolute", "extraction_version": 1,
+                  "tg_number": "9003"},
+        "quoted": {"applicability_domain": "Rodent organ sections; not validated for other taxa.",
+                   "demonstrated_taxon": "Rattus norvegicus"}},
+}
 
 _SOURCES = (
     {"id": SOURCE_ID["guideline"], "kind": "guideline",
@@ -207,7 +240,17 @@ def apply_mock(conn, *, project_id: str = MOCK_PROJECT) -> dict:
                   "test_guideline": meth["guideline"],
                   "authority": "ponder_curated" if meth["validated"] else "ponder_proposed",
                   "_agent": CURATOR}
+        extra = EXTRA.get(meth["id"], {})
+        fields.update(extra.get("plain", {}))
+        if "extraction_version" not in fields:
+            fields["extraction_version"] = 1
         m.set_emod_fields(conn, row["id"], fields)
+        for name, text in extra.get("quoted", {}).items():
+            m.set_quoted_field(conn, row["id"], name, text, quote=_NOTE + text,
+                               paragraph_id="mock-p1")
+        if extra.get("sop"):
+            from backend.catalogue import sop_refs
+            sop_refs.set_sop(conn, row["id"], extra["sop"])
         if meth["validated"]:
             conn.execute("UPDATE catalogue_method SET curated_by=?, share_state='approved' "
                          "WHERE id=?", [CURATOR, row["id"]])

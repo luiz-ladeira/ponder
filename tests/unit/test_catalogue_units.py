@@ -201,9 +201,9 @@ def test_a_reviewer_edit_of_a_unit_goes_through_the_same_mapping(store):
     assert row["lod_unit"] == "ng/mL" and row["lod_unit_free"] is False
 
 
-def test_the_prompt_says_to_copy_units_and_leaves_precision_out_of_scope():
+def test_the_prompt_says_to_copy_units_and_reports_precision_only_with_its_kind():
     text = methods_prompt.INSTRUCTION
-    assert "Never convert a unit" in text and "inter-assay" in text and "out of scope" in text
+    assert "Never convert a unit" in text and "inter-assay" in text and "out of scope" not in text
     assert "lod_unit" in text and "readout_unit" in text
 
 

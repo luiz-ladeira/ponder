@@ -84,7 +84,7 @@ describe('Add a method', () => {
     const form = await openForm()
     for (const label of ['Name of the method', 'Description and principle', 'Analyte',
       'Sample matrix', 'Test system', 'Limit of detection', 'Limit of quantification',
-      'Controls', 'Validation state', 'Source kind', 'DOI', 'Link', 'Basis']) {
+      'Controls the method requires', 'Basis of the limit of detection', 'Interference', 'Inter-assay precision (CV)', 'Test guideline number', 'Demonstrated in taxon', 'Domain match', 'Validation state', 'Source kind', 'DOI', 'Link', 'Basis']) {
       expect(within(form).getByLabelText(label)).toBeTruthy()
     }
     expect((within(form).getByLabelText(/Only me/) as HTMLInputElement).checked).toBe(true)
@@ -95,23 +95,46 @@ describe('Add a method', () => {
       ['oecd_tg', 'iso_or_cen', 'validated_not_tg', 'published_method', 'single_use', 'unknown'])
   })
 
-  it('refuses an entry with no key event, or no source, before it reaches the server', async () => {
+  it('needs a name and a key event to save; anything else missing makes it a draft', async () => {
     const form = await openForm()
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/needs a name/)
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/at least one key event/)
+    expect(screen.getByRole('alert').textContent).toMatch(/at least one key event/)
+    expect(post).not.toHaveBeenCalled()
     await userEvent.click(await within(form).findByLabelText(/KE 398/))
+    expect(within(form).getByTestId('entry-status').textContent)
+      .toMatch(/Saved as a draft until it has: measurement principle, source/)
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
-    expect(screen.getByRole('alert').textContent).toMatch(/where the method comes from/)
-    await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'in_house_sop')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  })
+
+  it('marks the required fields with a red asterisk and says when it is complete', async () => {
+    const form = await openForm()
+    for (const label of ['Name of the method', 'Measurement principle', 'Source kind']) {
+      const wrap = within(form).getByLabelText(label).closest('div') as HTMLElement
+      expect(within(wrap).getByLabelText('required')).toBeTruthy()
+    }
+    await fillRequired(form)
+    expect(within(form).getByTestId('entry-status').textContent).toMatch(/Complete: it can be shared/)
+  })
+
+  it('refuses sharing while a required field is missing, and allows it once filled', async () => {
+    const form = await openForm()
+    await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+    await userEvent.click(await within(form).findByLabelText(/KE 398/))
+    await userEvent.click(within(form).getByLabelText(/All users: every approved/))
+    await userEvent.click(within(form).getByLabelText(/I agree that the text of this method/))
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
-    expect(screen.getByRole('alert').textContent).toMatch(/DOI, a link or a short basis/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/before sharing \(missing: measurement principle, source\)/)
     expect(post).not.toHaveBeenCalled()
   })
 
   it('saves a private method for the signed-in user', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+  await userEvent.type(within(form).getByLabelText('Measurement principle'), 'sandwich ELISA')
     await userEvent.type(within(form).getByLabelText('Limit of detection'), '0.1 nM')
     await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'in_house_sop')
     await userEvent.type(within(form).getByLabelText('Basis'), 'SOP 12')
@@ -130,6 +153,7 @@ describe('Add a method', () => {
   it('needs the consent line for all users, and sends it', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+  await userEvent.type(within(form).getByLabelText('Measurement principle'), 'sandwich ELISA')
     await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
     await userEvent.click(await within(form).findByLabelText(/KE 398/))
     await userEvent.click(within(form).getByLabelText(/All users: every approved/))
@@ -137,7 +161,7 @@ describe('Add a method', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/consent line/)
     expect(post).not.toHaveBeenCalled()
     const consent = within(form).getByLabelText(/I agree that the text of this method/)
-    expect(consent.parentElement?.textContent).toMatch(/shared with all users of Ponder under\s+CC BY 4\.0/)
+    expect(consent.parentElement?.textContent).toMatch(/shared with all users of Ponder under\s+CC BY 4\.0, and that they will see it as user-entered\.\s+User data is only available to platform administrators\./)
     await userEvent.click(consent)
     await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
@@ -148,6 +172,7 @@ describe('Add a method', () => {
   it('shares with the projects picked', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+  await userEvent.type(within(form).getByLabelText('Measurement principle'), 'sandwich ELISA')
     await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
     await userEvent.click(await within(form).findByLabelText(/KE 398/))
     await userEvent.click(within(form).getByLabelText(/Share with projects/))
@@ -163,6 +188,7 @@ describe('Add a method', () => {
   it('adds an AOP-Wiki key event nobody has assessed, found by the lookup', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+  await userEvent.type(within(form).getByLabelText('Measurement principle'), 'sandwich ELISA')
     await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
     await userEvent.type(within(form).getByLabelText('Look up in AOP-Wiki'), 'aromatase')
     expect(await within(form).findByText(/KE 1234 · Aromatase inhibition/)).toBeTruthy()
@@ -193,21 +219,21 @@ describe('Add a method', () => {
     expect(await within(form).findByRole('tooltip')).toBeTruthy()
   })
 
-  it('"Other" as source kind needs the basis text', async () => {
+  it('"Other" as source kind without its basis leaves the entry a draft', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+    await userEvent.type(within(form).getByLabelText('Measurement principle'), 'sandwich ELISA')
     await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'other')
     await userEvent.type(within(form).getByLabelText('DOI'), '10.1000/abc')
     await userEvent.click(await within(form).findByLabelText(/KE 398/))
-    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Describe the source in Basis/)
-    expect(post).not.toHaveBeenCalled()
+    expect(within(form).getByTestId('entry-status').textContent).toMatch(/draft until it has: source/)
   })
 
   it('shows the server refusal', async () => {
     post.mockRejectedValue({ response: { status: 400, data: { detail: 'The DOI is not in the form 10.xxxx/yyyy' } } })
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+  await userEvent.type(within(form).getByLabelText('Measurement principle'), 'sandwich ELISA')
     await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'publication')
     await userEvent.type(within(form).getByLabelText('DOI'), 'nonsense')
     await userEvent.click(await within(form).findByLabelText(/KE 398/))
@@ -226,11 +252,11 @@ describe('own entries', () => {
     expect(within(row).getByTestId('review-badge').textContent).toBe('Not reviewed')
   })
 
-  it('an extracted row shows the catalogue badge and no user badge', async () => {
+  it('an extracted row shows no visibility pill and no user badge', async () => {
     serve([{ ...MINE, origin: 'extracted', visibility: 'catalogue', own: undefined }])
     render(<MethodsPanel methodId="" onOpen={() => undefined} onClose={() => undefined} />)
     const row = await screen.findByTestId('method-row')
-    expect(within(row).getByTestId('visibility-badge').textContent).toBe('Catalogue')
+    expect(within(row).queryByTestId('visibility-badge')).toBeNull()
     expect(within(row).queryByTestId('user-badge')).toBeNull()
   })
 
@@ -300,6 +326,7 @@ async function openFormWithUnits() {
 
 async function fillRequired(form: HTMLElement) {
   await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')
+  await userEvent.type(within(form).getByLabelText('Measurement principle'), 'sandwich ELISA')
   await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
   await userEvent.click(await within(form).findByLabelText(/KE 398/))
 }
@@ -339,6 +366,24 @@ describe('units', () => {
       loq_unit: '', loq_unit_free: false })
   })
 
+  it('sends the performance basis, the method details and the domain match', async () => {
+    const form = await openFormWithUnits()
+    await fillRequired(form)
+    await userEvent.selectOptions(within(form).getByLabelText('Basis of the limit of detection'),
+      'manufacturer_stated')
+    await userEvent.type(within(form).getByLabelText('Interference'), 'biotin')
+    await userEvent.type(within(form).getByLabelText('Intra-assay precision (CV)'), 'CV 4% (n=10)')
+    await userEvent.type(within(form).getByLabelText('Test guideline number'), '442D')
+    await userEvent.type(within(form).getByLabelText('Demonstrated in taxon'), 'Rattus norvegicus')
+    await userEvent.selectOptions(within(form).getByLabelText('Domain match'), 'mismatch')
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({
+      lod_basis: 'manufacturer_stated', interference_note: 'biotin',
+      precision_intra_assay: 'CV 4% (n=10)', tg_number: '442D',
+      demonstrated_taxon: 'Rattus norvegicus', domain_match: 'mismatch' })
+  })
+
   it('keeps an unlisted unit as free text and flags it', async () => {
     const form = await openFormWithUnits()
     await fillRequired(form)
@@ -376,5 +421,36 @@ describe('units', () => {
       .toBe('furlongs')
     await waitFor(() => expect((within(form).getByLabelText('Limit of quantification unit') as HTMLSelectElement).value)
       .toBe('ng/mL'))
+  })
+})
+
+describe('protocol reference (sop)', () => {
+  it('sends the reference typed, and refills it when editing', async () => {
+    const form = await openFormWithUnits()
+    await fillRequired(form)
+    await userEvent.type(within(form).getByLabelText('Protocol reference (SOP)'),
+      '10.17504/protocols.io.abc123')
+    await userEvent.type(within(form).getByLabelText('Assay term id (OBI or BAO)'), 'OBI:0000070')
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({
+      sop_reference: '10.17504/protocols.io.abc123', assay_term_id: 'OBI:0000070' })
+  })
+
+  it('shows the stored reference in the edit form', async () => {
+    serve([MINE])
+    const base = get.getMockImplementation() as (url: string) => Promise<unknown>
+    get.mockImplementation((url: string) =>
+      url.startsWith('/api/catalogue/methods/')
+        ? Promise.resolve({ data: { method: MINE, missing_required: [], test_systems: [],
+            references: [{ source_id: 's1', role: 'sop', locator: '', title: 'DB-ALM Protocol n° 115' }],
+            links: MINE.links, provenance: [], can_change: true } })
+        : base(url))
+    render(<MethodsPanel methodId="PMO00001" onOpen={() => undefined} onClose={() => undefined} />)
+    expect(await screen.findByText(/Protocol · DB-ALM Protocol n° 115/)).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit or share' }))
+    const form = await screen.findByRole('form', { name: 'Edit a method' })
+    expect((within(form).getByLabelText('Protocol reference (SOP)') as HTMLInputElement).value)
+      .toBe('DB-ALM Protocol n° 115')
   })
 })

@@ -334,6 +334,31 @@ UNIT_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
+#: Migration 50: how each limit was obtained, and the method-level facts a paper may state. Every
+#: column is text and defaults to empty (not recorded). The catalogue is study-agnostic: none of
+#: these describes one run of a method. ``controls`` (migration 42) now means the controls the
+#: method requires. Spelled out here because importing ``backend.catalogue`` from the store would
+#: be circular; ``tests/unit/test_catalogue_units.py`` keeps it equal to ``catalogue.field_lists``.
+PERFORMANCE_DETAIL_NAMES: tuple[str, ...] = (
+    "lod_basis", "loq_basis", "uloq_basis", "saturation_note", "interference_note",
+    "applicability_domain", "precision_intra_assay", "precision_inter_assay",
+    "tg_number", "demonstrated_taxon", "tg_version", "gd_number", "domain_match")
+PERFORMANCE_DETAIL_COLUMNS: tuple[tuple[str, str], ...] = tuple(
+    (name, "VARCHAR NOT NULL DEFAULT ''") for name in PERFORMANCE_DETAIL_NAMES)
+
+
+#: Migration 51: the Methods2AOP method type, complexity and window of sensitivity (the last is
+#: extracted with a quote), and an assay term id from OBI or BAO as an OBO id string such as
+#: OBI:0000070, with its label. Text, empty by default. Nothing here is fetched: a person fills the
+#: term, or a later lookup does. ``tests/unit/test_catalogue_performance_detail.py`` keeps these
+#: names equal to ``catalogue.field_lists``.
+METHOD_DETAIL_NAMES: tuple[str, ...] = (
+    "window_of_sensitivity", "method_type", "complexity_level", "assay_term_id",
+    "assay_term_label")
+METHOD_DETAIL_COLUMNS: tuple[tuple[str, str], ...] = tuple(
+    (name, "VARCHAR NOT NULL DEFAULT ''") for name in METHOD_DETAIL_NAMES)
+
+
 def _columns(conn, table: str) -> set[str]:
     # Filtered on the catalogue: a split store lists every attached file here,
     # and the cursor's first catalogue is the file this module's tables are in.
@@ -425,6 +450,44 @@ def _migrate_47(conn) -> None:
     _apply_migration_47(conn)
 
 
+def _apply_migration_50(conn) -> None:
+    """Performance basis, saturation, interference, precision, guideline split, applicability."""
+    _add_columns(conn, "catalogue_method", PERFORMANCE_DETAIL_COLUMNS)
+
+
+def _migrate_50(conn) -> None:
+    """The registered migration: the earlier schema, then this one."""
+    _migrate_47(conn)
+    _apply_migration_50(conn)
+
+
+def _apply_migration_51(conn) -> None:
+    """Method type, complexity, window of sensitivity, and the OBI or BAO assay term."""
+    _add_columns(conn, "catalogue_method", METHOD_DETAIL_COLUMNS)
+
+
+def _migrate_51(conn) -> None:
+    """The registered migration: the earlier schema, then this one."""
+    _migrate_50(conn)
+    _apply_migration_51(conn)
+
+
+#: Migration 52: whether the author has finished an entry. Every row that exists counts as
+#: complete; a hand-entered method may be saved as a draft and marked complete later.
+ENTRY_STATUSES: tuple[str, ...] = ("draft", "complete")
+
+
+def _apply_migration_52(conn) -> None:
+    """``entry_status``: draft or complete, complete for every existing row."""
+    _add_columns(conn, "catalogue_method", (("entry_status", "VARCHAR NOT NULL DEFAULT 'complete'"),))
+
+
+def _migrate_52(conn) -> None:
+    """The registered migration: the earlier schema, then this one."""
+    _migrate_51(conn)
+    _apply_migration_52(conn)
+
+
 def _apply_migration_16(conn) -> None:
     from backend.store.catalogue_db import ensure_catalogue_tables
     ensure_catalogue_tables(conn)
@@ -456,7 +519,8 @@ def ensure_methods_tables(conn) -> None:
     for apply in (_apply_migration_14, _apply_migration_15, _apply_migration_16,
                   _apply_migration_17, _apply_migration_18, _apply_migration_19,
                   _apply_migration_42, _apply_migration_45, _apply_migration_46,
-                  _apply_migration_47):
+                  _apply_migration_47, _apply_migration_50, _apply_migration_51,
+                  _apply_migration_52):
         apply(conn)
 
 
@@ -484,6 +548,13 @@ def register_store_migrations() -> None:
                        "licence consent (custom methods)", _migrate_46, dbs=("assessments",))
     register_migration(47, "catalogue_method: units on the limits, range and readout; "
                        "readout scale and basis", _migrate_47, dbs=("assessments",))
+    register_migration(50, "catalogue_method: performance basis, saturation, interference, "
+                       "precision, guideline number, applicability and demonstrated taxon",
+                       _migrate_50, dbs=("assessments",))
+    register_migration(51, "catalogue_method: method type, complexity, window of sensitivity, "
+                       "OBI or BAO assay term", _migrate_51, dbs=("assessments",))
+    register_migration(52, "catalogue_method: entry status, draft or complete",
+                       _migrate_52, dbs=("assessments",))
     register_migration(37, "drop the AOP-Wiki span table: AOP-Wiki text is structure only",
                        _apply_migration_37, dbs=("assessments",))
 

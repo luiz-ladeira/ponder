@@ -365,7 +365,13 @@ def _wiki_key_event(ke_id: str) -> dict | None:
     return {"ke_id": ke_id, **found} if found else None
 
 
-app.include_router(make_catalogue_router(lambda: _store, current_caller, ke_lookup=_wiki_key_event))
+def _wiki_snapshot_ready() -> bool:
+    from backend.sources.aopwiki.snapshot import get_active_snapshot
+    return get_active_snapshot() is not None
+
+
+app.include_router(make_catalogue_router(lambda: _store, current_caller, ke_lookup=_wiki_key_event,
+                                         snapshot_ready=_wiki_snapshot_ready))
 # Default-deny policy over every route. Installed AFTER the router so the auth
 # routes are registered when the middleware resolves templates.
 install_policy_middleware(app, _live_store)

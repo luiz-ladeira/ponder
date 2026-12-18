@@ -15,8 +15,16 @@ export interface MethodLink {
   relation: string
   polarity: string
   relevance: string
+  /** True when the method measures a stand-in for the key event. */
+  proxy_for_effect?: boolean
   status: string
   direction: string
+}
+
+/** The Methods2AOP "Endpoint Relationship" of a link: direct, indirect or proxy. */
+export function endpointRelationship(l: Pick<MethodLink, 'relevance' | 'proxy_for_effect'>): string {
+  if (l.proxy_for_effect) return 'proxy'
+  return l.relevance === 'direct' || l.relevance === 'indirect' ? l.relevance : 'unrated'
 }
 
 export interface Attribution { credit: string; adaptation: string }
@@ -57,6 +65,26 @@ export interface MethodRow {
   readout_basis?: string
   readout_basis_note?: string
   controls?: string | null
+  lod_basis?: string
+  loq_basis?: string
+  uloq_basis?: string
+  saturation_note?: string
+  interference_note?: string
+  applicability_domain?: string
+  precision_intra_assay?: string
+  precision_inter_assay?: string
+  tg_number?: string
+  tg_version?: string
+  gd_number?: string
+  demonstrated_taxon?: string
+  window_of_sensitivity?: string
+  method_type?: string
+  complexity_level?: string
+  assay_term_id?: string
+  assay_term_label?: string
+  /** The extraction prompt generation the row was read under; 0 or absent when never extracted. */
+  extraction_version?: number
+  domain_match?: string
   validation_state?: string | null
   measurement_principle?: string | null
   analyte?: string | null
@@ -88,6 +116,8 @@ export interface MethodRow {
   source_basis?: string | null
   contribution_licence?: string | null
   licence_consent?: boolean
+  /** draft until the required fields are filled; every other method is complete */
+  entry_status?: string
   attribution?: Attribution
   links: MethodLink[]
 }
@@ -145,8 +175,15 @@ export const COVERAGE_LABEL: Record<CoverageState, string> = {
 export const FIELD_LABEL: Record<string, string> = {
   measurement_principle: 'Measurement principle', analyte: 'Analyte',
   sample_matrix: 'Sample matrix', limit_of_detection: 'Limit of detection',
-  limit_of_quantification: 'Limit of quantification', controls: 'Controls',
-  test_guideline: 'Test guideline',
+  limit_of_quantification: 'Limit of quantification', controls: 'Controls the method requires',
+  test_guideline: 'Study Test Guideline',
+  window_of_sensitivity: 'Window of sensitivity',
+  lod_basis: 'Basis of the limit of detection', loq_basis: 'Basis of the limit of quantification',
+  uloq_basis: 'Basis of the upper limit of quantification',
+  saturation_note: 'Saturation or hook effect', interference_note: 'Interference',
+  applicability_domain: 'Applicability domain',
+  precision_intra_assay: 'Intra-assay precision (CV)', precision_inter_assay: 'Inter-assay precision (CV)',
+  tg_number: 'Test guideline number', demonstrated_taxon: 'Demonstrated in taxon',
   lod_unit: 'Unit of the limit of detection', loq_unit: 'Unit of the limit of quantification',
   uloq: 'Upper limit of quantification', uloq_unit: 'Unit of the upper limit of quantification',
   dynamic_range: 'Dynamic range', dynamic_range_unit: 'Unit of the dynamic range',
@@ -158,6 +195,48 @@ export const AUTHORITY_LABEL: Record<string, string> = {
   ponder_curated: 'Curated by a named person',
   ponder_proposed: 'Entered, not yet checked',
   ponder_llm_proposed: 'Draft: proposed by a model, not confirmed',
+}
+
+/** How a limit was obtained. The server holds the closed list; these are the words shown. */
+export const PERFORMANCE_BASIS_OPTIONS: [string, string][] = [
+  ['determined_here', 'Determined in the source'], ['cited_from_source', 'Cited from another source'],
+  ['manufacturer_stated', 'Stated by the manufacturer'],
+]
+
+/** Whether the taxon the method was shown in matches the key event's. A person sets it. */
+export const DOMAIN_MATCH_OPTIONS: [string, string][] = [
+  ['match', 'Matches the key event'], ['mismatch', 'Does not match the key event'],
+  ['unknown', 'Unknown'],
+]
+
+/** Text details of a method beyond the limits, shown and typed as plain text. */
+export const DETAIL_FIELDS: [keyof MethodRow, string][] = [
+  ['saturation_note', 'Saturation or hook effect'], ['interference_note', 'Interference'],
+  ['applicability_domain', 'Applicability domain'],
+  ['precision_intra_assay', 'Intra-assay precision (CV)'],
+  ['precision_inter_assay', 'Inter-assay precision (CV)'],
+  ['tg_number', 'Test guideline number'], ['tg_version', 'Guideline year or version'],
+  ['gd_number', 'Guidance document number'], ['demonstrated_taxon', 'Demonstrated in taxon'],
+  ['window_of_sensitivity', 'Window of sensitivity'],
+  ['method_type', 'Method type'], ['complexity_level', 'Complexity level'],
+  ['assay_term_id', 'Assay term id (OBI or BAO)'], ['assay_term_label', 'Assay term label'],
+]
+
+/** Fields an extraction fills from a quote. An empty one is "not stated" once extraction ran. */
+export const EXTRACTED_FIELDS: ReadonlySet<string> = new Set([
+  'limit_of_detection', 'limit_of_quantification', 'uloq', 'dynamic_range', 'controls',
+  'saturation_note', 'interference_note', 'applicability_domain', 'precision_intra_assay',
+  'precision_inter_assay', 'tg_number', 'demonstrated_taxon', 'window_of_sensitivity',
+])
+
+/**
+ * What an empty extracted field says. "Not stated in the source" once an extraction has read the
+ * paper (extraction_version above 0); "Not yet extracted" for an extracted row it has not
+ * reached; nothing for a hand-entered or seeded row, whose author or source owns the gaps.
+ */
+export function absenceText(r: Pick<MethodRow, 'extraction_version' | 'origin'>): string | null {
+  if ((r.extraction_version ?? 0) > 0) return 'Not stated in the source'
+  return r.origin === 'extracted' ? 'Not yet extracted' : null
 }
 
 /** The closed list a user picks a validation state from. */
@@ -212,8 +291,12 @@ const COLUMNS: [string, (r: MethodRow) => string][] = [
   ['readout_basis', (r) => r.readout_basis || ''],
   ['readout_basis_note', (r) => r.readout_basis_note || ''],
   ['controls', (r) => r.controls || ''],
+  ...(['lod_basis', 'loq_basis', 'uloq_basis', 'domain_match'] as const).map(
+    (k): [string, (r: MethodRow) => string] => [k, (r) => r[k] || '']),
+  ...DETAIL_FIELDS.map((([k]): [string, (r: MethodRow) => string] => [k, (r) => String(r[k] ?? '')])),
   ['validation_state', (r) => r.validation_state || ''],
   ['key_events', (r) => r.links.map((l) => l.ke_id).join('; ')],
+  ['endpoint_relationship', (r) => r.links.map((l) => `${l.ke_id}:${endpointRelationship(l)}`).join('; ')],
   ['authority', (r) => r.authority],
   ['origin', (r) => r.origin || ''],
   ['source', (r) => r.source_doi || r.source_pmcid || r.source_pmid || ''],

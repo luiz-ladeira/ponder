@@ -64,6 +64,7 @@ this register should be able to see that each one was examined and dismissed, no
 |---|---|---|---|
 | `aopkb.org` | `backend/export/jsonld.py` | The AOP ontology namespace IRI, `http://aopkb.org/aop_ontology#`, written into exported JSON-LD | No. The IRI is a name, not an address Ponder opens. |
 | `purl.obolibrary.org` | `backend/ontology/curies.py`, `backend/sources/aopwikirdf.py` | The OBO Foundry IRI prefix a CURIE such as `GO:0008283` expands to | No |
+| `data.europa.eu` | `backend/catalogue/sop_refs.py` | The persistent id of the JRC dataset that holds the DB-ALM protocols, stored as text beside a DB-ALM number | No. Ponder stores the id; it does not open it. |
 | `purl.org` | `backend/export/jsonld.py`, `backend/synthesis/export_bundle.py` | The Dublin Core terms namespace in the JSON-LD context | No |
 | `schema.org` | `backend/export/jsonld.py` | The schema.org term prefix in the JSON-LD context | No |
 | `id.nlm.nih.gov` | `backend/ontology/curies.py`, `backend/export/jsonld.py` | The MeSH IRI prefix a `MESH:` CURIE expands to | No |
