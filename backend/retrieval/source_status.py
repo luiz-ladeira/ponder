@@ -22,8 +22,10 @@ from backend.retrieval import epmc, ncbi_pmc
 
 PROBE_PMCID = "PMC3257301"
 PROBE_TIMEOUT = 8.0          # NCBI PMC
-SEARCH_TIMEOUT = 20.0        # Europe PMC search answers in 1 to 5 s on a normal day
-FULLTEXT_TIMEOUT = 35.0      # a small article can take 10 to 30 s on a busy day
+SEARCH_TIMEOUT = 30.0        # Europe PMC search answers in 1 to 5 s on a normal day
+FULLTEXT_TIMEOUT = 40.0      # a small article can take 10 to 30 s on a busy day
+EPMC_ATTEMPTS = 3            # a Europe PMC probe is "down" only after this many failures
+RETRY_PAUSE = 2.0
 CACHE_SECONDS = 60.0
 MIN_REFRESH_GAP = 10.0
 #: Full text that arrives but takes longer than this is "degraded", and downloads
@@ -37,19 +39,27 @@ _probed_at = 0.0
 _Probe = tuple[bool, str, float]   # ok, detail, seconds taken
 
 
-def _timed(call: Callable[[], str]) -> _Probe:
-    """Run ``call`` (which returns a detail or raises); never raise."""
+def _timed(call: Callable[[], str], attempts: int = 1) -> _Probe:
+    """Run ``call`` (which returns a detail or raises), up to ``attempts`` times
+    until it answers; never raise. The seconds taken cover every attempt, so an
+    answer that needed a retry reads as slow."""
     start = time.monotonic()
-    try:
-        detail = call()
-        return True, detail, time.monotonic() - start
-    except httpx.HTTPStatusError as exc:
-        return False, f"HTTP {exc.response.status_code}", time.monotonic() - start
-    except httpx.TimeoutException:
-        return False, "timed out", time.monotonic() - start
-    except Exception as exc:   # noqa: BLE001 — a probe reports, it does not fail
-        # The class only: an httpx message holds the request URL.
-        return False, exc.__class__.__name__, time.monotonic() - start
+    detail = ""
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(RETRY_PAUSE)
+        try:
+            return True, call(), time.monotonic() - start
+        except httpx.HTTPStatusError as exc:
+            detail = f"HTTP {exc.response.status_code}"
+        except httpx.TimeoutException:
+            detail = "timed out"
+        except Exception as exc:   # noqa: BLE001 — a probe reports, it does not fail
+            # The class only: an httpx message holds the request URL.
+            detail = exc.__class__.__name__
+    if attempts > 1:
+        detail += f" ({attempts} attempts)"
+    return False, detail, time.monotonic() - start
 
 
 def _probe_epmc_search() -> _Probe:
@@ -59,7 +69,7 @@ def _probe_epmc_search() -> _Probe:
         r.raise_for_status()
         r.json()
         return "answering"
-    return _timed(call)
+    return _timed(call, EPMC_ATTEMPTS)
 
 
 def _probe_epmc_fulltext() -> _Probe:
@@ -69,7 +79,7 @@ def _probe_epmc_fulltext() -> _Probe:
         if "<article" not in r.text:
             raise ValueError("no article")
         return "answering"
-    return _timed(call)
+    return _timed(call, EPMC_ATTEMPTS)
 
 
 def _probe_ncbi() -> _Probe:

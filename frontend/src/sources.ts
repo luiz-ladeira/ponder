@@ -26,7 +26,7 @@ export const FALLBACK_NOTICE =
 export async function fetchSourceStatus(refresh = false): Promise<SourceStatus | null> {
   try {
     const r = await axios.get('/api/sources/status', {
-      timeout: 15000, ...(refresh ? { params: { refresh: 1 } } : {}),
+      timeout: 150000, ...(refresh ? { params: { refresh: 1 } } : {}),
     })
     const d = r.data
     return d && d.europe_pmc && d.ncbi_pmc ? (d as SourceStatus) : null

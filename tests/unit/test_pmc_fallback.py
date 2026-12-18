@@ -473,6 +473,27 @@ def test_status_reports_the_breaker_and_degraded_full_text(monkeypatch):
 SLOW = (True, "answering", 20.0)
 
 
+def test_a_probe_is_down_only_after_three_failures(monkeypatch):
+    monkeypatch.setattr(source_status, "RETRY_PAUSE", 0.0)
+    calls = {"n": 0}
+
+    def flaky() -> str:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise httpx.ReadTimeout("slow")
+        return "answering"
+
+    ok, detail, _ = source_status._timed(flaky, 3)
+    assert ok and calls["n"] == 3
+
+    def dead() -> str:
+        raise httpx.ReadTimeout("slow")
+
+    ok, detail, _ = source_status._timed(dead, 3)
+    assert not ok and detail == "timed out (3 attempts)"
+    assert source_status._timed(dead)[1] == "timed out"       # NCBI: one attempt
+
+
 def test_slow_full_text_is_degraded_and_sends_downloads_to_ncbi(monkeypatch):
     _probes(monkeypatch, ft=SLOW)
     st = source_status.get_status()
