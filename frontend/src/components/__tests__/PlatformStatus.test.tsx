@@ -14,7 +14,7 @@ vi.mock('axios', () => {
 })
 
 import axios from 'axios'
-import PlatformStatus from '../PlatformStatus'
+import PlatformStatus, { ago } from '../PlatformStatus'
 
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
 
@@ -46,6 +46,17 @@ describe('PlatformStatus', () => {
     fireEvent.click(await screen.findByText('Platform: 1 finished'))
     fireEvent.click(screen.getByText('Open assessment'))
     await waitFor(() => expect(open).toHaveBeenCalledWith(job))
+  })
+
+  it('says how long ago a check was, with units', () => {
+    const t0 = Date.UTC(2026, 11, 18, 10, 0, 0)
+    const at = (s: number) => ago(new Date(t0).toISOString(), t0 + s * 1000)
+    expect(at(1)).toBe('1 second')
+    expect(at(45)).toBe('45 seconds')
+    expect(at(60)).toBe('1 minute')
+    expect(at(300)).toBe('5 minutes')
+    expect(at(7300)).toBe('2 hours')
+    expect(ago('garbage')).toBe('')
   })
 
   describe('clearing notifications', () => {
@@ -107,7 +118,7 @@ describe('PlatformStatus', () => {
       expect(screen.getByText('Europe PMC (full text)')).toBeTruthy()
       expect(screen.getByText('NCBI PMC (fallback)')).toBeTruthy()
       expect(screen.getAllByText('up')).toHaveLength(3)
-      expect(screen.getByText('Checked at 10:05:00 (hh:mm:ss, 24-hour clock, your local time)')).toBeTruthy()
+      expect(screen.getByText(/^Checked \d+ (second|minute|hour)s? ago\.$/)).toBeTruthy()
       expect(screen.queryByLabelText('Paper sources need attention')).toBeNull()
     })
 

@@ -66,15 +66,24 @@ const SOURCE_DOT: Record<SourceState, string> = {
   up: '#4caf50', degraded: '#f0ad4e', down: '#d9534f', disabled: '#9aa0a6',
 }
 
-function clock(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const two = (n: number) => String(n).padStart(2, '0')
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
+/** "12 seconds", "5 minutes", "2 hours": how long ago, with units, whatever the reader's time zone. */
+export function ago(iso: string, now = Date.now()): string {
+  const t = new Date(iso).getTime()
+  if (Number.isNaN(t)) return ''
+  const s = Math.max(0, Math.floor((now - t) / 1000))
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  if (s < 60) return unit(s, 'second')
+  if (s < 3600) return unit(Math.floor(s / 60), 'minute')
+  return unit(Math.floor(s / 3600), 'hour')
 }
 
 /** The Sources block: one row per source, each with a dot and a word, then the server's message. */
 function SourcesBlock({ status, loaded }: { status: SourceStatus | null, loaded: boolean }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 5000)
+    return () => window.clearInterval(id)
+  }, [])
   const head = <div style={{ fontWeight: 700, margin: '8px 0 4px' }}>Sources</div>
   if (!status) {
     return <div style={{ borderTop: '1px solid #eceee9' }}>{head}
@@ -104,10 +113,8 @@ function SourcesBlock({ status, loaded }: { status: SourceStatus | null, loaded:
           background: tone?.bg ?? 'transparent', color: tone?.fg ?? '#4b5157',
         }}>{status.message}</div>
       )}
-      {clock(status.checked_at) && (
-        <div style={{ color: '#6b7178', marginTop: 4 }}>
-          Checked at {clock(status.checked_at)} (hh:mm:ss, 24-hour clock, your local time)
-        </div>
+      {ago(status.checked_at, now) && (
+        <div style={{ color: '#6b7178', marginTop: 4 }}>Checked {ago(status.checked_at, now)} ago.</div>
       )}
     </div>
   )
