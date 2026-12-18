@@ -48,6 +48,34 @@ describe('PlatformStatus', () => {
     await waitFor(() => expect(open).toHaveBeenCalledWith(job))
   })
 
+  describe('clearing notifications', () => {
+    const jobs = [
+      { id: 'a', kind: 'ker', ker_id: '10', status: 'error', error: 'boom', mine: true },
+      { id: 'b', kind: 'ker', ker_id: '11', status: 'cancelled', mine: true },
+      { id: 'c', kind: 'ker', ker_id: '12', status: 'running', started_at: Date.now() / 1000, mine: true },
+    ]
+
+    it('clears one notification and keeps the others', async () => {
+      get.mockResolvedValue({ data: { jobs } })
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      fireEvent.click(await screen.findByText(/^Platform:/))
+      fireEvent.click(screen.getByLabelText('Clear notification: Relationship 10 assessment'))
+      expect(screen.queryByText(/Failed: boom/)).toBeNull()
+      expect(screen.getByText('Cancelled')).toBeTruthy()
+      expect(localStorage.getItem('ponder.jobsDismissed')).toContain('a')
+    })
+
+    it('clears all finished, failed and cancelled entries but never a running one', async () => {
+      get.mockResolvedValue({ data: { jobs } })
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      fireEvent.click(await screen.findByText(/^Platform:/))
+      fireEvent.click(screen.getByText('Clear all'))
+      expect(screen.queryByText('Cancelled')).toBeNull()
+      expect(screen.queryByText('Clear all')).toBeNull()
+      expect(screen.getByText(/Relationship 12 assessment/)).toBeTruthy()
+    })
+  })
+
   it('reports when the server does not answer', async () => {
     get.mockRejectedValue(new Error('timeout'))
     render(<PlatformStatus onOpenJob={() => {}} />)
@@ -79,7 +107,7 @@ describe('PlatformStatus', () => {
       expect(screen.getByText('Europe PMC (full text)')).toBeTruthy()
       expect(screen.getByText('NCBI PMC (fallback)')).toBeTruthy()
       expect(screen.getAllByText('up')).toHaveLength(3)
-      expect(screen.getByText('Checked 10:05')).toBeTruthy()
+      expect(screen.getByText('Checked at 10:05:00 (hh:mm:ss, 24-hour clock, your local time)')).toBeTruthy()
       expect(screen.queryByLabelText('Paper sources need attention')).toBeNull()
     })
 

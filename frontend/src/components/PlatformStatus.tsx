@@ -28,6 +28,8 @@ export interface PlatformJob {
 
 const POLL_MS = 5000
 const SEEN_KEY = 'ponder.jobsSeen'
+const DISMISSED_KEY = 'ponder.jobsDismissed'
+const KEEP = 200
 const ACTIVE = ['queued', 'running']
 
 export function jobLabel(j: PlatformJob): string {
@@ -46,8 +48,7 @@ export function runningSentence(j: PlatformJob): string {
 
 function elapsed(startedAt?: number): string {
   if (!startedAt) return ''
-  const mins = Math.max(0, Math.floor((Date.now() / 1000 - startedAt) / 60))
-  return mins < 1 ? 'under a minute' : `${mins} min`
+  return formatDuration(Math.max(0, Date.now() / 1000 - startedAt))
 }
 
 export function formatDuration(seconds: number): string {
@@ -57,8 +58,8 @@ export function formatDuration(seconds: number): string {
   return `${Math.floor(mins / 60)} h ${mins % 60} min`
 }
 
-function loadSeen(): string[] {
-  try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]') } catch { return [] }
+function loadIds(key: string): string[] {
+  try { return JSON.parse(localStorage.getItem(key) || '[]') } catch { return [] }
 }
 
 const SOURCE_DOT: Record<SourceState, string> = {
@@ -68,7 +69,8 @@ const SOURCE_DOT: Record<SourceState, string> = {
 function clock(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
 }
 
 /** The Sources block: one row per source, each with a dot and a word, then the server's message. */
@@ -103,7 +105,9 @@ function SourcesBlock({ status, loaded }: { status: SourceStatus | null, loaded:
         }}>{status.message}</div>
       )}
       {clock(status.checked_at) && (
-        <div style={{ color: '#6b7178', marginTop: 4 }}>Checked {clock(status.checked_at)}</div>
+        <div style={{ color: '#6b7178', marginTop: 4 }}>
+          Checked at {clock(status.checked_at)} (hh:mm:ss, 24-hour clock, your local time)
+        </div>
       )}
     </div>
   )
@@ -120,7 +124,8 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
   const [up, setUp] = useState(true)
   const [stats, setStats] = useState<{ avg_seconds: number | null, n_timed: number }>({ avg_seconds: null, n_timed: 0 })
   const [open, setOpen] = useState(false)
-  const [seen, setSeen] = useState<string[]>(loadSeen)
+  const [seen, setSeen] = useState<string[]>(() => loadIds(SEEN_KEY))
+  const [dismissed, setDismissed] = useState<string[]>(() => loadIds(DISMISSED_KEY))
   const timer = useRef<number | undefined>(undefined)
   const sources = useSourceStatus(open || jobs.some((j) => ACTIVE.includes(j.status)))
   const refreshSources = sources.refresh
@@ -145,12 +150,20 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
     return () => window.clearInterval(timer.current)
   }, [poll])
 
-  const running = jobs.filter((j) => ACTIVE.includes(j.status))
-  const finished = jobs.filter((j) => j.status === 'done' && !seen.includes(j.id))
+  const shown = jobs.filter((j) => !dismissed.includes(j.id))
+  const running = shown.filter((j) => ACTIVE.includes(j.status))
+  const clearable = shown.filter((j) => !ACTIVE.includes(j.status))
+  const finished = shown.filter((j) => j.status === 'done' && !seen.includes(j.id))
   const markSeen = (id: string) => {
-    const next = [...seen, id].slice(-50)
+    const next = [...seen, id].slice(-KEEP)
     setSeen(next)
     localStorage.setItem(SEEN_KEY, JSON.stringify(next))
+  }
+  /** Hide finished, failed or cancelled entries; a running job is never dismissed. */
+  const dismiss = (ids: string[]) => {
+    const next = [...dismissed, ...ids].slice(-KEEP)
+    setDismissed(next)
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(next))
   }
 
   let dot = '#4caf50'
@@ -190,11 +203,30 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
               : 'No completed assessment has been timed yet.'}
           </div>
           <SourcesBlock status={sources.status} loaded={sources.loaded} />
-          {jobs.length === 0 && <div style={{ color: '#6b7178' }}>No assessments running.</div>}
-          {jobs.map((j) => (
+          {shown.length === 0 && <div style={{ color: '#6b7178' }}>No assessments running.</div>}
+          {clearable.length > 0 && (
+            <div style={{ borderTop: '1px solid #eceee9', paddingTop: 6, display: 'flex',
+                          justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontWeight: 700 }}>Notifications ({clearable.length})</span>
+              <button style={{ ...BTN, color: '#2b3136', border: '1px solid #c9ccc6' }}
+                      onClick={() => dismiss(clearable.map((j) => j.id))}>
+                Clear all
+              </button>
+            </div>
+          )}
+          {shown.map((j) => (
             <div key={j.id} style={{ borderTop: '1px solid #eceee9', padding: '7px 0' }}>
-              <div style={{ fontWeight: 600 }}>
-                {jobLabel(j)}{j.project_name ? `, ${j.project_name}` : ''}
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+                <span style={{ fontWeight: 600, flex: 1 }}>
+                  {jobLabel(j)}{j.project_name ? `, ${j.project_name}` : ''}
+                </span>
+                {!ACTIVE.includes(j.status) && (
+                  <button aria-label={`Clear notification: ${jobLabel(j)}`} title="Clear this notification"
+                          onClick={() => dismiss([j.id])}
+                          style={{ ...BTN, padding: '0 7px', color: '#6b7178', border: '1px solid #c9ccc6' }}>
+                    ×
+                  </button>
+                )}
               </div>
               {ACTIVE.includes(j.status) && (
                 <div style={{ color: '#8a6d1d' }}>
