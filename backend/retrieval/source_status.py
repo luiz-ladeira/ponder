@@ -28,9 +28,12 @@ EPMC_ATTEMPTS = 3            # a Europe PMC probe is "down" only after this many
 RETRY_PAUSE = 2.0
 CACHE_SECONDS = 60.0
 MIN_REFRESH_GAP = 10.0
-#: Full text that arrives but takes longer than this is "degraded", and downloads
-#: go to NCBI PMC while it stays that way. "Down" means no answer within the timeout.
-SLOW_SECONDS = 15.0
+#: Full text that arrives but takes longer than this (retry pauses included) is
+#: "degraded", and downloads go to NCBI PMC while it stays that way. A normal day
+#: is 10 to 27 s for the probe article. "Down" means no answer in any attempt.
+SLOW_SECONDS = 25.0
+#: A start accepts a status up to this old rather than waiting for a new check.
+START_MAX_AGE = 300.0
 
 _lock = threading.Lock()
 _cached: dict[str, Any] | None = None
@@ -87,7 +90,7 @@ def _probe_ncbi() -> _Probe:
         if ncbi_pmc.get_once(PROBE_PMCID, timeout=PROBE_TIMEOUT) is None:
             raise ValueError("no article")
         return "answering"
-    return _timed(call)
+    return _timed(call, 2)
 
 
 def _assemble(search: _Probe, ft: _Probe, ncbi: _Probe | None,
@@ -108,26 +111,23 @@ def _assemble(search: _Probe, ft: _Probe, ncbi: _Probe | None,
 
     possible = search[0] and (ft_state != "down" or ncbi_state == "up")
     if not search[0]:
-        message = ("Europe PMC search is not responding, so the assessment cannot "
-                   "start. Try again in a few minutes.")
-    elif ft_state == "down" and ncbi_state == "up":
-        message = ("Europe PMC full text is not responding. Ponder will download "
-                   "papers from NCBI PMC instead.")
+        message = ("Can't start right now: Europe PMC search is unavailable. "
+                   "Nothing was lost. Try again in a few minutes.")
+    elif ft_state in ("down", "degraded") and ncbi_state == "up":
+        message = ("Papers are downloading from NCBI PMC, an equivalent source. "
+                   "Your assessments are not affected.")
     elif ft_state == "down" and ncbi_state == "disabled":
-        message = ("Europe PMC full text is not responding and the NCBI PMC "
-                   "fallback is switched off, so the assessment cannot start. "
-                   "Try again in a few minutes.")
+        message = ("Can't start right now: Europe PMC full text is unavailable and "
+                   "the NCBI PMC backup is switched off in settings. Switch it on "
+                   "in settings, or try again in a few minutes.")
     elif ft_state == "down":
-        message = ("Neither Europe PMC nor NCBI PMC is serving full text, so the "
-                   "assessment cannot start. Try again in a few minutes.")
-    elif ft_state == "degraded" and ncbi_state == "up":
-        message = ("Europe PMC full text is slow. Ponder will download papers "
-                   "from NCBI PMC instead.")
+        message = ("Can't start right now: no source can supply full text. "
+                   "Try again in a few minutes.")
     elif ft_state == "degraded":
-        message = "Europe PMC full text is slow or failing at times. Downloads may take longer."
+        message = "Europe PMC full text is slow. Downloads may take longer."
     elif ncbi_state == "down":
-        message = ("The NCBI PMC fallback is not responding. Papers will download "
-                   "from Europe PMC.")
+        message = ("Europe PMC is responding. The backup source is unavailable, "
+                   "which does not affect you.")
     else:
         message = "Europe PMC is responding."
     return {
@@ -152,27 +152,36 @@ def probe_all() -> dict[str, Any]:
         search, ft = f_search.result(), f_ft.result()
         ncbi = f_ncbi.result() if f_ncbi else None
     # Slow or down Europe PMC full text sends downloads to NCBI PMC at once, when
-    # NCBI PMC answers; a healthy check undoes a switch it made itself.
-    if ncbi is not None and ncbi[0]:
-        if ft[0] and ft[2] <= SLOW_SECONDS:
-            epmc.BREAKER.release()
-        else:
-            epmc.BREAKER.trip()
+    # NCBI PMC answers; a healthy check undoes a switch it made itself. When NCBI
+    # PMC does not answer, a switch made by a check is undone: Europe PMC is the
+    # only source left to try.
+    if ncbi is not None and ncbi[0] and not (ft[0] and ft[2] <= SLOW_SECONDS):
+        epmc.BREAKER.trip()
+    else:
+        epmc.BREAKER.release()
     return _assemble(search, ft, ncbi, fallback)
 
 
-def get_status(refresh: bool = False) -> dict[str, Any]:
-    """The cached status, probing again when it is over a minute old (or on
-    ``refresh``, at most once every ten seconds)."""
+def get_status(refresh: bool = False, max_age: float = CACHE_SECONDS) -> dict[str, Any]:
+    """The cached status, probing again when it is older than ``max_age`` (or on
+    ``refresh``, at most once every ten seconds). While another caller is probing,
+    a cached answer is returned at once, however old, so nobody queues behind a
+    slow check; only a caller with nothing cached waits for it."""
     global _cached, _probed_at
-    with _lock:   # callers wait for one probe round instead of starting their own
+    if not _lock.acquire(blocking=False):
+        if _cached is not None:
+            return _cached
+        _lock.acquire()
+    try:
         age = time.monotonic() - _probed_at
-        if _cached is not None and age < CACHE_SECONDS and not (
+        if _cached is not None and age < max_age and not (
                 refresh and age >= MIN_REFRESH_GAP):
             return _cached
         _cached = probe_all()
         _probed_at = time.monotonic()
         return _cached
+    finally:
+        _lock.release()
 
 
 def clear_cache() -> None:

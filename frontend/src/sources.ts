@@ -19,14 +19,14 @@ export interface SourceStatus {
   message: string
 }
 
-export const FALLBACK_NOTICE =
-  'Europe PMC full text is slow or not responding. Papers are downloaded from NCBI PMC instead.'
+export const FALLBACK_NOTICE = 'Using NCBI PMC for paper downloads. Nothing is lost.'
+const NOTICED_KEY = 'ponder.fallbackNoticed'
 
 /** The status, or null when the call fails or the answer has no usable shape. */
 export async function fetchSourceStatus(refresh = false): Promise<SourceStatus | null> {
   try {
     const r = await axios.get('/api/sources/status', {
-      timeout: 150000, ...(refresh ? { params: { refresh: 1 } } : {}),
+      timeout: 20000, ...(refresh ? { params: { refresh: 1 } } : {}),
     })
     const d = r.data
     return d && d.europe_pmc && d.ncbi_pmc ? (d as SourceStatus) : null
@@ -63,9 +63,13 @@ export async function preflightSources(): Promise<string | null> {
   const s = await fetchSourceStatus(true)
   if (!s) return null
   if (!s.assessment_possible) {
-    return s.message || 'Papers cannot be downloaded right now. Try again later.'
+    return s.message || "Can't start right now: papers cannot be downloaded. Try again in a few minutes."
   }
-  if (usingFallback(s)) say({ kind: 'notice', text: FALLBACK_NOTICE })
+  // Said once per browser session: the backup works as well as the main source.
+  if (usingFallback(s) && !sessionStorage.getItem(NOTICED_KEY)) {
+    sessionStorage.setItem(NOTICED_KEY, '1')
+    say({ kind: 'notice', text: FALLBACK_NOTICE })
+  }
   return null
 }
 

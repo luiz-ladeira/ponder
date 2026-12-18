@@ -136,6 +136,21 @@ def test_ncbi_error_body_means_no_full_text(client, monkeypatch):
     assert client.fetch_fulltext_xml("PMC1") is None
 
 
+def test_an_ncbi_miss_gets_one_look_at_europe_pmc_when_the_breaker_sent_it_there(client, monkeypatch):
+    for _ in range(3):
+        BREAKER.failure()
+    europe: list[str] = []
+
+    def europe_has_it(pmcid, **kwargs):
+        europe.append(pmcid)
+        return "<article/>"
+
+    monkeypatch.setattr(client, "_fetch_fulltext_xml", europe_has_it)
+    _ncbi_returns(monkeypatch, None)
+    assert client.fetch_fulltext_xml("PMC1") == "<article/>"
+    assert europe == ["PMC1"]
+
+
 def test_both_sources_failing_says_so(client, monkeypatch):
     monkeypatch.setattr(client, "_fetch_fulltext_xml", _down)
     with pytest.raises(EpmcUnavailable) as exc:
@@ -434,8 +449,8 @@ def test_status_europe_pmc_full_text_down_with_the_fallback(monkeypatch):
     _probes(monkeypatch, ft=DOWN)
     st = source_status.get_status()
     assert st["europe_pmc"]["fulltext"] == "down" and st["assessment_possible"]
-    assert st["message"] == ("Europe PMC full text is not responding. Ponder will "
-                             "download papers from NCBI PMC instead.")
+    assert st["message"] == ("Papers are downloading from NCBI PMC, an equivalent "
+                             "source. Your assessments are not affected.")
 
 
 def test_status_both_full_text_sources_down(monkeypatch):
@@ -448,7 +463,7 @@ def test_status_search_down_blocks_everything(monkeypatch):
     _probes(monkeypatch, search=DOWN)
     st = source_status.get_status()
     assert st["europe_pmc"]["search"] == "down" and not st["assessment_possible"]
-    assert st["message"].startswith("Europe PMC search is not responding")
+    assert st["message"].startswith("Can't start right now: Europe PMC search is unavailable")
 
 
 def test_status_fallback_disabled(monkeypatch):
@@ -470,7 +485,50 @@ def test_status_reports_the_breaker_and_degraded_full_text(monkeypatch):
     assert st["assessment_possible"]
 
 
-SLOW = (True, "answering", 20.0)
+SLOW = (True, "answering", 30.0)
+
+
+def test_a_check_switch_is_undone_when_ncbi_stops_answering(monkeypatch):
+    _probes(monkeypatch, ft=SLOW)
+    source_status.get_status()
+    assert BREAKER.state()["open"]
+    _probes(monkeypatch, ft=SLOW, ncbi=DOWN)
+    source_status.get_status()
+    assert not BREAKER.state()["open"]
+
+
+def test_a_start_accepts_a_status_up_to_five_minutes_old(monkeypatch):
+    calls: list[str] = []
+    _probes(monkeypatch, count=calls)
+    clock = {"now": 1_000.0}
+    monkeypatch.setattr(source_status.time, "monotonic", lambda: clock["now"])
+    source_status.get_status()
+    clock["now"] += 200
+    source_status.get_status(False, source_status.START_MAX_AGE)
+    assert len(calls) == 3                        # no new check
+    clock["now"] += 200
+    source_status.get_status(False, source_status.START_MAX_AGE)
+    assert len(calls) == 6                        # over five minutes: checked again
+
+
+def test_a_caller_gets_the_cached_status_while_another_is_checking(monkeypatch):
+    _probes(monkeypatch)
+    first = source_status.get_status()
+    assert source_status._lock.acquire(blocking=False)      # a check is under way
+    try:
+        clock = source_status.time.monotonic() + 1000
+        monkeypatch.setattr(source_status.time, "monotonic", lambda: clock)
+        assert source_status.get_status() is first           # stale, but at once
+    finally:
+        source_status._lock.release()
+
+
+def test_connection_errors_count_as_an_outage():
+    from backend.retrieval.epmc import _is_retryable
+    assert _is_retryable(httpx.ConnectError("x"))
+    assert _is_retryable(httpx.ReadError("x"))
+    assert _is_retryable(httpx.RemoteProtocolError("x"))
+    assert not _is_retryable(ValueError("x"))
 
 
 def test_a_probe_is_down_only_after_three_failures(monkeypatch):
@@ -498,8 +556,8 @@ def test_slow_full_text_is_degraded_and_sends_downloads_to_ncbi(monkeypatch):
     _probes(monkeypatch, ft=SLOW)
     st = source_status.get_status()
     assert st["europe_pmc"]["fulltext"] == "degraded" and st["assessment_possible"]
-    assert st["message"] == ("Europe PMC full text is slow. Ponder will download "
-                             "papers from NCBI PMC instead.")
+    assert st["message"] == ("Papers are downloading from NCBI PMC, an equivalent "
+                             "source. Your assessments are not affected.")
     assert BREAKER.state()["open"]
 
 
@@ -590,8 +648,8 @@ def test_evaluate_is_refused_when_the_sources_are_down(api, monkeypatch):
     _probes(monkeypatch, search=DOWN)
     r = api.post("/evaluate", json={"ker_id": "302", "force_new": True})
     assert r.status_code == 503
-    assert r.json()["detail"] == ("Europe PMC search is not responding, so the "
-                                  "assessment cannot start. Try again in a few minutes.")
+    assert r.json()["detail"] == ("Can't start right now: Europe PMC search is "
+                                  "unavailable. Nothing was lost. Try again in a few minutes.")
     _probes(monkeypatch, ft=DOWN, ncbi=DOWN)
     assert api.post("/evaluate", json={"ker_id": "302", "force_new": True}).status_code == 503
 

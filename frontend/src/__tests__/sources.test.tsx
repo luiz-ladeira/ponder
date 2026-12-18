@@ -7,7 +7,7 @@ vi.mock('axios', () => ({
 }))
 
 import axios from 'axios'
-import { FALLBACK_NOTICE, guardedStart, preflightSources, type SourceStatus } from '../sources'
+import { FALLBACK_NOTICE, guardedStart, onSourceMessage, preflightSources, type SourceStatus } from '../sources'
 import { useSourceStatus } from '../useSourceStatus'
 import SourceToast from '../components/SourceToast'
 
@@ -60,7 +60,7 @@ describe('useSourceStatus', () => {
 })
 
 describe('the check before an assessment starts', () => {
-  beforeEach(() => { get.mockReset() })
+  beforeEach(() => { get.mockReset(); sessionStorage.clear() })
 
   it('blocks and shows the message when no assessment is possible', async () => {
     get.mockResolvedValue({ data: BOTH_DOWN })
@@ -79,6 +79,16 @@ describe('the check before an assessment starts', () => {
     await act(async () => { await guardedStart(go) })
     expect(go).toHaveBeenCalled()
     expect((await screen.findByRole('status')).textContent).toContain(FALLBACK_NOTICE)
+  })
+
+  it('says it once per browser session', async () => {
+    get.mockResolvedValue({ data: FALLBACK })
+    const seen: string[] = []
+    const off = onSourceMessage((m) => seen.push(m.text))
+    await preflightSources()
+    await preflightSources()
+    off()
+    expect(seen).toEqual([FALLBACK_NOTICE])
   })
 
   it('starts without a message when everything is up', async () => {

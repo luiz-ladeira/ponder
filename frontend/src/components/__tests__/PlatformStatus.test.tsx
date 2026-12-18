@@ -116,20 +116,29 @@ describe('PlatformStatus', () => {
       await open()
       expect(await screen.findByText('Europe PMC (search)')).toBeTruthy()
       expect(screen.getByText('Europe PMC (full text)')).toBeTruthy()
-      expect(screen.getByText('NCBI PMC (fallback)')).toBeTruthy()
-      expect(screen.getAllByText('up')).toHaveLength(3)
+      expect(screen.getByText('NCBI PMC (backup)')).toBeTruthy()
+      expect(screen.getAllByText('up')).toHaveLength(2)
+      expect(screen.getByText('ready')).toBeTruthy()
       expect(screen.getByText(/^Checked \d+ (second|minute|hour)s? ago\.$/)).toBeTruthy()
       expect(screen.queryByLabelText('Paper sources need attention')).toBeNull()
     })
 
-    it('is informational, with a button indicator, when full text is down and the fallback is up', async () => {
+    it('is calm, with no warning badge, when full text is unavailable and the backup is serving', async () => {
       answer(mk({ europe_pmc: { search: 'up', fulltext: 'down', detail: '' }, message: 'Using NCBI PMC.' }))
       render(<PlatformStatus onOpenJob={() => {}} />)
       await open()
       const note = await screen.findByText('Using NCBI PMC.')
       expect(note.getAttribute('role')).toBe('status')
-      expect(screen.getByText('down')).toBeTruthy()
-      expect(screen.getByLabelText('Paper sources need attention')).toBeTruthy()
+      expect(screen.getByText('unavailable')).toBeTruthy()
+      expect(screen.getByText('in use')).toBeTruthy()
+      expect(screen.queryByLabelText('Paper sources need attention')).toBeNull()
+    })
+
+    it('says slow for a slow Europe PMC', async () => {
+      answer(mk({ europe_pmc: { search: 'up', fulltext: 'degraded', detail: '' } }))
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      await open()
+      expect(await screen.findByText('slow')).toBeTruthy()
     })
 
     it('warns with the message when no assessment is possible', async () => {
@@ -140,6 +149,7 @@ describe('PlatformStatus', () => {
       render(<PlatformStatus onOpenJob={() => {}} />)
       await open()
       expect((await screen.findByRole('alert')).textContent).toBe('No full-text source is answering.')
+      expect(screen.getByLabelText('Paper sources need attention')).toBeTruthy()
     })
 
     it('says status unavailable, without a warning, when the status call fails', async () => {
@@ -154,7 +164,7 @@ describe('PlatformStatus', () => {
       answer(mk({ ncbi_pmc: { fulltext: 'disabled', detail: '' }, fallback_enabled: false }))
       render(<PlatformStatus onOpenJob={() => {}} />)
       await open()
-      expect(await screen.findByText('disabled')).toBeTruthy()
+      expect(await screen.findByText('off')).toBeTruthy()
     })
   })
 })

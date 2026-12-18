@@ -8,7 +8,7 @@
  */
 import axios from 'axios'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fulltextImpaired, usingFallback, type SourceState, type SourceStatus } from '../sources'
+import { usingFallback, type SourceState, type SourceStatus } from '../sources'
 import { useSourceStatus } from '../useSourceStatus'
 
 export interface PlatformJob {
@@ -89,22 +89,27 @@ function SourcesBlock({ status, loaded }: { status: SourceStatus | null, loaded:
     return <div style={{ borderTop: '1px solid #eceee9' }}>{head}
       <div style={{ color: '#6b7178' }}>{loaded ? 'Status unavailable.' : 'Checking sources.'}</div></div>
   }
-  const rows: [string, SourceState][] = [
-    ['Europe PMC (search)', status.europe_pmc.search],
-    ['Europe PMC (full text)', status.europe_pmc.fulltext],
-    ['NCBI PMC (fallback)', status.ncbi_pmc.fulltext],
-  ]
   const blocked = !status.assessment_possible
   const info = !blocked && usingFallback(status)
-  const tone = blocked ? { bg: '#fdf3d8', fg: '#7a5a0e' } : info ? { bg: '#e3eef4', fg: '#24475c' } : null
+  // [label, dot colour state, word]. The word carries the meaning, the dot only helps.
+  // While the backup carries the downloads, a slow or unavailable Europe PMC is amber, not red.
+  const calm = (s: SourceState): SourceState => (info && s === 'down' ? 'degraded' : s)
+  const WORD: Record<SourceState, string> = { up: 'up', degraded: 'slow', down: 'unavailable', disabled: 'off' }
+  const rows: [string, SourceState, string][] = [
+    ['Europe PMC (search)', status.europe_pmc.search, WORD[status.europe_pmc.search]],
+    ['Europe PMC (full text)', calm(status.europe_pmc.fulltext), WORD[status.europe_pmc.fulltext]],
+    ['NCBI PMC (backup)', status.ncbi_pmc.fulltext,
+      info ? 'in use' : status.ncbi_pmc.fulltext === 'up' ? 'ready' : WORD[status.ncbi_pmc.fulltext]],
+  ]
+  const tone = blocked ? { bg: '#fbe9e7', fg: '#8d3621' } : info ? { bg: '#e3eef4', fg: '#24475c' } : null
   return (
     <div style={{ borderTop: '1px solid #eceee9' }}>
       {head}
-      {rows.map(([label, state]) => (
+      {rows.map(([label, state, word]) => (
         <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 0' }}>
           <span aria-hidden style={{ width: 8, height: 8, borderRadius: '50%', background: SOURCE_DOT[state] }} />
           <span style={{ flex: 1 }}>{label}</span>
-          <span style={{ fontWeight: 600 }}>{state}</span>
+          <span style={{ fontWeight: 600 }}>{word}</span>
         </div>
       ))}
       {status.message && (
@@ -137,8 +142,8 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
   const sources = useSourceStatus(open || jobs.some((j) => ACTIVE.includes(j.status)))
   const refreshSources = sources.refresh
   useEffect(() => { if (open) void refreshSources(true) }, [open, refreshSources])
-  const sourceWarn = !!sources.status
-    && (!sources.status.assessment_possible || fulltextImpaired(sources.status))
+  // The badge means "an assessment cannot start". A working backup is not a warning.
+  const sourceWarn = !!sources.status && !sources.status.assessment_possible
 
   const poll = useCallback(async () => {
     try {

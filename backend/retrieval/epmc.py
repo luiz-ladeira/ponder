@@ -206,7 +206,8 @@ _RATE_LIMIT_BACKOFF = 10  # seconds to back off on 429
 
 
 def _is_retryable(exc: BaseException) -> bool:
-    if isinstance(exc, (httpx.ReadTimeout, httpx.ConnectTimeout, httpx.PoolTimeout)):
+    if isinstance(exc, (httpx.ReadTimeout, httpx.ConnectTimeout, httpx.PoolTimeout,
+                        httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError)):
         return True
     return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (429, 503, 502, 504)
 
@@ -283,6 +284,7 @@ BREAKER = _Breaker()
 #: With a fallback to hand, an outage costs a paper 3 short attempts rather than
 #: 8 long ones; without it the original budget stands.
 _FALLBACK_ATTEMPTS = 3
+_FALLBACK_TIMEOUT = 40
 _LONG_WAIT = wait_random_exponential(min=_RATE_LIMIT_BACKOFF, max=90)
 _SHORT_WAIT = wait_random_exponential(min=3, max=20)
 
@@ -610,7 +612,9 @@ class EpmcClient:
                 self.fulltext_sources[pmcid] = _cached_source(self._cache, pmcid)
                 return cached
         fallback = pmc_fallback_enabled()
+        europe_tried = False
         if not (fallback and BREAKER.is_open()):
+            europe_tried = True
             try:
                 xml = self._fetch_fulltext_xml(
                     pmcid, pinned_sha=pinned_sha, pinned_source=pinned_source)
@@ -621,11 +625,14 @@ class EpmcClient:
                     raise EpmcUnavailable(
                         f"Europe PMC full-text fetch for {pmcid} is temporarily "
                         "unavailable (repeated 503/timeout).") from exc
-        return self._fetch_from_pmc(pmcid, pinned_sha, pinned_source)
+        return self._fetch_from_pmc(pmcid, pinned_sha, pinned_source, europe_tried)
 
     def _fetch_from_pmc(self, pmcid: str, pinned_sha: str | None,
-                        pinned_source: str | None) -> str | None:
-        """The fallback download. Same checks as a Europe PMC body."""
+                        pinned_source: str | None, europe_tried: bool = True) -> str | None:
+        """The fallback download. Same checks as a Europe PMC body. When NCBI PMC
+        holds nothing and this paper has not yet been asked of Europe PMC (the
+        breaker sent it straight here), Europe PMC gets one look before the paper
+        counts as missing."""
         log.warning("Europe PMC is not serving full text; fetching %s from NCBI PMC", pmcid)
         try:
             xml_text = ncbi_pmc.fetch_pmc_xml(pmcid)
@@ -637,7 +644,13 @@ class EpmcClient:
             raise FullTextUnrenderable(str(exc)) from exc
         if xml_text is None:
             log.warning("NCBI PMC holds no full text for %s", pmcid)
-            return None
+            if europe_tried:
+                return None
+            try:
+                return self._fetch_fulltext_xml(
+                    pmcid, pinned_sha=pinned_sha, pinned_source=pinned_source)
+            except RetryError:
+                return None
         return self._accept(pmcid, xml_text, pinned_sha, pinned_source, "pmc")
 
     @retry(stop=stop_after_attempt(8) | _stop_early, wait=_fulltext_wait,
@@ -648,7 +661,9 @@ class EpmcClient:
         url = _FT_URL.format(pmcid=quote(pmcid, safe=""))
         self._throttle()
         log.info("Fetching full text: %s", url)
-        with httpx.Client(timeout=90) as client, client.stream("GET", url) as r:
+        # With NCBI PMC to hand, waiting longer than the status check does is wasted.
+        timeout = _FALLBACK_TIMEOUT if pmc_fallback_enabled() else 90
+        with httpx.Client(timeout=timeout) as client, client.stream("GET", url) as r:
             if r.status_code == 429:
                 log.warning("EPMC rate limit hit for %s — backing off", pmcid)
                 r.raise_for_status()   # triggers tenacity retry

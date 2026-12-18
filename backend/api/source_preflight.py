@@ -9,8 +9,7 @@ from fastapi import HTTPException
 from backend.retrieval import source_status
 from backend.retrieval.epmc import replay_mode
 
-FALLBACK_NOTICE = ("Europe PMC full text is not responding; downloading papers "
-                   "from NCBI PMC.")
+FALLBACK_NOTICE = "Downloading papers from NCBI PMC, an equivalent source."
 
 
 async def preflight_sources() -> str | None:
@@ -22,10 +21,11 @@ async def preflight_sources() -> str | None:
     """
     if replay_mode():
         return None
-    status = await asyncio.to_thread(source_status.get_status)
+    status = await asyncio.to_thread(
+        source_status.get_status, False, source_status.START_MAX_AGE)
     if not status["assessment_possible"]:
         raise HTTPException(503, status["message"])
-    if (status["europe_pmc"]["fulltext"] == "down"
+    if (status["europe_pmc"]["fulltext"] != "up"
             and status["ncbi_pmc"]["fulltext"] == "up"):
         return FALLBACK_NOTICE
     return None

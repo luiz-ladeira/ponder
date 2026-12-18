@@ -182,7 +182,7 @@ async def fetch_full_texts(
                 res.body_digests[pmcid] = jats_digest(xml_text)
                 res.paragraph_counts[pmcid] = len(_chunks)
                 res.fetched_at[pmcid] = datetime.now(timezone.utc)
-                src = getattr(epmc, "fulltext_sources", {}).get(pmcid, "europepmc")
+                src = getattr(epmc, "fulltext_sources", {}).get(pmcid, "unknown")
                 res.fulltext_sources[pmcid] = src
                 res.ft_pmc_fallback += src == "pmc"
                 res.fetched += 1
