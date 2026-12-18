@@ -88,6 +88,14 @@ class Workspace:
                 return Licence.UNKNOWN
             return max(revs, key=lambda e: e.fetched_at).licence
 
+    def source(self, pmcid: str) -> str | None:
+        """The source label of the newest cached body of ``pmcid`` (None if none)."""
+        with self._cache._lock:
+            revs = [e for (p, _), e in self._entries.items() if p == pmcid]
+            if not revs or not self._usable():
+                return None
+            return max(revs, key=lambda e: e.fetched_at).source
+
     def get(self, pmcid: str, sha: str | None = None) -> str | None:
         """The cached body: the newest revision, or the one named by ``sha``."""
         with self._cache._lock:

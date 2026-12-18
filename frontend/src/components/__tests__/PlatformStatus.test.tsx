@@ -60,4 +60,62 @@ describe('PlatformStatus', () => {
     fireEvent.click(await screen.findByText('Platform: ready'))
     expect(screen.getByText(/Average time per completed assessment: 15 min \(3 assessments\)/)).toBeTruthy()
   })
+
+  describe('Sources block', () => {
+    const answer = (status: unknown) => get.mockImplementation((url: string) =>
+      url === '/api/sources/status' ? (status ? Promise.resolve({ data: status }) : Promise.reject(new Error('x')))
+        : Promise.resolve({ data: { jobs: [] } }))
+    const open = async () => { fireEvent.click(await screen.findByText(/^Platform:/)) }
+    const mk = (over: object = {}) => ({
+      checked_at: '2026-12-18T10:05:00', message: '', fallback_enabled: true, assessment_possible: true,
+      europe_pmc: { search: 'up', fulltext: 'up', detail: '' }, ncbi_pmc: { fulltext: 'up', detail: '' }, ...over,
+    })
+
+    it('shows three rows with a word each, the check time and no warning when all is up', async () => {
+      answer(mk())
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      await open()
+      expect(await screen.findByText('Europe PMC (search)')).toBeTruthy()
+      expect(screen.getByText('Europe PMC (full text)')).toBeTruthy()
+      expect(screen.getByText('NCBI PMC (fallback)')).toBeTruthy()
+      expect(screen.getAllByText('up')).toHaveLength(3)
+      expect(screen.getByText('Checked 10:05')).toBeTruthy()
+      expect(screen.queryByLabelText('Paper sources need attention')).toBeNull()
+    })
+
+    it('is informational, with a button indicator, when full text is down and the fallback is up', async () => {
+      answer(mk({ europe_pmc: { search: 'up', fulltext: 'down', detail: '' }, message: 'Using NCBI PMC.' }))
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      await open()
+      const note = await screen.findByText('Using NCBI PMC.')
+      expect(note.getAttribute('role')).toBe('status')
+      expect(screen.getByText('down')).toBeTruthy()
+      expect(screen.getByLabelText('Paper sources need attention')).toBeTruthy()
+    })
+
+    it('warns with the message when no assessment is possible', async () => {
+      answer(mk({
+        europe_pmc: { search: 'up', fulltext: 'down', detail: '' }, ncbi_pmc: { fulltext: 'down', detail: '' },
+        assessment_possible: false, message: 'No full-text source is answering.',
+      }))
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      await open()
+      expect((await screen.findByRole('alert')).textContent).toBe('No full-text source is answering.')
+    })
+
+    it('says status unavailable, without a warning, when the status call fails', async () => {
+      answer(null)
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      await open()
+      expect(await screen.findByText('Status unavailable.')).toBeTruthy()
+      expect(screen.queryByLabelText('Paper sources need attention')).toBeNull()
+    })
+
+    it('shows a disabled fallback as disabled', async () => {
+      answer(mk({ ncbi_pmc: { fulltext: 'disabled', detail: '' }, fallback_enabled: false }))
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      await open()
+      expect(await screen.findByText('disabled')).toBeTruthy()
+    })
+  })
 })

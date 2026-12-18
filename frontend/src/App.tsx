@@ -35,6 +35,7 @@ import ProjectConsole from './components/ProjectConsole'
 import ProjectSettings from './components/ProjectSettings'
 import JobProgress from './components/JobProgress'
 import AopWorkspace, { aopOpenKey } from './components/aop/AopWorkspace'
+import { guardedStart } from './sources'
 import PlatformStatus, { type PlatformJob } from './components/PlatformStatus'
 import AccountMenu from './components/AccountMenu'
 import { useSession, apiError } from './session'
@@ -55,6 +56,8 @@ interface SettingsStatus {
   anthropic_api_key_set?: boolean
   anthropic_model?: string
   ncbi_api_key_set: boolean
+  ncbi_email_set?: boolean
+  pmc_fallback_enabled?: boolean
   aopwiki_snapshot_exists: boolean
   aopwiki_snapshot_size_mb: number | null
   aopwiki_snapshot_mtime: string | null
@@ -319,7 +322,7 @@ export default function App() {
         onJob={(jid) => {
           setJobId(jid); setJobRequest(null); setJobAttempt(1); setView('job'); navigate('ker')
         }}
-        beforeStart={(go) => void withKeys(go)}
+        beforeStart={(go) => void withKeys(() => void guardedStart(go))}
         onOpenMethod={(mid) => { setView('console'); navigate('console', ['methods', mid]) }}
       />
       </>
@@ -422,7 +425,7 @@ export default function App() {
               rights={session.rights}
               may={session.may}
               navWidth={navWidth}
-              beforeStart={(go) => void withKeys(go)}
+              beforeStart={(go) => void withKeys(() => void guardedStart(go))}
               onLeave={() => { navigate('ker'); setView(evalId ? 'evaluation' : 'entry') }}
             />
           ) : (
@@ -497,7 +500,7 @@ export default function App() {
                   onDeleted={() => { setEvalId(null); setView('entry') }} />
                 <div style={{ flex: 1, minHeight: 0 }}>
                   <ErrorBoundary>
-                    <EvaluationPanel beforeStart={(go) => void withKeys(go)} evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
+                    <EvaluationPanel beforeStart={(go) => void withKeys(() => void guardedStart(go))} evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
                   </ErrorBoundary>
                 </div>
               </div>

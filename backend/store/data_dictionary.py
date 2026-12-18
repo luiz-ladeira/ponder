@@ -211,6 +211,7 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "doi": "DOI of the candidate.",
         "evaluation_id": "The assessment whose corpus this row belongs to.",
         "fetched_at": "When the full text was fetched.",
+        "fulltext_source": "Which full-text source served the body: europepmc or pmc (NCBI PMC). The search arm is in source.",
         "jats_sha256": "Digest of the JATS body that was chunked.",
         "licence": "Licence class the gate read for the candidate (UNKNOWN when unreadable).",
         "licence_source": "Where the licence came from: search_result or batch_lookup.",

@@ -47,6 +47,9 @@ class FetchResult:
     #: pmcid -> when this run read the body. The manifest needs the moment the
     #: text entered THIS run, which is not the moment the cache first stored it.
     fetched_at: dict[str, datetime] = field(default_factory=dict)
+    #: pmcid -> "europepmc" or "pmc": the full-text source that served the body.
+    #: Apart from the manifest's ``source``, which names the search arm.
+    fulltext_sources: dict[str, str] = field(default_factory=dict)
     #: pmcid -> how many paragraphs the chunker produced from it. A paper that
     #: was retrieved and chunked into nothing is unusable evidence, and only a
     #: per-paper count distinguishes it from one that was never read.
@@ -62,6 +65,8 @@ class FetchResult:
     #: paper. Counted apart from the 404s so a report never calls a server-side
     #: miss an absent open-access text.
     ft_unrenderable: int = 0
+    #: Papers whose body came from NCBI PMC because Europe PMC would not serve it.
+    ft_pmc_fallback: int = 0
     backfilled: int = 0
 
 
@@ -148,12 +153,12 @@ async def fetch_full_texts(
                 res.ft_unrenderable += 1
                 res.failures[pmcid] = ("unrenderable", str(exc))
                 _log(
-                    f"  \u26a0 no servable full text for {pmcid} (Europe PMC server "
+                    f"  \u26a0 no servable full text for {pmcid} (full-text source server "
                     "error) \u2014 pulling next ranked paper."
                 )
                 if consecutive_unrenderable >= _UNRENDERABLE_CEILING:
                     bail = EpmcUnavailable(
-                        f"Europe PMC returned a server error for "
+                        f"The full-text source returned a server error for "
                         f"{consecutive_unrenderable} consecutive full texts \u2014 "
                         "treating the source as temporarily unavailable."
                     )
@@ -177,6 +182,9 @@ async def fetch_full_texts(
                 res.body_digests[pmcid] = jats_digest(xml_text)
                 res.paragraph_counts[pmcid] = len(_chunks)
                 res.fetched_at[pmcid] = datetime.now(timezone.utc)
+                src = getattr(epmc, "fulltext_sources", {}).get(pmcid, "europepmc")
+                res.fulltext_sources[pmcid] = src
+                res.ft_pmc_fallback += src == "pmc"
                 res.fetched += 1
                 if res.attempted > target_ft:
                     res.backfilled += 1  # this success replaced an earlier 404 miss
@@ -184,7 +192,7 @@ async def fetch_full_texts(
                     _log(f"  Fetched {res.fetched}/{target_ft} full texts\u2026")
             else:
                 res.ft_404 += 1
-                res.failures[pmcid] = ("no_fulltext", "Europe PMC has no open-access full text (HTTP 404).")
+                res.failures[pmcid] = ("no_fulltext", "The full-text source has no open-access full text (HTTP 404).")
                 _log(f"  \u26a0 full text unavailable (404) for {pmcid} \u2014 pulling next ranked paper.")
     if bail is not None:
         raise bail
@@ -317,6 +325,7 @@ def build_manifest_rows(
             "fulltext_status": status,
             "fetched_at": result.fetched_at.get(pmcid),
             "jats_sha256": result.body_digests.get(pmcid),
+            "fulltext_source": result.fulltext_sources.get(pmcid),
             "paragraph_count": result.paragraph_counts.get(pmcid),
         })
     return rows

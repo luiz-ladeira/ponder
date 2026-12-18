@@ -399,8 +399,11 @@ def make_aop_router(get_store: Callable[[], object],
         if record.link(ker_id) is None:
             raise HTTPException(404, f"AOP {record.aop_id} does not contain "
                                      f"relationship {ker_id}")
+        from backend.api.source_preflight import preflight_sources
+        source_notice = await preflight_sources()
         job_id = str(uuid.uuid4())
-        jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
+        jobs[job_id] = {"status": "queued", "progress": [source_notice] if source_notice else [],
+                        "evaluation_id": None,
                         "aop_eval_id": aop_eval_id, "ker_id": ker_id,
                         "error": None, "cancelled": False}
         # Read in the request context, as the KER route does: a background task

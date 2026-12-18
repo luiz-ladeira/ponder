@@ -228,6 +228,7 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `licence` | VARCHAR | Licence class the gate read for the candidate (UNKNOWN when unreadable). |
 | `licence_url` | VARCHAR | Licence URL, when the metadata gave one. |
 | `licence_source` | VARCHAR | Where the licence came from: search_result or batch_lookup. |
+| `fulltext_source` | VARCHAR | Which full-text source served the body: europepmc or pmc (NCBI PMC). The search arm is in source. |
 
 ### `entity_aliases`
 

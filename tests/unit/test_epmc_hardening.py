@@ -36,6 +36,7 @@ def test_search_raises_epmc_unavailable_on_persistent_503(monkeypatch):
 
 def test_fetch_raises_epmc_unavailable_on_persistent_failure(monkeypatch):
     import tenacity
+    monkeypatch.setenv("PMC_FALLBACK", "0")
     client = EpmcClient()
     client._licences["PMC1"] = Licence.CC_BY
     monkeypatch.setattr(client, "_fetch_fulltext_xml",

@@ -86,7 +86,7 @@ FLOW_PHRASES: dict[str, str] = {
     "identified": "Records identified by the search (Europe PMC open-access subset)",
     "after_date_oa_filter": "Records downloaded and de-duplicated",
     "fulltext_queued": "Reports sought for retrieval",
-    "fulltext_attempted": "Reports requested from Europe PMC",
+    "fulltext_attempted": "Reports requested from the full-text source",
     "fulltext_retrieved": "Reports retrieved and indexed",
     "with_statement": "Reports contributing at least one grounded statement",
 }
@@ -99,8 +99,8 @@ EXCLUSION_PHRASES: dict[str, str] = {
     "review_excluded": "Reviews, guidelines and meta-analyses removed by the publication-type filter",
     "not_queued_unexplained": "Records dropped before the full-text queue for a reason the run did not record",
     "not_screened_for_fulltext": "Reports not requested (full-text retrieval cap reached)",
-    "fulltext_404": "Full text not available (Europe PMC returned 404)",
-    "fulltext_unrenderable": "Full text not servable (Europe PMC returned a server error)",
+    "fulltext_404": "Full text not available (the full-text source returned 404)",
+    "fulltext_unrenderable": "Full text not servable (the full-text source returned a server error)",
     "fulltext_unavailable": "Full text could not be retrieved or parsed",
     "no_grounded_statement": "Indexed, but yielded no verifiable grounded quotation",
 }

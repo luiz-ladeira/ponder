@@ -41,6 +41,8 @@ interface Status {
   extraction_model?: string
   verdict_model?: string
   ncbi_api_key_set: boolean
+  ncbi_email_set?: boolean
+  pmc_fallback_enabled?: boolean
   aopwiki_snapshot_exists: boolean
   aopwiki_snapshot_size_mb: number | null
   aopwiki_snapshot_mtime: string | null
@@ -82,6 +84,9 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
   const [extractionModel, setExtractionModel] = useState(status.extraction_model || '')
   const [verdictModel, setVerdictModel] = useState(status.verdict_model || '')
   const [ncbiKey, setNcbiKey] = useState('')
+  const [ncbiEmail, setNcbiEmail] = useState('')
+  const [pmcFallback, setPmcFallback] = useState(status.pmc_fallback_enabled ?? true)
+  const [pmcTouched, setPmcTouched] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [downloadLines, setDownloadLines] = useState<string[]>([])
@@ -112,6 +117,8 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
       payload.verdict_model = verdictModel
       if (apiKey.trim()) payload.anthropic_api_key = apiKey.trim()
       if (ncbiKey.trim()) payload.ncbi_api_key = ncbiKey.trim()
+      if (ncbiEmail.trim()) payload.ncbi_email = ncbiEmail.trim()
+      if (pmcTouched) payload.pmc_fallback = pmcFallback
       // Caps: send only non-blank values (blank = keep recommended)
       if (preset !== 'custom') payload.preset = preset
       if (capMaxArticles.trim()) payload.max_articles = parseInt(capMaxArticles, 10)
@@ -203,6 +210,8 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
             verdictModel={verdictModel} setVerdictModel={setVerdictModel}
             preset={preset} setPreset={setPreset}
             ncbiKey={ncbiKey} setNcbiKey={setNcbiKey}
+            ncbiEmail={ncbiEmail} setNcbiEmail={setNcbiEmail} emailAlreadySet={!!status.ncbi_email_set}
+            pmcFallback={pmcFallback} setPmcFallback={(v) => { setPmcFallback(v); setPmcTouched(true) }}
             saving={saving} error={saveError}
             keyAlreadySet={!!status.anthropic_api_key_set}
             onSave={saveKeys}
@@ -343,6 +352,7 @@ function Tooltip({ text }: { text: string }) {
 
 function KeysStep({ provider, apiKey, setApiKey, model, setModel,
   extractionModel, setExtractionModel, verdictModel, setVerdictModel, preset, setPreset, ncbiKey, setNcbiKey,
+  ncbiEmail, setNcbiEmail, emailAlreadySet, pmcFallback, setPmcFallback,
   saving, error, keyAlreadySet, onSave,
   capMaxArticles, setCapMaxArticles, capMaxFullText, setCapMaxFullText,
   capMaxStmts, setCapMaxStmts, capMaxIter, setCapMaxIter,
@@ -354,6 +364,8 @@ function KeysStep({ provider, apiKey, setApiKey, model, setModel,
   verdictModel: string; setVerdictModel: (v: string) => void
   preset: string; setPreset: (v: string) => void
   ncbiKey: string; setNcbiKey: (v: string) => void
+  ncbiEmail: string; setNcbiEmail: (v: string) => void; emailAlreadySet: boolean
+  pmcFallback: boolean; setPmcFallback: (v: boolean) => void
   saving: boolean; error: string | null
   keyAlreadySet: boolean
   onSave: () => void
@@ -445,7 +457,7 @@ function KeysStep({ provider, apiKey, setApiKey, model, setModel,
 
       <label style={{ ...labelStyle, marginTop: '1rem' }}>
         NCBI API Key{' '}
-        <span style={{ color: '#9aa0a6', fontWeight: 400 }}>(optional — raises Europe PMC rate limit)</span>
+        <span style={{ color: '#9aa0a6', fontWeight: 400 }}>(optional - raises the Europe PMC rate limit and the NCBI PMC download rate from 3 to 10 requests per second)</span>
         <a href="https://www.ncbi.nlm.nih.gov/account/" target="_blank" rel="noreferrer"
           style={{ fontSize: 11, color: '#3f464c', marginLeft: 8, fontWeight: 400 }}>
           Get key →
@@ -459,6 +471,31 @@ function KeysStep({ provider, apiKey, setApiKey, model, setModel,
         placeholder="(optional)"
         style={inputStyle}
       />
+
+      <label htmlFor="ncbi-email" style={{ ...labelStyle, marginTop: '1rem' }}>NCBI contact email (optional)</label>
+      <input
+        id="ncbi-email"
+        type="email"
+        value={ncbiEmail}
+        onChange={(e) => setNcbiEmail(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && onSave()}
+        placeholder={emailAlreadySet ? '(saved - enter a new address to replace)' : '(optional)'}
+        aria-describedby="ncbi-email-help"
+        autoComplete="off"
+        style={inputStyle}
+      />
+      <p id="ncbi-email-help" style={{ fontSize: 11, color: '#9aa0a6', margin: '4px 0 0' }}>
+        NCBI asks automated clients to give a contact email so they can reach you before blocking a client that misbehaves. Leave it empty if you prefer; Ponder works without it. The email is sent to NCBI only, with paper download requests, and is never shown again after saving.
+      </p>
+
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, marginTop: '1rem' }}>
+        <input type="checkbox" checked={pmcFallback} aria-describedby="pmc-fallback-help"
+               onChange={(e) => setPmcFallback(e.target.checked)} />
+        Download papers from NCBI PMC when Europe PMC full text is down
+      </label>
+      <p id="pmc-fallback-help" style={{ fontSize: 11, color: '#9aa0a6', margin: '4px 0 0' }}>
+        Searches always use Europe PMC. This only changes where the text of papers that Europe PMC already lists as open access with an allowed licence is downloaded from, and every run records which source each paper came from.
+      </p>
 
       {/* Retrieval limits section */}
       <div style={{ marginTop: '1.5rem', borderTop: '1px solid #e4e5e0', paddingTop: '1rem' }}>

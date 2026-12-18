@@ -112,6 +112,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/prompts"): "approved",
     ("GET", "/prompts/{prompt_id}"): "approved",
     ("GET", "/settings/status"): "approved",    # reports whether keys are set
+    ("GET", "/sources/status"): "approved",     # Europe PMC and NCBI PMC probes; no user data
     ("POST", "/search-strategy"): "approved",   # drafts a query, stores nothing
     # Lists, filtered to the caller's projects inside the handler.
     ("GET", "/evaluations"): "approved",

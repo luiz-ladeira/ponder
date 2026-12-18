@@ -627,6 +627,8 @@ class SettingsPayload(BaseModel):
     extraction_model: str | None = None
     verdict_model: str | None = None
     ncbi_api_key: str | None = None
+    ncbi_email: str | None = None     # optional contact address sent to NCBI; "" clears it
+    pmc_fallback: bool | None = None  # download from NCBI PMC when Europe PMC is down
     # Retrieval caps (None = keep saved/recommended default; 0 = clear to recommended)
     preset: str | None = None  # "fast"|"balanced"|"thorough" — applied before explicit caps
     max_articles: int | None = None
@@ -676,6 +678,15 @@ async def post_settings(payload: SettingsPayload):
         to_save["VERDICT_MODEL"] = payload.verdict_model.strip()
     if payload.ncbi_api_key:
         to_save["NCBI_API_KEY"] = payload.ncbi_api_key
+    if payload.ncbi_email is not None:
+        email = payload.ncbi_email.strip()
+        if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise HTTPException(400, "ncbi_email is not an email address.")
+        if len(email) > 254:
+            raise HTTPException(400, "ncbi_email is too long.")
+        to_save["NCBI_EMAIL"] = email
+    if payload.pmc_fallback is not None:
+        to_save["PMC_FALLBACK"] = payload.pmc_fallback
     # Speed preset first (full cap bundle), then explicit cap fields override it.
     if payload.preset:
         from backend.api.settings_mgr import PRESETS
@@ -697,7 +708,19 @@ async def post_settings(payload: SettingsPayload):
     if not to_save:
         raise HTTPException(400, "No settings provided.")
     save_settings(to_save)
+    from backend.retrieval import source_status
+    source_status.clear_cache()      # the fallback switch changes what is probed
     return settings_status()
+
+
+@app.get("/sources/status")
+async def get_sources_status(refresh: int = 0):
+    """Whether Europe PMC (search, full text) and the NCBI PMC fallback answer.
+
+    Cached for 60 s per process; ``?refresh=1`` probes again, at most once every
+    10 s. Any signed-in, approved user may read it: it names no user data."""
+    from backend.retrieval import source_status
+    return await asyncio.to_thread(source_status.get_status, bool(refresh))
 
 
 # ── AOP-Wiki download ─────────────────────────────────────────────────────────
@@ -950,6 +973,8 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
             "message": "Evaluations exist. Set force_new=true to run a new one.",
         }
     _require_segmenter()
+    from backend.api.source_preflight import preflight_sources
+    _source_notice = await preflight_sources()
     if req.custom_ker is not None and not req.ker_id:
         # A new custom relationship: its id is minted once, here, so the job and
         # every later request quote the same one.
@@ -966,6 +991,8 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
     _jobs[job_id]["model"] = CURRENT_MODEL.get()
     _jobs[job_id]["preset"] = CURRENT_PRESET.get()
     _jobs[job_id]["project_id"] = project_id
+    if _source_notice:
+        _jobs[job_id]["progress"].append(_source_notice)
     bg.add_task(_run_evaluation_job, job_id, req)
     return {"job_id": job_id, "status": "queued"}
 
@@ -1608,9 +1635,11 @@ async def retry_unread(eval_id: str, pmcids: list[str] | None = None):
             "Papers listed as 'not requested' were never attempted — name them explicitly to "
             "widen the corpus instead.",
         )
+    from backend.api.source_preflight import preflight_sources
+    _source_notice = await preflight_sources()
     job_id = str(uuid.uuid4())
-    _jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": eval_id,
-                     "error": None, "cancelled": False}
+    _jobs[job_id] = {"status": "queued", "progress": [_source_notice] if _source_notice else [],
+                     "evaluation_id": eval_id, "error": None, "cancelled": False}
     asyncio.create_task(_run_retry_unread_job(job_id, eval_id, targets))
     return {"job_id": job_id, "pmcids": targets, "status": "queued"}
 
@@ -4675,6 +4704,9 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
             "fulltext_attempted": _ftres.attempted,
             "fulltext_404": _ftres.ft_404,
             "fulltext_unrenderable": _ftres.ft_unrenderable,
+            # Papers whose text came from NCBI PMC because Europe PMC would not
+            # serve it. Informational: these papers are in the corpus.
+            "fulltext_pmc_fallback": _ftres.ft_pmc_fallback,
         })
         fetched, attempted, ft_404, backfilled = (
             _ftres.fetched, _ftres.attempted, _ftres.ft_404, _ftres.backfilled)
@@ -4689,7 +4721,7 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
                 _missed.append(f"{ft_404} ranked paper(s) had no OA full text (404)")
             if ft_unrenderable:
                 _missed.append(
-                    f"{ft_unrenderable} returned a Europe PMC server error (500, "
+                    f"{ft_unrenderable} returned a full-text source server error (500, "
                     "no servable full text)"
                 )
             record.prisma_exclusion_reasons["fulltext_404_backfilled"] = (
@@ -4899,10 +4931,10 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
         log.warning("Job %s: Europe PMC unavailable: %s", job_id, exc)
         _jobs[job_id]["status"] = "error"
         _jobs[job_id]["error"] = (
-            "Source temporarily unavailable: Europe PMC did not respond after several "
-            "retries. No evaluation was produced — please retry in a few minutes."
+            "Source temporarily unavailable: the full-text source did not respond after "
+            "several retries. No evaluation was produced — please retry in a few minutes."
         )
-        progress("⚠ Source temporarily unavailable (Europe PMC). Retry shortly.")
+        progress("⚠ Source temporarily unavailable (full-text source). Retry shortly.")
     except JobCancelled:
         _jobs[job_id]["status"] = "cancelled"
         _jobs[job_id]["progress"].append("⛔ Stopped — no further model or retrieval calls were made.")

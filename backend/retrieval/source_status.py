@@ -1,0 +1,158 @@
+"""
+Is the literature we depend on answering? One cheap probe per source.
+
+Europe PMC search is required for every assessment. Full text can come from
+Europe PMC or, when the ``PMC_FALLBACK`` setting is on, from NCBI PMC. The probes
+read one tiny open-access article (PMC3257301) and run one search of page size 1.
+The answer is cached for a minute per process so many users do not multiply the
+probes; ``refresh`` skips the cache but not more than once every ten seconds.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+import httpx
+
+from backend.retrieval import epmc, ncbi_pmc
+
+PROBE_PMCID = "PMC3257301"
+PROBE_TIMEOUT = 8.0
+CACHE_SECONDS = 60.0
+MIN_REFRESH_GAP = 10.0
+#: A body that arrives but takes longer than this is "degraded".
+SLOW_SECONDS = 5.0
+
+_lock = threading.Lock()
+_cached: dict[str, Any] | None = None
+_probed_at = 0.0
+
+_Probe = tuple[bool, str, float]   # ok, detail, seconds taken
+
+
+def _timed(call: Callable[[], str]) -> _Probe:
+    """Run ``call`` (which returns a detail or raises); never raise."""
+    start = time.monotonic()
+    try:
+        detail = call()
+        return True, detail, time.monotonic() - start
+    except httpx.HTTPStatusError as exc:
+        return False, f"HTTP {exc.response.status_code}", time.monotonic() - start
+    except httpx.TimeoutException:
+        return False, "timed out", time.monotonic() - start
+    except Exception as exc:   # noqa: BLE001 — a probe reports, it does not fail
+        # The class only: an httpx message holds the request URL.
+        return False, exc.__class__.__name__, time.monotonic() - start
+
+
+def _probe_epmc_search() -> _Probe:
+    def call() -> str:
+        r = httpx.get(epmc._SEARCH_URL, timeout=PROBE_TIMEOUT, params={
+            "query": "OPEN_ACCESS:Y", "pageSize": 1, "format": "json"})
+        r.raise_for_status()
+        r.json()
+        return "answering"
+    return _timed(call)
+
+
+def _probe_epmc_fulltext() -> _Probe:
+    def call() -> str:
+        r = httpx.get(epmc._FT_URL.format(pmcid=PROBE_PMCID), timeout=PROBE_TIMEOUT)
+        r.raise_for_status()
+        if "<article" not in r.text:
+            raise ValueError("no article")
+        return "answering"
+    return _timed(call)
+
+
+def _probe_ncbi() -> _Probe:
+    def call() -> str:
+        if ncbi_pmc.get_once(PROBE_PMCID, timeout=PROBE_TIMEOUT) is None:
+            raise ValueError("no article")
+        return "answering"
+    return _timed(call)
+
+
+def _assemble(search: _Probe, ft: _Probe, ncbi: _Probe | None,
+              fallback: bool) -> dict[str, Any]:
+    breaker = epmc.BREAKER.state()
+    ft_state = "down"
+    if ft[0]:
+        slow = ft[2] > SLOW_SECONDS
+        ft_state = "degraded" if slow or breaker["failures"] else "up"
+    ft_detail = ft[1]
+    if breaker["open"]:
+        ft_detail += (f"; downloads are going to NCBI PMC for another "
+                      f"{breaker['retry_in']} s after repeated failures")
+    elif breaker["failures"]:
+        ft_detail += f"; {breaker['failures']} recent download(s) failed"
+    ncbi_state = "disabled" if ncbi is None else ("up" if ncbi[0] else "down")
+    ncbi_detail = "switched off in settings" if ncbi is None else ncbi[1]
+
+    possible = search[0] and (ft_state != "down" or ncbi_state == "up")
+    if not search[0]:
+        message = ("Europe PMC search is not responding, so the assessment cannot "
+                   "start. Try again in a few minutes.")
+    elif ft_state == "down" and ncbi_state == "up":
+        message = ("Europe PMC full text is not responding. Ponder will download "
+                   "papers from NCBI PMC instead.")
+    elif ft_state == "down" and ncbi_state == "disabled":
+        message = ("Europe PMC full text is not responding and the NCBI PMC "
+                   "fallback is switched off, so the assessment cannot start. "
+                   "Try again in a few minutes.")
+    elif ft_state == "down":
+        message = ("Neither Europe PMC nor NCBI PMC is serving full text, so the "
+                   "assessment cannot start. Try again in a few minutes.")
+    elif ft_state == "degraded":
+        message = "Europe PMC full text is slow or failing at times. Downloads may take longer."
+    elif ncbi_state == "down":
+        message = ("The NCBI PMC fallback is not responding. Papers will download "
+                   "from Europe PMC.")
+    else:
+        message = "Europe PMC is responding."
+    return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "europe_pmc": {"search": "up" if search[0] else "down",
+                       "fulltext": ft_state,
+                       "detail": ft_detail if search[0] else f"search: {search[1]}; full text: {ft_detail}"},
+        "ncbi_pmc": {"fulltext": ncbi_state, "detail": ncbi_detail},
+        "fallback_enabled": fallback,
+        "assessment_possible": possible,
+        "message": message,
+    }
+
+
+def probe_all() -> dict[str, Any]:
+    """Probe the sources now, concurrently."""
+    fallback = epmc.pmc_fallback_enabled()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_search = pool.submit(_probe_epmc_search)
+        f_ft = pool.submit(_probe_epmc_fulltext)
+        f_ncbi = pool.submit(_probe_ncbi) if fallback else None
+        return _assemble(f_search.result(), f_ft.result(),
+                         f_ncbi.result() if f_ncbi else None, fallback)
+
+
+def get_status(refresh: bool = False) -> dict[str, Any]:
+    """The cached status, probing again when it is over a minute old (or on
+    ``refresh``, at most once every ten seconds)."""
+    global _cached, _probed_at
+    with _lock:   # callers wait for one probe round instead of starting their own
+        age = time.monotonic() - _probed_at
+        if _cached is not None and age < CACHE_SECONDS and not (
+                refresh and age >= MIN_REFRESH_GAP):
+            return _cached
+        _cached = probe_all()
+        _probed_at = time.monotonic()
+        return _cached
+
+
+def clear_cache() -> None:
+    """Forget the cached answer (a setting changed, or a test starts)."""
+    global _cached, _probed_at
+    with _lock:
+        _cached, _probed_at = None, 0.0

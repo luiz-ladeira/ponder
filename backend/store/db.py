@@ -543,6 +543,16 @@ register_migration(
     _m032_statement_licence, dbs=(cmap.STATEMENTS,))
 
 
+def _m048_corpus_manifest_fulltext_source(conn) -> None:
+    """Which full-text source served each body: europepmc or pmc (NCBI PMC)."""
+    conn.execute("ALTER TABLE corpus_manifest ADD COLUMN IF NOT EXISTS fulltext_source VARCHAR")
+
+
+register_migration(
+    48, "corpus_manifest.fulltext_source: europepmc or pmc",
+    _m048_corpus_manifest_fulltext_source, dbs=(cmap.ASSESSMENTS,))
+
+
 def _m038_vote_rule(conn) -> None:
     """An administrator's ruling on a bank row, and the reason for a rejection."""
     conn.execute("ALTER TABLE statement_bank ADD COLUMN IF NOT EXISTS "
@@ -2635,7 +2645,7 @@ class CausalityStore:
     MANIFEST_COLUMNS: tuple[str, ...] = (
         "evaluation_id", "rank", "source", "pmcid", "pmid", "doi",
         "fulltext_status", "fetched_at", "jats_sha256", "paragraph_count",
-        "licence", "licence_url", "licence_source",
+        "licence", "licence_url", "licence_source", "fulltext_source",
     )
 
     def save_corpus_manifest(self, evaluation_id: str, rows: list[dict]) -> int:

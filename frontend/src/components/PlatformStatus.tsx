@@ -8,6 +8,8 @@
  */
 import axios from 'axios'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { fulltextImpaired, usingFallback, type SourceState, type SourceStatus } from '../sources'
+import { useSourceStatus } from '../useSourceStatus'
 
 export interface PlatformJob {
   id: string
@@ -59,6 +61,54 @@ function loadSeen(): string[] {
   try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]') } catch { return [] }
 }
 
+const SOURCE_DOT: Record<SourceState, string> = {
+  up: '#4caf50', degraded: '#f0ad4e', down: '#d9534f', disabled: '#9aa0a6',
+}
+
+function clock(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** The Sources block: one row per source, each with a dot and a word, then the server's message. */
+function SourcesBlock({ status, loaded }: { status: SourceStatus | null, loaded: boolean }) {
+  const head = <div style={{ fontWeight: 700, margin: '8px 0 4px' }}>Sources</div>
+  if (!status) {
+    return <div style={{ borderTop: '1px solid #eceee9' }}>{head}
+      <div style={{ color: '#6b7178' }}>{loaded ? 'Status unavailable.' : 'Checking sources.'}</div></div>
+  }
+  const rows: [string, SourceState][] = [
+    ['Europe PMC (search)', status.europe_pmc.search],
+    ['Europe PMC (full text)', status.europe_pmc.fulltext],
+    ['NCBI PMC (fallback)', status.ncbi_pmc.fulltext],
+  ]
+  const blocked = !status.assessment_possible
+  const info = !blocked && usingFallback(status)
+  const tone = blocked ? { bg: '#fdf3d8', fg: '#7a5a0e' } : info ? { bg: '#e3eef4', fg: '#24475c' } : null
+  return (
+    <div style={{ borderTop: '1px solid #eceee9' }}>
+      {head}
+      {rows.map(([label, state]) => (
+        <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 0' }}>
+          <span aria-hidden style={{ width: 8, height: 8, borderRadius: '50%', background: SOURCE_DOT[state] }} />
+          <span style={{ flex: 1 }}>{label}</span>
+          <span style={{ fontWeight: 600 }}>{state}</span>
+        </div>
+      ))}
+      {status.message && (
+        <div role={blocked ? 'alert' : 'status'} style={{
+          marginTop: 6, padding: '5px 8px', borderRadius: 5,
+          background: tone?.bg ?? 'transparent', color: tone?.fg ?? '#4b5157',
+        }}>{status.message}</div>
+      )}
+      {clock(status.checked_at) && (
+        <div style={{ color: '#6b7178', marginTop: 4 }}>Checked {clock(status.checked_at)}</div>
+      )}
+    </div>
+  )
+}
+
 const BTN: React.CSSProperties = {
   fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent',
   border: '1px solid #3f464c', color: '#c9ccc6', cursor: 'pointer', whiteSpace: 'nowrap',
@@ -72,6 +122,11 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState<string[]>(loadSeen)
   const timer = useRef<number | undefined>(undefined)
+  const sources = useSourceStatus(open || jobs.some((j) => ACTIVE.includes(j.status)))
+  const refreshSources = sources.refresh
+  useEffect(() => { if (open) void refreshSources(true) }, [open, refreshSources])
+  const sourceWarn = !!sources.status
+    && (!sources.status.assessment_possible || fulltextImpaired(sources.status))
 
   const poll = useCallback(async () => {
     try {
@@ -113,6 +168,11 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
           animation: running.length ? 'ponderPulse 1.2s ease-in-out infinite' : undefined,
         }} />
         {text}
+        {sourceWarn && (
+          <span role="img" aria-label="Paper sources need attention" title="Paper sources need attention"
+                style={{ width: 14, height: 14, borderRadius: '50%', background: '#f0ad4e', color: '#1f2328',
+                         fontSize: 10, fontWeight: 700, lineHeight: '14px', textAlign: 'center' }}>!</span>
+        )}
       </button>
       <style>{'@keyframes ponderPulse { 50% { opacity: 0.25 } }'}</style>
       {open && (
@@ -129,6 +189,7 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
               ? `Average time per completed assessment: ${formatDuration(stats.avg_seconds)} (${stats.n_timed} ${stats.n_timed === 1 ? 'assessment' : 'assessments'}).`
               : 'No completed assessment has been timed yet.'}
           </div>
+          <SourcesBlock status={sources.status} loaded={sources.loaded} />
           {jobs.length === 0 && <div style={{ color: '#6b7178' }}>No assessments running.</div>}
           {jobs.map((j) => (
             <div key={j.id} style={{ borderTop: '1px solid #eceee9', padding: '7px 0' }}>

@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -24,6 +25,7 @@ from tenacity import (
     wait_random_exponential,
 )
 
+from backend.retrieval import ncbi_pmc
 from backend.retrieval.licence import (
     ALLOWED_FOR_FULLTEXT, MAX_FULLTEXT_BYTES, Licence, LicenceRefused,
     classify, jats_licence, licence_url as _licence_url, valid_pmcid,
@@ -209,6 +211,75 @@ def _is_retryable(exc: BaseException) -> bool:
     return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (429, 503, 502, 504)
 
 
+def pmc_fallback_enabled() -> bool:
+    """Whether a failed Europe PMC download may be retried on NCBI PMC (the
+    ``PMC_FALLBACK`` setting, on by default)."""
+    from backend.api.settings_mgr import get_flag
+    return get_flag("PMC_FALLBACK")
+
+
+class _Breaker:
+    """Routes downloads straight to NCBI PMC after repeated Europe PMC failures.
+
+    Three consecutive retry exhaustions open it for five minutes. When that time
+    is up the first caller tries Europe PMC again and the others stay on NCBI for
+    a minute while it does; a success closes the breaker, a failure reopens it.
+    """
+    THRESHOLD = 3
+    COOLDOWN = 300.0
+    PROBE_HOLD = 60.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.failures = 0
+        self.until = 0.0
+
+    def is_open(self) -> bool:
+        with self._lock:
+            if self.failures < self.THRESHOLD:
+                return False
+            now = time.monotonic()
+            if now < self.until:
+                return True
+            self.until = now + self.PROBE_HOLD
+            return False
+
+    def failure(self) -> None:
+        with self._lock:
+            self.failures += 1
+            if self.failures >= self.THRESHOLD:
+                self.until = time.monotonic() + self.COOLDOWN
+
+    def success(self) -> None:
+        with self._lock:
+            self.failures, self.until = 0, 0.0
+
+    def state(self) -> dict[str, Any]:
+        """For the status page; does not change the breaker."""
+        with self._lock:
+            is_open = self.failures >= self.THRESHOLD and time.monotonic() < self.until
+            return {"open": is_open, "failures": self.failures,
+                    "retry_in": max(0, round(self.until - time.monotonic())) if is_open else 0}
+
+
+#: Process-wide: every job and every user sees the same Europe PMC.
+BREAKER = _Breaker()
+
+#: With a fallback to hand, an outage costs a paper 3 short attempts rather than
+#: 8 long ones; without it the original budget stands.
+_FALLBACK_ATTEMPTS = 3
+_LONG_WAIT = wait_random_exponential(min=_RATE_LIMIT_BACKOFF, max=90)
+_SHORT_WAIT = wait_random_exponential(min=3, max=20)
+
+
+def _stop_early(retry_state) -> bool:
+    return retry_state.attempt_number >= _FALLBACK_ATTEMPTS and pmc_fallback_enabled()
+
+
+def _fulltext_wait(retry_state) -> float:
+    return (_SHORT_WAIT if pmc_fallback_enabled() else _LONG_WAIT)(retry_state)
+
+
 class ArticleMetadata:
     __slots__ = ("pmcid", "pmid", "title", "authors", "journal", "year", "doi", "abstract",
                  "pub_types", "licence", "licence_url", "licence_source")
@@ -304,6 +375,16 @@ def date_clause(date_range: tuple[int, int] | None) -> str:
     return f"FIRST_PDATE:[{int(year_from)} TO {int(year_to)}]"
 
 
+#: Cache-entry label for each full-text source.
+_CACHE_SOURCE = {"europepmc": "fulltext", "pmc": "fulltext-pmc"}
+
+
+def _cached_source(cache, pmcid: str) -> str:
+    """The source a cached body came from (bodies from before the fallback: Europe PMC)."""
+    label = getattr(cache, "source", lambda _p: None)(pmcid)
+    return "pmc" if label == _CACHE_SOURCE["pmc"] else "europepmc"
+
+
 class EpmcClient:
     def __init__(self, cache=None) -> None:
         #: A session ``Workspace`` (``backend.retrieval.fulltext_cache``) or None
@@ -317,6 +398,9 @@ class EpmcClient:
         #: this client returned. Callers settle a disagreement with the metadata
         #: through ``licence.restrict_metadata`` (QL-4).
         self.text_licences: dict[str, Licence] = {}
+        #: pmcid -> "europepmc" or "pmc": which source served each body this
+        #: client returned. Recorded per paper in the corpus manifest.
+        self.fulltext_sources: dict[str, str] = {}
         # Raw EPMC totalHitCount from the most recent search() call (PRISMA "identified").
         self.last_total_hit_count: int = 0
         #: The query string as actually sent, and the date clause inside it. Only
@@ -475,16 +559,25 @@ class EpmcClient:
             if pmcid:
                 self._licences[pmcid] = getattr(a, "licence", Licence.UNKNOWN)
 
-    def fetch_fulltext_xml(self, pmcid: str, *, pinned_sha: str | None = None) -> str | None:
+    def fetch_fulltext_xml(self, pmcid: str, *, pinned_sha: str | None = None,
+                           pinned_source: str | None = None) -> str | None:
         """Fetch full-text JATS XML. Returns raw XML string or None (404). Raises
-        ``EpmcUnavailable`` when the source is persistently down, and
+        ``EpmcUnavailable`` when no full-text source will serve it, and
         ``LicenceRefused`` when the paper's registered licence is not on the
         full-text allow list (checked before the cache, replay and the network, and
         outside the retry, so a pinned digest never authorises a download).
 
+        Europe PMC is asked first. When it stays down (timeouts, 502/503/504 after
+        the retries) and ``PMC_FALLBACK`` is on, the same PMCID is fetched from NCBI
+        PMC and the body goes through the same checks. A 404, a licence refusal and
+        an unrenderable record never trigger the fallback: they are answers, not
+        outages. ``fulltext_sources[pmcid]`` says which source served the body.
+
         ``pinned_sha`` is the digest a replay of a stored run recorded
-        (``EvaluationRecord.corpus_digest``). The body is refetched, never read
-        from the cache, and ``DigestChanged`` is raised when it differs.
+        (``EvaluationRecord.corpus_digest``), and ``pinned_source`` the source that
+        body came from. The body is refetched, never read from the cache, and
+        ``DigestChanged`` is raised when it differs. A body from the other source
+        is not compared: its bytes differ by construction, which is not tampering.
         """
         clean = valid_pmcid(pmcid)
         if clean is None:
@@ -493,25 +586,50 @@ class EpmcClient:
         lic = self._licences.get(pmcid, Licence.UNKNOWN)
         if lic not in ALLOWED_FOR_FULLTEXT:
             raise LicenceRefused(pmcid, lic)
-        try:
-            return self._fetch_fulltext_xml(pmcid, pinned_sha=pinned_sha)
-        except RetryError as exc:
-            raise EpmcUnavailable(
-                f"Europe PMC full-text fetch for {pmcid} is temporarily unavailable "
-                "(repeated 503/timeout)."
-            ) from exc
-
-    @retry(stop=stop_after_attempt(8), wait=wait_random_exponential(min=_RATE_LIMIT_BACKOFF, max=90),
-           retry=retry_if_exception(_is_retryable))
-    def _fetch_fulltext_xml(self, pmcid: str, *, pinned_sha: str | None = None) -> str | None:
-        """Fetch full-text JATS XML. Returns raw XML string or None."""
         replaying = bool(pinned_sha) or replay_mode()
         if self._cache is not None and not replaying:
             cached = self._cache.get(pmcid)
             if cached:
                 log.debug("session cache hit: %s", pmcid)
                 self.text_licences[pmcid] = self._cache.licence(pmcid)
+                self.fulltext_sources[pmcid] = _cached_source(self._cache, pmcid)
                 return cached
+        fallback = pmc_fallback_enabled()
+        if not (fallback and BREAKER.is_open()):
+            try:
+                xml = self._fetch_fulltext_xml(
+                    pmcid, pinned_sha=pinned_sha, pinned_source=pinned_source)
+                return xml
+            except RetryError as exc:
+                BREAKER.failure()
+                if not fallback:
+                    raise EpmcUnavailable(
+                        f"Europe PMC full-text fetch for {pmcid} is temporarily "
+                        "unavailable (repeated 503/timeout).") from exc
+        return self._fetch_from_pmc(pmcid, pinned_sha, pinned_source)
+
+    def _fetch_from_pmc(self, pmcid: str, pinned_sha: str | None,
+                        pinned_source: str | None) -> str | None:
+        """The fallback download. Same checks as a Europe PMC body."""
+        log.warning("Europe PMC is not serving full text; fetching %s from NCBI PMC", pmcid)
+        try:
+            xml_text = ncbi_pmc.fetch_pmc_xml(pmcid)
+        except ncbi_pmc.NcbiUnavailable as exc:
+            raise EpmcUnavailable(
+                f"The full-text source did not serve {pmcid}: Europe PMC and NCBI "
+                "PMC both failed (repeated 503/timeout).") from exc
+        except ncbi_pmc.NcbiTooLarge as exc:
+            raise FullTextUnrenderable(str(exc)) from exc
+        if xml_text is None:
+            log.warning("NCBI PMC holds no full text for %s", pmcid)
+            return None
+        return self._accept(pmcid, xml_text, pinned_sha, pinned_source, "pmc")
+
+    @retry(stop=stop_after_attempt(8) | _stop_early, wait=_fulltext_wait,
+           retry=retry_if_exception(_is_retryable))
+    def _fetch_fulltext_xml(self, pmcid: str, *, pinned_sha: str | None = None,
+                            pinned_source: str | None = None) -> str | None:
+        """Download JATS XML from Europe PMC and check it. Returns the XML or None."""
         url = _FT_URL.format(pmcid=quote(pmcid, safe=""))
         self._throttle()
         log.info("Fetching full text: %s", url)
@@ -520,12 +638,14 @@ class EpmcClient:
                 log.warning("EPMC rate limit hit for %s — backing off", pmcid)
                 r.raise_for_status()   # triggers tenacity retry
             if r.status_code == 404:
+                BREAKER.success()
                 log.warning("Full text not found for %s", pmcid)
                 return None
             if r.status_code == 500:
                 # A record-level miss wearing a server error's clothes — see
                 # FullTextUnrenderable. Raised, not returned as None, so the caller
                 # can report it as what it is rather than folding it into the 404s.
+                BREAKER.success()
                 log.warning("Full text not servable for %s (Europe PMC 500)", pmcid)
                 raise FullTextUnrenderable(
                     f"Europe PMC has no servable full text for {pmcid} (HTTP 500)."
@@ -538,22 +658,32 @@ class EpmcClient:
                     raise FullTextUnrenderable(
                         f"Full text for {pmcid} exceeds the {MAX_FULLTEXT_BYTES} byte cap.")
             xml_text = body.decode(r.encoding or "utf-8", errors="replace")
+        BREAKER.success()
+        return self._accept(pmcid, xml_text, pinned_sha, pinned_source, "europepmc")
+
+    def _accept(self, pmcid: str, xml_text: str, pinned_sha: str | None,
+                pinned_source: str | None, source: str) -> str:
+        """The checks every downloaded body passes, whichever source served it."""
         # Defence in depth: the body must state an allowed licence itself. A
         # refused body is neither cached nor returned.
         jats_lic = jats_licence(xml_text)
         if jats_lic not in ALLOWED_FOR_FULLTEXT:
             raise LicenceRefused(pmcid, jats_lic, "licence stated in the JATS body")
         if pinned_sha and jats_digest(xml_text) != pinned_sha:
-            raise DigestChanged(pmcid, pinned_sha, jats_digest(xml_text))
+            if pinned_source in (None, source):
+                raise DigestChanged(pmcid, pinned_sha, jats_digest(xml_text))
+            log.warning("%s: read from %s, the original run read %s; digest not compared",
+                        pmcid, source, pinned_source)
         meta_lic = self._licences.get(pmcid, Licence.UNKNOWN)
         if jats_lic is not meta_lic:
             log.warning("licence metadata defect for %s: metadata %s, JATS %s",
                         pmcid, meta_lic.value, jats_lic.value)
         self.text_licences[pmcid] = jats_lic
+        self.fulltext_sources[pmcid] = source
         if self._cache is not None:
-            self._cache.put(pmcid, xml_text, jats_lic, source="fulltext")
+            self._cache.put(pmcid, xml_text, jats_lic,
+                            source=_CACHE_SOURCE[source])
         return xml_text
-
 
 def search_articles(
     query: str,

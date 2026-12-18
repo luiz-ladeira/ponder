@@ -190,11 +190,14 @@ def run_ker_assessment(
             ftres.body_digests[art.pmcid] = jats_digest(xml_text)
             ftres.paragraph_counts[art.pmcid] = len(paras)
             ftres.fetched_at[art.pmcid] = datetime.now(timezone.utc)
+            src = getattr(epmc, "fulltext_sources", {}).get(art.pmcid, "europepmc")
+            ftres.fulltext_sources[art.pmcid] = src
+            ftres.ft_pmc_fallback += src == "pmc"
             ftres.fetched += 1
         else:
             ftres.ft_404 += 1
             ftres.failures[art.pmcid] = (
-                "no_fulltext", "Europe PMC has no open-access full text (HTTP 404).")
+                "no_fulltext", "The full-text source has no open-access full text (HTTP 404).")
     fetched = ftres.fetched
     # QL-4: stamp the stricter of the metadata and the article-text licence.
     from backend.retrieval.licence import restrict_metadata

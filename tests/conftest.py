@@ -70,3 +70,26 @@ def no_europe_pmc_relations(monkeypatch):
 
     monkeypatch.setattr(relations, "get_json", _no_network)
     yield
+
+
+@pytest.fixture(autouse=True)
+def no_literature_network(monkeypatch):
+    """No test probes Europe PMC or NCBI. The status probes answer "up", the NCBI
+    download raises, and the status cache and the Europe PMC breaker start fresh.
+    A test of any of them installs its own stub."""
+    from backend.retrieval import epmc, ncbi_pmc, source_status
+
+    up = (True, "answering", 0.1)
+    monkeypatch.setattr(source_status, "_probe_epmc_search", lambda: up)
+    monkeypatch.setattr(source_status, "_probe_epmc_fulltext", lambda: up)
+    monkeypatch.setattr(source_status, "_probe_ncbi", lambda: up)
+
+    def _no_network(pmcid, timeout=0):
+        raise ncbi_pmc.NcbiUnavailable("no network in tests")
+
+    monkeypatch.setattr(ncbi_pmc, "get_once", _no_network)
+    source_status.clear_cache()
+    epmc.BREAKER.success()
+    yield
+    source_status.clear_cache()
+    epmc.BREAKER.success()

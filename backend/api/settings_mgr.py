@@ -106,6 +106,10 @@ RECOMMENDED_FLAGS: dict[str, bool] = {
     # and ordering is one of the few determinism levers left once temperature is
     # unavailable. Default ON; set to 0/false for a serial walk.
     "ENABLE_CONCURRENT_AXES": True,
+    # Europe PMC full text is intermittently down. With this on, a download that
+    # Europe PMC will not serve is fetched from NCBI PMC instead (searches always
+    # stay on Europe PMC). Turn off to use Europe PMC only.
+    "PMC_FALLBACK": True,
 }
 
 _CAP_BOUNDS: dict[str, tuple[int, int]] = {
@@ -240,6 +244,11 @@ def snapshot_release_label(version: str | None = None) -> str:
 SECRET_SETTINGS = ("ANTHROPIC_API_KEY", "NCBI_API_KEY", "GEMINI_API_KEY",
                    "OPENAI_API_KEY", "ORCID_CLIENT_SECRET")
 
+#: Optional plain-text settings (not secrets) that the user may clear again.
+#: ``NCBI_EMAIL`` is the contact address NCBI asks heavy users to send; Ponder has
+#: none of its own, so it is sent only when the instance admin sets one.
+CLEARABLE_SETTINGS = ("NCBI_EMAIL",)
+
 _ENC_PREFIX = "enc:"
 
 
@@ -303,6 +312,11 @@ def save_settings(settings: dict[str, Any]) -> None:
     from backend.store import accounts as acc
 
     existing = load_settings(raw=True)
+    # A blank optional, non-secret value clears it; any other blank is "keep".
+    for key in CLEARABLE_SETTINGS:
+        if settings.get(key) == "":
+            existing.pop(key, None)
+            os.environ.pop(key, None)
     incoming = {k: v for k, v in settings.items() if v not in (None, "")}
     for key, value in incoming.items():
         if key in SECRET_SETTINGS and isinstance(value, str):
@@ -315,7 +329,7 @@ def save_settings(settings: dict[str, Any]) -> None:
     # EXCEPT the credentials, which stay out of os.environ. They are resolved
     # through get_setting(), which decrypts on read.
     for key in ("LLM_PROVIDER", "ANTHROPIC_MODEL", "EXTRACTION_MODEL",
-                "VERDICT_MODEL"):
+                "VERDICT_MODEL", *CLEARABLE_SETTINGS):
         if key in existing and existing[key]:
             os.environ[key] = existing[key]
     for key in RECOMMENDED_CAPS:
@@ -513,6 +527,8 @@ def settings_status() -> dict[str, Any]:
         "extraction_model_effective": get_model("extraction"),
         "verdict_model_effective": get_model("verdict"),
         "ncbi_api_key_set": bool(s.get("NCBI_API_KEY") or os.environ.get("NCBI_API_KEY")),
+        "ncbi_email_set": bool(s.get("NCBI_EMAIL") or os.environ.get("NCBI_EMAIL")),
+        "pmc_fallback_enabled": get_flag("PMC_FALLBACK"),
         "aopwiki_snapshot_exists": snap.exists(),
         "aopwiki_snapshot_path": str(snap),
         "aopwiki_snapshot_size_mb": round(snap.stat().st_size / 1_048_576, 1) if snap.exists() else None,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import CustomKerBuilder, { type CustomKerSpec } from './CustomKerBuilder'
 import axios from 'axios'
+import { preflightSources } from '../sources'
 
 interface Props {
   /** The payload travels with the job id so a failed run can be retried as-is. */
@@ -157,6 +158,8 @@ export default function KerEntry({ onJobStarted, onExisting }: Props) {
     if (!customKer && !kerId.trim()) return
     setLoading(true)
     try {
+      const block = await preflightSources()
+      if (block) { setPreviewError(block); return }
       const topics_selected = allSelected ? [] : Array.from(selected)
       const article_types = articleTypes.size > 0 ? Array.from(articleTypes) : null
       const date_window_years = dateWindowYears === '' ? null : Number(dateWindowYears)
