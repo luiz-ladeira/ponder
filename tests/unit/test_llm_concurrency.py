@@ -392,3 +392,179 @@ def test_each_retry_is_metered_separately(monkeypatch):
     # three attempts admitted, so three requests in the window
     assert win.used("claude-haiku", time.time())[2] == 3
     reset_limiter()
+
+
+# ── cancel aborts definitively: pauses, gate waits and in-flight calls ───────
+
+class _JobClient:
+    """A fake client bound to a run meter whose cancel check is ``flag.is_set``."""
+
+    def __init__(self, models, flag):
+        from backend.run_usage import RunMeter
+        self.models = models
+        self.meter = RunMeter("reassess")
+        self.meter.cancel_check = flag.is_set
+
+
+class _BlockingModels:
+    """generate_content stays in flight until ``release`` is set."""
+
+    def __init__(self):
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.calls = 0
+
+    def generate_content(self, **kwargs):
+        self.calls += 1
+        self.started.set()
+        self.release.wait(timeout=20)
+
+        class _R:
+            text = "late"
+            usage_metadata = None
+        return _R()
+
+
+def _fresh_limiter(monkeypatch, max_concurrent=None):
+    monkeypatch.setenv("LLM_LEDGER_PATH", ":memory:")
+    if max_concurrent:
+        monkeypatch.setenv("LLM_MAX_CONCURRENT", str(max_concurrent))
+    reset_limiter()
+
+
+def test_cancel_during_backoff_pause_stops_at_once_and_does_not_retry(monkeypatch):
+    from backend.agent.cancellation import JobCancelled
+    from backend.llm_provider import LLMTransientError
+    _fresh_limiter(monkeypatch)
+    flag = threading.Event()
+    c = _JobClient(_FlakyModels(LLMTransientError("503 UNAVAILABLE"), fail_times=9), flag)
+    threading.Timer(0.3, flag.set).start()          # cancel lands inside the 5 s pause
+    t0 = time.perf_counter()
+    with pytest.raises(JobCancelled):
+        gated_generate(c, model="claude-haiku-5-5", contents="x")
+    assert time.perf_counter() - t0 < 1.5
+    assert c.models.calls == 1, "a cancelled job went on to retry"
+    reset_limiter()
+
+
+def test_cancel_before_the_first_attempt_makes_no_call(monkeypatch):
+    from backend.agent.cancellation import JobCancelled
+    _fresh_limiter(monkeypatch)
+    flag = threading.Event()
+    flag.set()
+    c = _JobClient(_FlakyModels(RuntimeError("x"), fail_times=0), flag)
+    with pytest.raises(JobCancelled):
+        gated_generate(c, model="claude-haiku-5-5", contents="x")
+    assert c.models.calls == 0
+    reset_limiter()
+
+
+def test_cancel_while_call_in_flight_returns_at_once_and_discards_late_result(monkeypatch):
+    from backend.agent.cancellation import JobCancelled
+    _fresh_limiter(monkeypatch)
+    flag = threading.Event()
+    models = _BlockingModels()
+    c = _JobClient(models, flag)
+    seen = []
+    c.meter.add_call = lambda *a, **k: seen.append("call_made")
+    reconciled = []
+    lim = get_limiter()
+    orig = lim.reconcile
+    lim.reconcile = lambda *a, **k: (reconciled.append(a), orig(*a, **k))
+
+    def run():
+        with pytest.raises(JobCancelled):
+            gated_generate(c, model="claude-haiku-5-5", contents="x")
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    assert models.started.wait(5)
+    t0 = time.perf_counter()
+    flag.set()
+    worker.join(2)
+    assert not worker.is_alive() and time.perf_counter() - t0 < 1.0
+    models.release.set()                            # the abandoned call now finishes
+    time.sleep(0.3)
+    assert seen == [] and reconciled == [], "a discarded result was recorded"
+    reset_limiter()
+
+
+def test_cancel_releases_the_gate_slot(monkeypatch):
+    from backend.agent.cancellation import JobCancelled
+    _fresh_limiter(monkeypatch, max_concurrent=1)
+    flag = threading.Event()
+    models = _BlockingModels()
+    c = _JobClient(models, flag)
+    errs = []
+
+    def run():
+        try:
+            gated_generate(c, model="claude-haiku-5-5", contents="x")
+        except JobCancelled:
+            errs.append("cancelled")
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    assert models.started.wait(5)
+    assert get_limiter().snapshot()["inflight"] == 1
+    flag.set()
+    worker.join(2)
+    assert errs == ["cancelled"]
+    assert get_limiter().snapshot()["inflight"] == 0
+    with get_limiter().gate("claude-haiku-5-5", 1, est_output=1):   # admitted again
+        pass
+    models.release.set()
+    reset_limiter()
+
+
+def test_cancel_while_waiting_for_a_gate_slot(monkeypatch):
+    from backend.agent.cancellation import JobCancelled
+    _fresh_limiter(monkeypatch, max_concurrent=1)
+    flag = threading.Event()
+    c = _JobClient(_FlakyModels(RuntimeError("x"), fail_times=0), flag)
+    hold = threading.Event()
+    got = threading.Event()
+
+    def occupy():
+        with get_limiter().gate("claude-haiku-5-5", 1, est_output=1):
+            got.set()
+            hold.wait(10)
+    threading.Thread(target=occupy, daemon=True).start()
+    assert got.wait(5)
+    threading.Timer(0.3, flag.set).start()
+    t0 = time.perf_counter()
+    with pytest.raises(JobCancelled):
+        gated_generate(c, model="claude-haiku-5-5", contents="x")
+    assert time.perf_counter() - t0 < 1.5
+    assert c.models.calls == 0
+    hold.set()
+    reset_limiter()
+
+
+def test_without_a_cancel_check_retry_still_happens(monkeypatch):
+    from backend.llm_provider import LLMTransientError
+    _fresh_limiter(monkeypatch)
+    _no_sleep(monkeypatch)
+    c = _FlakyClient(LLMTransientError("503 UNAVAILABLE"), fail_times=1)   # no meter at all
+    assert gated_generate(c, model="claude-haiku-5-5", contents="x").text == "{}"
+    assert c.models.calls == 2
+    reset_limiter()
+
+
+def test_a_cancel_passes_through_a_swallowing_except_exception_site(monkeypatch):
+    """A stop raised inside a model call must not be recorded as a failed call.
+
+    _call_llm turns every ordinary error into an empty result plus an
+    on_failure report; a cancel has to leave it untouched.
+    """
+    from backend.agent.cancellation import JobCancelled
+    from backend.assessment import study_extractor
+
+    def cancelled(*a, **k):
+        raise JobCancelled()
+
+    monkeypatch.setattr(study_extractor, "gated_generate", cancelled)
+    failures = []
+    with pytest.raises(JobCancelled):
+        study_extractor._call_llm(object(), "p", "m", on_failure=failures.append)
+    assert failures == [], "the cancel was recorded as a failure"
+    assert not isinstance(JobCancelled(), Exception)

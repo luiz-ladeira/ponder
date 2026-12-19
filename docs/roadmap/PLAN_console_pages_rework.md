@@ -102,9 +102,12 @@ Traced 2026-12-18 and reproduced in tests before the fix.
   `_resolve_ker_inputs`, which can make a REST call). Each job re-checks the cancel flag after its
   long steps and before any final `done` write, and a cancelled job ends as `cancelled` without
   saving. AOP work the engine had already saved is kept.
-- **What remains cooperative.** A model call already in flight finishes in its worker thread, and a
-  retry backoff can keep that thread alive for up to about 30 s. The API stays responsive and the
-  interface shows the stop at once (the stream sends `[CANCELLED]` within 0.5 s), so this was left.
+- **Cancel aborts the job.** The job's cancel check travels on the run meter bound to the model
+  client, so every call through `gated_generate` sees it (also in the thread pools). Retry pauses,
+  the wait for a gate slot and the wait for the reply poll it every 0.25 s and raise `JobCancelled`.
+  A reply that comes after the stop is discarded (not counted, not saved) and the gate slot is
+  released at once. Only the provider call itself is abandoned, not killed: it ends in a daemon
+  thread when its own HTTP timeout expires.
 - Tests: `tests/unit/test_cancel_responsive.py` (re-assess, AOP KER, `/evaluate`, retry-unread,
   download). Each failed before its fix, except the AOP KER case, which guards a path that was
   already correct.

@@ -570,6 +570,7 @@ def make_aop_router(get_store: Callable[[], object],
                          **fields) as meter:
             if job_id in jobs:
                 jobs[job_id]["meter"] = meter
+            meter.cancel_check = lambda: _cancelled(job_id)
             try:
                 await body
             finally:

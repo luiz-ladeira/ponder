@@ -1,10 +1,14 @@
 """
 The one cancellation exception every assessment path raises.
 
-Cancellation in Ponder is cooperative: a model or HTTP call already in flight is
-allowed to return, but no further stage, retrieval wave or per-topic call is
-started. The guarantee is "stops before the next call", not "aborts the current
-one".
+Cancellation in Ponder aborts the job, not only the next stage. Between calls
+every stage polls ``cancel_check``; inside ``llm_concurrency.gated_generate``
+(every model call goes through it) the retry pauses, the wait for a gate slot
+and the wait for the reply poll it too, so a stop ends the job within about a
+quarter of a second. A reply that arrives after the stop is discarded: it is not
+counted, not reconciled and not saved. The abandoned provider call may finish on
+its own in a daemon thread (bounded by the provider's HTTP timeout); it holds no
+gate slot and writes nothing.
 
 The exception lives here, in a module that imports nothing, because two paths
 run the same engine and must behave alike. ``backend.api.app`` defined it and
@@ -23,8 +27,12 @@ from __future__ import annotations
 from collections.abc import Callable
 
 
-class JobCancelled(Exception):
+class JobCancelled(BaseException):
     """Raised inside a job when the user asked for it to stop.
+
+    A BaseException on purpose, like KeyboardInterrupt: a stop must pass
+    through the many except Exception handlers that turn a failed model call
+    into a fallback or a recorded failure, and be caught only by name.
 
     Carries no payload: the caller that set the flag already knows which job it
     cancelled, and the handler's job is to leave the record in a truthful state

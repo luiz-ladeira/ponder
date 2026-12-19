@@ -4171,6 +4171,7 @@ async def _metered_job(job_id: str, kind: str, body, **fields) -> None:
                      **fields) as meter:
         if job_id in _jobs:
             _jobs[job_id]["meter"] = meter
+        meter.cancel_check = lambda: _cancelled(job_id)
         try:
             await body
         finally:

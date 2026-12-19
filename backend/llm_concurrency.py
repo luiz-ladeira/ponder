@@ -51,6 +51,7 @@ codebase:
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import sqlite3
@@ -388,7 +389,8 @@ class LLMLimiter:
 
     @contextmanager
     def gate(self, model: str | None, est_tokens: int, *,
-             est_output: int | None = None, config: Any = None):
+             est_output: int | None = None, config: Any = None,
+             cancel_check: Callable[[], bool] | None = None):
         key = _budget_key(model)
         in_budget, out_budget, req_budget = self._budgets(key)
         now = time.time()
@@ -400,6 +402,7 @@ class LLMLimiter:
 
         with self._cond:
             while True:
+                _stop_if_cancelled(cancel_check)    # a stopped job takes no slot
                 now = time.time()
                 used_in, used_out, used_req = self.window.used(key, now)
                 conc_ok = self._inflight < self.max_concurrent
@@ -673,6 +676,59 @@ def _is_transient(exc: BaseException) -> bool:
     return any(tok in text for tok in ("503", "UNAVAILABLE", "429", "overloaded", "529"))
 
 
+_POLL_S = 0.25
+
+
+# backend.agent's package init imports the assessor, which imports this module,
+# so the cancellation module is imported at call time.
+def _stop_if_cancelled(cancel_check: Callable[[], bool] | None) -> None:
+    from backend.agent.cancellation import raise_if_cancelled
+    raise_if_cancelled(cancel_check)
+
+
+def _job_cancelled() -> type[BaseException]:
+    from backend.agent.cancellation import JobCancelled
+    return JobCancelled
+
+
+def _pause(delay: float, cancel_check: Callable[[], bool] | None) -> None:
+    """Sleep ``delay`` seconds; a job's stop ends the pause with JobCancelled."""
+    if cancel_check is None:
+        time.sleep(delay)
+        return
+    end = time.monotonic() + delay
+    while (left := end - time.monotonic()) > 0:
+        _stop_if_cancelled(cancel_check)
+        time.sleep(min(_POLL_S, left))
+    _stop_if_cancelled(cancel_check)
+
+
+def _call(client: Any, kwargs: dict, cancel_check: Callable[[], bool] | None) -> Any:
+    """``generate_content``; for a job, run on a daemon thread so a stop need not
+    wait for the reply. The thread only returns the reply (the caller records it),
+    so an abandoned call that finishes later writes nothing."""
+    if cancel_check is None:
+        return client.models.generate_content(**kwargs)
+    box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            box["resp"] = client.models.generate_content(**kwargs)
+        except BaseException as exc:      # noqa: BLE001 — re-raised in the caller
+            box["exc"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=contextvars.copy_context().run, args=(run,),
+                     daemon=True).start()
+    while not done.wait(_POLL_S):
+        _stop_if_cancelled(cancel_check)
+    if "exc" in box:
+        raise box["exc"]
+    return box["resp"]
+
+
 def gated_generate(client: Any, *, model: str, contents: Any, config: Any = None,
                    est_tokens: int | None = None,
                    max_attempts: int | None = None,
@@ -701,6 +757,7 @@ def gated_generate(client: Any, *, model: str, contents: Any, config: Any = None
     attempts = max(1, int(attempts))
     label = f"{stage} " if stage else ""
     last_exc: BaseException | None = None
+    cancel_check = run_usage.cancel_check_of(client)   # None outside a job
 
     for attempt in range(attempts):
         if attempt:
@@ -716,14 +773,16 @@ def gated_generate(client: Any, *, model: str, contents: Any, config: Any = None
                 )
             log.warning("Retrying %sLLM call in %.0fs after %s: %s",
                         label, delay, last_exc.__class__.__name__, last_exc)
-            time.sleep(delay)
+            _pause(delay, cancel_check)
+        _stop_if_cancelled(cancel_check)
         try:
-            with get_limiter().gate(model, tokens, config=config) as handle:
+            with get_limiter().gate(model, tokens, config=config,
+                                    cancel_check=cancel_check) as handle:
+                kwargs = {"model": model, "contents": contents}
                 if config is not None:
-                    resp = client.models.generate_content(
-                        model=model, contents=contents, config=config)
-                else:
-                    resp = client.models.generate_content(model=model, contents=contents)
+                    kwargs["config"] = config
+                resp = _call(client, kwargs, cancel_check)
+                _stop_if_cancelled(cancel_check)    # a late reply is discarded
                 try:
                     handle.reconcile_from_response(resp)
                 except Exception as exc:  # noqa: BLE001 — never fail a call on accounting
@@ -732,6 +791,8 @@ def gated_generate(client: Any, *, model: str, contents: Any, config: Any = None
                 # later rejects (MAX_TOKENS, bad JSON).
                 run_usage.call_made(client, stage, resp, model)
                 return resp
+        except _job_cancelled():
+            raise                         # a stop is not a failed call
         except BaseException as exc:      # noqa: BLE001 — classified immediately below
             if not _is_transient(exc):
                 run_usage.call_failed(client, stage, model)

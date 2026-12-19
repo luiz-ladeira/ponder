@@ -111,6 +111,8 @@ class RunMeter:
         self.queue_wait_s = queue_wait_s
         #: Set by the job when it knows how it ended (done, failed, cancelled).
         self.status: str | None = None
+        #: The job's stop signal; ``gated_generate`` reads it through the client.
+        self.cancel_check: Any = None
         self.started_at = datetime.now(timezone.utc)
         self._t0 = time.monotonic()
         self._lock = threading.Lock()
@@ -231,6 +233,12 @@ def _note_unattributed() -> None:
 def _meter_of(client: Any) -> "RunMeter | None":
     meter = getattr(client, "meter", None)
     return meter if isinstance(meter, RunMeter) else None
+
+
+def cancel_check_of(client: Any) -> Any:
+    """The job's cancel check for the run this client belongs to, or None."""
+    meter = _meter_of(client)
+    return meter.cancel_check if meter is not None else None
 
 
 def call_made(client: Any, stage: str | None, resp: Any, model: str | None) -> None:

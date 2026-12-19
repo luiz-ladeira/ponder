@@ -286,3 +286,58 @@ def test_aopwiki_download_does_not_block_the_api(world, monkeypatch):
     t.join(10)
     assert r.status_code == 200 and dt < FAST, (r.status_code, dt)
     assert loaded == [1]
+
+
+# ── a model call in flight is abandoned at once, not waited for ───────────────
+
+def test_reassess_cancel_abandons_a_model_call_in_flight(world, monkeypatch):
+    """The fake call is never released before the job ends: the job must finish
+    as cancelled without waiting for it, and save nothing."""
+    from backend.llm_concurrency import gated_generate
+    from backend.models.evaluation import EvaluationRecord
+    from backend.models.xsd_types import KERStructure, KeyEventStructure
+    from backend.run_usage import CURRENT_RUN
+
+    app_mod, c, headers = world
+    held = _Held()
+    later_calls = []
+
+    class _Models:
+        def generate_content(self, **kw):
+            held.call()                  # blocks until released (never, here)
+
+    class _Client:
+        models = _Models()
+
+    def _ke(n):
+        return KeyEventStructure(id=f"ke-{n}", title=f"Key event {n}",
+                                 short_name=f"KE{n}", description="-")
+    pid = c.post("/admin/projects", headers=headers, json={"name": "P"}).json()["id"]
+    app_mod._store.save_evaluation(EvaluationRecord(
+        id="E1", ker_id="302", version=1, aop_wiki_snapshot_version="test",
+        ker_structure=KERStructure(id="302", upstream_ke_id="ke-up",
+                                   downstream_ke_id="ke-dn"),
+        upstream_ke=_ke("up"), downstream_ke=_ke("dn")), project_id=pid)
+    monkeypatch.setattr(app_mod._store, "update_evaluation",
+                        lambda rec: later_calls.append("saved"))
+    monkeypatch.setattr("backend.assessment.run_topics",
+                        lambda *a, **k: later_calls.append("topics"))
+
+    def fake_derive(*a, **k):
+        client = _Client()
+        client.meter = CURRENT_RUN.get()     # what make_client does in a real run
+        gated_generate(client, model="claude-haiku-5-5", contents="x")
+        later_calls.append("derived")
+    monkeypatch.setattr("backend.assessment.derive_ratings", fake_derive)
+
+    t, out = _post_in_thread(c, "/evaluation/E1/reassess", headers)
+    job_id = _find_job(app_mod, lambda j: j.get("evaluation_id") == "E1")
+    assert held.started.wait(5)
+    r, dt = _timed(lambda: c.post(f"/jobs/{job_id}/cancel", headers=headers))
+    assert r.status_code == 200 and dt < FAST
+    t.join(FAST + 1)                      # the held call is still NOT released
+    assert not t.is_alive(), "the job waited for the in-flight model call"
+    assert app_mod._jobs[job_id]["status"] == "cancelled"
+    held.release.set()
+    time.sleep(0.3)
+    assert later_calls == [], "a cancelled job saved or went on"
