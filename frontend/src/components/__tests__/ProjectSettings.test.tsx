@@ -83,6 +83,13 @@ describe('edit and transfer', () => {
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
   })
 
+  it('says it is loading, then shows the server reason when the project cannot be read', async () => {
+    get.mockRejectedValue({ response: { data: { detail: 'No such project.' } } })
+    render(<ProjectSettings projectId="p1" isAdmin={false} onDone={() => undefined} onCancel={() => undefined} />)
+    expect(screen.getByRole('status').textContent).toBe('Loading…')
+    expect((await screen.findByRole('alert')).textContent).toBe('No such project.')
+  })
+
   it('lets a tool administrator in', async () => {
     get.mockImplementation((u: string) => Promise.resolve(u.endsWith('/members') ? members : summary(false)))
     render(<ProjectSettings projectId="p1" isAdmin onDone={() => undefined} onCancel={() => undefined} />)

@@ -17,6 +17,9 @@
          default blue survives in a warm-palette app. */
       html { accent-color: #3f464c; }
       :focus-visible { outline-color: #3f464c; }
+      /* On the dark bar the dark ring vanishes: use a light one. */
+      header > :focus-visible, header > nav > :focus-visible, [data-dark] > :focus-visible {
+        outline: 2px solid #e4e5e0; outline-offset: 1px; }
       ::selection { background: #e4e5e0; color: #1f2328; }
     </style>
   </head>

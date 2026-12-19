@@ -12,10 +12,11 @@
  */
 import PlatformStatus, { type PlatformJob } from './PlatformStatus'
 import axios from 'axios'
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { APP_NAME } from '../appInfo'
 import { apiError, type Project, type Rights, type SessionState, type User } from '../session'
 import { navigate, useHashRoute } from '../useHashRoute'
+import ConsoleNav, { isTab, type Tab } from './ConsoleNav'
 import Footer from './Footer'
 import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
 import type { SummaryRow } from './ProjectConsole'
@@ -35,8 +36,8 @@ import EvidenceBankNotice from './EvidenceBankNotice'
 import ProjectExportButton from './ProjectExportButton'
 import ProjectEditModal from './ProjectEditModal'
 
-const INK = '#1f2328'
-const MUTED = '#6b7178'
+export const INK = '#1f2328'
+export const MUTED = '#6b7178'
 const PRIMARY = '#3f464c'
 
 export interface EvalRow {
@@ -50,34 +51,6 @@ export interface EvalRow {
   downstream_title?: string
   overall_woe?: string
 }
-
-type Tab = 'projects' | 'methods' | 'ker' | 'ke' | 'aop' | 'statements' | 'account' | 'settings' | 'performance' | 'users' | 'rights'
-
-// The order the owner set (2026-12-17). KERs, KEs and AOPs are abbreviations, so
-// each carries its full name as the hover text. `after` marks a tab that starts
-// a new group, which is drawn with a light line above it. Performance, Users and Rights are
-// the platform administrator's alone; every other tab is open to a member and
-// shows what that member's projects hold.
-const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: boolean }[] = [
-  { id: 'projects', label: 'Projects', admin: false,
-    hint: 'Your projects, who shares them, and what is in them' },
-  { id: 'ker', label: 'KERs', admin: false, hint: 'Key Event Relationships' },
-  { id: 'ke', label: 'KEs', admin: false, hint: 'Key Events' },
-  { id: 'aop', label: 'AOPs', admin: false, hint: 'Adverse Outcome Pathways' },
-  { id: 'statements', label: 'Evidence', admin: false,
-    hint: 'The statements behind your assessments' },
-  { id: 'methods', label: 'Methods', admin: false,
-    hint: 'How key events are measured' },
-  { id: 'account', label: 'Account', admin: false, after: true,
-    hint: 'Your details, password and model' },
-  { id: 'settings', label: 'Settings', admin: false,
-    hint: 'The API key your runs are charged to and, for an administrator, the installation setup' },
-  { id: 'performance', label: 'Performance', admin: true, after: true,
-    hint: 'Platform health, running assessments, time and cost' },
-  { id: 'users', label: 'Users', admin: true, hint: 'Every account' },
-  { id: 'rights', label: 'Rights', admin: true,
-    hint: 'What each rights level may do, across the whole installation' },
-]
 
 /** A soft shadow on whichever edge of a scrolling box has more behind it, so a
  *  table that is wider than its column says so (the standard background-
@@ -104,16 +77,16 @@ export const th: React.CSSProperties = {
   background: '#3f464c', fontSize: 12, fontWeight: 700, color: '#ffffff', textTransform: 'uppercase',
   letterSpacing: '0.05em',
 }
-const btn: React.CSSProperties = {
+export const btn: React.CSSProperties = {
   fontSize: 12.5, padding: '5px 11px', borderRadius: 7, border: '1px solid #c9ccc6',
   background: 'white', color: '#3f464c', cursor: 'pointer',
 }
-const primaryBtn: React.CSSProperties = {
+export const primaryBtn: React.CSSProperties = {
   ...btn, background: PRIMARY, color: 'white', borderColor: PRIMARY, fontWeight: 600,
 }
 /** A header button: quiet on the dark bar, the same as the app's own header. */
 const HEADER_BTN: React.CSSProperties = {
-  ...btn, background: 'transparent', color: '#c9ccc6', borderColor: '#3f464c',
+  ...btn, background: 'transparent', color: '#c9ccc6', borderColor: '#9aa0a6',
   whiteSpace: 'nowrap', flexShrink: 0,
 }
 const field: React.CSSProperties = {
@@ -157,8 +130,13 @@ function Labeled({ label, width, hint, children }: {
   )
 }
 
-export default function Console({ session, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob }: {
+export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob }: {
   session: SessionState
+  /** A page that takes the Projects tab's place in the main area (a project's
+   *  console, settings or the new-project form). The left panel stays. */
+  page?: React.ReactNode
+  /** Called when a tab is chosen while a page is showing, to go back to the console address. */
+  onLeavePage?: () => void
   /** Enter the assessment app with this project active. */
   onOpenProject: (projectId: string) => void
   onOpenEvaluation: (evalId: string) => void
@@ -202,6 +180,12 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
   // `#/console/kes` opens the Key Events tab (where a key event's page returns to).
   const inKes = routeParams[0] === 'kes'
   useEffect(() => { if (inKes) setTab('ke') }, [inKes])
+  // `#/console/<tab>` opens that tab: how the menu on the KER, KE and AOP pages lands here.
+  const routeTab = routeParams[0]
+  useEffect(() => { if (isTab(routeTab)) setTab(routeTab) }, [routeTab])
+  // Arriving from the menu, focus lands on the page instead of dropping to the body.
+  const main = useRef<HTMLElement>(null)
+  useEffect(() => { if (isTab(routeTab)) main.current?.focus() }, [routeTab])
   const [users, setUsers] = useState<User[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [evaluations, setEvaluations] = useState<EvalRow[]>([])
@@ -235,7 +219,11 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
     } catch (e) { setError(apiError(e, 'Could not load the console.')) }
   }, [isAdmin])
 
-  useEffect(() => { void load() }, [load])
+  // Reload when a page closes: a project made or renamed there shows in the list.
+  const hasPage = !!page
+  // A page stands in the Projects tab's place whichever tab was last chosen.
+  const shown: Tab = page ? 'projects' : tab
+  useEffect(() => { void load() }, [load, hasPage])
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true); setError('')
@@ -244,7 +232,6 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
     finally { setBusy(false) }
   }
 
-  const visible = TABS.filter((t) => isAdmin || !t.admin)
   const byProject = useMemo(() => {
     const m: Record<string, EvalRow[]> = {}
     for (const e of evaluations) {
@@ -282,41 +269,21 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
 
       <div style={{ flex: 1, display: 'flex', minHeight: 0,
                     flexDirection: narrow ? 'column' : 'row' }}>
-        {/* ── the console's own left bar ──────────────────────────────── */}
-        {/* Below the breakpoint it is a wrapping strip of sections above the
-            content, so the content gets the whole width. The footnote leaves
-            the strip and is shown at the foot of the panel instead. */}
-        <nav aria-label="Console sections" style={narrow ? {
-          background: 'white', borderBottom: '1px solid #e4e5e0', padding: '8px 10px',
-          display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 4, flexShrink: 0,
-        } : {
-          width: 212, flexShrink: 0, background: 'white',
-          borderRight: '1px solid #e4e5e0', padding: '16px 10px',
-          display: 'flex', flexDirection: 'column', gap: 2,
-        }}>
-          {visible.map((t) => (
-            <Fragment key={t.id}>
-            {t.after && <hr aria-hidden style={{ border: 0, borderTop: '1px solid #e4e5e0',
-                                                  margin: narrow ? '0 4px' : '8px 4px',
-                                                  width: narrow ? 1 : undefined }} />}
-            <button title={t.hint}
-              onClick={() => {
-                setTab(t.id)
-                // Leaving Methods drops its address, so the hash names where you are.
-                if ((inMethods && t.id !== 'methods') || (inKes && t.id !== 'ke')) navigate('console')
-              }}
-              aria-current={tab === t.id ? 'page' : undefined} style={{
-              textAlign: 'left', fontSize: 13.5, padding: '9px 12px', borderRadius: 8,
-              border: 'none', cursor: 'pointer', fontWeight: tab === t.id ? 650 : 500,
-              background: tab === t.id ? '#f0f1ee' : 'transparent',
-              color: tab === t.id ? PRIMARY : '#3f464c',
-            }}>{t.label}</button>
-            </Fragment>
-          ))}
-        </nav>
+        {/* The console's own left bar. Below the breakpoint it is a wrapping
+            strip of sections above the content. On a project page it stays,
+            with Projects as the current section. */}
+        <ConsoleNav current={shown} isAdmin={isAdmin} narrow={narrow}
+          onSelect={(id) => {
+            setTab(id)
+            // Leaving a page with its own address (Methods, KEs, a project)
+            // drops that address, so the hash names where you are.
+            if (page) onLeavePage?.()
+            else if ((inMethods && id !== 'methods') || (inKes && id !== 'ke')
+                     || (isTab(routeTab) && routeTab !== id)) navigate('console')
+          }} />
 
         {/* ── the panel ───────────────────────────────────────────────── */}
-        <main style={{ flex: 1, minWidth: 0, overflowY: 'auto',
+        <main ref={main} tabIndex={-1} style={{ flex: 1, minWidth: 0, overflowY: 'auto', outline: 'none',
                        padding: narrow ? '18px 14px 32px' : '24px 28px 40px' }}>
           {/* Full width. There is no evidence panel on the right in the
               console, so capping the content leaves a dead margin and squeezes
@@ -330,7 +297,7 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
               }}>{error}</div>
             )}
 
-            {tab === 'projects' && (
+            {shown === 'projects' && (page ?? (
               <ProjectsTab projects={projects} byProject={byProject} users={users}
                            isAdmin={isAdmin} busy={busy} act={act}
                            meId={session.user?.id}
@@ -341,20 +308,20 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
                            onOpenProject={onOpenProject}
                            onOpenEvaluation={onOpenEvaluation}
                            onOpenAop={onOpenAop} />
-            )}
-            {tab === 'methods' && (
+            ))}
+            {shown === 'methods' && (
               <MethodsPanel methodId={methodId} isAdmin={isAdmin}
                             onOpen={(id) => navigate('console', ['methods', id])}
                             onClose={() => navigate('console', ['methods'])} />
             )}
-            {tab === 'ker' && (
+            {shown === 'ker' && (
               <DatabasePanel embedded admin={isAdmin} projects={projects}
                              onClose={() => setTab('projects')}
                              onOpen={onOpenEvaluation} />
             )}
-            {tab === 'ke' && <KeTab isAdmin={isAdmin} projects={projects} />}
-            {tab === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop} />}
-            {tab === 'statements' && (
+            {shown === 'ke' && <KeTab isAdmin={isAdmin} projects={projects} />}
+            {shown === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop} />}
+            {shown === 'statements' && (
               <>
                 {isAdmin && <PaperDesignReview />}
                 <ClaimReviewQueue />
@@ -362,14 +329,14 @@ export default function Console({ session, onOpenProject, onOpenEvaluation, onOp
                                          onOpenEvaluation={onOpenEvaluation} />
               </>
             )}
-            {tab === 'account' && <AccountTab session={session} />}
-            {tab === 'settings' && <SettingsTab session={session} isAdmin={isAdmin} />}
-            {tab === 'performance' && isAdmin && <PerformanceTab />}
-            {tab === 'users' && (
+            {shown === 'account' && <AccountTab session={session} />}
+            {shown === 'settings' && <SettingsTab session={session} isAdmin={isAdmin} />}
+            {shown === 'performance' && isAdmin && <PerformanceTab />}
+            {shown === 'users' && (
               <UsersTab users={users} meId={session.user?.id} busy={busy} act={act}
                         editingUserId={editingUserId} onEdit={openUser} />
             )}
-            {tab === 'rights' && <RightsTab onSaved={() => session.refresh()} />}
+            {shown === 'rights' && <RightsTab onSaved={() => session.refresh()} />}
           </div>
         </main>
       </div>
@@ -1374,17 +1341,17 @@ function RequestMembershipRow({ busy, act }: {
   )
 }
 
-function Heading({ title, sub }: { title: string; sub: string }) {
+export function Heading({ title, sub }: { title: string; sub?: string }) {
   return (
     <div style={{ marginBottom: 18 }}>
       <h2 style={{ fontSize: 21, margin: '0 0 4px', color: INK,
                    letterSpacing: '-0.015em' }}>{title}</h2>
-      <p style={{ fontSize: 13, color: MUTED, margin: 0, lineHeight: 1.6 }}>{sub}</p>
+      {sub && <p style={{ fontSize: 13, color: MUTED, margin: 0, lineHeight: 1.6 }}>{sub}</p>}
     </div>
   )
 }
 
-function SubHeading({ text }: { text: string }) {
+export function SubHeading({ text }: { text: string }) {
   return (
     <div style={{
       fontSize: 12, fontWeight: 700, color: MUTED, textTransform: 'uppercase',
@@ -1393,7 +1360,7 @@ function SubHeading({ text }: { text: string }) {
   )
 }
 
-function Card({ title, note, status, children }: {
+export function Card({ title, note, status, children }: {
   title?: string; note?: string
   /** The answer to the last action taken in THIS card. */
   status?: string
@@ -1427,7 +1394,7 @@ function Row({ k, v }: { k: string; v: string }) {
   )
 }
 
-function Empty({ text }: { text: string }) {
+export function Empty({ text }: { text: string }) {
   return (
     <div style={{
       background: 'white', border: '1px dashed #c9ccc6', borderRadius: 12,

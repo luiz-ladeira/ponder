@@ -150,7 +150,7 @@ sequenceDiagram
     end
     
     User->>Frontend: Click "Re-evaluate topics"
-    Frontend->>Backend: POST /api/reassess/{id}
+    Frontend->>Backend: POST /api/evaluation/{id}/reassess
     Backend->>Backend: Re-run PROSE + RATED + SYNTHESIS only
     Backend->>DB: Update results
     Frontend->>User: Show updated scores

@@ -13,13 +13,14 @@ Steps 1 to 7 of the plan are built on the `project-console` branch. What a user 
 3. **New project.** Any approved user can create a project (name, description, optional "Start as a KER
    project" or "Start as an AOP project") and becomes its owner. The owner, or an administrator, edits it on
    a settings page and can transfer ownership. Roles are per project.
-4. **Project page.** Header with name, code, owner and your role. Three tables: AOPs, KERs, KEs, each with
-   Ponder id, AOP-Wiki or Ponder origin, title, rating, last run and a Private or Shared badge. KE rows come
-   from KER assessments.
-5. **Row actions** (greyed out with the missing right named): run, reassess, review, visualise, edit, export,
-   share, annotate. The KE table has no run or reassess of its own yet.
-6. **Annotate** opens a drawer with ontology terms (suggestions from a fixed ontology list), rating override
-   (KER rows only) and free-text notes. Reassessment reads all three. Notes and terms are for members only.
+4. **Project page.** Opens inside the console, with the left panel fixed. Header with name, code, owner and your
+   role. Three tables: AOPs, KERs, KEs, each with Ponder id, AOP-Wiki or Ponder origin, title, rating, last run
+   and a Private or Shared badge. KE rows come from KER assessments.
+5. **Row actions** (greyed out with the missing right named): run, review, visualise, edit, export, share. The
+   KE table has no run of its own yet. Reassess and Annotate are not project-page actions (removed 2026-12-18);
+   re-running is done from the item's own page.
+6. ~~**Annotate** opens a drawer with ontology terms, rating override and free-text notes.~~ Removed 2026-12-18:
+   the drawer is deleted and the project page sets no ontology terms, overrides or notes.
 7. **Sharing.** Custom KEs, KERs and AOPs are private by default and cannot reach the Evidence bank or a
    second project unless a full-access member shares them. Projects and items toggle Private or Shared. Public
    is a read-only anonymised demo set by an administrator; reading it needs sign-in.
@@ -39,10 +40,10 @@ Steps 1 to 7 of the plan are built on the `project-console` branch. What a user 
    your role. Three tables: AOPs, KERs, KEs. Each row shows the ponder id, whether it comes from AOP-Wiki or is
    custom, title, rating, last run, and a Private or Shared badge. KE rows come from KER assessments and link
    back to them.
-5. **Row actions** (greyed out with a reason if the role does not allow them): run assessment, annotate,
-   reassess, review, visualise the AOP, edit KE/KER/AOP information, export report.
-6. **Annotate** means three things, all used the next time an assessment is re-run: ontology terms (type to get
-   suggestions, pick the ontology from a list), rating overrides, and free-text notes.
+5. **Row actions** (greyed out with a reason if the role does not allow them): run assessment, review, visualise
+   the AOP, edit KE/KER/AOP information, export report. No annotate or reassess on the project page (2026-12-18).
+6. ~~**Annotate** means three things, all used the next time an assessment is re-run.~~ Withdrawn 2026-12-18: the
+   project page has no Annotate. Where ontology terms, overrides or notes would live is the owner's decision.
 7. **Sharing.** Each assessment is Private (project members only) or Shared (all approved users). Only members
    with full access change it. Custom KEs, KERs, AOPs and what is extracted from them start Private, stay in
    their project, and never enter the shared Evidence bank unless the owner shares that item.

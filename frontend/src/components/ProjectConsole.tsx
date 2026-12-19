@@ -1,5 +1,6 @@
 /**
- * The project console: one project's own page, at #/project/<id>.
+ * The project console: one project's own page, at #/project/<id>. It is shown
+ * in the console's main area, so the console's left panel stays on screen.
  *
  * Everything on it comes from `GET /projects/{id}/summary`. The server decides
  * what the caller may do and says so per row in `actions`; this page draws a
@@ -7,19 +8,18 @@
  * list, with the reason as its tooltip. It never works a right out itself.
  */
 import axios from 'axios'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { apiError, type SessionState } from '../session'
 import { aopReportHref, aopWikiZipHref } from '../aop/api'
-import AnnotationDrawer, { type ItemKind } from './AnnotationDrawer'
+import RatingMark from '../design/RatingMark'
+import { ratingState } from '../design/ratingState'
 import AopEditPanel, { type AuthoredEntity } from './aop/AopEditPanel'
+import { Card, Empty, Heading, MUTED, btn, cell, primaryBtn, th } from './Console'
 import ExportMenu from './ExportMenu'
 import ProjectExportButton from './ProjectExportButton'
 import ProjectMethods from './ProjectMethods'
 import { VisibilityBadge, VisibilityControl, type ProjectVisibility } from './ProjectAopControls'
 import SidePanel from './SidePanel'
-
-const MUTED = '#6b7178'
-const RULE = '#e4e5e0'
 
 export interface SummaryRow {
   id: string
@@ -51,12 +51,12 @@ export interface Summary {
 }
 
 type Kind = 'aop' | 'ker' | 'ke'
-type Act = 'run' | 'reassess' | 'review' | 'annotate' | 'visualise' | 'edit' | 'share'
+type Act = 'run' | 'review' | 'visualise' | 'edit' | 'share'
 
 /** Only used to word a tooltip; whether to enable is `row.actions`. */
 const CAP: Record<string, string> = {
-  run: 'assess', reassess: 'assess', review: 'validate', annotate: 'validate',
-  visualise: 'read', edit: 'assess', export: 'export', share: 'administer',
+  run: 'assess', review: 'validate', visualise: 'read', edit: 'assess',
+  export: 'export', share: 'administer',
 }
 
 const ORIGIN_LABEL = { aopwiki: 'AOP-Wiki', ponder: 'Ponder custom', legacy: 'Legacy custom' }
@@ -66,11 +66,18 @@ export function originOf(row: SummaryRow): keyof typeof ORIGIN_LABEL {
   return /^(custom-ke:|custom:|user:)/.test(row.ponder_id) ? 'legacy' : 'ponder'
 }
 
-const chip = { display: 'inline-block', padding: '1px 7px', borderRadius: 10,
-  border: `1px solid ${RULE}`, background: '#fbfbfa', fontSize: 11.5 } as const
+const chip: CSSProperties = { display: 'inline-block', padding: '1px 8px', borderRadius: 10,
+  border: '1px solid #e4e5e0', background: '#fbfbfa', fontSize: 12, color: '#3f464c' }
+const mono: CSSProperties = { fontFamily: 'ui-monospace, monospace' }
+/** A button that is off says so by look as well as by `disabled`. */
+const look = (base: CSSProperties, off: boolean): CSSProperties =>
+  off ? { ...base, opacity: 0.5, cursor: 'not-allowed' } : base
+const srOnly: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden',
+  clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export default function ProjectConsole({ projectId, session, onBack, onSettings, onNewKer,
-  onAssembleAop, onOpenAop, onOpenEvaluation, onJob, onOpenMethod, beforeStart }: {
+  onAssembleAop, onOpenAop, onOpenEvaluation, onOpenMethod }: {
   projectId?: string
   session: SessionState
   onBack: () => void
@@ -80,15 +87,12 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
   /** Open an AOP evaluation in the AOP workspace. */
   onOpenAop: (aopEvalId: string) => void
   onOpenEvaluation: (evalId: string) => void
-  onJob: (jobId: string) => void
   /** Open a method in the console's Methods tab. */
   onOpenMethod?: (publicId: string) => void
-  /** Gate for starting a model run: runs go() once a key is in place. */
-  beforeStart?: (go: () => void) => void
 }) {
   const [data, setData] = useState<Summary | null>(null)
   const [error, setError] = useState('')
-  const [annotating, setAnnotating] = useState<{ kind: Kind; row: SummaryRow } | null>(null)
+  const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState<AuthoredEntity | null>(null)
 
   const load = useCallback(() => {
@@ -105,13 +109,24 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
         && session.activeProject?.id !== projectId) session.setProject(projectId)
   }, [projectId, session])
 
-  const back = (
-    <button onClick={onBack} style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6,
-      background: 'transparent', border: '1px solid #c9ccc6', cursor: 'pointer' }}>← Projects</button>
+  const crumb = (
+    <button onClick={onBack} style={{ ...btn, marginBottom: 14 }}>← Projects</button>
   )
+
   if (!data) {
-    return <div style={{ padding: 24 }}>{back}
-      <p role={error ? 'alert' : undefined}>{error || 'Loading…'}</p></div>
+    return (
+      <>
+        {crumb}
+        {error ? (
+          <Card>
+            <div role="alert" style={{ color: '#8d3621', fontSize: 13.5, marginBottom: 10 }}>{error}</div>
+            <button style={btn} onClick={() => { setError(''); load() }}>Try again</button>
+          </Card>
+        ) : (
+          <Card><div role="status" style={{ fontSize: 13.5, color: MUTED }}>Loading the project…</div></Card>
+        )}
+      </>
+    )
   }
 
   const { project, capabilities } = data
@@ -119,9 +134,13 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
   const demo = project.visibility === 'public' && !member
   const may = (c: string) => capabilities.includes(c)
   const sharing = data.sharing_enabled !== false
+  const missing = [may('assess') ? '' : 'assessing', may('export') ? '' : 'exporting'].filter(Boolean)
+  const assessTip = may('assess') ? undefined : 'Needs assessment rights in this project.'
 
   async function patch(path: string, level: string) {
+    setSaving(true)
     try { await axios.patch(path, { visibility: level }); load() } catch (e) { setError(apiError(e)) }
+    finally { setSaving(false) }
   }
 
   /** The route that changes this row's own level; null when it has none. */
@@ -150,17 +169,8 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
     const ev = evalOf(kind, row)
     switch (name) {
       case 'run': return kind === 'aop' ? onOpenAop(row.id) : onNewKer()
-      case 'reassess':
-        if (kind === 'aop') return onOpenAop(row.id)   // the workspace re-derives it
-        return (beforeStart ?? ((go) => go()))(async () => {
-          try {
-            const r = await axios.post(`/api/evaluation/${encodeURIComponent(row.id)}/reassess`)
-            onJob(String(r.data?.job_id))
-          } catch (e) { setError(apiError(e)) }
-        })
       case 'review': case 'visualise':
         return kind === 'aop' ? onOpenAop(row.id) : ev ? onOpenEvaluation(ev) : undefined
-      case 'annotate': return setAnnotating({ kind, row })
       case 'edit': return startEdit(kind, row)
       case 'share': {
         const path = shareTarget(kind, row)
@@ -178,14 +188,17 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
     }
     if (!may(CAP[name])) return `Needs ${CAP[name]} rights in this project.`
     if (name === 'edit') return 'Only Ponder custom items can be edited here.'
+    if (name === 'run') return 'Not available for this item.'
     return 'Not available yet: run an assessment first.'
   }
 
-  const btn = (name: Act, label: string, kind: Kind, row: SummaryRow) => {
+  const button = (name: Act, label: string, kind: Kind, row: SummaryRow) => {
     const why = reason(name, kind, row)
     return (
-      <button key={name} disabled={!!why} title={why} onClick={() => void act(name, kind, row)}
-        style={{ fontSize: 11.5, marginRight: 4 }}>{label}</button>
+      <button key={name} disabled={!!why || (name === 'share' && saving)} title={why}
+        aria-label={`${label} ${row.ponder_id}`}
+        onClick={() => void act(name, kind, row)}
+        style={look({ ...btn, fontSize: 12, padding: '5px 9px' }, !!why)}>{label}</button>
     )
   }
 
@@ -205,108 +218,138 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
                 title: 'Report (HTML, print to PDF)', note: 'Laid out for reading and printing.' }]
       : []
     if (why || items.length === 0) {
-      return <button disabled title={why || 'Nothing to export yet.'}
-        style={{ fontSize: 11.5, marginRight: 4 }}>Export</button>
+      return <button disabled title={why || 'Nothing to export yet.'} aria-label={`Export ${row.ponder_id}`}
+        style={look({ ...btn, fontSize: 12, padding: '5px 9px' }, true)}>Export</button>
     }
     return <ExportMenu items={items} />
   }
 
-  const table = (title: string, kind: Kind, rows: SummaryRow[]) => (
-    <section style={{ marginTop: 24 }} aria-label={title}>
-      <h3 style={{ fontSize: 15, margin: '0 0 6px' }}>{title} ({rows.length})</h3>
-      {rows.length === 0 ? <p style={{ fontSize: 13, color: MUTED }}>None in this project yet.</p> : (
-        <table style={{ width: '100%', fontSize: 12.5, borderCollapse: 'collapse' }}>
-          <thead><tr style={{ textAlign: 'left', color: MUTED }}>
-            <th>Id</th><th>Title</th><th>Origin</th><th>Sharing</th><th>Rating</th>
-            <th>Last run</th><th>Blockers</th><th>Actions</th>
-          </tr></thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={`${row.id}:${row.ponder_id}`} data-testid={`row-${kind}`}
-                style={{ borderTop: `1px solid ${RULE}`, verticalAlign: 'top' }}>
-                <td><span data-testid="ponder-id" style={{ ...chip, fontFamily: 'ui-monospace, monospace' }}>
-                  {row.ponder_id}</span></td>
-                <td>{row.title}</td>
-                <td><span data-testid="origin-badge" style={chip}>{ORIGIN_LABEL[originOf(row)]}</span></td>
-                <td><span data-testid="level-badge" data-level={row.visibility} style={chip}>
-                  {row.visibility[0].toUpperCase() + row.visibility.slice(1)}</span></td>
-                <td>{row.rating ? <span data-testid="rating-pill" style={chip}>{row.rating}</span> : '—'}</td>
-                <td>{row.last_run ? new Date(row.last_run).toLocaleDateString() : '—'}</td>
-                <td>{row.blockers.join(' ')}</td>
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  {kind !== 'ke' && (row.actions.includes('run')
-                    ? btn('run', 'Run assessment', kind, row) : btn('reassess', 'Reassess', kind, row))}
-                  {kind !== 'ke' && btn('review', 'Review', kind, row)}
-                  {btn('annotate', 'Annotate', kind, row)}
-                  {btn('visualise', 'Visualise', kind, row)}
-                  {row.origin === 'ponder' && btn('edit', 'Edit info', kind, row)}
-                  {exportCell(kind, row)}
-                  {sharing && btn('share', row.visibility === 'platform' ? 'Make private' : 'Share on platform', kind, row)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+  const section = (title: string, kind: Kind, rows: SummaryRow[], emptyHint: string) => (
+    <Card title={`${title} (${rows.length})`}>
+      {rows.length === 0 ? (
+        <Empty text={`None in this project yet.${may('assess') ? ` ${emptyHint}` : ''}`} />
+      ) : (
+        <div style={{ overflowX: 'auto' }}>
+          <table aria-label={`${title} (${rows.length})`} style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead><tr>
+              <th scope="col" style={th}>Item</th><th scope="col" style={th}>Origin</th>
+              <th scope="col" style={th}>Sharing</th>
+              <th scope="col" style={th}>Rating</th><th scope="col" style={th}>Last run</th>
+              <th scope="col" style={th}><span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden',
+                clip: 'rect(0 0 0 0)' }}>Actions</span></th>
+            </tr></thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={`${row.id}:${row.ponder_id}`} data-testid={`row-${kind}`}>
+                  <th scope="row" style={{ ...cell, textAlign: 'left', fontWeight: 'normal' }}>
+                    <span data-testid="ponder-id" style={{ ...chip, ...mono }}>{row.ponder_id}</span>{' '}
+                    {row.title}
+                    {row.blockers.length > 0 && (
+                      <span style={{ display: 'block', fontSize: 12, color: MUTED, marginTop: 3 }}>
+                        {row.blockers.join(' ')}</span>
+                    )}
+                  </th>
+                  <td style={cell}><span data-testid="origin-badge" style={chip}>{ORIGIN_LABEL[originOf(row)]}</span></td>
+                  <td style={cell}><span data-testid="level-badge" data-level={row.visibility} style={chip}>
+                    {row.visibility[0].toUpperCase() + row.visibility.slice(1)}</span></td>
+                  <td style={cell}>
+                    {row.rating
+                      ? <span data-testid="rating-pill"><RatingMark state={ratingState(row.rating)} word={row.rating} /></span>
+                      : <span style={{ color: MUTED }}>Not rated</span>}
+                  </td>
+                  <td style={{ ...cell, whiteSpace: 'nowrap' }}>
+                    {row.last_run ? new Date(row.last_run).toLocaleDateString() : '—'}</td>
+                  <td style={cell}>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {kind !== 'ke' && !row.actions.includes('reassess')
+                        && button('run', 'Run assessment', kind, row)}
+                      {kind !== 'ke' && button('review', 'Review', kind, row)}
+                      {button('visualise', 'Visualise', kind, row)}
+                      {row.origin === 'ponder' && button('edit', 'Edit info', kind, row)}
+                      {exportCell(kind, row)}
+                      {sharing && button('share', row.visibility === 'platform' ? 'Make private' : 'Share on platform', kind, row)}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
-    </section>
+    </Card>
   )
 
-  const assessTip = may('assess') ? undefined : 'Needs assessment rights in this project.'
   return (
-    <div style={{ padding: 24 }}>
-      {back}
-      {error && <div role="alert" style={{ color: '#8d3621', margin: '8px 0' }}>{error}</div>}
+    <>
+      {crumb}
+      {error && (
+        <div role="alert" style={{ background: '#f3d0c3', border: '1px solid #f3cdbd', color: '#8d3621',
+          borderRadius: 8, padding: '10px 13px', fontSize: 13, marginBottom: 14 }}>{error}</div>
+      )}
       {demo && (
-        <div role="note" data-testid="demo-banner" style={{ background: '#f8eabe', padding: '8px 12px',
-          borderRadius: 6, margin: '12px 0', fontSize: 13 }}>
+        <div role="note" data-testid="demo-banner" style={{ background: '#f8eabe', padding: '10px 13px',
+          borderRadius: 8, marginBottom: 14, fontSize: 13 }}>
           This is a public demo project. It is read-only and anonymised.
         </div>
       )}
-      <header style={{ margin: '14px 0' }}>
-        <h2 style={{ margin: 0 }}>{project.name}</h2>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 6, fontSize: 12.5 }}>
-          {project.public_id && <span style={{ ...chip, fontFamily: 'ui-monospace, monospace' }}>{project.public_id}</span>}
+      <div role="status" style={srOnly}>{saving ? 'Saving…' : ''}</div>
+      <Heading title={project.name} sub={project.description} />
+
+      <Card>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {project.public_id && <span style={{ ...chip, ...mono }}>{project.public_id}</span>}
           {data.is_owner && <span style={chip}>You own this project</span>}
           {data.rights && <span style={chip}>Your role: {data.rights.replace('_', ' ')}</span>}
           {project.start_mode && <span style={chip}>Started as {project.start_mode.toUpperCase()} project</span>}
           <VisibilityBadge level={project.visibility} />
-          {(data.is_owner || session.isAdmin) && (
-            <button onClick={() => onSettings(project.id)}>Project settings</button>
-          )}
         </div>
-        {project.description && <p style={{ fontSize: 13, color: MUTED }}>{project.description}</p>}
-        {may('administer') && sharing && (
-          <div style={{ margin: '10px 0' }}>
-            <VisibilityControl scope="project" level={project.visibility} isAdmin={session.isAdmin}
-              onChange={(level) => void patch(`/api/projects/${encodeURIComponent(project.id)}/visibility`, level)} />
+        <p style={{ fontSize: 13, color: MUTED, margin: '10px 0 0' }}>
+          {count(data.aops.length, 'AOP')}, {count(data.kers.length, 'KER')}, {count(data.kes.length, 'KE')}
+        </p>
+        {member && missing.length > 0 && (
+          <p style={{ fontSize: 13, color: MUTED, margin: '10px 0 0' }}>
+            Your role is {data.rights?.replace('_', ' ')}: {missing.join(' and ')} need more rights.
+          </p>
+        )}
+        <p style={{ fontSize: 12.5, color: MUTED, margin: '6px 0 0' }}>
+          A greyed-out action is not available for that item yet, for instance
+          because no assessment has been run on it.
+        </p>
+        {(member || data.is_owner || session.isAdmin) && (
+          <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+            {member && (
+              <>
+                <button disabled={!may('assess')} title={assessTip} onClick={onNewKer}
+                  style={look(primaryBtn, !may('assess'))}>New KER assessment</button>
+                <button disabled={!may('assess')} title={assessTip} onClick={onAssembleAop}
+                  style={look(btn, !may('assess'))}>Assemble an AOP</button>
+                <ProjectExportButton projectId={project.id} name={project.name} style={btn}
+                  disabledReason={may('export') ? undefined : 'Needs export rights in this project.'} />
+              </>
+            )}
+            {(data.is_owner || session.isAdmin) && (
+              <button style={btn} onClick={() => onSettings(project.id)}>Project settings</button>
+            )}
           </div>
         )}
-        {member && (
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button disabled={!may('assess')} title={assessTip} onClick={onNewKer}>New KER assessment</button>
-            <button disabled={!may('assess')} title={assessTip} onClick={onAssembleAop}>Assemble an AOP</button>
-            <ProjectExportButton projectId={project.id} name={project.name}
-              disabledReason={may('export') ? undefined : 'Needs export rights in this project.'} />
-          </div>
-        )}
-      </header>
+      </Card>
 
-      {table('AOPs', 'aop', data.aops)}
-      {table('KERs', 'ker', data.kers)}
-      {table('KEs', 'ke', data.kes)}
-      <ProjectMethods projectId={project.id} onOpenMethod={onOpenMethod} />
-
-      {annotating && (
-        <AnnotationDrawer projectId={project.id} kind={annotating.kind as ItemKind}
-          ponderId={annotating.row.ponder_id} evalId={annotating.row.id}
-          title={annotating.row.title || annotating.row.ponder_id}
-          canOverride={annotating.row.actions.includes('override')}
-          onClose={() => setAnnotating(null)} onChanged={load} />
+      {may('administer') && sharing && (
+        <Card title="Sharing" note="Who may read this project. Items can be set more narrowly below.">
+          <VisibilityControl scope="project" level={project.visibility} isAdmin={session.isAdmin}
+            onChange={(level) => void patch(`/api/projects/${encodeURIComponent(project.id)}/visibility`, level)} />
+        </Card>
       )}
+
+      {section('AOPs', 'aop', data.aops, 'Use Assemble an AOP above.')}
+      {section('KERs', 'ker', data.kers, 'Use New KER assessment above.')}
+      {section('KEs', 'ke', data.kes, 'Key events appear once a KER assessment or an AOP uses them.')}
+      <Card><ProjectMethods projectId={project.id} onOpenMethod={onOpenMethod} /></Card>
+
       {editing && (
         <AopEditPanel entity={editing} panel={SidePanel} author={session.user?.name}
           onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />
       )}
-    </div>
+    </>
   )
 }

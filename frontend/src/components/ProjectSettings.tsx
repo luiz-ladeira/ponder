@@ -10,10 +10,13 @@
 import axios from 'axios'
 import { useEffect, useState } from 'react'
 import { apiError } from '../session'
+import { Card, Heading, MUTED, btn, primaryBtn } from './Console'
 import EvidenceBankNotice from './EvidenceBankNotice'
 
-const MUTED = '#6b7178'
 const RULE = '#c9ccc6'
+const input: React.CSSProperties = { display: 'block', width: '100%', boxSizing: 'border-box',
+  fontSize: 13, padding: '8px 10px', borderRadius: 8, border: `1px solid ${RULE}`, margin: '4px 0 14px' }
+const label: React.CSSProperties = { fontWeight: 600, fontSize: 12.5, color: MUTED }
 
 const CARDS = [
   { key: 'ker', title: 'KER project',
@@ -97,76 +100,82 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
     return projectId!
   })
 
-  if (!loaded) return <div style={{ padding: 24 }}>Loading…</div>
+  const crumb = (
+    <button onClick={onCancel} style={{ ...btn, marginBottom: 14 }}>
+      {editing ? '← Project' : '← Projects'}</button>
+  )
+  if (!loaded) {
+    return <>{crumb}<Card><div role="status" style={{ fontSize: 13.5, color: MUTED }}>Loading…</div></Card></>
+  }
   if (!allowed) {
     return (
-      <div style={{ padding: 24 }}>
-        <p role="alert">Only the project owner may change these settings.</p>
-        <button onClick={onCancel}>Back</button>
-      </div>
+      <>
+        {crumb}
+        <Card><p role="alert" style={{ margin: 0, fontSize: 13.5, color: '#8d3621' }}>
+          {error || 'Only the project owner may change these settings.'}</p></Card>
+      </>
     )
   }
   const candidates = members.filter((m) => m.rights === 'full' && m.user_id !== ownerId)
 
   return (
-    <div style={{ padding: 24, maxWidth: 640 }}>
-      <button onClick={onCancel} style={{ fontSize: 12, padding: '4px 10px',
-        borderRadius: 6, background: 'transparent', border: `1px solid ${RULE}`,
-        cursor: 'pointer' }}>← Back</button>
-      <h2 style={{ margin: '16px 0 12px' }}>
-        {editing ? 'Project settings' : 'New project'}
-      </h2>
+    <div style={{ maxWidth: 680 }}>
+      {crumb}
+      <Heading title={editing ? 'Project settings' : 'New project'}
+        sub={editing ? 'Name, description and who owns the project.'
+          : 'A project holds assessments and the people who may see them. You own it.'} />
+      <div role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden',
+        clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{busy ? 'Saving…' : ''}</div>
       {error && <div role="alert" style={{ color: '#8d3621', background: '#f3d0c3',
-        padding: '6px 10px', borderRadius: 6, marginBottom: 10, fontSize: 13 }}>{error}</div>}
+        padding: '10px 13px', borderRadius: 8, marginBottom: 14, fontSize: 13 }}>{error}</div>}
 
-      <label htmlFor="ps-name" style={{ fontWeight: 600, fontSize: 13 }}>Name</label>
-      <input id="ps-name" value={name} onChange={(e) => setName(e.target.value)}
-        style={{ display: 'block', width: '100%', padding: '6px 8px', margin: '4px 0 12px' }} />
-      <label htmlFor="ps-desc" style={{ fontWeight: 600, fontSize: 13 }}>
-        Description (optional)</label>
-      <textarea id="ps-desc" value={description} rows={3}
-        onChange={(e) => setDescription(e.target.value)}
-        style={{ display: 'block', width: '100%', padding: '6px 8px', margin: '4px 0 12px' }} />
+      <Card>
+        <label htmlFor="ps-name" style={label}>Name</label>
+        <input id="ps-name" value={name} onChange={(e) => setName(e.target.value)} style={input} />
+        <label htmlFor="ps-desc" style={label}>Description (optional)</label>
+        <textarea id="ps-desc" value={description} rows={3}
+          onChange={(e) => setDescription(e.target.value)} style={input} />
 
-      <fieldset style={{ border: 'none', padding: 0, margin: '0 0 8px' }}>
-        <legend style={{ fontWeight: 600, fontSize: 13 }}>Start as</legend>
-        <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
-          {CARDS.map((c) => (
-            <label key={c.key} style={{ flex: 1, border: `1px solid ${picked.has(c.key) ? '#3f464c' : RULE}`,
-              borderRadius: 8, padding: 10, cursor: 'pointer', fontSize: 12.5 }}>
-              <input type="checkbox" checked={picked.has(c.key)}
-                onChange={() => toggle(c.key)} /> <strong>{c.title}</strong>
-              <div style={{ color: MUTED, marginTop: 4 }}>{c.text}</div>
-            </label>
-          ))}
+        <fieldset style={{ border: 'none', padding: 0, margin: '0 0 8px' }}>
+          <legend style={label}>Start as</legend>
+          <div style={{ display: 'flex', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
+            {CARDS.map((c) => (
+              <label key={c.key} style={{ flex: '1 1 220px', borderRadius: 10, padding: 12,
+                cursor: 'pointer', fontSize: 13,
+                border: `1px solid ${picked.has(c.key) ? '#3f464c' : RULE}` }}>
+                <input type="checkbox" checked={picked.has(c.key)}
+                  onChange={() => toggle(c.key)} /> <strong>{c.title}</strong>
+                <div style={{ color: MUTED, marginTop: 4 }}>{c.text}</div>
+              </label>
+            ))}
+          </div>
+          <p style={{ fontSize: 12.5, color: MUTED }}>
+            This is only a starting point. You can add the other kind of work to the
+            project later.
+          </p>
+        </fieldset>
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button style={{ ...primaryBtn, ...(busy || !name.trim() ? { opacity: 0.5 } : {}) }}
+            onClick={save} disabled={busy || !name.trim()}>
+            {editing ? 'Save changes' : 'Create project'}
+          </button>
+          <button style={btn} onClick={onCancel}>Cancel</button>
         </div>
-        <p style={{ fontSize: 12, color: MUTED }}>
-          This is only a starting point. You can add the other kind of work to the
-          project later.
-        </p>
-      </fieldset>
-
-      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-        <button onClick={save} disabled={busy || !name.trim()}>
-          {editing ? 'Save changes' : 'Create project'}
-        </button>
-        <button onClick={onCancel}>Cancel</button>
-      </div>
-      {!editing && <div style={{ marginTop: 12 }}><EvidenceBankNotice /></div>}
+        {!editing && <div style={{ marginTop: 14 }}><EvidenceBankNotice /></div>}
+      </Card>
 
       {editing && (
-        <section style={{ marginTop: 28, borderTop: `1px solid ${RULE}`, paddingTop: 14 }}>
-          <h3 style={{ fontSize: 14, margin: '0 0 6px' }}>Transfer ownership</h3>
-          <p style={{ fontSize: 12, color: MUTED, margin: '0 0 8px' }}>
-            The new owner must already be a full-access member of this project.
-          </p>
+        <Card title="Transfer ownership"
+          note="The new owner must already be a full-access member of this project.">
           <label htmlFor="ps-owner" style={{ fontSize: 12.5 }}>New owner</label>{' '}
           <select id="ps-owner" value={newOwner} onChange={(e) => setNewOwner(e.target.value)}>
             <option value="">Choose a member…</option>
             {candidates.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
           </select>{' '}
-          <button onClick={transfer} disabled={busy || !newOwner}>Transfer</button>
-        </section>
+          <button style={{ ...btn, ...(busy || !newOwner ? { opacity: 0.5 } : {}) }}
+            onClick={transfer} disabled={busy || !newOwner}>Transfer</button>
+        </Card>
       )}
     </div>
   )

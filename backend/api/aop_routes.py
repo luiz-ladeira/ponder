@@ -638,7 +638,10 @@ def make_aop_router(get_store: Callable[[], object],
             jobs[job_id]["evaluation_id"] = link.evaluation_id if link else None
             jobs[job_id]["progress"].append(f"[STEP] ker-{ker_id} done")
             _mark(job_id, f"ker-{ker_id}", "done")
-            jobs[job_id]["status"] = "done"
+            # A stop that arrived after the engine saved its work keeps that work;
+            # the job just does not claim "done" over the user's cancel.
+            if not _cancelled(job_id):
+                jobs[job_id]["status"] = "done"
         except JobCancelled:
             # The link already carries the cancelled status; the job says so too,
             # and the progress log carries the marker the stream and the session
@@ -700,11 +703,14 @@ def make_aop_router(get_store: Callable[[], object],
                 progress_cb=progress,
                 cancel_check=lambda: _cancelled(job_id))
             record.essentiality.queries_issued = dict(collector.queries)
+            if _cancelled(job_id):          # nothing is written after a stop
+                raise JobCancelled()
             AopStore(store).save(record)
             jobs[job_id]["evaluation_id"] = record.id
             jobs[job_id]["progress"].append("[STEP] aop-derive done")
             _mark(job_id, "aop-derive", "done")
-            jobs[job_id]["status"] = "done"
+            if not _cancelled(job_id):      # a late stop does not become "done"
+                jobs[job_id]["status"] = "done"
         except JobCancelled:
             # The derivation writes nothing on the way out, so the stored record
             # keeps whatever §4 block it had before the recompute started.

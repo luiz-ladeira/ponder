@@ -12,6 +12,8 @@
 | 7 | Project page, settings, annotation drawer | partial: no KE editor, override on KER rows only | abdd721 |
 | 8 | Docs | done | this commit |
 
+2026-12-18: the annotation drawer (step 7) was deleted; Annotate and Reassess are no longer project-page row actions.
+
 ## Migrations: numbers 33 to 36
 
 The split tree ends at 32. After the rebase onto it (2026-12-16) the console takes 33 to 36, each with its file.

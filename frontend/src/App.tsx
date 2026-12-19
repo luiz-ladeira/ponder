@@ -1,4 +1,4 @@
-import { useEffect, useState, Component, ReactNode } from 'react'
+import { useEffect, useState, Component, ReactNode, CSSProperties } from 'react'
 import axios from 'axios'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
@@ -29,6 +29,7 @@ import DatabasePanel from './components/DatabasePanel'
 import StatementsDatabasePanel from './components/StatementsDatabasePanel'
 import Footer from './components/Footer'
 import Console from './components/Console'
+import ConsoleMenu from './components/ConsoleMenu'
 import ItemControls from './components/ItemControls'
 import { KePage } from './components/KeTab'
 import ProjectConsole from './components/ProjectConsole'
@@ -278,37 +279,31 @@ export default function App() {
   }
 
   // #/project/<id> is that project's console, #/project/<id>/settings its
-  // settings and #/project/new the new-project form.
+  // settings and #/project/new the new-project form. They are pages of the
+  // console (its left panel stays), so they are handed to Console below.
+  const toConsole = () => { setView('console'); navigate('console') }
+  // The menu on the KER, KE and AOP pages: the console's tabs, one click away.
+  const menuBtn: CSSProperties = { fontSize: 12, padding: '5px 10px', borderRadius: 6,
+    background: 'transparent', border: '1px solid #9aa0a6', color: '#9aa0a6', cursor: 'pointer' }
+  const consoleMenu = (
+    <ConsoleMenu isAdmin={isAdmin} style={menuBtn}
+      onSelect={(tab) => { setView('console'); navigate('console', [tab]) }} />
+  )
+  let projectPage: ReactNode
   if (route === 'project') {
     const pid = routeParams[0]
-    // The project pages have no navbar of their own; this bar keeps the
-    // Platform button on every page after sign-in.
-    const platformBar = (
-      <div style={{ background: '#1f2328', padding: '8px 22px', display: 'flex',
-                    alignItems: 'center', gap: 8 }}>
-        <strong style={{ color: 'white', cursor: 'pointer' }}
-                onClick={() => { setView('console'); navigate('console') }}>{APP_NAME}</strong>
-        <div style={{ marginLeft: 'auto' }}><PlatformStatus onOpenJob={openJob} /></div>
-      </div>
-    )
-    if (pid === 'new' || routeParams[1] === 'settings') {
-      return (
-        <>{platformBar}
-        <ProjectSettings
-          projectId={pid === 'new' ? undefined : pid}
-          isAdmin={isAdmin}
-          onDone={(id) => { void session.refresh(); navigate('project', [id]) }}
-          onCancel={() => (pid === 'new' ? navigate('console') : navigate('project', [pid]))}
-        />
-        </>
-      )
-    }
-    return (
-      <>{platformBar}
+    projectPage = (pid === 'new' || routeParams[1] === 'settings') ? (
+      <ProjectSettings
+        projectId={pid === 'new' ? undefined : pid}
+        isAdmin={isAdmin}
+        onDone={(id) => { void session.refresh(); navigate('project', [id]) }}
+        onCancel={() => (pid === 'new' ? toConsole() : navigate('project', [pid]))}
+      />
+    ) : (
       <ProjectConsole
         projectId={pid}
         session={session}
-        onBack={() => { setView('console'); navigate('console') }}
+        onBack={toConsole}
         onSettings={(id) => navigate('project', [id, 'settings'])}
         onNewKer={startNewKer}
         onAssembleAop={() => void withKeys(() => { setView('entry'); navigate('aop') })}
@@ -319,13 +314,8 @@ export default function App() {
         onOpenEvaluation={(eid) => {
           setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker')
         }}
-        onJob={(jid) => {
-          setJobId(jid); setJobRequest(null); setJobAttempt(1); setView('job'); navigate('ker')
-        }}
-        beforeStart={(go) => void withKeys(() => void guardedStart(go))}
         onOpenMethod={(mid) => { setView('console'); navigate('console', ['methods', mid]) }}
       />
-      </>
     )
   }
 
@@ -334,9 +324,11 @@ export default function App() {
     const backToKes = () => { setView('console'); navigate('console', ['kes']) }
     return (
       <>
-        <div style={{ background: '#1f2328', padding: '8px 22px', display: 'flex',
+        <div data-dark style={{ background: '#1f2328', padding: '8px 22px', display: 'flex',
                       alignItems: 'center', gap: 8 }}>
-          <strong style={{ color: 'white', cursor: 'pointer' }} onClick={backToKes}>{APP_NAME}</strong>
+          <h1 style={{ color: 'white', cursor: 'pointer', fontSize: '1.25rem', fontWeight: 700,
+                       margin: 0 }} onClick={backToKes}>{APP_NAME}</h1>
+          {consoleMenu}
           <div style={{ marginLeft: 'auto' }}><PlatformStatus onOpenJob={openJob} /></div>
         </div>
         <main style={{ maxWidth: 900, margin: '0 auto', padding: '24px 22px 60px' }}>
@@ -349,12 +341,14 @@ export default function App() {
 
   // The console is its own shell — its own left bar, no KER navigation — so
   // it is returned here rather than inside the app layout below.
-  if (view === 'console') {
+  if (view === 'console' || projectPage) {
     return (
       <>
         {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
         <Console
           session={session}
+          page={projectPage}
+          onLeavePage={toConsole}
           onOpenProject={(pid) => {
             session.setProject(pid)
             setEvalId(null)
@@ -386,6 +380,7 @@ export default function App() {
       <header className={styles.header}>
         <h1 onClick={() => setView('console')}
             style={{ cursor: 'pointer' }} title="Back to your projects">{APP_NAME}</h1>
+        {consoleMenu}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
           <button onClick={() => { setView('console'); navigate('console') }}
             title="Your projects"

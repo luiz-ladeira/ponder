@@ -160,7 +160,7 @@ EXTRA = {
                    "interference_note": "Haemolysed samples read high.",
                    "applicability_domain": "Mammalian cell lysate, not whole tissue.",
                    "demonstrated_taxon": "Homo sapiens"},
-        "sop": "https://example.invalid/mock-sop-receptor-elisa"},
+        "sop": "https://ponder.example.org/mock-sop-receptor-elisa"},
     "mock-method-04": {
         "plain": {"lod_unit": "{cells}/well", "loq_unit": "{cells}/well", "readout_unit": "%",
                   "readout_scale": "ratio", "readout_basis": "relative_to_control",

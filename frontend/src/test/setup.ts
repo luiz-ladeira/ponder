@@ -60,4 +60,13 @@ if (!storageUsable()) {
   })
 }
 
+// jsdom has <dialog> but not showModal/close: open the element and fire the close event.
+const dialogProto = HTMLDialogElement.prototype
+if (!dialogProto.showModal) {
+  dialogProto.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  dialogProto.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open'); this.dispatchEvent(new Event('close'))
+  }
+}
+
 afterEach(() => cleanup())

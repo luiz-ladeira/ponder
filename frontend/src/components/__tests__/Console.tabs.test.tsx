@@ -80,7 +80,7 @@ describe('the left panel', () => {
   it('lists the tabs in the owner\'s order, and Performance, Users and Rights for an administrator only', () => {
     const { unmount } = render(<Console session={session(ADMIN)} onOpenProject={() => undefined}
                                         onOpenEvaluation={() => undefined} />)
-    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Performance', 'Users', 'Rights'])
+    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Users', 'Rights', 'Performance'])
     unmount()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
@@ -131,11 +131,12 @@ describe('the separators', () => {
     expect(rules()[0].nextElementSibling?.textContent).toBe('Account')
     expect(nav.textContent).not.toMatch(/Performance|Users|Rights/)
   })
-  it('adds a second line before Performance, Users and Rights for an administrator only', () => {
+  it('adds a line before Users and another before Performance, which is last, for an administrator only', () => {
     render(<Console session={session(ADMIN)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
-    expect(rules()).toHaveLength(2)
-    expect(rules()[1].nextElementSibling?.textContent).toBe('Performance')
+    expect(rules()).toHaveLength(3)
+    expect(rules()[1].nextElementSibling?.textContent).toBe('Users')
+    expect(rules()[2].nextElementSibling?.textContent).toBe('Performance')
   })
 })
 

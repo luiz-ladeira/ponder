@@ -22,7 +22,10 @@ vi.mock('../../session', () => ({
   openStream: vi.fn(),
 }))
 vi.mock('../LandingPage', () => ({ default: () => <div>landing-page</div> }))
-vi.mock('../Console', () => ({ default: () => <div>console-screen</div> }))
+vi.mock('../Console', () => ({
+  default: ({ page }: { page?: React.ReactNode }) => <div>console-screen{page}</div>,
+}))
+vi.mock('../ProjectSettings', () => ({ default: () => <div>settings-screen</div> }))
 vi.mock('../SetupWizard', () => ({
   default: ({ onComplete }: { onComplete: () => void }) => (
     <div>setup-wizard<button onClick={onComplete}>wizard-done</button></div>),
@@ -56,6 +59,20 @@ describe('key step on starting an assessment', () => {
     render(<App />)
     await screen.findByText('console-screen')
     expect(screen.queryByText('setup-wizard')).toBeNull()
+  })
+
+  it('a project address renders inside the console, and so do its settings and the new-project form', async () => {
+    status.value = { ...base, is_configured: false, caller_key_set: false }
+    window.location.hash = '#/project/p1'
+    const { unmount } = render(<App />)
+    expect((await screen.findByText('console-screen')).textContent).toContain('project-screen')
+    unmount()
+    for (const hash of ['#/project/p1/settings', '#/project/new']) {
+      window.location.hash = hash
+      const view = render(<App />)
+      expect((await screen.findByText(/^console-screen/)).textContent).toContain('settings-screen')
+      view.unmount()
+    }
   })
 
   it('starting an assessment without a key opens the key step, then proceeds', async () => {

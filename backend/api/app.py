@@ -782,11 +782,12 @@ async def _run_download_job(job_id: str) -> None:
     def progress(msg: str) -> None:
         _download_jobs[job_id]["progress"].append(msg)
 
-    result = download_aopwiki_snapshot(progress_cb=progress)
+    # A 50 MB download and an XML parse: off the event loop, or every route waits.
+    result = await asyncio.to_thread(download_aopwiki_snapshot, progress_cb=progress)
     _download_jobs[job_id]["result"] = result
     _download_jobs[job_id]["status"] = "done" if result["ok"] else "error"
     if result["ok"]:
-        _try_load_snapshot()   # reload snapshot into memory
+        await asyncio.to_thread(_try_load_snapshot)   # reload snapshot into memory
 
 
 @app.get("/aopwiki/debug")
@@ -1199,7 +1200,7 @@ async def build_search_strategy_endpoint(req: KerRequest, request: Request):
         _require_own_authored(
             req.custom_ker,
             _store.visible_project_ids(caller) if caller is not None else None)
-    ker, up_ke, dn_ke, ker_id = _resolve_ker_inputs(req)
+    ker, up_ke, dn_ke, ker_id = await asyncio.to_thread(_resolve_ker_inputs, req)
     from backend.sources.aopwiki import is_stub
     if req.custom_ker is None and (is_stub(ker) or is_stub(up_ke) or is_stub(dn_ke)):
         raise HTTPException(
@@ -1741,10 +1742,11 @@ async def _run_retry_unread_job(job_id: str, eval_id: str, pmcids: list[str]) ->
             threshold_fraction=(record.completeness.threshold_fraction
                                 if record.completeness else 0.05),
         )
-        if not _cancelled(job_id):
-            # The retry is more work on the same assessment: its time is added.
-            record.duration_seconds = round(
-                (record.duration_seconds or 0) + time.time() - _started, 1)
+        # fetch_full_texts returns early when cancelled: do not save or say "done".
+        _raise_if_cancelled(job_id)
+        # The retry is more work on the same assessment: its time is added.
+        record.duration_seconds = round(
+            (record.duration_seconds or 0) + time.time() - _started, 1)
         # update_, not save_: save_evaluation SKIPS a record that already exists
         # (db.py:149-153), so this override would have been accepted in the
         # response and silently lost from the database.
@@ -1753,6 +1755,9 @@ async def _run_retry_unread_job(job_id: str, eval_id: str, pmcids: list[str]) ->
         job["status"] = "done"
         job["result"] = {"newly_read": newly_read, "partial": comp.partial,
                          "unread": comp.unread}
+    except JobCancelled:
+        job["status"] = "cancelled"
+        progress("\u26d4 Stopped \u2014 nothing was saved.")
     except Exception as exc:   # noqa: BLE001 \u2014 a failed retry must not kill the server
         log.exception("retry-unread job %s failed", job_id)
         job["status"] = "error"
@@ -4232,10 +4237,15 @@ async def _reassess_body(job_id: str, eval_id: str,
                 log.warning("reassess: could not build LLM client: %s", exc)
         from backend.api.settings_mgr import get_model
         _verdict_model = get_model("verdict")
-        record.tailored_bh = derive_ratings(
+        # Both model passes are synchronous and take minutes: on the event loop
+        # they would stop every other request, the cancel request included.
+        _raise_if_cancelled(job_id)
+        record.tailored_bh = await asyncio.to_thread(
+            derive_ratings,
             record, api_key=api_key, progress_cb=progress, client=client,
             model=_verdict_model,
         )
+        _raise_if_cancelled(job_id)
         # Re-run ALL prose, synthesis, and rated topic prose narratives over the
         # updated admissible evidence set (STRUCTURAL and APPLICABILITY topics are
         # deterministic / AOP-Wiki-derived and do not need re-running).
@@ -4255,8 +4265,12 @@ async def _reassess_body(job_id: str, eval_id: str,
         # Temporarily narrow topics_selected so run_topics only processes these.
         original_selected = record.topics_selected
         record.topics_selected = prose_keys
-        run_topics(record, client=client, api_key=api_key, progress_cb=progress, model=_verdict_model, cancel_check=lambda: _cancelled(job_id))
+        await asyncio.to_thread(
+            run_topics, record, client=client, api_key=api_key, progress_cb=progress,
+            model=_verdict_model, cancel_check=lambda: _cancelled(job_id))
         record.topics_selected = original_selected
+        # run_topics stops quietly when cancelled: do not save or report "done".
+        _raise_if_cancelled(job_id)
         record.ratings_stale = False
         step("topics", "done")
         step("save")
@@ -4266,8 +4280,14 @@ async def _reassess_body(job_id: str, eval_id: str,
         _store.update_evaluation(record)
         step("save", "done")
         step("done", "done")
+        if _cancelled(job_id):      # stopped during the save: the status stays cancelled
+            return
         _jobs[job_id]["status"] = "done"
         progress("Re-assessment complete \u2014 all prose topics updated.")
+    except JobCancelled:
+        _jobs[job_id]["status"] = "cancelled"
+        progress("\u26d4 Stopped \u2014 no further model calls were made, and nothing was saved.")
+        log.info("re-assess job %s cancelled by the user", job_id)
     except Exception as exc:
         log.exception("Re-assess job %s failed", job_id)
         _jobs[job_id]["status"] = "error"
@@ -4323,7 +4343,7 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
             progress("Assembling the manually entered relationship…")
         else:
             progress(f"Fetching KER {req.ker_id} structure…")
-        ker, up_ke, dn_ke, ker_id = _resolve_ker_inputs(req, mint=True)
+        ker, up_ke, dn_ke, ker_id = await asyncio.to_thread(_resolve_ker_inputs, req, mint=True)
         step("fetch", "done")
         progress(f"KER: {up_ke.title} → {dn_ke.title}")
         for _side, _ke in (("upstream", up_ke), ("downstream", dn_ke)):
@@ -4859,6 +4879,8 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
             diagnostics=diagnostics,
             seed_statements=seed_statements,
         )
+        # assess() returns quietly when cancelled: stop here, save nothing.
+        _raise_if_cancelled(job_id)
 
         # Save diagnostics. The grounding rate is NOT taken from the diagnostics
         # session: its counter is only reached on a span check, so the two largest
@@ -4962,6 +4984,8 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
                 )
             elif _cov.error:
                 progress(f"Coverage audit unavailable: {_cov.error}")
+        except JobCancelled:
+            raise
         except Exception as exc:   # noqa: BLE001 — the audit never fails a run
             log.warning("coverage audit skipped: %s", exc)
 

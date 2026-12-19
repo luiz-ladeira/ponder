@@ -40,6 +40,5 @@ on the console side; QL-1 to QL-9 (quotes and licences) are open on the split si
 2. Quick wins that need no decision, if you want them: PC-8 (scope strategy-preview routes) and PC-9 (bind
    override reviewer to the caller). Each is a small backend change plus a test in `tests/unit/test_project_privacy.py`.
 3. Done 2026-12-16: the rebase onto the split, migration numbers 33 to 36 with `dbs=`, conflicts resolved.
-4. Run the app and walk the flow once by hand (sign in, create a project, author a custom KE/KER, run, annotate,
-   reassess, flip sharing, open the demo project) and note any rough edges.
+4. Run the app and walk the flow once by hand (sign in, create a project, author a custom KE/KER, run, flip sharing, open the demo project; Annotate and Reassess left the project page on 2026-12-18) and note any rough edges.
 5. Update `Roadmap_Ponder.md` as items close, and open a PR when you are happy.

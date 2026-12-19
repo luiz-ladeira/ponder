@@ -1,5 +1,7 @@
 # Projects and the project console: UX walkthrough, implementation plan, roadmap entry
 
+*2026-12-18: the project page no longer has Annotate or Reassess row actions, so the action lists below are superseded; see [PLAN_console_pages_rework.md](PLAN_console_pages_rework.md).*
+
 ## Context
 The owner wants the signed-in experience organised around projects: land in the app console, create a project
 on a settings page (AOP-first or KER-first), and work from a project console that lists the project's AOPs,

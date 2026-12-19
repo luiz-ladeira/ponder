@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('axios', () => {
@@ -18,7 +18,7 @@ import { parseHash, hashFor } from '../../useHashRoute'
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
 const patch = axios.patch as unknown as ReturnType<typeof vi.fn>
 
-const ALL = ['run', 'reassess', 'review', 'annotate', 'override', 'visualise', 'edit', 'export', 'share']
+const ALL = ['run', 'reassess', 'review', 'annotate', 'override', 'visualise', 'edit', 'export', 'share']  // the server's own list
 
 function row(over: Partial<SummaryRow>): SummaryRow {
   return { id: 'r1', ponder_id: '42', origin: 'aopwiki', title: 'A title', visibility: 'private',
@@ -53,11 +53,10 @@ function session(over: Partial<SessionState> = {}): SessionState {
 function mount(s: Summary, sess = session(), extra: Record<string, unknown> = {}) {
   get.mockImplementation((url: string) => {
     if (url.endsWith('/summary')) return Promise.resolve({ data: s })
-    if (url === '/api/annotate/ontologies') return Promise.resolve({ data: { ontologies: [{ id: 'GO', loaded: true }] } })
     return Promise.resolve({ data: { notes: [], terms: [] } })
   })
   const cb = { onBack: vi.fn(), onSettings: vi.fn(), onNewKer: vi.fn(), onAssembleAop: vi.fn(),
-    onOpenAop: vi.fn(), onOpenEvaluation: vi.fn(), onJob: vi.fn() }
+    onOpenAop: vi.fn(), onOpenEvaluation: vi.fn() }
   render(<ProjectConsole projectId="p1" session={sess} {...cb} {...extra} />)
   return cb
 }
@@ -65,23 +64,57 @@ function mount(s: Summary, sess = session(), extra: Record<string, unknown> = {}
 const post = axios.post as unknown as ReturnType<typeof vi.fn>
 beforeEach(() => { get.mockReset(); patch.mockReset(); post.mockReset() })
 
-describe('reassess is gated on a key', () => {
-  it('without a key the gate holds the run: nothing is posted', async () => {
-    const beforeStart = vi.fn()   // never calls go(): the key step opened instead
-    mount(summary(), session(), { beforeStart })
+describe('actions the project page no longer has', () => {
+  it('offers neither Annotate nor Reassess, even where the server lists them', async () => {
+    mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
-    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: 'Reassess' }))
-    expect(beforeStart).toHaveBeenCalledOnce()
-    expect(post).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Annotate' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reassess' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Ontology terms' })).toBeNull()
   })
 
-  it('with a key the run is posted and the job opened', async () => {
-    post.mockResolvedValue({ data: { job_id: 'j1' } })
-    const cb = mount(summary(), session(), { beforeStart: (go: () => void) => go() })
+  it('shows Run assessment only on an item that has not been assessed', async () => {
+    mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
-    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: 'Reassess' }))
-    await waitFor(() => expect(cb.onJob).toHaveBeenCalledWith('j1'))
-    expect(post).toHaveBeenCalledWith('/api/evaluation/ev1/reassess')
+    const [assessed, never] = screen.getAllByTestId('row-ker')
+    expect(within(assessed).queryByRole('button', { name: /^Run assessment / })).toBeNull()
+    expect(within(never).getByRole('button', { name: /^Run assessment / })).toBeTruthy()
+  })
+})
+
+describe('loading, error and empty', () => {
+  it('says it is loading before the summary arrives', () => {
+    get.mockReturnValue(new Promise(() => undefined))
+    render(<ProjectConsole projectId="p1" session={session()} onBack={vi.fn()} onSettings={vi.fn()}
+      onNewKer={vi.fn()} onAssembleAop={vi.fn()} onOpenAop={vi.fn()} onOpenEvaluation={vi.fn()} />)
+    expect(screen.getByRole('status').textContent).toMatch(/Loading the project/)
+  })
+
+  it('shows the reason and a way to try again when the project cannot be opened', async () => {
+    get.mockRejectedValueOnce({ response: { data: { detail: 'No such project.' } } })
+    render(<ProjectConsole projectId="p1" session={session()} onBack={vi.fn()} onSettings={vi.fn()}
+      onNewKer={vi.fn()} onAssembleAop={vi.fn()} onOpenAop={vi.fn()} onOpenEvaluation={vi.fn()} />)
+    expect((await screen.findByRole('alert')).textContent).toBe('No such project.')
+    get.mockResolvedValue({ data: summary() })
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('heading', { name: 'Liver study' })).toBeTruthy()
+  })
+
+  it('keeps the page and shows an alert when a share change is refused', async () => {
+    patch.mockRejectedValue({ response: { data: { detail: 'Not allowed.' } } })
+    mount(summary())
+    await screen.findByRole('heading', { name: 'Liver study' })
+    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: /^Make private / }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Not allowed.')
+    expect(screen.getByRole('heading', { name: 'Liver study' })).toBeTruthy()
+  })
+
+  it('says what is missing in an empty project, and which button fills it', async () => {
+    mount(summary({ aops: [], kers: [], kes: [] }))
+    await screen.findByRole('heading', { name: 'Liver study' })
+    expect(screen.queryAllByTestId('row-ker')).toHaveLength(0)
+    expect(screen.getByText(/None in this project yet\. Use New KER assessment above\./)).toBeTruthy()
+    expect(screen.getByText(/None in this project yet\. Use Assemble an AOP above\./)).toBeTruthy()
   })
 })
 
@@ -95,7 +128,6 @@ describe('the project console page', () => {
     expect(screen.getByText('Started as KER project')).toBeTruthy()
     expect(screen.getAllByTestId('visibility-badge')[0].getAttribute('data-level')).toBe('private')
     expect(screen.queryByTestId('demo-banner')).toBeNull()
-    expect(document.body.textContent).not.toMatch(/console/i)
   })
 
   it('lists the three tables with id chip, origin, level and rating', async () => {
@@ -119,11 +151,11 @@ describe('the project console page', () => {
     mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
     const [, legacy] = screen.getAllByTestId('row-ker')
-    const annotate = within(legacy).getByRole('button', { name: 'Annotate' }) as HTMLButtonElement
-    expect(annotate.disabled).toBe(true)
-    expect(annotate.title).toMatch(/run an assessment first/i)
+    const review = within(legacy).getByRole('button', { name: /^Review / }) as HTMLButtonElement
+    expect(review.disabled).toBe(true)
+    expect(review.title).toMatch(/run an assessment first/i)
     const aop = screen.getByTestId('row-aop')
-    expect((within(aop).getByRole('button', { name: 'Annotate' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((within(aop).getByRole('button', { name: /^Review / }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('words the tooltip by the right the caller lacks', async () => {
@@ -132,10 +164,10 @@ describe('the project console page', () => {
     s.kers = []; s.kes = []
     mount(s)
     await screen.findByRole('heading', { name: 'Liver study' })
-    const run = screen.getByRole('button', { name: /Reassess|Run assessment/ }) as HTMLButtonElement
+    const run = screen.getByRole('button', { name: /^Run assessment / }) as HTMLButtonElement
     expect(run.disabled).toBe(true)
     expect(run.title).toBe('Needs assess rights in this project.')
-    expect((screen.getByRole('button', { name: 'Share on platform' }) as HTMLButtonElement).title)
+    expect((screen.getByRole('button', { name: /^Share on platform / }) as HTMLButtonElement).title)
       .toBe('Needs administer rights in this project.')
     expect(screen.queryByTestId('visibility-control-project')).toBeNull()
     expect((screen.getByRole('button', { name: 'New KER assessment' }) as HTMLButtonElement).disabled).toBe(true)
@@ -171,16 +203,16 @@ describe('the project console page', () => {
     mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
     const [custom] = screen.getAllByTestId('row-ker')
-    await userEvent.click(within(custom).getByRole('button', { name: 'Make private' }))
+    await userEvent.click(within(custom).getByRole('button', { name: /^Make private / }))
     expect(patch).toHaveBeenCalledWith('/api/authored/ker/uker%3Aabc/visibility', { visibility: 'private' })
   })
 
   it('deep-links the row actions and the project flows', async () => {
     const cb = mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
-    await userEvent.click(within(screen.getByTestId('row-aop')).getByRole('button', { name: 'Visualise' }))
+    await userEvent.click(within(screen.getByTestId('row-aop')).getByRole('button', { name: /^Visualise / }))
     expect(cb.onOpenAop).toHaveBeenCalledWith('aop-e1')
-    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: 'Review' }))
+    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: /^Review / }))
     expect(cb.onOpenEvaluation).toHaveBeenCalledWith('ev1')
     await userEvent.click(screen.getByRole('button', { name: 'New KER assessment' }))
     await userEvent.click(screen.getByRole('button', { name: 'Assemble an AOP' }))
@@ -188,14 +220,6 @@ describe('the project console page', () => {
     expect(cb.onNewKer).toHaveBeenCalled()
     expect(cb.onAssembleAop).toHaveBeenCalled()
     expect(cb.onSettings).toHaveBeenCalledWith('p1')
-  })
-
-  it('opens the annotation drawer from a row', async () => {
-    mount(summary())
-    await screen.findByRole('heading', { name: 'Liver study' })
-    await userEvent.click(within(screen.getByTestId('row-aop')).getByRole('button', { name: 'Annotate' }))
-    expect(await screen.findByRole('tab', { name: 'Ontology terms' })).toBeTruthy()
-    await waitFor(() => expect(get).toHaveBeenCalledWith('/api/projects/p1/items/aop/150/notes'))
   })
 })
 
