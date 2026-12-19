@@ -24,7 +24,8 @@ PROBE_PMCID = "PMC3257301"
 PROBE_TIMEOUT = 8.0          # NCBI PMC
 SEARCH_TIMEOUT = 30.0        # Europe PMC search answers in 1 to 5 s on a normal day
 FULLTEXT_TIMEOUT = 40.0      # a small article can take 10 to 30 s on a busy day
-EPMC_ATTEMPTS = 3            # a Europe PMC probe is "down" only after this many failures
+KNOWN_DOWN_TIMEOUT = 30.0    # one try, once downloads have already moved to NCBI PMC
+EPMC_ATTEMPTS = 3           # a Europe PMC probe is "down" only after this many failures
 RETRY_PAUSE = 2.0
 CACHE_SECONDS = 60.0
 MIN_REFRESH_GAP = 10.0
@@ -76,13 +77,19 @@ def _probe_epmc_search() -> _Probe:
 
 
 def _probe_epmc_fulltext() -> _Probe:
+    # While Europe PMC is already known to be failing, downloads are on NCBI PMC,
+    # so one try is enough to notice recovery; three tries of 40 s only make a
+    # status check wait for a source nobody is using.
+    known_down = epmc.BREAKER.state()["failures"] >= epmc._Breaker.THRESHOLD
+    timeout = KNOWN_DOWN_TIMEOUT if known_down else FULLTEXT_TIMEOUT
+
     def call() -> str:
-        r = httpx.get(epmc._FT_URL.format(pmcid=PROBE_PMCID), timeout=FULLTEXT_TIMEOUT)
+        r = httpx.get(epmc._FT_URL.format(pmcid=PROBE_PMCID), timeout=timeout)
         r.raise_for_status()
         if "<article" not in r.text:
             raise ValueError("no article")
         return "answering"
-    return _timed(call, EPMC_ATTEMPTS)
+    return _timed(call, 1 if known_down else EPMC_ATTEMPTS)
 
 
 def _probe_ncbi() -> _Probe:
@@ -114,8 +121,9 @@ def _assemble(search: _Probe, ft: _Probe, ncbi: _Probe | None,
         message = ("Can't start right now: Europe PMC search is unavailable. "
                    "Nothing was lost. Try again in a few minutes.")
     elif ft_state in ("down", "degraded") and ncbi_state == "up":
-        message = ("Papers are downloading from NCBI PMC, an equivalent source. "
-                   "Your assessments are not affected.")
+        message = ("Europe PMC full text is having trouble, so papers are downloading "
+                   "from NCBI PMC, an equivalent source. Ponder switches back by "
+                   "itself when Europe PMC recovers. Your assessments are not affected.")
     elif ft_state == "down" and ncbi_state == "disabled":
         message = ("Can't start right now: Europe PMC full text is unavailable and "
                    "the NCBI PMC backup is switched off in settings. Switch it on "

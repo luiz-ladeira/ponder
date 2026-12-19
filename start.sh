@@ -12,6 +12,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+# Sharing with the platform (project level "platform") is on. QL-1 had switched it off;
+# set PONDER_ENABLE_SHARING=0 to switch it off again. Making anything public stays
+# an administrator-only act.
+export PONDER_ENABLE_SHARING="${PONDER_ENABLE_SHARING:-1}"
+
 PORT="${PORT:-8010}"
 VITE_PORT="${VITE_PORT:-5173}"
 VENV="${VENV:-$ROOT/.venv}"

@@ -449,8 +449,10 @@ def test_status_europe_pmc_full_text_down_with_the_fallback(monkeypatch):
     _probes(monkeypatch, ft=DOWN)
     st = source_status.get_status()
     assert st["europe_pmc"]["fulltext"] == "down" and st["assessment_possible"]
-    assert st["message"] == ("Papers are downloading from NCBI PMC, an equivalent "
-                             "source. Your assessments are not affected.")
+    assert st["message"] == ("Europe PMC full text is having trouble, so papers are "
+                             "downloading from NCBI PMC, an equivalent source. Ponder "
+                             "switches back by itself when Europe PMC recovers. Your "
+                             "assessments are not affected.")
 
 
 def test_status_both_full_text_sources_down(monkeypatch):
@@ -556,8 +558,10 @@ def test_slow_full_text_is_degraded_and_sends_downloads_to_ncbi(monkeypatch):
     _probes(monkeypatch, ft=SLOW)
     st = source_status.get_status()
     assert st["europe_pmc"]["fulltext"] == "degraded" and st["assessment_possible"]
-    assert st["message"] == ("Papers are downloading from NCBI PMC, an equivalent "
-                             "source. Your assessments are not affected.")
+    assert st["message"] == ("Europe PMC full text is having trouble, so papers are "
+                             "downloading from NCBI PMC, an equivalent source. Ponder "
+                             "switches back by itself when Europe PMC recovers. Your "
+                             "assessments are not affected.")
     assert BREAKER.state()["open"]
 
 
@@ -685,3 +689,35 @@ def test_settings_carry_the_email_and_the_switch(api):
     cleared = api.post("/settings", json={"ncbi_email": ""}).json()
     assert cleared["ncbi_email_set"] is False
     assert api.post("/settings", json={"ncbi_email": "not an address"}).status_code == 400
+
+
+def test_known_down_probe_is_one_short_try(monkeypatch):
+    """While downloads already run on NCBI PMC, the status check tries Europe PMC
+    full text once, not three times at full length."""
+    import httpx
+    from backend.retrieval import epmc, source_status
+
+    monkeypatch.undo()      # the suite's stubs stand in for this very probe
+    seen = {"calls": 0, "timeout": None}
+
+    def fake_get(url, timeout):
+        seen["calls"] += 1
+        seen["timeout"] = timeout
+        raise httpx.ReadTimeout("slow")
+
+    monkeypatch.setattr(source_status.httpx, "get", fake_get)
+    monkeypatch.setattr(source_status.time, "sleep", lambda s: None)
+    epmc.BREAKER.success()
+    try:
+        epmc.BREAKER.trip()
+        ok, _detail, _secs = source_status._probe_epmc_fulltext()
+        assert not ok
+        assert seen == {"calls": 1, "timeout": source_status.KNOWN_DOWN_TIMEOUT}
+
+        epmc.BREAKER.success()
+        seen["calls"] = 0
+        source_status._probe_epmc_fulltext()
+        assert seen["calls"] == source_status.EPMC_ATTEMPTS
+        assert seen["timeout"] == source_status.FULLTEXT_TIMEOUT
+    finally:
+        epmc.BREAKER.success()
