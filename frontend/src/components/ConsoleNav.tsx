@@ -12,7 +12,7 @@ const PRIMARY = '#3f464c'
 
 // The order the owner set (2026-12-17). KERs, KEs and AOPs are abbreviations, so
 // each carries its full name as the hover text. `after` marks a tab that starts
-// a new group, which is drawn with a light line above it. Users, Rights and Performance (last,
+// a new group, which is drawn with a light line above it. Users, Rights and Platform health (last,
 // on its own) are the platform administrator's alone; every other tab is open to a member and
 // shows what that member's projects hold.
 const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: boolean }[] = [
@@ -32,10 +32,12 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: bool
   { id: 'users', label: 'Users', admin: true, after: true, hint: 'Every account' },
   { id: 'rights', label: 'Rights', admin: true,
     hint: 'What each rights level may do, across the whole installation' },
-  { id: 'performance', label: 'Performance', admin: true, after: true,
-    hint: 'Platform health, running assessments, time and cost' },
+  { id: 'performance', label: 'Platform health', admin: true, after: true,
+    hint: 'Whether the server and sources answer, running assessments, time and cost' },
 ]
 
+/** A tab only an administrator may open. */
+export const isAdminTab = (s: string | undefined) => TABS.some((t) => t.id === s && t.admin)
 export const isTab = (s: string | undefined): s is Tab => TABS.some((t) => t.id === s)
 
 export default function ConsoleNav({ current, isAdmin, narrow, onSelect }: {

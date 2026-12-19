@@ -7,6 +7,7 @@
  * to that kind; both or neither leaves it unsaid, because the column holds a
  * single value.
  */
+import BackLabel from './BackLabel'
 import axios from 'axios'
 import { useEffect, useState } from 'react'
 import { apiError } from '../session'
@@ -102,7 +103,7 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
 
   const crumb = (
     <button onClick={onCancel} style={{ ...btn, marginBottom: 14 }}>
-      {editing ? '← Project' : '← Projects'}</button>
+      <BackLabel text={editing ? '← Project' : '← Projects'} /></button>
   )
   if (!loaded) {
     return <>{crumb}<Card><div role="status" style={{ fontSize: 13.5, color: MUTED }}>Loading…</div></Card></>

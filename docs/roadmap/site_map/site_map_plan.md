@@ -72,3 +72,21 @@ Steps 1 to 3 are not blocked by the rework. Steps 4 to 9 touch `App.tsx` and `Co
 9. Small faults (14) and a final check of the KE header (12).
 
 Open question for the owner: should Library views become tabs, so the second layout can go? This plan only links them.
+
+## Build status
+
+Built 2026-12-19, uncommitted. Each step has its own vitest test. Final run: `tsc --noEmit` clean, vitest 64 files, 608 tests (was 53 and 556). Nothing was exercised in a real browser.
+
+| Step | Status | What was done |
+|---|---|---|
+| 1. Failure-notice link (7) | Done | The "Console" link calls the header's Projects handler, so the screen changes as well as the address. |
+| 2. Running job in the Platform menu (2) | Done | Running and queued rows have "Open". A KER run opens the run page, and an AOP run opens its AOP workspace. A reopened run has no stored request, so Retry is disabled and the reason is shown on screen. Runs still have no address of their own (`#/ker`). |
+| 3. Project KE rows (6) | Done | KE rows and chips link to `#/ke/<id>`, and the first-parent-KER target is gone. `from_kers[0]` is still used only to choose the KE row's Export report. |
+| 4. Tab in the address, Back to origin (1, 8, 13) | Done | The tab is written to `#/console/<tab>`. List filters are kept in sessionStorage. Back links name and return to their origin. "← Single KER assessment" is replaced. Methods returns to its origin. The project list has no filters to keep. |
+| 5. Ids in the address (4, 5) | Done | `#/ker/<evaluation_id>` and `#/aop/<aop_evaluation_id>` are read on load and on every hash change, so reload, Back and Forward show the matching screen. The AOP opened is the one clicked; the "last AOP" memory is removed, so a bare `#/aop` opens the AOP list. |
+| 6. AOP, KE and KER links both ways (3) | Done | Addresses `#/aop/<id>/<overview\|pathway\|assessment>` and `#/aop/<id>/ker/<ker_id>`. The AOP rail lists its KEs as links. The KE and KER workspaces link their AOPs when a Ponder AOP record exists (active project first, then latest version), otherwise plain text. From a KE opened inside an AOP KER, one Back returns to the AOP with that KER open and a second Back to the AOP screen. Reloading `#/aop/<id>` switches the active project to the AOP's project if needed. The KER section tab inside the KER workspace is not in the address. |
+| 7. One name per destination, Library links (11, 9) | Done with three items held | Renamed throughout; a source test rejects the old names and requires "KE workspace", "KER workspace" and "AOP workspace". The Library views are linked from the KERs, Evidence and Settings tabs. Held for the owner: the sharing notices still say "Evidence bank" (server wording); Review and Visualise stay separate because they need different rights; "KERs" names both the library view and the console tab. Back from a Library view still goes through the header. |
+| 8. Explorer for logged-out visitors (10) | Done | A signed-in user is sent to the console with the history entry replaced. Logo and "Sign in" go to Landing. The Explorer does not wait for the session check when no token is stored. Nothing in the signed-in app links to it. In local mode (no sign-in) the user counts as signed in, so the Explorer cannot be reached there. |
+| 9. Small faults, KE header (14, 12) | Done | `#/project` with no id goes to Projects. Saving a new project replaces the history entry. Admin tabs are guarded for non-admins. The console logo is a link. The KE workspace header gained the account menu, About and Docs. Docs links still open in a new tab and say so to screen readers. |
+
+Review fixes after reviews by `react-reviewer` and `a11y-architect`: guarded storage, one shared `/api/aops` request, a race guard on the project switch, focus and page title on route changes, distinct names for "Open" buttons, and the clickable `<h1>` headers removed.

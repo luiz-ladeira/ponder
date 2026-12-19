@@ -1,5 +1,6 @@
 import { APP_NAME, APP_VERSION, CONTACT_EMAIL } from '../appInfo'
 import { useDialog } from './useDialog'
+import { srOnly } from './ExportMenu'
 
 /**
  * About card.
@@ -131,9 +132,9 @@ export default function AboutPanel({ onClose }: { onClose: () => void }) {
 
   <h2>Around the assessment</h2>
   <ul>
-    <li className="ok"><strong>Evidence bank</strong> &mdash; statements keep their identity across
+    <li className="ok"><strong>Evidence</strong> &mdash; statements keep their identity across
       assessments, so evidence accepted once can be reused rather than re-derived.</li>
-    <li className="ok"><strong>PonderDB</strong> &mdash; every evaluation, statement and decision is stored
+    <li className="ok"><strong>Database</strong> &mdash; every evaluation, statement and decision is stored
       and queryable, not held in a browser session.</li>
     <li className="ok"><strong>Prompt manager</strong> &mdash; the instructions behind each topic are
       visible and editable, so a rating can be traced to the wording that produced it.</li>
@@ -162,7 +163,7 @@ export default function AboutPanel({ onClose }: { onClose: () => void }) {
       applicability.</li>
   </ul>
 
-  <a className="pab-doc" href="/api/docs-page" target="_blank" rel="noreferrer">Open the full documentation &#8599;</a>
+  <a className="pab-doc" href="/api/docs-page" target="_blank" rel="noreferrer">Open the full documentation &#8599;<span style={srOnly}> (opens in a new tab)</span></a>
   <p className="pab-note">The documentation covers the pipeline end to end: how the query is built, how each
   rating is decided, the evidence-confidence rubric, the PRISMA flow and the reproducibility stance.</p>
 

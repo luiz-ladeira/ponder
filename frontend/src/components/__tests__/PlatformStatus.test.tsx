@@ -44,7 +44,7 @@ describe('PlatformStatus', () => {
     const open = vi.fn()
     render(<PlatformStatus onOpenJob={open} />)
     fireEvent.click(await screen.findByText('Platform: 1 finished'))
-    fireEvent.click(screen.getByText('Open assessment'))
+    fireEvent.click(screen.getByText('Open'))
     await waitFor(() => expect(open).toHaveBeenCalledWith(job))
   })
 

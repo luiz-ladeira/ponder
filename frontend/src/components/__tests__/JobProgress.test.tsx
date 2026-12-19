@@ -2,7 +2,7 @@
  * P-14 — a run must announce itself and show the server's own failure text.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 
 vi.mock('axios', () => ({
   default: {
@@ -58,5 +58,25 @@ describe('P-14 progress announcements', () => {
     send('[ERROR] PMC returned HTTP 503')
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toContain('PMC returned HTTP 503')
+  })
+
+  it('the key-failure console link shows the console screen, not just the address', async () => {
+    const onOpenConsole = vi.fn()
+    render(<JobProgress jobId="j1" attempt={1} onDone={() => undefined} onRetry={() => undefined}
+                        onOpenConsole={onOpenConsole} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    send('[ERROR] 401 invalid api key')
+    fireEvent.click(screen.getByText('Open the console to update the key'))
+    expect(onOpenConsole).toHaveBeenCalledTimes(1)
+  })
+
+  it('a run reopened without its settings cannot be retried, and says why', async () => {
+    render(<JobProgress jobId="j1" attempt={1} onDone={() => undefined} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    send('[ERROR] PMC returned HTTP 503')
+    const retry = screen.getByRole('button', { name: /try again/i }) as HTMLButtonElement
+    expect(retry.disabled).toBe(true)
+    const reason = screen.getByText(/reopened from the Platform menu/)
+    expect(retry.getAttribute('aria-describedby')).toBe(reason.id)
   })
 })

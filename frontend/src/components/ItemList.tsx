@@ -11,6 +11,7 @@
  * them again. Sorting only reorders the rows already loaded.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useStoredState } from '../useStoredState'
 import ItemActions, { type ItemActionsProps } from './ItemActions'
 import { useNarrow } from './DatabasePanel'
 
@@ -73,7 +74,7 @@ const COLS: { key: Col; label: string }[] = [
 ]
 
 export default function ItemList({ title, intro, noun, numberLabel, groups, loading, error,
-  emptyText, filterLabel, countTestId, rowTestId, placeholder }: {
+  emptyText, filterLabel, countTestId, rowTestId, placeholder, storeKey }: {
   title: string
   intro: ReactNode
   /** 'AOP' or 'key event', for messages. */
@@ -88,14 +89,17 @@ export default function ItemList({ title, intro, noun, numberLabel, groups, load
   countTestId: string
   rowTestId: string
   placeholder: string
+  /** Remember the search and sort under this name, so Back from an item finds them again. */
+  storeKey?: string
 }) {
   const narrow = useNarrow()
-  const [search, setSearch] = useState('')
-  const [view, setView] = useState<'cards' | 'table'>('cards')
-  const [cardSort, setCardSort] = useState<'recent' | 'number'>('recent')
-  const [asc, setAsc] = useState(false)
-  const [col, setCol] = useState<Col | null>(null)
-  const [colAsc, setColAsc] = useState(true)
+  const store = (name: string) => (storeKey ? `${storeKey}.${name}` : null)
+  const [search, setSearch] = useStoredState(store('search'), '')
+  const [view, setView] = useStoredState<'cards' | 'table'>(store('view'), 'cards')
+  const [cardSort, setCardSort] = useStoredState<'recent' | 'number'>(store('cardSort'), 'recent')
+  const [asc, setAsc] = useStoredState(store('asc'), false)
+  const [col, setCol] = useStoredState<Col | null>(store('col'), null)
+  const [colAsc, setColAsc] = useStoredState(store('colAsc'), true)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const all = groups ?? []

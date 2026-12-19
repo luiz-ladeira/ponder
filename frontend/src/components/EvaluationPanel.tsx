@@ -2,6 +2,8 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { EmptyState } from './UnderConstruction'
 import RunConfiguration, { type RunFingerprint } from './RunConfiguration'
 import StudyRecordTable, { type StudyEvidenceRecord } from './StudyRecordTable'
+import { aopRecordFor, useAopRows } from '../aopLinks'
+import { hashFor } from '../useHashRoute'
 import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
 import { type NavIconName } from './NavIcon'
 import axios from 'axios'
@@ -230,6 +232,16 @@ const OVERRIDE_KEY: Record<string, string> = {
   'Quantitative Understanding': 'quantitative_understanding',
 }
 
+export const REASSESS_COST_WARNING =
+  'Re-evaluating sends the evidence to the model provider (a Claude API call) '
+  + 'and uses tokens, which are billed to the API key your runs are charged to. '
+  + 'It can take several minutes. Continue?'
+
+/** Ask before a re-evaluation spends tokens. */
+export function confirmReassess(): boolean {
+  return window.confirm(REASSESS_COST_WARNING)
+}
+
 export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKerLoaded, rights, may, beforeStart }: {
   evalId: string
   section: Section
@@ -351,6 +363,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   }
 
   function handleReassess() {
+    if (!confirmReassess()) return
     (beforeStart ?? ((go) => go()))(() => void runReassess())
   }
 
@@ -1341,6 +1354,7 @@ function RefCell({ refs }: { refs?: any[] }) {
 function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
   const anchorData = useAnchorContext()
   const anchors = anchorData?.anchors
+  const aopRows = useAopRows((topics.aops_referencing?.table_rows?.length ?? 0) > 0)
   const present = TOPIC_ORDER.filter(([k]) => topics[k])
   if (present.length === 0) {
     return <p style={{ fontSize: 13, color: '#6b7178' }}>No topics were produced for this evaluation.</p>
@@ -1406,6 +1420,9 @@ function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
                       <tr key={i}>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>
                           <a href={r.url || aopWikiAopUrl(r.aop_id)} target="_blank" rel="noreferrer" style={{ color: '#3f464c' }}>AOP {r.aop_id}</a>
+                          {aopRecordFor(aopRows, r.aop_id) && (
+                            <> · <a href={hashFor('aop', [aopRecordFor(aopRows, r.aop_id)!.id])} style={{ color: '#3f464c' }}>AOP workspace</a></>
+                          )}
                         </td>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.title || '—'}</td>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.adjacency || '—'}</td>

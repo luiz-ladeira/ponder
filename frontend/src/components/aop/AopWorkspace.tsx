@@ -9,12 +9,13 @@
  * none of them modified, none of them re-implemented. The AOP adds a rail, a
  * breadcrumb and three screens above them; it does not fork the KER path.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import EvaluationPanel, { SECTIONS, type Section } from '../EvaluationPanel'
 import EvidencePanel, { AnchorsProvider, useAnchors } from '../EvidencePanel'
 import NetworkGraph from '../NetworkGraph'
 import JobProgress from '../JobProgress'
-import { apiError, getActiveProject, type Capability, type Rights } from '../../session'
+import { apiError, type Capability, type Rights } from '../../session'
+import { navigate } from '../../useHashRoute'
 import { evaluateKer, fetchAopRecord } from '../../aop/api'
 import { type AopEvaluationRecord } from '../../aop/types'
 import { aopWikiAopUrl } from '../../links'
@@ -25,26 +26,29 @@ import AopAssessment from './AopAssessment'
 import AopRail, { type AopScreen } from './AopRail'
 import ItemControls from '../ItemControls'
 
-/** The open AOP is remembered per project, so two projects never share one. */
-export const aopOpenKey = (projectId: string = getActiveProject()) =>
-  `ponder.aopEvalId.${projectId}`
+const SCREENS: AopScreen[] = ['overview', 'pathway', 'assessment']
 
-export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeStart }: {
+export default function AopWorkspace({ params, rights, may, onLeave, leaveLabel, navWidth, beforeStart }: {
+  /** The address after `#/aop`: `<aop evaluation id>`, then `<screen>` or
+   *  `ker/<ker_id>`. The address is the state: every move writes it. */
+  params: string[]
   rights: Rights | null
   may: (capability: Capability) => boolean
-  /** Back to the single-relationship app. */
+  /** Back to where the AOP was opened from. */
   onLeave: () => void
+  leaveLabel?: string
   navWidth: number
   /** Gate for starting a model run: runs go() once a key is in place. */
   beforeStart?: (go: () => void) => void
 }) {
-  const [aopEvalId, setAopEvalId] = useState<string | null>(
-    () => localStorage.getItem(aopOpenKey()) || null,
-  )
+  // The open AOP is the one in the address, so a reload, a link and the Back
+  // button all show the same AOP. The caller keys this component on the id.
+  const aopEvalId = params[0] || null
   const [record, setRecord] = useState<AopEvaluationRecord | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [screen, setScreen] = useState<AopScreen>('pathway')
-  const [selectedKerId, setSelectedKerId] = useState<string | null>(null)
+  // The screen and the open relationship come from the address as well.
+  const screen = SCREENS.find((s) => s === params[1]) ?? 'pathway'
+  const kerParam = params[1] === 'ker' ? params[2] || null : null
   const [kerSection, setKerSection] = useState<Section>('tailored')
   const [jobId, setJobId] = useState<string | null>(null)
   const [showGraph, setShowGraph] = useState(false)
@@ -64,9 +68,13 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
 
   useEffect(() => {
     if (!aopEvalId) { setRecord(null); return }
-    localStorage.setItem(aopOpenKey(), aopEvalId)
     void reload(aopEvalId)
   }, [aopEvalId, reload])
+
+  // A relationship this AOP does not have is not opened (a stale or mistyped address).
+  const selectedKerId = kerParam && (!record || record.ker_links.some((l) => l.ker_id === kerParam)) ? kerParam : null
+  const lastScreen = useRef<AopScreen>('pathway')
+  if (!selectedKerId) lastScreen.current = screen
 
   const selectedLink = record?.ker_links.find((l) => l.ker_id === selectedKerId) || null
   const selectedEvalId = selectedLink?.evaluation_id || null
@@ -76,12 +84,10 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
   const showEvidence = !!selectedEvalId && (kerSection === 'topics' || kerSection === 'tailored')
   const [anchors, reloadAnchors] = useAnchors(showEvidence ? selectedEvalId : null)
 
-  const openAop = (id: string) => { setAopEvalId(id); setSelectedKerId(null); setScreen('pathway') }
-
-  const newAop = () => {
-    localStorage.removeItem(aopOpenKey())
-    setAopEvalId(null); setRecord(null); setSelectedKerId(null); setJobId(null)
-  }
+  const openAop = (id: string) => navigate('aop', [id])
+  const goScreen = (s: AopScreen) => { setJobId(null); navigate('aop', [aopEvalId!, s]) }
+  const openKer = (kerId: string) => navigate('aop', [aopEvalId!, 'ker', kerId])
+  const newAop = () => navigate('aop')
 
   const gate = beforeStart ?? ((go: () => void) => go())
 
@@ -89,7 +95,7 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
     if (!aopEvalId) return
     try {
       const jid = await evaluateKer(aopEvalId, kerId)
-      if (jid) { setSelectedKerId(kerId); setJobId(jid) }
+      if (jid) { openKer(kerId); setJobId(jid) }
       else setLoadError('The assessment was accepted but no job id came back.')
     } catch (e) {
       setLoadError(apiError(e, `KER ${kerId} could not be started.`))
@@ -116,14 +122,15 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
       <AopRail
         record={record}
         screen={screen}
-        onScreen={setScreen}
+        onScreen={goScreen}
         selectedKerId={selectedKerId}
-        onSelectKer={(id) => { setSelectedKerId(id); setJobId(null) }}
+        onSelectKer={(id) => { setJobId(null); openKer(id!) }}
         kerSections={SECTIONS}
         kerSection={kerSection}
         onKerSection={(k) => setKerSection(k as Section)}
         width={navWidth}
         onLeave={onLeave}
+        leaveLabel={leaveLabel}
         onNewAop={newAop}
       />
 
@@ -138,7 +145,7 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
           color: '#6b7178', background: '#fcfcfb',
         }}>
           <button
-            onClick={() => { setSelectedKerId(null); setJobId(null) }}
+            onClick={() => goScreen(lastScreen.current)}
             style={{
               background: 'none', border: 'none', padding: 0, cursor: 'pointer',
               fontSize: 11.5, color: '#3f464c', textDecoration: selectedKerId ? 'underline' : 'none',
@@ -229,7 +236,7 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
             <AopPathway
               record={record}
               onRecordChange={setRecord}
-              onOpenKer={(kerId) => setSelectedKerId(kerId)}
+              onOpenKer={openKer}
               onEvaluateKer={(kerId) => gate(() => void runKer(kerId))}
               canAssess={canAssess}
             />
@@ -238,7 +245,7 @@ export default function AopWorkspace({ rights, may, onLeave, navWidth, beforeSta
               record={record}
               onJobStarted={setJobId}
               beforeStart={gate}
-              onOpenKer={(kerId) => setSelectedKerId(kerId)}
+              onOpenKer={openKer}
               canAssess={canAssess}
               canExport={canExport}
             />

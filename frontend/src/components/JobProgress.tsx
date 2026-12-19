@@ -43,15 +43,19 @@ export function isAuthFailure(message: string): boolean {
 // guess would be a claim the code cannot back.
 const WORK_STEPS = STEPS.filter((s) => s.key !== 'done')
 const HEARTBEAT_MS = 60_000
+const NO_RETRY = 'This run was reopened from the Platform menu, so its settings are not known. Start it again with New KER assessment.'
 
 type StepStatus = 'pending' | 'active' | 'done' | 'failed'
 
-export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
+export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenConsole }: {
   jobId: string
   /** 1 for the first run, 2+ after a retry — a second failure offers the developer. */
   attempt: number
   onDone: (eid: string) => void
-  onRetry: () => Promise<void> | void
+  /** Absent when the run's settings are not known (reopened from the Platform menu): Retry is then disabled. */
+  onRetry?: () => Promise<void> | void
+  /** Shows the console screen; the link alone changes the address but not the screen. */
+  onOpenConsole?: () => void
 }) {
   const [lines, setLines] = useState<string[]>([])
   const [done, setDone] = useState(false)
@@ -226,7 +230,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
 
   const handleRetry = async () => {
     setRetrying(true)
-    try { await onRetry() } finally { setRetrying(false) }
+    try { await onRetry?.() } finally { setRetrying(false) }
   }
 
   /** The failed run's log, as a file to keep or send on. */
@@ -379,7 +383,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
                 if you administer this installation), then start the assessment again.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <a href="#/console" style={btn('#8d3621', 'white', '#7d3122')}>
+                <a href="#/console" onClick={onOpenConsole} style={btn('#8d3621', 'white', '#7d3122')}>
                   Open the console to update the key
                 </a>
                 <button onClick={downloadLog} style={btn('white', '#8d3621', '#e8b89a')}>
@@ -394,13 +398,14 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
                 timed out. Running it again starts a fresh attempt with the same settings.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button onClick={handleRetry} disabled={retrying} style={btn('#8d3621', 'white', '#7d3122')}>
+                <button onClick={handleRetry} disabled={retrying || !onRetry} aria-describedby={onRetry ? undefined : 'retry-reason'} style={btn('#8d3621', 'white', '#7d3122')}>
                   {retrying ? 'Starting…' : '↻ Try again'}
                 </button>
                 <button onClick={downloadLog} style={btn('white', '#8d3621', '#e8b89a')}>
                   Download session log
                 </button>
               </div>
+              {!onRetry && <p id="retry-reason" style={{ margin: '8px 0 0' }}>{NO_RETRY}</p>}
             </>
           ) : (
             <>
@@ -417,10 +422,11 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry }: {
                 <a href={mailtoHref()} style={btn('white', '#8d3621', '#e8b89a')}>
                   2. Email {DEVELOPER_EMAIL}
                 </a>
-                <button onClick={handleRetry} disabled={retrying} style={btn('white', '#4b5157', '#c9ccc6')}>
+                <button onClick={handleRetry} disabled={retrying || !onRetry} aria-describedby={onRetry ? undefined : 'retry-reason'} style={btn('white', '#4b5157', '#c9ccc6')}>
                   {retrying ? 'Starting…' : 'Try once more anyway'}
                 </button>
               </div>
+              {!onRetry && <p id="retry-reason" style={{ margin: '8px 0 0' }}>{NO_RETRY}</p>}
             </>
           )}
         </div>

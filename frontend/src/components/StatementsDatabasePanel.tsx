@@ -359,7 +359,7 @@ export default function StatementsDatabasePanel({
         }}>✕ Close</button>}
 
         <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>
-          Evidence bank
+          Evidence
         </h2>
         <p style={{ fontSize: 13, color: '#5a6168', marginBottom: 12 }}>
           Statements: the shared bank. Grounded statements reused across assessments by mechanism similarity (validated

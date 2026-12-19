@@ -15,13 +15,14 @@ import axios from 'axios'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { APP_NAME } from '../appInfo'
 import { apiError, type Project, type Rights, type SessionState, type User } from '../session'
-import { navigate, useHashRoute } from '../useHashRoute'
-import ConsoleNav, { isTab, type Tab } from './ConsoleNav'
+import { hashFor, navigate, useHashRoute } from '../useHashRoute'
+import ConsoleNav, { isAdminTab, isTab, type Tab } from './ConsoleNav'
 import Footer from './Footer'
 import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
 import type { SummaryRow } from './ProjectConsole'
 import KeTab from './KeTab'
 import PerformanceTab from './PerformanceTab'
+import type { AppDestination } from './SideNav'
 import KeyStep from './KeyStep'
 import SetupWizard from './SetupWizard'
 // The narrow-viewport hook lives beside the panel that shares the console's
@@ -130,7 +131,7 @@ function Labeled({ label, width, hint, children }: {
   )
 }
 
-export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob }: {
+export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob, onOpenLibrary }: {
   session: SessionState
   /** A page that takes the Projects tab's place in the main area (a project's
    *  console, settings or the new-project form). The left panel stays. */
@@ -145,14 +146,18 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   onAbout?: () => void
   /** Open the page a finished run leads to (from the Platform button). */
   onOpenJob?: (job: PlatformJob) => void
+  /** Open a library view: the same records on the KER workspace's own side menu. */
+  onOpenLibrary?: (view: AppDestination) => void
 }) {
   const isAdmin = session.user?.role === 'admin' || !session.authEnabled
   const narrow = useNarrow()
-  const [tab, setTab] = useState<Tab>('projects')
   // NU-04. The console's deep links live in the hash: `#/console/users/<id>`
   // opens that account's drawer. The drawer is therefore a place and not a
   // state variable — it can be linked to, reloaded into, and left with Back.
   const [, , routeParams] = useHashRoute()
+  // The tab is in the address (`#/console/<tab>`), so a console that mounts again
+  // after an item page (Back, reload) opens on the tab it was left on.
+  const [tab, setTab] = useState<Tab>(isTab(routeParams[0]) ? routeParams[0] : 'projects')
   const editingUserId = routeParams[0] === 'users' ? (routeParams[1] || '') : ''
   // True when this console pushed the drawer's entry, so closing can pop it
   // rather than push a second one. A drawer that was deep-linked into has no
@@ -183,9 +188,27 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   // `#/console/<tab>` opens that tab: how the menu on the KER, KE and AOP pages lands here.
   const routeTab = routeParams[0]
   useEffect(() => { if (isTab(routeTab)) setTab(routeTab) }, [routeTab])
+  // A member who types an administrator tab's address lands on Projects; the entry is replaced so Back does not return.
+  // (The server already refuses the data; this keeps the screen honest.)
+  const blocked = !isAdmin && isAdminTab(routeTab)
+  useEffect(() => { if (blocked) window.location.replace(hashFor('console', ['projects'])) }, [blocked])
   // Arriving from the menu, focus lands on the page instead of dropping to the body.
   const main = useRef<HTMLElement>(null)
   useEffect(() => { if (isTab(routeTab)) main.current?.focus() }, [routeTab])
+  // A link from a tab to the library view of the same records (the KER workspace's side menu).
+  const libraryLink = (view: AppDestination, label: string) => onOpenLibrary && (
+    <p style={{ margin: '0 0 12px', fontSize: 13 }}>
+      <button type="button" onClick={() => onOpenLibrary(view)}
+        style={{ background: 'none', border: 'none', padding: 0, color: PRIMARY, textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>
+        {label} →</button>
+    </p>
+  )
+  const selectTab = (id: Tab) => {
+    setTab(id)
+    // A page (project, settings) closes; the tab goes into the address.
+    if (page) onLeavePage?.()
+    navigate('console', [id])
+  }
   const [users, setUsers] = useState<User[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [evaluations, setEvaluations] = useState<EvalRow[]>([])
@@ -222,7 +245,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   // Reload when a page closes: a project made or renamed there shows in the list.
   const hasPage = !!page
   // A page stands in the Projects tab's place whichever tab was last chosen.
-  const shown: Tab = page ? 'projects' : tab
+  const shown: Tab = page ? 'projects' : blocked ? 'projects' : tab
   useEffect(() => { void load() }, [load, hasPage])
 
   async function act(fn: () => Promise<unknown>) {
@@ -251,14 +274,17 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
         background: INK, color: 'white', padding: narrow ? '0 14px' : '0 22px', height: 52,
         display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0,
       }}>
-        <strong style={{ fontSize: 16, letterSpacing: '-0.01em' }}>{APP_NAME}</strong>
+        <a href={hashFor('console', ['projects'])} aria-label={`${APP_NAME}, Projects`}
+          onClick={(e) => { e.preventDefault(); selectTab('projects') }}
+          style={{ color: 'inherit', textDecoration: 'none', fontSize: 16, fontWeight: 700,
+                   letterSpacing: '-0.01em' }}>{APP_NAME}</a>
         <nav aria-label="Site" style={{ marginLeft: 'auto', display: 'flex',
                                          alignItems: 'center', gap: 8, minWidth: 0 }}>
           {onOpenJob && <PlatformStatus onOpenJob={onOpenJob} />}
           <button onClick={onAbout} style={HEADER_BTN}>About</button>
           <a href="/api/docs-page" target="_blank" rel="noreferrer"
              style={{ ...HEADER_BTN, textDecoration: 'none', display: 'inline-flex',
-                      alignItems: 'center' }}>Docs</a>
+                      alignItems: 'center' }}>Docs<span style={srOnlyLabel}> (opens in a new tab)</span></a>
           {session.user && (
             <button onClick={() => void session.signOut()}
                     title={`Signed in as ${session.user.name}${isAdmin ? ' (administrator)' : ''}`}
@@ -273,14 +299,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
             strip of sections above the content. On a project page it stays,
             with Projects as the current section. */}
         <ConsoleNav current={shown} isAdmin={isAdmin} narrow={narrow}
-          onSelect={(id) => {
-            setTab(id)
-            // Leaving a page with its own address (Methods, KEs, a project)
-            // drops that address, so the hash names where you are.
-            if (page) onLeavePage?.()
-            else if ((inMethods && id !== 'methods') || (inKes && id !== 'ke')
-                     || (isTab(routeTab) && routeTab !== id)) navigate('console')
-          }} />
+          onSelect={selectTab} />
 
         {/* ── the panel ───────────────────────────────────────────────── */}
         <main ref={main} tabIndex={-1} style={{ flex: 1, minWidth: 0, overflowY: 'auto', outline: 'none',
@@ -314,23 +333,31 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
                             onOpen={(id) => navigate('console', ['methods', id])}
                             onClose={() => navigate('console', ['methods'])} />
             )}
+            {shown === 'ker' && libraryLink('database', 'KERs library view')}
             {shown === 'ker' && (
               <DatabasePanel embedded admin={isAdmin} projects={projects}
-                             onClose={() => setTab('projects')}
+                             onClose={() => navigate('console', ['projects'])}
                              onOpen={onOpenEvaluation} />
             )}
             {shown === 'ke' && <KeTab isAdmin={isAdmin} projects={projects} />}
             {shown === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop} />}
             {shown === 'statements' && (
               <>
+                {libraryLink('statements', 'Evidence library view')}
                 {isAdmin && <PaperDesignReview />}
                 <ClaimReviewQueue />
-                <StatementsDatabasePanel embedded onClose={() => setTab('projects')}
+                <StatementsDatabasePanel embedded onClose={() => navigate('console', ['projects'])}
                                          onOpenEvaluation={onOpenEvaluation} />
               </>
             )}
             {shown === 'account' && <AccountTab session={session} />}
-            {shown === 'settings' && <SettingsTab session={session} isAdmin={isAdmin} />}
+            {shown === 'settings' && (
+              <>
+                {isAdmin && libraryLink('settings', 'Settings: installation setup')}
+                {libraryLink('prompts', 'Prompt manager')}
+                <SettingsTab session={session} isAdmin={isAdmin} />
+              </>
+            )}
             {shown === 'performance' && isAdmin && <PerformanceTab />}
             {shown === 'users' && (
               <UsersTab users={users} meId={session.user?.id} busy={busy} act={act}
@@ -348,7 +375,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
           it. Only an administrator reaches the users tab at all; the drawer
           asks the server anyway and renders its refusal, because a control
           the interface decides not to show is not an authorisation rule. */}
-      {editingUserId && (
+      {editingUserId && !blocked && (
         <UserEditDrawer
           userId={editingUserId}
           meId={session.user?.id}
@@ -451,8 +478,8 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act, meId, onR
               </span>
               <div style={{ marginLeft: narrow ? 0 : 'auto', display: 'flex', gap: 7,
                             flexWrap: 'wrap' }}>
-                <button style={primaryBtn} onClick={() => onOpenProject(p.id)}>
-                  Open project →
+                <button style={primaryBtn} aria-label={`Open ${p.name}`} onClick={() => onOpenProject(p.id)}>
+                  Open
                 </button>
                 <ProjectExportButton projectId={p.id} name={p.name} style={btn}
                   disabledReason={isAdmin || p.rights ? undefined : 'Only members may export.'} />
@@ -620,7 +647,7 @@ function ProjectContents({ projectId, kers, onOpenEvaluation, onOpenAop }: {
                 onClick={() => onOpenAop?.({ id: a.id, aop_id: a.ponder_id, title: a.title,
                   version: 1, n_kers: a.n_kers ?? 0, n_done: a.n_done ?? 0, project_id: projectId })}>
           AOP {a.ponder_id}</button>)))}
-      {section('Key event relationships', kers.length, kers.map((e) => (
+      {section('KERs', kers.length, kers.map((e) => (
         <button key={e.id} onClick={() => onOpenEvaluation(e.id)}
           title={e.upstream_title && e.downstream_title
             ? `${e.upstream_title} → ${e.downstream_title}` : undefined}
@@ -628,8 +655,8 @@ function ProjectContents({ projectId, kers, onOpenEvaluation, onOpenAop }: {
           KER {e.ker_id} <span style={{ color: MUTED }}>v{e.version}</span>
         </button>)))}
       {section('Key events', held.kes.length, held.kes.map((k) => (
-        <span key={`${k.id}:${k.ponder_id}`} title={k.title || undefined}
-              style={{ ...btn, fontSize: 12, cursor: 'default' }}>KE {k.ponder_id}</span>)))}
+        <a key={`${k.id}:${k.ponder_id}`} title={`Open the KE workspace${k.title ? `: ${k.title}` : ""}`} href={hashFor('ke', [k.ponder_id])}
+           style={{ ...btn, fontSize: 12, textDecoration: 'none', display: 'inline-block' }}>KE {k.ponder_id}</a>)))}
     </>
   )
 }

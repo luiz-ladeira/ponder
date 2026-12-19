@@ -77,8 +77,8 @@ describe('console menu on the KER, KE and AOP pages', () => {
       expect(button.getAttribute('aria-expanded')).toBe('true')
       const panel = screen.getByRole('dialog', { name: 'Console menu' }) as HTMLDialogElement
       expect(button.getAttribute('aria-controls')).toBe(panel.id)
-      for (const label of ['Projects', 'KERs', 'KEs', 'AOPs', 'Users', 'Performance']) {
-        expect(screen.getByRole('button', { name: label })).toBeTruthy()
+      for (const label of ['Projects', 'KERs', 'KEs', 'AOPs', 'Users', 'Platform health']) {
+        expect(within(panel).getByRole('button', { name: label })).toBeTruthy()
       }
 
       // Escape: the browser closes the dialog, which fires close and returns focus.

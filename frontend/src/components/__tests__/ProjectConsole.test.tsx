@@ -230,3 +230,14 @@ describe('the project route', () => {
     expect(parseHash('#/project/p1/settings').params).toEqual(['p1', 'settings'])
   })
 })
+
+describe('a key event row', () => {
+  it('opens the KE workspace, not its first parent KER', async () => {
+    window.location.hash = '#/project/p1'
+    const cb = mount(summary())
+    await screen.findByRole('heading', { name: 'Liver study' })
+    await userEvent.click(within(screen.getByTestId('row-ke')).getByRole('button', { name: /^Visualise / }))
+    expect(parseHash(window.location.hash)).toEqual({ route: 'ke', params: ['99'] })
+    expect(cb.onOpenEvaluation).not.toHaveBeenCalled()
+  })
+})

@@ -142,7 +142,7 @@ export default function AccountMenu({ session, onAdmin }: {
               </button>
               {user.role === 'admin' && (
                 <button style={smallBtn} onClick={() => { setOpen(false); onAdmin() }}>
-                  Administration
+                  Projects
                 </button>
               )}
             </div>

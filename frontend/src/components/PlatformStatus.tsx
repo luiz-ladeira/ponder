@@ -243,7 +243,12 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
               {ACTIVE.includes(j.status) && (
                 <div style={{ color: '#8a6d1d' }}>
                   {runningSentence(j)} Running for {elapsed(j.started_at)}.
-                  {j.mine && ' It keeps going while you browse.'}
+                  {j.mine && ' It keeps going while you browse.'}{' '}
+                  <button style={{ ...BTN, color: '#2b3136', border: '1px solid #c9ccc6' }}
+                          aria-label={`Open ${jobLabel(j)}`}
+                          onClick={() => { setOpen(false); onOpenJob(j) }}>
+                    Open
+                  </button>
                 </div>
               )}
               {j.status === 'done' && (
@@ -252,8 +257,9 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
                     Finished{j.mine ? '' : `, started by ${j.started_by ?? 'a project member'}`}
                   </span>
                   <button style={{ ...BTN, color: '#2b3136', border: '1px solid #c9ccc6' }}
+                          aria-label={`Open ${jobLabel(j)}`}
                           onClick={() => { markSeen(j.id); setOpen(false); onOpenJob(j) }}>
-                    Open assessment
+                    Open
                   </button>
                 </div>
               )}

@@ -1,4 +1,4 @@
-import { useEffect, useState, Component, ReactNode, CSSProperties } from 'react'
+import { useEffect, useRef, useState, Component, ReactNode, CSSProperties } from 'react'
 import axios from 'axios'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
@@ -17,14 +17,14 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
 import KerEntry from './components/KerEntry'
 import EvaluationPanel, { SECTIONS, KER_PAGE_TOC, TOPIC_LABELS, type Section } from './components/EvaluationPanel'
 import EvidencePanel, { AnchorsProvider, clampEvidenceWidth, useAnchors } from './components/EvidencePanel'
-import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry } from './components/SideNav'
+import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry, type AppDestination } from './components/SideNav'
 import PromptManagerPanel from './components/PromptManagerPanel'
 import SetupWizard from './components/SetupWizard'
 import KeyStep from './components/KeyStep'
 import AboutPanel from './components/AboutPanel'
 import LandingPage from './components/LandingPage'
 import ExplorerPage from './components/ExplorerPage'
-import { useHashRoute } from './useHashRoute'
+import { hashFor, parseHash, useHashRoute, type Route } from './useHashRoute'
 import DatabasePanel from './components/DatabasePanel'
 import StatementsDatabasePanel from './components/StatementsDatabasePanel'
 import Footer from './components/Footer'
@@ -35,12 +35,15 @@ import { KePage } from './components/KeTab'
 import ProjectConsole from './components/ProjectConsole'
 import ProjectSettings from './components/ProjectSettings'
 import JobProgress from './components/JobProgress'
-import AopWorkspace, { aopOpenKey } from './components/aop/AopWorkspace'
+import AopWorkspace from './components/aop/AopWorkspace'
 import { guardedStart } from './sources'
+import { srOnly } from './components/ExportMenu'
+import BackLabel from './components/BackLabel'
 import PlatformStatus, { type PlatformJob } from './components/PlatformStatus'
 import AccountMenu from './components/AccountMenu'
-import { useSession, apiError } from './session'
+import { useSession, apiError, getActiveProject, getToken } from './session'
 import { APP_NAME } from './appInfo'
+import { ORIGIN_KEY, FROM_KEY, readStored, writeStored } from './origin'
 import styles from './app.module.css'
 
 const PROBE_MAX_RETRIES = 4
@@ -51,6 +54,38 @@ const PROBE_MAX_RETRIES = 4
 // why 'landing' is gone: the console IS the landing place for a signed-in
 // user, and the public page is a separate screen entirely.
 type View = 'loading' | 'console' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
+
+/**
+ * The screen an address stands for, or null when the address does not decide it
+ * (a project or key event page draws itself from the route alone). `#/ker` with
+ * no id is the KER entry; with an id, that KER workspace.
+ */
+function viewFor(route: Route, params: string[]): View | null {
+  if (route === 'ker') return params[0] ? 'evaluation' : 'entry'
+  if (route === 'aop') return 'entry'
+  if (route === 'ke' || route === 'project') return null
+  return 'console'
+}
+const currentView = (): View => {
+  const { route, params } = parseHash(window.location.hash)
+  return viewFor(route, params) ?? 'console'
+}
+
+/** Where the back link of a KER, KE or AOP workspace returns: the console tab or
+ *  project page last shown, remembered for the browser tab so a reload keeps it. */
+const TAB_NAMES: Record<string, string> = { ker: 'KERs', ke: 'KEs', aop: 'AOPs', statements: 'Evidence', methods: 'Methods' }
+/** Where the KE and KER workspaces return: the same, or the AOP (with its KER and screen) they were opened from. */
+function originLabel(key = ORIGIN_KEY): string {
+  const { route, params } = parseHash(readStored(key))
+  if (route === 'aop') return '← AOP workspace'
+  if (route === 'project') return '← Project'
+  return route === 'console' && TAB_NAMES[params[0]] ? `← ${TAB_NAMES[params[0]]}` : '← Projects'
+}
+
+const SCREEN_TITLES: Record<Route, string> = {
+  landing: 'Welcome', ker: 'KER workspace', explorer: 'AOP-Wiki explorer', aop: 'AOP workspace',
+  console: 'Console', project: 'Project', ke: 'KE workspace',
+}
 
 interface SettingsStatus {
   llm_provider?: 'anthropic'
@@ -131,6 +166,44 @@ export default function App() {
   // Label of the open evaluation, shown at the top of the left panel.
   const [evalTitle, setEvalTitle] = useState<{ title: string; subtitle?: string; wikiUrl?: string | null } | null>(null)
 
+  // The screen follows the address: Back and Forward, a reload and a pasted link
+  // land on the screen the address names, not the one last drawn.
+  useEffect(() => {
+    if (route === 'ker') setEvalId(routeParams[0] || null)
+    const next = viewFor(route, routeParams)
+    if (!next) return
+    setView((v) => {
+      if (v === 'loading') return v
+      // `#/ker` alone also stands for a run's progress and the library views, which have no address.
+      if (route === 'ker' && !routeParams[0] && v !== 'console' && v !== 'evaluation') return v
+      return next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, routeParams[0]])
+
+  // Remember the console tab or project page the reader is on, for the back link of the page they open from it.
+  useEffect(() => {
+    // A tab or a project page only: a user's drawer or a method's page (a second segment) is not somewhere to return to.
+    const onTab = (route === 'console' || (route === 'project' && routeParams[0] !== 'new')) && !routeParams[1]
+    if (onTab) writeStored(ORIGIN_KEY, window.location.hash)
+    if (onTab || (route === 'aop' && routeParams[0])) writeStored(FROM_KEY, window.location.hash)
+  }, [route, routeParams])
+
+  // An AOP opened by address (a reload, a link) works in the project that holds it, as opening it from the list does.
+  useEffect(() => {
+    const id = routeParams[0]
+    if (route !== 'aop' || !id) return
+    let live = true   // a late reply for the AOP the reader has left must not switch the project
+    Promise.resolve(axios.get('/api/aops')).then((r) => {
+      if (!live) return
+      const row = (Array.isArray(r?.data) ? r.data : []).find((a: { id: string }) => a.id === id)
+      const held: string[] = row?.project_ids ?? (row?.project_id ? [row.project_id] : [])
+      if (held.length && !held.includes(getActiveProject())) session.setProject(held[0])
+    }).catch(() => { /* the workspace reports a record it cannot read */ })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, routeParams[0]])
+
   // P-12: the probe used to answer a failure with window.location.reload()
   // after two seconds. A reload re-fires the probe, so a slow or down API made
   // an endless reload loop that looked like the page freezing. Now it retries
@@ -157,7 +230,7 @@ export default function App() {
       // immediately replaced by the console — a blink straight back to the
       // screen you just left, with the run going on invisibly behind it.
       // Always the console: keys are asked for when an assessment starts.
-      setView((current) => (current === 'loading' ? 'console' : current))
+      setView((current) => (current === 'loading' ? currentView() : current))
     }).catch((e) => {
       if (stopped) return
       if (probeTry < PROBE_MAX_RETRIES) {
@@ -175,7 +248,26 @@ export default function App() {
   // the sign-in gate - reaching it from the landing page must not require an
   // account, and waiting on /settings/status would stall a page that never
   // uses it.
-  if (route === 'explorer') {
+  // For visitors only: a signed-in user is sent to the console, the entry replaced so Back does not return.
+  const explorerBounce = route === 'explorer' && !session.loading && session.signedIn
+  useEffect(() => { if (explorerBounce) window.location.replace(hashFor('console')) }, [explorerBounce])
+  //  with no id has no project to show: the Projects list.
+  const noProject = route === 'project' && !routeParams[0]
+  useEffect(() => { if (noProject) window.location.replace(hashFor('console', ['projects'])) }, [noProject])
+  // On a change of screen (not the first load) say where the reader is: the tab title, and focus on the page.
+  const screenKey = `${route}/${routeParams[0] ?? ''}`
+  const lastScreen = useRef<string | null>(null)
+  useEffect(() => {
+    document.title = `${SCREEN_TITLES[route]} · ${APP_NAME}`
+    const main = document.querySelector('main')
+    if (lastScreen.current !== null && lastScreen.current !== screenKey && main) {
+      main.setAttribute('tabindex', '-1')
+      main.focus()
+    }
+    lastScreen.current = screenKey
+  }, [screenKey])
+  // While the session is still being read, a visitor (no stored token) already sees the Explorer.
+  if (route === 'explorer' && (session.loading ? !getToken() : !session.signedIn)) {
     return <ExplorerPage />
   }
 
@@ -191,7 +283,7 @@ export default function App() {
   // Everything below this line is for someone who is signed in (or for a
   // local installation with enforcement switched off).
   if (!session.signedIn) {
-    return <LandingPage onSignedIn={() => { void session.refresh(); setView('console') }} />
+    return <LandingPage onSignedIn={() => { void session.refresh(); setView(currentView()) }} />
   }
 
   if (view === 'loading') {
@@ -246,13 +338,18 @@ export default function App() {
 
   // The page a finished run leads to: a relationship opens its evaluation, an
   // AOP run opens the AOP workspace, in the project that holds the work.
+  const openEvaluation = (eid: string) => {
+    setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker', [eid])
+  }
   const openJob = (job: PlatformJob) => {
     if (job.project_id) session.setProject(job.project_id)
     if (job.kind === 'aop_ker' || job.kind === 'aop_derive') {
-      if (job.project_id && job.aop_eval_id) localStorage.setItem(aopOpenKey(job.project_id), job.aop_eval_id)
-      setView('entry'); navigate('aop')
+      setView('entry'); navigate('aop', job.aop_eval_id ? [job.aop_eval_id] : [])
+    } else if (job.status === 'queued' || job.status === 'running') {
+      // A relationship run still going: its progress page, as when it started.
+      setJobId(job.id); setJobRequest(null); setJobAttempt(1); setView('job'); navigate('ker')
     } else if (job.evaluation_id) {
-      setEvalId(job.evaluation_id); setSection('review'); setView('evaluation'); navigate('ker')
+      openEvaluation(job.evaluation_id)
     }
   }
 
@@ -281,7 +378,21 @@ export default function App() {
   // #/project/<id> is that project's console, #/project/<id>/settings its
   // settings and #/project/new the new-project form. They are pages of the
   // console (its left panel stays), so they are handed to Console below.
-  const toConsole = () => { setView('console'); navigate('console') }
+  // A library view: the KER workspace's side menu, also linked from the KERs, Evidence and Settings tabs.
+  const openLibrary = (d: AppDestination) => {
+    if (d === 'settings') {
+      axios.get('/api/settings/status').then((r) => { setSettingsStatus(r.data); setView('settings') })
+    } else setView(d)
+    if (route === 'console') navigate('ker')
+  }
+  const toConsole = () => { setView('console'); navigate('console', ['projects']) }
+  // The back link of the KER, KE and AOP workspaces: the tab or project they were opened from.
+  // The AOP workspace leaves to the tab or project; the KE and KER workspaces go back to the AOP or tab they were opened from.
+  const backKey = route === 'aop' ? ORIGIN_KEY : FROM_KEY
+  const goOrigin = () => {
+    setView('console')
+    window.location.hash = readStored(backKey) || hashFor('console', ['projects'])
+  }
   // The menu on the KER, KE and AOP pages: the console's tabs, one click away.
   const menuBtn: CSSProperties = { fontSize: 12, padding: '5px 10px', borderRadius: 6,
     background: 'transparent', border: '1px solid #9aa0a6', color: '#9aa0a6', cursor: 'pointer' }
@@ -290,13 +401,17 @@ export default function App() {
       onSelect={(tab) => { setView('console'); navigate('console', [tab]) }} />
   )
   let projectPage: ReactNode
-  if (route === 'project') {
+  if (route === 'project' && routeParams[0]) {
     const pid = routeParams[0]
     projectPage = (pid === 'new' || routeParams[1] === 'settings') ? (
       <ProjectSettings
         projectId={pid === 'new' ? undefined : pid}
         isAdmin={isAdmin}
-        onDone={(id) => { void session.refresh(); navigate('project', [id]) }}
+        onDone={(id) => {
+          void session.refresh()
+          // A saved new project replaces the blank form in the history, so Back does not show it again.
+          if (pid === 'new') window.location.replace(hashFor('project', [id])); else navigate('project', [id])
+        }}
         onCancel={() => (pid === 'new' ? toConsole() : navigate('project', [pid]))}
       />
     ) : (
@@ -307,13 +422,8 @@ export default function App() {
         onSettings={(id) => navigate('project', [id, 'settings'])}
         onNewKer={startNewKer}
         onAssembleAop={() => void withKeys(() => { setView('entry'); navigate('aop') })}
-        onOpenAop={(id) => {
-          localStorage.setItem(aopOpenKey(pid), id)
-          setView('entry'); navigate('aop')
-        }}
-        onOpenEvaluation={(eid) => {
-          setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker')
-        }}
+        onOpenAop={(id) => { setView('entry'); navigate('aop', [id]) }}
+        onOpenEvaluation={openEvaluation}
         onOpenMethod={(mid) => { setView('console'); navigate('console', ['methods', mid]) }}
       />
     )
@@ -321,18 +431,24 @@ export default function App() {
 
   // #/ke/<ke_id> is that key event's own page, as #/project/<id> is a project's.
   if (route === 'ke') {
-    const backToKes = () => { setView('console'); navigate('console', ['kes']) }
     return (
       <>
+        {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
         <div data-dark style={{ background: '#1f2328', padding: '8px 22px', display: 'flex',
                       alignItems: 'center', gap: 8 }}>
-          <h1 style={{ color: 'white', cursor: 'pointer', fontSize: '1.25rem', fontWeight: 700,
-                       margin: 0 }} onClick={backToKes}>{APP_NAME}</h1>
+          <h1 style={{ color: 'white', fontSize: '1.25rem', fontWeight: 700, margin: 0 }}>{APP_NAME}</h1>
           {consoleMenu}
-          <div style={{ marginLeft: 'auto' }}><PlatformStatus onOpenJob={openJob} /></div>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+            <PlatformStatus onOpenJob={openJob} />
+            <AccountMenu session={session} onAdmin={toConsole} />
+            <button onClick={() => setShowAbout(true)} style={menuBtn}>About</button>
+            <a href="/api/docs-page" target="_blank" rel="noreferrer"
+              style={{ ...menuBtn, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
+              Docs<span style={srOnly}> (opens in a new tab)</span></a>
+          </div>
         </div>
-        <main style={{ maxWidth: 900, margin: '0 auto', padding: '24px 22px 60px' }}>
-          <KePage keId={routeParams[0] || ''} onBack={backToKes} />
+        <main aria-label="KE workspace" style={{ maxWidth: 900, margin: '0 auto', padding: '24px 22px 60px' }}>
+          <KePage keId={routeParams[0] || ''} onBack={goOrigin} backLabel={originLabel(backKey)} />
         </main>
         <Footer />
       </>
@@ -348,24 +464,19 @@ export default function App() {
         <Console
           session={session}
           page={projectPage}
-          onLeavePage={toConsole}
+          onLeavePage={() => setView('console')}
           onOpenProject={(pid) => {
             session.setProject(pid)
             setEvalId(null)
             navigate('project', [pid])
           }}
-          onOpenEvaluation={(eid) => {
-            setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker')
-          }}
+          onOpenEvaluation={openEvaluation}
+          onOpenLibrary={openLibrary}
           onOpenAop={(row) => {
-            // The AOP workspace opens the AOP remembered for the active project,
-            // so make the AOP's own project active first. Changing the address
-            // alone left the console on screen.
-            if (row.project_id) {
-              session.setProject(row.project_id)
-              localStorage.setItem(aopOpenKey(row.project_id), row.id)
-            }
-            setView('entry'); navigate('aop')
+            // The AOP's own project becomes the active one, then the address
+            // names the AOP: the workspace opens that one.
+            if (row.project_id) session.setProject(row.project_id)
+            setView('entry'); navigate('aop', [row.id])
           }}
           onAbout={() => setShowAbout(true)}
           onOpenJob={openJob}
@@ -378,14 +489,13 @@ export default function App() {
     <div className={styles.layout}>
       {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
       <header className={styles.header}>
-        <h1 onClick={() => setView('console')}
-            style={{ cursor: 'pointer' }} title="Back to your projects">{APP_NAME}</h1>
+        <h1>{APP_NAME}</h1>
         {consoleMenu}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button onClick={() => { setView('console'); navigate('console') }}
-            title="Your projects"
+          <button onClick={goOrigin}
+            title="Back to where you came from"
             style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
-            ← Projects
+            <BackLabel text={originLabel(backKey)} />
           </button>
           {session.activeProject && (
             <a href={`#/project/${encodeURIComponent(session.activeProject.id)}`}
@@ -396,14 +506,14 @@ export default function App() {
             </a>
           )}
           <PlatformStatus onOpenJob={openJob} />
-          <AccountMenu session={session} onAdmin={() => setView('console')} />
+          <AccountMenu session={session} onAdmin={toConsole} />
           <button onClick={() => setShowAbout(true)}
             style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
             About
           </button>
           <a href="/api/docs-page" target="_blank" rel="noreferrer"
             style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-            Docs
+            Docs<span style={srOnly}> (opens in a new tab)</span>
           </a>
         </div>
       </header>
@@ -417,11 +527,14 @@ export default function App() {
               header, the account menu and the footer stay where they are. */}
           {route === 'aop' ? (
             <AopWorkspace
+              key={routeParams[0] || ''}
+              params={routeParams}
               rights={session.rights}
               may={session.may}
               navWidth={navWidth}
               beforeStart={(go) => void withKeys(() => void guardedStart(go))}
-              onLeave={() => { navigate('ker'); setView(evalId ? 'evaluation' : 'entry') }}
+              onLeave={goOrigin}
+              leaveLabel={originLabel(backKey)}
             />
           ) : (
           <>
@@ -449,15 +562,7 @@ export default function App() {
             onOpenAop={() => navigate('aop')}
             width={navWidth}
             onWidthChange={setNavWidthPersisted}
-            onDestination={(d) => {
-              if (d === 'settings') {
-                axios.get('/api/settings/status').then(r => {
-                  setSettingsStatus(r.data); setView('settings')
-                })
-              } else {
-                setView(d)
-              }
-            }}
+            onDestination={openLibrary}
           />
           <div style={{ flex: 1, minWidth: 0, height: '100%', overflow: 'hidden', background: 'white' }}>
             {view === 'entry' && (
@@ -466,7 +571,7 @@ export default function App() {
                   onJobStarted={(jid, payload) => {
                     setJobId(jid); setJobRequest(payload || null); setJobAttempt(1); setView('job')
                   }}
-                  onExisting={(eid) => { setEvalId(eid); setView('evaluation') }}
+                  onExisting={openEvaluation}
                 />
               </div>
             )}
@@ -475,9 +580,9 @@ export default function App() {
                 <JobProgress
                   jobId={jobId}
                   attempt={jobAttempt}
-                  onDone={(eid) => { setEvalId(eid); setView('evaluation') }}
-                  onRetry={async () => {
-                    if (!jobRequest) return
+                  onDone={openEvaluation}
+                  onOpenConsole={toConsole}
+                  onRetry={jobRequest ? async () => {
                     // force_new: the previous attempt saved nothing, and the user
                     // asked for this run — never hand back an older evaluation here.
                     const res = await axios.post('/api/evaluate', { ...jobRequest, force_new: true })
@@ -485,14 +590,14 @@ export default function App() {
                       setJobAttempt((n) => n + 1)
                       setJobId(res.data.job_id)
                     }
-                  }}
+                  } : undefined}
                 />
               </div>
             )}
             {view === 'evaluation' && evalId && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
                 <ItemControls kind="evaluation" id={evalId}
-                  onDeleted={() => { setEvalId(null); setView('entry') }} />
+                  onDeleted={() => { setEvalId(null); setView('entry'); navigate('ker') }} />
                 <div style={{ flex: 1, minHeight: 0 }}>
                   <ErrorBoundary>
                     <EvaluationPanel beforeStart={(go) => void withKeys(() => void guardedStart(go))} evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
@@ -517,14 +622,14 @@ export default function App() {
               <DatabasePanel
                 embedded
                 onClose={() => setView(evalId ? 'evaluation' : 'entry')}
-                onOpen={(eid) => { setEvalId(eid); setSection('review'); setView('evaluation') }}
+                onOpen={openEvaluation}
               />
             )}
             {view === 'statements' && (
               <StatementsDatabasePanel
                 embedded
                 onClose={() => setView(evalId ? 'evaluation' : 'entry')}
-                onOpenEvaluation={(eid) => { setEvalId(eid); setSection('review'); setView('evaluation') }}
+                onOpenEvaluation={openEvaluation}
               />
             )}
           </div>

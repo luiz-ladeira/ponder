@@ -7,9 +7,11 @@
  * button for each action it knows and disables the ones the row does not
  * list, with the reason as its tooltip. It never works a right out itself.
  */
+import BackLabel from './BackLabel'
 import axios from 'axios'
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { apiError, type SessionState } from '../session'
+import { navigate } from '../useHashRoute'
 import { aopReportHref, aopWikiZipHref } from '../aop/api'
 import RatingMark from '../design/RatingMark'
 import { ratingState } from '../design/ratingState'
@@ -110,7 +112,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
   }, [projectId, session])
 
   const crumb = (
-    <button onClick={onBack} style={{ ...btn, marginBottom: 14 }}>← Projects</button>
+    <button onClick={onBack} style={{ ...btn, marginBottom: 14 }}><BackLabel text="← Projects" /></button>
   )
 
   if (!data) {
@@ -166,6 +168,8 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
   }
 
   async function act(name: Act, kind: Kind, row: SummaryRow) {
+    // A KE opens its own workspace, never one of the KERs it belongs to.
+    if (kind === 'ke' && (name === 'review' || name === 'visualise')) return navigate('ke', [row.ponder_id])
     const ev = evalOf(kind, row)
     switch (name) {
       case 'run': return kind === 'aop' ? onOpenAop(row.id) : onNewKer()

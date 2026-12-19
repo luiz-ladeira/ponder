@@ -9,9 +9,11 @@
  * nested beneath it — the same sections, in the same order, as when that
  * relationship is assessed on its own.
  */
+import BackLabel from '../BackLabel'
 import { type AopEvaluationRecord } from '../../aop/types'
 import { type NavSection } from '../SideNav'
 import NavIcon from '../NavIcon'
+import { hashFor } from '../../useHashRoute'
 import { ConfidencePill, StatusPill } from './pills'
 
 export type AopScreen = 'overview' | 'pathway' | 'assessment'
@@ -24,7 +26,7 @@ const AOP_SCREENS: { key: AopScreen; label: string; icon: 'assessment' | 'woe' |
 
 export default function AopRail({
   record, screen, onScreen, selectedKerId, onSelectKer,
-  kerSections, kerSection, onKerSection, width, onLeave, onNewAop,
+  kerSections, kerSection, onKerSection, width, onLeave, leaveLabel = '← Back', onNewAop,
 }: {
   record: AopEvaluationRecord | null
   screen: AopScreen
@@ -36,8 +38,9 @@ export default function AopRail({
   kerSection: string
   onKerSection: (key: string) => void
   width: number
-  /** Back to assessing a single relationship. */
+  /** Back to where the AOP was opened from. */
   onLeave: () => void
+  leaveLabel?: string
   onNewAop: () => void
 }) {
   const item = (active: boolean): React.CSSProperties => ({
@@ -55,6 +58,8 @@ export default function AopRail({
   }
 
   const links = record?.ker_links ?? []
+  // An authored key event has no AOP-Wiki number and no page of its own.
+  const keyEvents = (record?.key_events ?? []).filter((ke) => ke.origin === 'aopwiki')
   const nDone = links.filter((l) => l.status === 'done').length
 
   return (
@@ -72,7 +77,7 @@ export default function AopRail({
     >
       <button onClick={onLeave} style={{
         ...item(false), fontSize: 12, color: '#6b7178', marginBottom: 8, flexShrink: 0,
-      }}>← Single KER assessment</button>
+      }}><BackLabel text={leaveLabel} /></button>
 
       {record && (
         <div style={{
@@ -96,7 +101,7 @@ export default function AopRail({
         {AOP_SCREENS.map((s) => (
           <button
             key={s.key}
-            onClick={() => { onSelectKer(null); onScreen(s.key) }}
+            onClick={() => onScreen(s.key)}
             disabled={!record}
             aria-current={!selectedKerId && screen === s.key ? 'page' : undefined}
             style={{
@@ -195,6 +200,24 @@ export default function AopRail({
             </div>
           )
         })}
+
+        {/* The key events are pages of their own: a link to each, which Back returns from. */}
+        {keyEvents.length > 0 && (
+          <>
+            <div style={groupLabel}>Key events ({keyEvents.length})</div>
+            {keyEvents.map((ke) => (
+              <a
+                key={ke.id}
+                href={hashFor('ke', [ke.aopwiki_ke_id || ke.id])}
+                title={`Open the KE workspace for ${ke.title}`}
+                style={{ ...item(false), textDecoration: 'none', fontSize: 12, lineHeight: 1.35 }}
+              >
+                <span style={{ fontFamily: 'ui-monospace, monospace', color: '#6b7178' }}>KE {ke.aopwiki_ke_id || ke.id}</span>
+                <span style={{ flex: 1, minWidth: 0 }}>{ke.short_name || ke.title}</span>
+              </a>
+            ))}
+          </>
+        )}
       </div>
 
       <div style={{ borderTop: '1px solid #e4e5e0', paddingTop: 8, marginTop: 8, flexShrink: 0 }}>

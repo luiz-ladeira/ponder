@@ -77,10 +77,10 @@ const names = () => within(screen.getByRole('navigation', { name: 'Console secti
   .getAllByRole('button').map((b) => b.textContent)
 
 describe('the left panel', () => {
-  it('lists the tabs in the owner\'s order, and Performance, Users and Rights for an administrator only', () => {
+  it('lists the tabs in the owner\'s order, and Platform health, Users and Rights for an administrator only', () => {
     const { unmount } = render(<Console session={session(ADMIN)} onOpenProject={() => undefined}
                                         onOpenEvaluation={() => undefined} />)
-    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Users', 'Rights', 'Performance'])
+    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Users', 'Rights', 'Platform health'])
     unmount()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
@@ -112,7 +112,7 @@ describe('the header', () => {
                     onOpenEvaluation={() => undefined} onAbout={onAbout} />)
     const header = within(screen.getByRole('banner'))
     expect(header.getByText('Ponder')).toBeTruthy()
-    expect(header.getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/api/docs-page')
+    expect(header.getByRole('link', { name: /^Docs/ }).getAttribute('href')).toBe('/api/docs-page')
     await user.click(header.getByRole('button', { name: 'About' }))
     expect(onAbout).toHaveBeenCalled()
     await user.click(header.getByRole('button', { name: 'Logout' }))
@@ -129,14 +129,14 @@ describe('the separators', () => {
     const nav = screen.getByRole('navigation', { name: 'Console sections' })
     expect(rules()).toHaveLength(1)
     expect(rules()[0].nextElementSibling?.textContent).toBe('Account')
-    expect(nav.textContent).not.toMatch(/Performance|Users|Rights/)
+    expect(nav.textContent).not.toMatch(/Platform health|Users|Rights/)
   })
   it('adds a line before Users and another before Performance, which is last, for an administrator only', () => {
     render(<Console session={session(ADMIN)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
     expect(rules()).toHaveLength(3)
     expect(rules()[1].nextElementSibling?.textContent).toBe('Users')
-    expect(rules()[2].nextElementSibling?.textContent).toBe('Performance')
+    expect(rules()[2].nextElementSibling?.textContent).toBe('Platform health')
   })
 })
 
@@ -182,7 +182,7 @@ describe('the KE tab', () => {
     const user = userEvent.setup()
     render(<KeTab rows={KE_ROWS} />)
     await user.click(screen.getByRole('button', { name: 'Table' }))
-    await user.click(screen.getByRole('button', { name: 'Open key event 398' }))
+    await user.click(screen.getByRole('button', { name: 'Open KE 398 in its KE workspace' }))
     expect(window.location.hash).toBe('#/ke/398')
   })
 
@@ -239,7 +239,7 @@ describe('the key event page', () => {
     expect(await screen.findByText('No methods recorded for this key event yet.')).toBeTruthy()
     expect(get.mock.calls.some(([u]) => String(u).startsWith('/api/ke-eval/'))).toBe(false)
     expect(screen.getByText('PDF').getAttribute('aria-disabled')).toBe('true')
-    await user.click(screen.getByRole('button', { name: '\u2190 All key events' }))
+    await user.click(screen.getByRole('button', { name: 'All key events' }))
     expect(back).toHaveBeenCalled()
   })
 
@@ -259,5 +259,31 @@ describe('the key event page', () => {
   it('says so when the key event is not in the caller\'s projects', async () => {
     render(<KePage keId="nope" onBack={() => undefined} />)
     expect(await screen.findByRole('alert')).toBeTruthy()
+  })
+})
+
+describe('links to the library views (site map, finding 9)', () => {
+  it('the KERs, Evidence and Settings tabs link their library views, named as the tabs are', async () => {
+    const user = userEvent.setup()
+    const open = vi.fn()
+    const base = get.getMockImplementation()!
+    const lists = ['/api/statements', '/api/claim-links/queue']
+    const stats = { total: 0, validated: 0, unvalidated: 0, rejected: 0, distinct_kers: 0 }
+    get.mockImplementation((url: string) => url === '/api/statements/stats' ? Promise.resolve({ data: stats })
+      : url === '/api/admin/papers/review' ? Promise.resolve({ data: { papers: [] } })
+      : lists.includes(url) ? Promise.resolve({ data: [] }) : base(url))
+    render(<Console session={session()} onOpenProject={() => undefined} onOpenEvaluation={() => undefined}
+                    onOpenLibrary={open} />)
+    await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'KERs' }))
+    await user.click(await screen.findByRole('button', { name: /KERs library view/ }))
+    expect(open).toHaveBeenLastCalledWith('database')
+    await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'Evidence' }))
+    await user.click(await screen.findByRole('button', { name: /Evidence library view/ }))
+    expect(open).toHaveBeenLastCalledWith('statements')
+    await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'Settings' }))
+    await user.click(await screen.findByRole('button', { name: /Settings: installation setup/ }))
+    expect(open).toHaveBeenLastCalledWith('settings')
+    await user.click(screen.getByRole('button', { name: /Prompt manager/ }))
+    expect(open).toHaveBeenLastCalledWith('prompts')
   })
 })

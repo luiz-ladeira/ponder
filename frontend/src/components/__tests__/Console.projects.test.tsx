@@ -51,9 +51,9 @@ describe('the project card', () => {
     const user = userEvent.setup()
     render(<Console session={session} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
     await user.click(await screen.findByRole('button', { name: 'Expand Liver' }))
-    const headings = await screen.findAllByText(/^(AOPs|Key event relationships|Key events) \(1\)$/i)
+    const headings = await screen.findAllByText(/^(AOPs|KERs|Key events) \(1\)$/i)
     expect(headings.map((h) => h.textContent?.toLowerCase())).toEqual(
-      ['aops (1)', 'key event relationships (1)', 'key events (1)'])
+      ['aops (1)', 'kers (1)', 'key events (1)'])
     expect(screen.getByText('AOP 42')).toBeTruthy()
     expect(screen.getByText('KE 398')).toBeTruthy()
   })

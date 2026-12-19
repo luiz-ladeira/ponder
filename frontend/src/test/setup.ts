@@ -60,6 +60,13 @@ if (!storageUsable()) {
   })
 }
 
+// Same for sessionStorage (list filters, the page a back link returns to).
+try { sessionStorage.getItem('ponder.probe') } catch {
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    value: new MemoryStorage(), configurable: true, writable: true,
+  })
+}
+
 // jsdom has <dialog> but not showModal/close: open the element and fire the close event.
 const dialogProto = HTMLDialogElement.prototype
 if (!dialogProto.showModal) {
@@ -69,4 +76,4 @@ if (!dialogProto.showModal) {
   }
 }
 
-afterEach(() => cleanup())
+afterEach(() => { cleanup(); try { sessionStorage.clear() } catch { /* none */ } })

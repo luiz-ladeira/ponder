@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Footer from './Footer'
 import { CONTACT_EMAIL } from '../appInfo'
-import { getToken } from '../session'
 import { EXPLORER_CSS, EXPLORER_DATA_URL, mountExplorer } from '../explorer/engine'
 
 /**
@@ -40,11 +39,10 @@ export default function ExplorerPage() {
         unmount = mountExplorer(host.current, data, {
           homeHref: '#/landing',
           contactEmail: CONTACT_EMAIL,
-          // SI-10: the page is public, so a visitor needs a way into the product
-          // from here. A visitor who already holds a session is sent to the
-          // console instead, under a label that says so.
-          signInHref: getToken() ? '#/console' : '#/landing',
-          signInLabel: getToken() ? 'Open Ponder' : 'Sign in',
+          // The page is for visitors who are not signed in (App sends anyone else to the
+          // console), so the way into the product is the landing page's sign-in.
+          signInHref: '#/landing',
+          signInLabel: 'Sign in',
         })
         setState('ready')
       })

@@ -146,7 +146,7 @@ export default function PerformanceTab() {
   return (
     <div style={{ maxWidth: 1100 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-        <h1 style={{ fontSize: 20, margin: 0, marginRight: 'auto', color: INK }}>Performance</h1>
+        <h1 style={{ fontSize: 20, margin: 0, marginRight: 'auto', color: INK }}>Platform health</h1>
         <label style={{ fontSize: 13, color: '#3f464c', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           Period
           <select value={range} onChange={(e) => setRange(e.target.value as PerfRange)}

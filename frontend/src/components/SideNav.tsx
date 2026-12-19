@@ -88,8 +88,8 @@ export default function SideNav({
   })
 
   const bottom: { key: AppDestination; label: string; icon: NavIconName }[] = [
-    { key: 'database',   label: 'PonderDB',       icon: 'database' },
-    { key: 'statements', label: 'Evidence bank',  icon: 'bank' },
+    { key: 'database',   label: 'KERs',           icon: 'database' },
+    { key: 'statements', label: 'Evidence',       icon: 'bank' },
     { key: 'prompts',    label: 'Prompt manager', icon: 'prompt' },
     ...(showSettings
       ? [{ key: 'settings' as const, label: 'Settings', icon: 'settings' as NavIconName }]
@@ -198,7 +198,7 @@ export default function SideNav({
           }}
         >
           <span style={{ fontSize: 14, lineHeight: 1 }}>＋</span>
-          Evaluate a new KER
+          New KER assessment
         </button>
         {onOpenAop && (
           <button

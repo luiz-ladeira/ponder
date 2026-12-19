@@ -55,7 +55,7 @@ interface Props {
   record: AopEvaluationRecord
   /** The record the server returned after a placement was persisted. */
   onRecordChange: (record: AopEvaluationRecord) => void
-  /** Open one relationship in the unmodified KER evaluation panel. */
+  /** Open one relationship in the KER workspace. */
   onOpenKer: (kerId: string) => void
   /** Run the KER engine for one relationship. */
   onEvaluateKer: (kerId: string) => void

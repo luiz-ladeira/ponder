@@ -189,7 +189,7 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, pro
           The status chips say how far each AOP is and whether it can be exported yet.</>}
         groups={groups} loading={groups === null} error={error}
         filterLabel="Filter AOPs" placeholder="Search AOP number, title, project or status"
-        countTestId="aop-row-count" rowTestId="aop-row"
+        storeKey="aop" countTestId="aop-row-count" rowTestId="aop-row"
         emptyText={'No AOP has been assembled in a project you can open. Use \u201CAssemble an AOP\u201D inside a project; it will appear here with its progress and export readiness.'} />
       {editing && (
         <ItemProjectsModal kind="aop_eval" itemId={editing.id}

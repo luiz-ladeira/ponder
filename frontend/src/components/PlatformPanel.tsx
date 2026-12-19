@@ -12,7 +12,7 @@ import { useDialog } from './useDialog'
  * unfinished.
  *
  * The accounts entry used to say the admin console was out of scope and that
- * PonderDB had no tenancy column. Both were true when written and neither is
+ * the database had no tenancy column. Both were true when written and neither is
  * now, which is the failure mode of a status screen: it has to be corrected
  * when the thing it describes changes, or it quietly becomes the least
  * trustworthy page in the app.

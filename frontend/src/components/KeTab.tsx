@@ -3,7 +3,7 @@
  *
  * A reader sees the key events assessed in projects they belong to (a platform
  * administrator, every project). One row is one key event, with its latest
- * assessment. Opening a row shows the AOP-Wiki KE page's fields, in the
+ * assessment. Opening a row shows the AOP-Wiki's page for a key event, with its fields, in the
  * AOP-Wiki order (id, title, level of biological organisation, description,
  * how it is measured), but filled only with what Ponder holds:
  *
@@ -17,10 +17,12 @@
  * Rating words are written out ("High"), so no state is carried by colour.
  */
 import axios from 'axios'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { apiError } from '../session'
 import { aopWikiKeUrl } from '../links'
 import { hashFor, navigate } from '../useHashRoute'
+import { AopRefs } from '../aopLinks'
+import BackLabel from './BackLabel'
 import ItemList, { type ListGroup } from './ItemList'
 import { BTN_LINK } from './ItemActions'
 import ItemProjectsModal from './ItemProjectsModal'
@@ -152,8 +154,8 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
           date: r.created_at ?? '',
           actions: {
             onEdit: r.id && ((isAdmin && projects.length) || r.can_manage) ? () => setEditing(r) : undefined,
-            open: { ariaLabel: `Open key event ${r.ke_id}`, onClick: () => navigate('ke', [r.ke_id]),
-                    title: 'Open this key event' },
+            open: { ariaLabel: `Open KE ${r.ke_id} in its KE workspace`, onClick: () => navigate('ke', [r.ke_id]),
+                    title: 'Open this KE in its KE workspace' },
             pdf: r.id ? `/api/ke-eval/${r.id}/report?format=html` : undefined,
             txt: r.id ? { href: `/api/ke-eval/${r.id}/report?format=md`, name: `${stem}.txt` } : undefined,
             log: r.id ? { href: `/api/ke-eval/${r.id}/session-log`, name: `${stem}-session-log.txt` } : undefined,
@@ -175,7 +177,7 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
           or assembled an AOP that contains it.</>}
         groups={groups} loading={groups === null} error={error}
         filterLabel="Filter key events" placeholder="Search key event number, title, level or project"
-        countTestId="ke-row-count" rowTestId="ke-row"
+        storeKey="ke" countTestId="ke-row-count" rowTestId="ke-row"
         emptyText="No key event in a project you can open. A key event appears here once a project has assessed it, assessed a KER that ends in it, or assembled an AOP that contains it." />
       {editing && (
         <ItemProjectsModal kind="ke_eval" itemId={editing.id}
@@ -190,7 +192,9 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
 }
 
 /** The key event's own page, `#/ke/<ke_id>`: looks the row up, then shows it. */
-export function KePage({ keId, onBack }: { keId: string; onBack: () => void }) {
+export function KePage({ keId, onBack, backLabel = '← All key events' }: {
+  keId: string; onBack: () => void; backLabel?: string
+}) {
   const [row, setRow] = useState<KeRow | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -205,10 +209,10 @@ export function KePage({ keId, onBack }: { keId: string; onBack: () => void }) {
       .catch((e) => { if (live) setError(apiError(e, 'The key event could not be loaded.')) })
     return () => { live = false }
   }, [keId])
-  if (row) return <KeDetailView row={row} onBack={onBack} />
+  if (row) return <KeDetailView row={row} onBack={onBack} backLabel={backLabel} />
   return (
     <div>
-      <button type="button" style={plainBtn} onClick={onBack}>← All key events</button>
+      <button type="button" style={plainBtn} onClick={onBack}><BackLabel text={backLabel} /></button>
       <p role={error ? 'alert' : undefined} style={{ fontSize: 13, color: error ? '#8a2b2b' : MUTED }}>
         {error || 'Loading…'}
       </p>
@@ -216,7 +220,7 @@ export function KePage({ keId, onBack }: { keId: string; onBack: () => void }) {
   )
 }
 
-function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
+function KeDetailView({ row, onBack, backLabel }: { row: KeRow; onBack: () => void; backLabel: string }) {
   const [detail, setDetail] = useState<KeDetail | null>(null)
   const [topics, setTopics] = useState<Record<string, string>>({})
   const [methods, setMethods] = useState<KeMethod[] | null>(null)
@@ -246,21 +250,28 @@ function KeDetailView({ row, onBack }: { row: KeRow; onBack: () => void }) {
   const written = Object.entries(detail?.fields ?? {})
     .filter(([k, v]) => v.text && v.policy !== 'structured_lookup' && v.policy !== 'system'
       && k !== 'how_it_is_measured')
-  const facts: [string, string][] = [
+  const facts: [string, ReactNode][] = [
     ['Identifier', `KE ${row.ke_id}`],
     ['Title', row.title || ''],
     ['Short name', row.short_name || ''],
     ['Level of biological organisation', row.level || ''],
-    ['Part of', partOf(row) === '-' ? '' : partOf(row)],
+    ['Part of', partOf(row) === '-' ? '' : (
+      <>
+        <AopRefs aops={row.aops ?? []} />
+        {(row.aops?.length && row.kers?.length) ? ', ' : ''}
+        {(row.kers ?? []).map((k) => `KER ${k}`).join(', ')}
+      </>
+    )],
   ]
   const ratings = Object.entries(row.ratings ?? {})
   const wikiUrl = aopWikiKeUrl(row.ke_id)
 
   return (
     <div>
-      <button type="button" style={plainBtn} onClick={onBack}>← All key events</button>
+      <button type="button" style={plainBtn} onClick={onBack}><BackLabel text={backLabel} /></button>
       {row.id && <ItemControls kind="ke_eval" id={row.id} onDeleted={onBack} />}
-      <h2 style={{ fontSize: 21, margin: '14px 0 4px', color: INK, letterSpacing: '-0.015em' }}>
+      <div style={{ fontSize: 12, color: MUTED, margin: '14px 0 0' }}>KE workspace</div>
+      <h2 style={{ fontSize: 21, margin: '2px 0 4px', color: INK, letterSpacing: '-0.015em' }}>
         {row.title || `KE ${row.ke_id}`}
       </h2>
       <p style={{ fontSize: 13, color: MUTED, margin: '0 0 16px', lineHeight: 1.6 }}>

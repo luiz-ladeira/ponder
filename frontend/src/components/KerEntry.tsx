@@ -244,7 +244,7 @@ export default function KerEntry({ onJobStarted, onExisting }: Props) {
                 onClick={() => onExisting(e.id)}
                 style={{ fontSize: 13, padding: '0.3rem 0.8rem', borderRadius: 4, background: '#3f464c', color: 'white', border: 'none', cursor: 'pointer' }}
               >
-                View
+                Open
               </button>
             </div>
           ))}

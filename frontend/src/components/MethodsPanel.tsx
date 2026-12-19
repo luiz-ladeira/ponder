@@ -9,9 +9,11 @@
  * The server has cut every quote for this reader, so what is shown and what is
  * exported are the same text. #/console/methods/<public_id> opens a method.
  */
+import BackLabel from './BackLabel'
 import axios from 'axios'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiError } from '../session'
+import { ORIGIN_KEY, readStored } from '../origin'
 import CustomMethodForm, { OriginBadges } from './CustomMethodForm'
 import { useNarrow } from './DatabasePanel'
 import {
@@ -97,7 +99,16 @@ export default function MethodsPanel({ methodId, isAdmin = false, onOpen, onClos
   onOpen: (publicId: string) => void
   onClose: () => void
 }) {
-  if (methodId) return <MethodDetail methodId={methodId} onClose={onClose} />
+  // The way out of a method is the page the app last showed (a console tab or a
+  // project page, kept by App). With none (a pasted link in a new tab) or when it is
+  // the list itself, the list is the way out. The browser history is never used,
+  // so Back cannot leave the app.
+  const back = () => {
+    const from = readStored(ORIGIN_KEY)
+    if (from && from !== window.location.hash && !from.startsWith('#/console/methods')) window.location.hash = from
+    else onClose()
+  }
+  if (methodId) return <MethodDetail methodId={methodId} onClose={back} />
   return <MethodLists onOpen={onOpen} isAdmin={isAdmin} />
 }
 
@@ -329,7 +340,7 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
       .then(onClose)
       .catch((e) => setError(apiError(e, 'The method could not be removed.')))
 
-  const back = <button type="button" style={button} onClick={onClose}>← All methods</button>
+  const back = <button type="button" style={button} onClick={onClose}><BackLabel text="← All methods" /></button>
   if (!data) {
     return <>{back}<p role={error ? 'alert' : undefined}>{error || 'Loading…'}</p></>
   }

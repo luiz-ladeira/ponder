@@ -114,7 +114,7 @@ export interface KerRatings {
 
 export interface AopKerLink {
   ker_id: string
-  /** The KER evaluation this link points at, null until it has been assessed. */
+  /** The KER assessment this link points at, null until it has been assessed. */
   evaluation_id: string | null
   order_index: number
   adjacency: Adjacency

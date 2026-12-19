@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useStoredState } from '../useStoredState'
 import axios from 'axios'
 import AdminEditModal, { ProjectChecklist } from './AdminEditModal'
 import ItemActions from './ItemActions'
@@ -146,13 +147,13 @@ export default function DatabasePanel({
   const narrow = useNarrow()
   const [evals, setEvals] = useState<EvalSummary[]>([])
   const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [view, setView] = useState<'cards' | 'table'>('cards')
+  const [search, setSearch] = useStoredState('ker.search', '')
+  const [view, setView] = useStoredState<'cards' | 'table'>('ker.view', 'cards')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [sortKey, setSortKey] = useState<SortKey | null>(null)
-  const [sortAsc, setSortAsc] = useState(true)
-  const [cardSort, setCardSort] = useState<CardSort>('recent')
-  const [cardAsc, setCardAsc] = useState(false)
+  const [sortKey, setSortKey] = useStoredState<SortKey | null>('ker.sortKey', null)
+  const [sortAsc, setSortAsc] = useStoredState('ker.sortAsc', true)
+  const [cardSort, setCardSort] = useStoredState<CardSort>('ker.cardSort', 'recent')
+  const [cardAsc, setCardAsc] = useStoredState('ker.cardAsc', false)
   const [editing, setEditing] = useState<EvalSummary | null>(null)
   // Card-level editing acts on every version of one relationship.
   const [editingKer, setEditingKer] = useState<string | null>(null)
@@ -236,7 +237,7 @@ export default function DatabasePanel({
   const actionLink = (e: EvalSummary, kerId: string) => (
     <ItemActions
       onEdit={admin ? () => setEditing(e) : undefined}
-      open={{ title: 'Open this evaluation in the app', onClick: () => onOpen(e.id) }}
+      open={{ title: 'Open this KER in its KER workspace', onClick: () => onOpen(e.id) }}
       pdf={`/api/evaluation/${e.id}/report.html`}
       txt={{ href: `/api/evaluation/${e.id}/report`, name: `KER-${kerId}-v${e.version}.txt` }}
       log={{ href: `/api/evaluation/${e.id}/session-log`,

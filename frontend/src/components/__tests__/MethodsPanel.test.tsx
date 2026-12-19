@@ -127,6 +127,8 @@ describe('the Methods tab', () => {
                    controls: 'Vehicle and blank', validation_state: 'Validated' })])
     const onClose = vi.fn()
     const user = userEvent.setup()
+    // A pasted link has no page behind it, so back leads to the list.
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(1)
     render(<MethodsPanel methodId="PM00001A" onOpen={() => undefined} onClose={onClose} />)
     expect(await screen.findByRole('heading', { name: 'hCLAT assay' })).toBeTruthy()
     expect(get).toHaveBeenCalledWith('/api/catalogue/methods/PM00001A')
