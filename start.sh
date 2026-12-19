@@ -17,6 +17,14 @@ cd "$ROOT"
 # an administrator-only act.
 export PONDER_ENABLE_SHARING="${PONDER_ENABLE_SHARING:-1}"
 
+# The key that protects stored provider keys. Pinned to the development key file so it does
+# not depend on whether PONDER_DATA_DIR is set: otherwise data/secret.key (older) wins when
+# the data directory is the default, and keys saved under the other become unreadable.
+# Set PONDER_KEK or PONDER_KEK_FILE yourself to override.
+if [ -z "${PONDER_KEK:-}" ] && [ -z "${PONDER_KEK_FILE:-}" ] && [ -f "$HOME/.config/ponder/kek" ]; then
+  export PONDER_KEK_FILE="$HOME/.config/ponder/kek"
+fi
+
 PORT="${PORT:-8010}"
 VITE_PORT="${VITE_PORT:-5173}"
 VENV="${VENV:-$ROOT/.venv}"
