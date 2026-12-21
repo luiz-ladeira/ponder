@@ -119,17 +119,16 @@ class AopOverrideRequest(BaseModel):
 def make_aop_router(get_store: Callable[[], object],
                     get_snapshot: Callable[[], object],
                     jobs: dict,
-                    run_custom_ker: Callable[..., object] | None = None,
+                    run_ker: Callable[..., object] | None = None,
                     ) -> APIRouter:
     """Build the AOP router over the application's live singletons.
 
-    ``run_custom_ker(job_id, spec) -> evaluation_id | None`` is the application's
-    existing custom-KER pipeline, injected rather than imported: a relationship a
-    user authored inside an AOP is not in the AOP-Wiki snapshot, so
-    ``run_ker_assessment`` cannot resolve it, and it must be assessed by the same
-    pipeline a standalone custom relationship uses. Injected because importing
-    ``backend.api.app`` from here would be circular, and because it lets the
-    authoring tests drive the whole route offline.
+    ``run_ker(job_id, spec) -> evaluation_id | None`` is the application's own
+    ``POST /evaluate`` pipeline, injected rather than imported (importing
+    ``backend.api.app`` from here would be circular, and injection lets the tests
+    drive the whole route offline). ``spec`` is ``{"ker_id": ...}`` for an
+    AOP-Wiki relationship and a custom-relationship spec for one a user authored,
+    so every relationship is assessed exactly as one started from the KER panel.
     """
     router = APIRouter()
 
@@ -628,18 +627,22 @@ def make_aop_router(get_store: Callable[[], object],
                 raise LookupError(
                     f"AOP {record.aop_id} does not contain relationship {ker_id}")
 
+            # Every relationship runs the pipeline POST /evaluate runs, under this
+            # same job id, which is also what makes it cancellable on the same
+            # control. An AOP-Wiki relationship is named by id; a user-authored
+            # one is not in the snapshot, so it is passed as a spec.
+            if run_ker is None:
+                raise RuntimeError(
+                    "No KER pipeline is wired into this router.")
             if link.origin is AuthoredOrigin.USER:
-                # A user-authored relationship is not in the AOP-Wiki snapshot,
-                # so run_ker_assessment cannot resolve it: it goes through the
-                # existing custom-KER pipeline instead, under this same job id,
-                # which is what makes it cancellable on the same control.
-                if run_custom_ker is None:
-                    raise RuntimeError(
-                        "This relationship was authored by a user and needs the "
-                        "custom-relationship pipeline, which is not wired into this "
-                        "router.")
                 spec = orch.custom_ker_spec(record, link)
-                evaluation_id = await run_custom_ker(job_id, spec)
+            else:
+                _, record, link = orch.begin_ker_in_aop(
+                    aop_eval_id, ker_id, store=_store(), progress_cb=progress,
+                    cancel_check=lambda: _cancelled(job_id))
+                spec = {"ker_id": ker_id} if link.status is LinkStatus.RUNNING else None
+            if spec is not None:
+                evaluation_id = await run_ker(job_id, spec)
                 if _cancelled(job_id) or not evaluation_id:
                     record = orch.attach_ker_evaluation(
                         aop_eval_id, ker_id, None, store=_store(),
@@ -648,13 +651,6 @@ def make_aop_router(get_store: Callable[[], object],
                 else:
                     record = orch.attach_ker_evaluation(
                         aop_eval_id, ker_id, str(evaluation_id), store=_store())
-            else:
-                # In a worker thread: the engine makes blocking network and
-                # model calls, which would otherwise stall every other request.
-                record = await asyncio.to_thread(
-                    orch.run_ker_in_aop,
-                    aop_eval_id, ker_id, store=_store(), progress_cb=progress,
-                    cancel_check=lambda: _cancelled(job_id))
 
             link = record.link(ker_id)
             if link is not None and link.status is LinkStatus.CANCELLED:

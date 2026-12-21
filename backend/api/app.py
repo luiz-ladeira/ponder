@@ -199,7 +199,9 @@ async def startup() -> None:
     _store = CausalityStore()
     try:
         from backend.run_usage import sweep_interrupted
-        sweep_interrupted(_store.conn)   # a run left 'running' by a stopped process
+        n = sweep_interrupted(_store.conn)   # a run left 'running' by a stopped process
+        if n:
+            log.warning("%d run(s) were interrupted by the last stop", n)
     except Exception as exc:             # noqa: BLE001 - never fatal to startup
         log.warning("Could not sweep interrupted runs: %s", exc)
     _store.on_session_ended = _on_session_ended
@@ -347,24 +349,26 @@ _admin_router, _projects_router = make_admin(
     _live_store, current_caller, require_admin, public_user, jobs=_jobs)
 app.include_router(_admin_router)
 app.include_router(_projects_router)
-async def _run_custom_ker_for_aop(job_id: str, spec: dict) -> str | None:
-    """Run a user-authored AOP relationship through the existing custom-KER pipeline.
+async def _run_ker_for_aop(job_id: str, spec: dict) -> str | None:
+    """Run one AOP relationship through the ``POST /evaluate`` pipeline.
 
-    AOP lane, round 2. A relationship a user authored inside an AOP is not in the
-    AOP-Wiki snapshot, so ``run_ker_assessment(ker_id)`` cannot resolve it. It is
-    assessed by exactly the pipeline a standalone custom relationship uses — this
-    is a four-line adapter over ``_run_evaluation_job``, not a second pipeline —
-    and the evaluation id it produced is handed back so the AOP link can point at
-    it. Cancellation needs nothing extra here: the job id is the one the AOP
-    route registered, so ``_cancelled(job_id)`` is already true for it.
+    ``spec`` is ``{"ker_id": ...}`` for an AOP-Wiki relationship, or a custom
+    relationship spec for one a user authored. Either way it is the pipeline the
+    KER panel uses, not a second one, and the evaluation id it produced is handed
+    back so the AOP link can point at it. Cancellation needs nothing extra: the
+    job id is the one the AOP route registered, so ``_cancelled(job_id)`` is
+    already true for it.
     """
-    req = KerRequest(custom_ker=CustomKerSpec.model_validate(spec), force_new=True)
+    if "ker_id" in spec:
+        req = KerRequest(ker_id=spec["ker_id"], force_new=True)
+    else:
+        req = KerRequest(custom_ker=CustomKerSpec.model_validate(spec), force_new=True)
     await _run_evaluation_job(job_id, req)
     return _jobs.get(job_id, {}).get("evaluation_id")
 
 
 app.include_router(make_aop_router(lambda: _store, lambda: _snapshot, _jobs,
-                                   run_custom_ker=_run_custom_ker_for_aop))
+                                   run_ker=_run_ker_for_aop))
 # Versioned authored key events and relationships (NA-06) and what a project
 # holds (NA-16). Separate routers for the reason the AOP layer is one: this
 # file carries one line per layer instead of the layer's handlers.

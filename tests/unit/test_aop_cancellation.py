@@ -200,7 +200,7 @@ def _router(store, snapshot, jobs, run_custom_ker=None):
     from backend.api.aop_routes import make_aop_router
 
     return make_aop_router(lambda: store, lambda: snapshot, jobs,
-                           run_custom_ker=run_custom_ker)
+                           run_ker=run_custom_ker)
 
 
 def _job_fn(router, name: str):
@@ -220,13 +220,10 @@ async def test_the_ker_job_reports_cancelled_and_logs_the_marker(
     jobs = {"j1": {"status": "queued", "progress": [], "evaluation_id": None,
                    "aop_eval_id": aop_record.id, "ker_id": "1688",
                    "error": None, "cancelled": True}}
-    router = _router(store, snapshot, jobs)
+    async def pipeline(job_id, spec):
+        raise AssertionError("the pipeline ran past the cancellation")
 
-    def runner(ker_id, progress_cb=None, cancel_check=None, **kwargs):
-        raise_if_cancelled(cancel_check)
-        raise AssertionError("the engine ran past the cancellation")
-
-    monkeypatch.setattr("backend.agent.orchestrator.run_ker_assessment", runner)
+    router = _router(store, snapshot, jobs, run_custom_ker=pipeline)
     await _job_fn(router, "_run_ker_job")("j1", aop_record.id, "1688")
 
     assert jobs["j1"]["status"] == "cancelled"
@@ -396,36 +393,28 @@ def test_run_ker_assessment_stops_between_full_text_fetches(monkeypatch, tmp_pat
     assert not (tmp_path / "out").exists()
 
 
-async def test_the_ker_job_leaves_the_event_loop_free(aop_record, store, snapshot,
-                                                      monkeypatch):
-    """A slow engine call must not stall other requests (the server froze)."""
-    import asyncio
-    import threading
-    import time
+async def test_the_ker_job_runs_an_aopwiki_relationship_through_the_evaluate_pipeline(
+        store, snapshot, aop_record):
+    """An AOP-Wiki relationship is assessed by the pipeline POST /evaluate runs."""
+    from tests.unit.test_aop_layer import _child_record
 
-    jobs = {"j3": {"status": "queued", "progress": [], "evaluation_id": None,
+    link = aop_record.link("1688")
+    seen: dict = {}
+
+    async def run_ker(job_id, spec):
+        seen["spec"] = spec
+        child = _child_record("1688", aop_record.ke(link.upstream_ke_id),
+                              aop_record.ke(link.downstream_ke_id))
+        store.save_evaluation(child)
+        return child.id
+
+    jobs = {"j5": {"status": "queued", "progress": [], "evaluation_id": None,
                    "aop_eval_id": aop_record.id, "ker_id": "1688",
                    "error": None, "cancelled": False}}
-    router = _router(store, snapshot, jobs)
-    ran_in: list[int] = []
+    router = _router(store, snapshot, jobs, run_custom_ker=run_ker)
+    await _job_fn(router, "_run_ker_job")("j5", aop_record.id, "1688")
 
-    def slow_engine(*args, **kwargs):
-        ran_in.append(threading.get_ident())
-        time.sleep(0.5)
-        raise RuntimeError("stop here")
-
-    monkeypatch.setattr("backend.agent.aop_orchestrator.run_ker_in_aop", slow_engine)
-    ticks = 0
-
-    async def ticker():
-        nonlocal ticks
-        while True:
-            await asyncio.sleep(0.05)
-            ticks += 1
-
-    task = asyncio.create_task(ticker())
-    await _job_fn(router, "_run_ker_job")("j3", aop_record.id, "1688")
-    task.cancel()
-
-    assert ran_in and ran_in[0] != threading.get_ident()
-    assert ticks >= 5
+    assert seen["spec"] == {"ker_id": "1688"}
+    assert jobs["j5"]["status"] == "done"
+    done = AopStore(store).get(aop_record.id).link("1688")
+    assert done.status is LinkStatus.DONE and done.evaluation_id
