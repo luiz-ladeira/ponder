@@ -9,7 +9,7 @@
  */
 import BackLabel from './BackLabel'
 import axios from 'axios'
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { apiError, type SessionState } from '../session'
 import { navigate } from '../useHashRoute'
 import { aopReportHref, aopWikiZipHref } from '../aop/api'
@@ -53,11 +53,11 @@ export interface Summary {
 }
 
 type Kind = 'aop' | 'ker' | 'ke'
-type Act = 'run' | 'review' | 'visualise' | 'edit' | 'share'
+type Act = 'run' | 'open' | 'edit' | 'share'
 
 /** Only used to word a tooltip; whether to enable is `row.actions`. */
 const CAP: Record<string, string> = {
-  run: 'assess', review: 'validate', visualise: 'read', edit: 'assess',
+  run: 'assess', open: 'read', edit: 'assess',
   export: 'export', share: 'administer',
 }
 
@@ -169,11 +169,11 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
 
   async function act(name: Act, kind: Kind, row: SummaryRow) {
     // A KE opens its own workspace, never one of the KERs it belongs to.
-    if (kind === 'ke' && (name === 'review' || name === 'visualise')) return navigate('ke', [row.ponder_id])
+    if (kind === 'ke' && name === 'open') return navigate('ke', [row.ponder_id])
     const ev = evalOf(kind, row)
     switch (name) {
       case 'run': return kind === 'aop' ? onOpenAop(row.id) : onNewKer()
-      case 'review': case 'visualise':
+      case 'open':
         return kind === 'aop' ? onOpenAop(row.id) : ev ? onOpenEvaluation(ev) : undefined
       case 'edit': return startEdit(kind, row)
       case 'share': {
@@ -185,6 +185,8 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
 
   /** Why a button is off, or undefined when it is on. */
   function reason(name: string, kind: Kind, row: SummaryRow): string | undefined {
+    // A KER with no assessment has nothing to open, whatever the list says.
+    if (name === 'open' && kind === 'ker' && !evalOf(kind, row)) return 'Not available yet: run an assessment first.'
     if (row.actions.includes(name)) {
       if (name !== 'share') return undefined
       if (row.visibility === 'public') return 'A tool administrator changes a public item.'
@@ -198,13 +200,21 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
 
   const button = (name: Act, label: string, kind: Kind, row: SummaryRow) => {
     const why = reason(name, kind, row)
+    const whyId = why ? whyIdOf(name, kind, row) : undefined
     return (
-      <button key={name} disabled={!!why || (name === 'share' && saving)} title={why}
-        aria-label={`${label} ${row.ponder_id}`}
-        onClick={() => void act(name, kind, row)}
-        style={look({ ...btn, fontSize: 12, padding: '5px 9px' }, !!why)}>{label}</button>
+      <Fragment key={name}>
+        <button disabled={!!why || (name === 'share' && saving)} title={why}
+          aria-label={`${label} ${row.ponder_id}`} aria-describedby={whyId}
+          onClick={() => void act(name, kind, row)}
+          style={look({ ...btn, fontSize: 12, padding: '5px 9px' }, !!why)}>{label}</button>
+        {why && <span id={whyId} style={srOnly}>{why}</span>}
+      </Fragment>
     )
   }
+
+  /** The id of the line that says why an action on this row is off; `title` alone reaches no keyboard or touch user. */
+  const whyIdOf = (name: string, kind: Kind, row: SummaryRow) =>
+    `why-${name}-${kind}-${row.id}-${row.ponder_id}`.replace(/\s/g, '_')
 
   function exportCell(kind: Kind, row: SummaryRow): ReactNode {
     const why = reason('export', kind, row)
@@ -222,8 +232,13 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
                 title: 'Report (HTML, print to PDF)', note: 'Laid out for reading and printing.' }]
       : []
     if (why || items.length === 0) {
-      return <button disabled title={why || 'Nothing to export yet.'} aria-label={`Export ${row.ponder_id}`}
-        style={look({ ...btn, fontSize: 12, padding: '5px 9px' }, true)}>Export</button>
+      const text = why || 'Nothing to export yet.'
+      const whyId = whyIdOf('export', kind, row)
+      return <>
+        <button disabled title={text} aria-label={`Export ${row.ponder_id}`} aria-describedby={whyId}
+          style={look({ ...btn, fontSize: 12, padding: '5px 9px' }, true)}>Export</button>
+        <span id={whyId} style={srOnly}>{text}</span>
+      </>
     }
     return <ExportMenu items={items} />
   }
@@ -267,8 +282,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
                     <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                       {kind !== 'ke' && !row.actions.includes('reassess')
                         && button('run', 'Run assessment', kind, row)}
-                      {kind !== 'ke' && button('review', 'Review', kind, row)}
-                      {button('visualise', 'Visualise', kind, row)}
+                      {button('open', 'Open', kind, row)}
                       {row.origin === 'ponder' && button('edit', 'Edit info', kind, row)}
                       {exportCell(kind, row)}
                       {sharing && button('share', row.visibility === 'platform' ? 'Make private' : 'Share on platform', kind, row)}

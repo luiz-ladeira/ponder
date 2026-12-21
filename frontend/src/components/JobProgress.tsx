@@ -43,7 +43,7 @@ export function isAuthFailure(message: string): boolean {
 // guess would be a claim the code cannot back.
 const WORK_STEPS = STEPS.filter((s) => s.key !== 'done')
 const HEARTBEAT_MS = 60_000
-const NO_RETRY = 'This run was reopened from the Platform menu, so its settings are not known. Start it again with New KER assessment.'
+const NO_RETRY = 'This run was reopened, or the page was reloaded, so its settings are not known. Start it again with New KER assessment.'
 
 type StepStatus = 'pending' | 'active' | 'done' | 'failed'
 
@@ -52,7 +52,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
   /** 1 for the first run, 2+ after a retry — a second failure offers the developer. */
   attempt: number
   onDone: (eid: string) => void
-  /** Absent when the run's settings are not known (reopened from the Platform menu): Retry is then disabled. */
+  /** Absent when the run's settings are not known (reopened from the Platform menu, or the page reloaded): Retry is then disabled. */
   onRetry?: () => Promise<void> | void
   /** Shows the console screen; the link alone changes the address but not the screen. */
   onOpenConsole?: () => void

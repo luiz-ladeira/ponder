@@ -17,6 +17,7 @@ import {
 } from './dash/perfHelpers'
 import { normalise, type PerfPayload, type PerfRange } from './dash/perfTypes'
 import { usePolling } from './dash/usePolling'
+import PageHeading from './PageHeading'
 
 const POLL_MS = 15000
 const INK = '#1f2328'
@@ -145,8 +146,7 @@ export default function PerformanceTab() {
 
   return (
     <div style={{ maxWidth: 1100 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-        <h1 style={{ fontSize: 20, margin: 0, marginRight: 'auto', color: INK }}>Platform health</h1>
+      <PageHeading title="Platform health" actions={<>
         <label style={{ fontSize: 13, color: '#3f464c', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           Period
           <select value={range} onChange={(e) => setRange(e.target.value as PerfRange)}
@@ -159,7 +159,7 @@ export default function PerformanceTab() {
           {lastOk ? `Updated ${clock(lastOk, true)}` : busy ? 'Loading.' : ''}
           {stale && lastOk ? `, stale since ${clock(lastOk)}` : ''}
         </span>
-      </div>
+      </>} />
 
       {error && (
         <div role="alert" style={{ marginBottom: 12, padding: '8px 12px', background: ALERT.critical.bg,

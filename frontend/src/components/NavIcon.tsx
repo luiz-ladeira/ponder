@@ -14,7 +14,7 @@ import type { ReactNode } from 'react'
  */
 export type NavIconName =
   | 'overview' | 'assessment' | 'essentiality' | 'woe' | 'applicability' | 'export'
-  | 'page' | 'database' | 'bank' | 'prompt' | 'settings'
+  | 'page' | 'bank'
 
 const PATHS: Record<NavIconName, ReactNode> = {
   overview: (
@@ -38,18 +38,9 @@ const PATHS: Record<NavIconName, ReactNode> = {
   page: (
     <><path d="M4.2 2.4h5.1l3.1 3.1v8a.7.7 0 0 1-.7.7H4.2a.7.7 0 0 1-.7-.7V3.1a.7.7 0 0 1 .7-.7z"/><path d="M9.2 2.5v3.2h3.1"/><path d="M5.7 8.6h4.6"/><path d="M5.7 11h3.1"/></>
   ),   // the KER page itself — document with text
-  database: (
-    <><ellipse cx="8" cy="4.1" rx="4.6" ry="1.9"/><path d="M3.4 4.1v7.8c0 1.05 2.06 1.9 4.6 1.9s4.6-.85 4.6-1.9V4.1"/><path d="M3.4 8c0 1.05 2.06 1.9 4.6 1.9s4.6-.85 4.6-1.9"/></>
-  ),   // stored evaluations
   bank: (
     <><path d="M8 2.4 2.8 5.1 8 7.8l5.2-2.7L8 2.4z"/><path d="M2.8 8.3 8 11l5.2-2.7"/><path d="M2.8 11 8 13.7l5.2-2.7"/></>
   ),   // stacked evidence — the statement bank
-  prompt: (
-    <><path d="M2.7 4.2a1.2 1.2 0 0 1 1.2-1.2h8.2a1.2 1.2 0 0 1 1.2 1.2v5.5a1.2 1.2 0 0 1-1.2 1.2H6.7l-2.8 2.3v-2.3a1.2 1.2 0 0 1-1.2-1.2V4.2z"/><path d="M5.5 5.9 7.1 7.2 5.5 8.5"/><path d="M8.6 8.7h2.5"/></>
-  ),   // prompt text with a caret
-  settings: (
-    <><path d="M2.9 5.1h10.2"/><path d="M2.9 11.1h10.2"/><circle cx="6.1" cy="5.1" r="1.7"/><circle cx="10.1" cy="11.1" r="1.7"/></>
-  ),   // sliders — session configuration
 }
 
 export default function NavIcon({ name, size = 16 }: { name: NavIconName; size?: number }) {

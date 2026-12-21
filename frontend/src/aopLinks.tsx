@@ -46,6 +46,23 @@ export function aopRecordFor(rows: AopRow[], aopWikiId: string): AopRow | undefi
   return (mine.length ? mine : same).sort((a, b) => b.version - a.version)[0]
 }
 
+/** The project to ask about switching to when this record is not in the active one, else null. */
+export function otherProject(row: AopRow): string | null {
+  const held = row.project_ids ?? (row.project_id ? [row.project_id] : [])
+  return held.length && !held.includes(getActiveProject()) ? held[0] : null
+}
+
+/**
+ * A link click for an AOP in another project is handed to AopSwitch, which asks first.
+ * AopSwitch registers itself here while mounted; with none registered the link just navigates.
+ */
+export interface AopSwitchAsk { id: string; project: string }
+let askSwitch: ((ask: AopSwitchAsk) => void) | null = null
+export function registerAopSwitch(fn: (ask: AopSwitchAsk) => void): () => void {
+  askSwitch = fn
+  return () => { if (askSwitch === fn) askSwitch = null }
+}
+
 /** "AOP 42, AOP 43", each a link to its AOP workspace where one can be opened. */
 export function AopRefs({ aops }: { aops: string[] }) {
   const rows = useAopRows(aops.length > 0)
@@ -56,7 +73,13 @@ export function AopRefs({ aops }: { aops: string[] }) {
         return (
           <span key={a}>
             {i > 0 && ', '}
-            {rec ? <a href={hashFor('aop', [rec.id])} title="Open the AOP workspace">AOP {a}</a> : `AOP ${a}`}
+            {rec ? <a href={hashFor('aop', [rec.id])} title="Open the AOP workspace" onClick={(e) => {
+              const project = otherProject(rec)
+              // A new tab (Ctrl or Shift click) opens the address, which asks for itself.
+              if (!project || !askSwitch || e.ctrlKey || e.metaKey || e.shiftKey) return
+              e.preventDefault()
+              askSwitch({ id: rec.id, project })
+            }}>AOP {a}</a> : `AOP ${a}`}
           </span>
         )
       })}

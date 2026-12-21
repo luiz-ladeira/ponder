@@ -3,7 +3,7 @@
  *
  * What is asserted here:
  *
- * * the Evidence bank notice sits beside the visibility control and in the
+ * * the Evidence notice sits beside the visibility control and in the
  *   project-creation dialog (NP-04's acceptance clause);
  * * the level is written out, so the badge is not colour-only;
  * * `public` is a tool administrator's to set (NP-06), and a component set
@@ -47,8 +47,8 @@ describe('NP-04: what is never private', () => {
       .getByTestId('bank-notice').textContent).toBe(BANK_NOTICE)
   })
 
-  it('names the bank and says a private project still feeds it', () => {
-    expect(BANK_NOTICE).toMatch(/Evidence bank/)
+  it('names Evidence and says a private project still feeds it', () => {
+    expect(BANK_NOTICE).toMatch(/under Evidence/)
     expect(BANK_NOTICE).toMatch(/private project/)
   })
 })

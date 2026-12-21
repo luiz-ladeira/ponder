@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import NavIcon, { type NavIconName } from './NavIcon'
+import ResizeHandle from './ResizeHandle'
 
 export const DEFAULT_NAV_WIDTH = 248
 export const MIN_NAV_WIDTH = 184
@@ -10,24 +11,20 @@ export function clampNavWidth(px: number): number {
   return Math.max(MIN_NAV_WIDTH, Math.min(MAX_NAV_WIDTH, Math.round(px)))
 }
 
-export type AppDestination = 'database' | 'statements' | 'prompts' | 'settings'
-
 export interface NavSection { key: string; label: string; icon: NavIconName }
 export type TocEntry = { group: string } | { key: string; label: string; indent?: boolean }
 
 /**
  * The application's left panel.
  *
- * Top: the assessment sections of the open evaluation, with the KER page
- * expanding into the AOP-Wiki table of contents. Bottom: the places that are not
- * part of an assessment — the stored evaluations, the evidence bank and settings.
- * Those are full pages, not dialogs, so they get nav entries rather than buttons
- * in the header.
+ * The KER workspace's own panel: the assessment sections of the open evaluation,
+ * with the KER page expanding into the AOP-Wiki table of contents, and the two
+ * ways to start work. The console's tabs (KERs, Evidence, Settings and the rest)
+ * are reached from the Menu button, not from here.
  */
 export default function SideNav({
   header, sections, sectionsEnabled = true, activeSection, onSection, toc, onToc,
-  destination, onDestination, onNewKer, onOpenAop, width, onWidthChange,
-  showSettings = true,
+  onNewKer, onOpenAop, width, onWidthChange,
 }: {
   /** The open evaluation, named at the top of the panel. */
   header?: { title: string; subtitle?: string; wikiUrl?: string | null } | null
@@ -38,42 +35,14 @@ export default function SideNav({
   onSection: (key: string) => void
   toc: TocEntry[]
   onToc: (key: string) => void
-  destination: AppDestination | null
-  onDestination: (d: AppDestination) => void
-  /** Start a fresh relationship. Sits above the stored-data destinations. */
+  /** Start a fresh relationship. */
   onNewKer: () => void
   /** Open the AOP workspace: the same relationships, in their pathway. */
   onOpenAop?: () => void
-  /**
-   * Whether to offer the installation Settings screen.
-   *
-   * It writes the shared API keys, the caps and the AOP-Wiki snapshot, so the
-   * endpoint behind it is administrator-only. Listing it for everyone meant a
-   * user could fill the form and be refused on save; their own model and
-   * preset live in the console's Account tab instead.
-   */
-  showSettings?: boolean
   /** Panel width in px (caller-owned so it can be persisted). */
   width: number
   onWidthChange: (px: number) => void
 }) {
-  // Drag-to-resize. Pointer capture on the handle means the drag survives the
-  // pointer leaving the 5 px strip, and no document-level listeners are left behind.
-  const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    const handle = e.currentTarget
-    const x0 = e.clientX
-    const w0 = width
-    handle.setPointerCapture(e.pointerId)
-    const move = (ev: PointerEvent) => onWidthChange(clampNavWidth(w0 + ev.clientX - x0))
-    const up = (ev: PointerEvent) => {
-      handle.releasePointerCapture(ev.pointerId)
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', up)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', up)
-  }
   // The KER page carries the page's own table of contents. Clicking it while it
   // is already open folds it away again rather than doing nothing.
   const [tocOpen, setTocOpen] = useState(true)
@@ -87,21 +56,12 @@ export default function SideNav({
     color: active ? '#1f2328' : '#3f464c', fontWeight: active ? 600 : 400,
   })
 
-  const bottom: { key: AppDestination; label: string; icon: NavIconName }[] = [
-    { key: 'database',   label: 'KERs',           icon: 'database' },
-    { key: 'statements', label: 'Evidence',       icon: 'bank' },
-    { key: 'prompts',    label: 'Prompt manager', icon: 'prompt' },
-    ...(showSettings
-      ? [{ key: 'settings' as const, label: 'Settings', icon: 'settings' as NavIconName }]
-      : []),
-  ]
-
   return (
     <nav style={{
       width, flexShrink: 0, borderRight: '1px solid #e4e5e0', background: '#fcfcfb',
       height: '100%', display: 'flex', flexDirection: 'column',
       padding: '1rem 0.75rem', position: 'relative',
-      boxSizing: 'border-box', overflowX: 'hidden',
+      boxSizing: 'border-box',   // not clipped: the resize handle straddles the right edge
     }}>
       {header && (
         <div style={{
@@ -142,7 +102,7 @@ export default function SideNav({
             >
             <button
               onClick={() => {
-                if (sec.key === 'topics' && activeSection === 'topics' && !destination) {
+                if (sec.key === 'topics' && activeSection === 'topics') {
                   setTocOpen((o) => !o)
                   return
                 }
@@ -151,10 +111,10 @@ export default function SideNav({
               }}
               disabled={!sectionsEnabled}
               style={{
-                ...itemStyle(sectionsEnabled && !destination && activeSection === sec.key),
+                ...itemStyle(sectionsEnabled && activeSection === sec.key),
                 cursor: sectionsEnabled ? 'pointer' : 'default',
                 color: sectionsEnabled
-                  ? (!destination && activeSection === sec.key ? '#1f2328' : '#3f464c')
+                  ? (activeSection === sec.key ? '#1f2328' : '#3f464c')
                   : '#9aa0a6',
               }}
             >
@@ -162,12 +122,12 @@ export default function SideNav({
               <span style={{ flex: 1, minWidth: 0 }}>{sec.label}</span>
               {sec.key === 'topics' && toc.length > 0 && (
                 <span style={{ fontSize: 10, color: '#9aa0a6' }}>
-                  {tocOpen && activeSection === 'topics' && !destination ? '▾' : '▸'}
+                  {tocOpen && activeSection === 'topics' ? '▾' : '▸'}
                 </span>
               )}
             </button>
             </span>
-            {sec.key === 'topics' && sectionsEnabled && !destination && activeSection === 'topics' && tocOpen && toc.length > 0 && (
+            {sec.key === 'topics' && sectionsEnabled && activeSection === 'topics' && tocOpen && toc.length > 0 && (
               <div style={{ margin: '2px 0 6px 8px', borderLeft: '1px solid #e4e5e0', paddingLeft: 8 }}>
                 {toc.map((entry, i) => 'group' in entry ? (
                   <div key={`g${i}`} style={{ fontSize: 11, color: '#6b7178', fontWeight: 600, padding: '7px 6px 3px' }}>
@@ -215,23 +175,10 @@ export default function SideNav({
             Assemble an AOP
           </button>
         )}
-        {bottom.map((b) => (
-          <button key={b.key} onClick={() => onDestination(b.key)} style={itemStyle(destination === b.key)}>
-            <NavIcon name={b.icon} />
-            {b.label}
-          </button>
-        ))}
       </div>
 
-      <div
-        onPointerDown={startDrag}
-        onDoubleClick={() => onWidthChange(DEFAULT_NAV_WIDTH)}
-        title="Drag to resize · double-click to reset"
-        style={{
-          position: 'absolute', top: 0, right: -3, width: 6, height: '100%',
-          cursor: 'col-resize', touchAction: 'none', zIndex: 5,
-        }}
-      />
+      <ResizeHandle width={width} min={MIN_NAV_WIDTH} max={MAX_NAV_WIDTH} initial={DEFAULT_NAV_WIDTH}
+                    label="Resize the workspace menu" onChange={onWidthChange} />
     </nav>
   )
 }

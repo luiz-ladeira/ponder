@@ -564,7 +564,7 @@ def make_aop_router(get_store: Callable[[], object],
         record, outside the public job fields."""
         job = jobs.get(job_id, {})
         started = job.get("started_at")
-        with metered_run(kind, job.get("owner_id"), store=_store(),
+        with metered_run(kind, job.get("owner_id"), store=_store(), run_id=job_id,
                          aop_eval_id=job.get("aop_eval_id"),
                          queue_wait_s=(round(time.time() - started, 2) if started else None),
                          **fields) as meter:

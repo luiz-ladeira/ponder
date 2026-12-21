@@ -10,6 +10,7 @@
  * exported are the same text. #/console/methods/<public_id> opens a method.
  */
 import BackLabel from './BackLabel'
+import PageHeading from './PageHeading'
 import axios from 'axios'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiError } from '../session'
@@ -159,14 +160,13 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
 
   return (
     <>
-      <h2 style={{ margin: '0 0 4px', fontSize: 20 }}>Methods</h2>
-      <p style={{ margin: '0 0 18px', fontSize: 13, color: MUTED, lineHeight: 1.55 }}>
+      <PageHeading title="Methods" sub={<>
         {isAdmin
           ? 'How key events are measured: the whole catalogue, including the methods adapted from Methods2AOP.'
           : 'How the key events of your projects are measured. A key event is listed after a project you belong to has assessed it.'}
         {' '}Each row names its source. This catalogue describes methods. It never rates
         a relationship.
-      </p>
+      </>} />
       {error && <div role="alert" style={{ color: '#8d3621', margin: '8px 0' }}>{error}</div>}
 
       <section aria-labelledby="methods-explorer">

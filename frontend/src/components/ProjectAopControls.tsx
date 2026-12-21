@@ -12,7 +12,7 @@
  *   carries the level and what it means for a reader; a coloured dot would
  *   mean nothing to half of a printed page and to anybody who cannot
  *   distinguish the two colours.
- * * **The Evidence bank notice travels with the control** (NP-04). A project
+ * * **The Evidence notice travels with the control** (NP-04). A project
  *   marked private still contributes its statements to the shared bank, and
  *   the moment to say so is where somebody chooses the level and where they
  *   create the project, not in a page they will read afterwards.
@@ -27,9 +27,9 @@ export type ComponentVisibility = 'inherit' | ProjectVisibility
 
 /** NP-04, in one sentence that every surface uses unchanged. */
 export const BANK_NOTICE =
-  'Statements extracted and validated in this project become shared evidence '
-  + 'in the Evidence bank, visible to all users. The papers and mechanisms a '
-  + 'private project reads therefore become visible through the bank.'
+  'Statements extracted and validated in this project become shared evidence, '
+  + 'visible to all users under Evidence. The papers and mechanisms a '
+  + 'private project reads therefore become visible through Evidence.'
 
 /** The labels NP-01 defines, as the server states them. */
 export const LEVEL_LABEL: Record<ComponentVisibility, string> = {

@@ -139,7 +139,7 @@ describe('NP-04, what is never private', () => {
     renderConsole()
     const notice = await screen.findByTestId(EVIDENCE_BANK_NOTICE_TESTID)
     expect(notice.textContent).toContain('papers a private project reads')
-    expect(notice.textContent).toContain('Evidence bank')
+    expect(notice.textContent).toContain('under Evidence')
   })
 
   it('is shown to a user who cannot create a project either', async () => {

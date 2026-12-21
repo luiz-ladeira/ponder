@@ -811,7 +811,7 @@ def _parse_metadata(h: dict[str, Any], source: str = "search_result") -> Article
 def fetch_metadata_for_pmcids(pmcids: list[str], timeout: int = 60) -> list[ArticleMetadata]:
     """Bibliographic records for PMCIDs the run never searched for.
 
-    A statement reused from the evidence bank carries a PMCID whose paper was
+    A statement reused from Evidence carries a PMCID whose paper was
     retrieved by an EARLIER run, so this run holds no metadata for it and can
     only cite it as "PMC8944900". Europe PMC answers a ``PMCID:`` query for any
     record, so the author and year are one lookup away rather than unknowable.

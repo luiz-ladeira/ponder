@@ -1226,8 +1226,7 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
         return {"ok": True, "visibility": level,
                 "label": vis.LEVEL_LABEL[level],
                 "note": ("Statements extracted and validated in this project "
-                         "are shared through the Evidence bank whatever this "
-                         "is set to.")}
+                         "are shared in Evidence whatever this is set to.")}
 
     def _members_only(request: Request) -> None:
         """404 (the middleware's own body) unless the caller is a real member

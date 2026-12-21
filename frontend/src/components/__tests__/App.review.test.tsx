@@ -4,7 +4,7 @@
  * to the page and sets the tab title.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const state = vi.hoisted(() => ({
   loading: false, token: '', opts: null as Record<string, string> | null,
@@ -66,7 +66,7 @@ describe('the Explorer does not wait for the session', () => {
 describe('an AOP opened by address', () => {
   const row = (id: string, project: string) => ({ id, project_id: project, project_ids: [project] })
 
-  it('a late reply for the AOP the reader left does not switch the project', async () => {
+  it('a late reply for the AOP the reader left does not ask about it', async () => {
     window.location.hash = '#/aop/a'
     render(<App />)
     await waitFor(() => expect(state.aopReplies).toHaveLength(1))
@@ -74,6 +74,10 @@ describe('an AOP opened by address', () => {
     await waitFor(() => expect(state.aopReplies).toHaveLength(2))
     await act(async () => { state.aopReplies[1]([row('b', 'pB')]) })
     await act(async () => { state.aopReplies[0]([row('a', 'pA')]) })
+    // Only the AOP the reader is on asks; the project changes when they agree.
+    expect((await screen.findByRole('dialog')).textContent).toContain('project pB')
+    expect(state.setProject).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: "Switch to pB" }))
     expect(state.setProject).toHaveBeenCalledTimes(1)
     expect(state.setProject).toHaveBeenCalledWith('pB')
   })

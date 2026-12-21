@@ -3,7 +3,7 @@
  * workspace record for its AOP-Wiki number can be opened.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 
 const ROWS = [
   { id: 'old', aop_id: '42', title: 'T', version: 1, n_kers: 1, n_done: 1, project_id: 'p2', project_ids: ['p2'] },
@@ -34,6 +34,12 @@ describe('AOP links', () => {
     expect(link.getAttribute('href')).toBe('#/aop/mine')
     expect(screen.queryByRole('link', { name: 'AOP 99' })).toBeNull()
     expect(container.textContent).toBe('AOP 42, AOP 99')
+  })
+
+  it('a link to an AOP in another project navigates normally when no AopSwitch is mounted', async () => {
+    render(<AopRefs aops={['43']} />)
+    const link = await screen.findByRole('link', { name: 'AOP 43' })
+    expect(fireEvent.click(link)).toBe(true)   // false would mean the click was cancelled and nothing took over
   })
 
   it('the KE workspace shows its AOPs as links', async () => {

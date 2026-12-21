@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import axios from 'axios'
 import { openStream } from '../session'
 
@@ -166,36 +166,32 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
 
   return (
     <div style={embedded
-      ? { height: '100%', overflowY: 'auto', background: 'white' }
+      ? {}
       : {
         minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: 'linear-gradient(135deg, #1f2328 0%, #2b3136 100%)',
       }}>
       <div style={embedded
-        ? { background: 'white', padding: '1.5rem 2rem 3rem', width: '100%', maxWidth: 640 }
+        ? { width: '100%', maxWidth: 640 }
         : {
           background: 'white', borderRadius: 16, padding: '2.5rem',
           width: '100%', maxWidth: 520, boxShadow: '0 24px 64px rgba(0,0,0,0.3)',
         }}>
-        {/* Header row */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '2rem' }}>
+        {/* Header row. In the console the tab's own heading says this. */}
+        {!embedded && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '2rem' }}>
           <div>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#1f2328', marginBottom: 4 }}>
-              {embedded ? 'Settings' : 'Ponder'}
-            </h1>
+            <h1 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#1f2328', marginBottom: 4 }}>Ponder</h1>
             <p style={{ fontSize: 14, color: '#6b7178' }}>
-              {embedded
-                ? 'Model provider, API key and AOP-Wiki snapshot. These settings apply to every user of this installation.'
-                : 'Causal relationship assessment helper for adverse outcome pathways'}
+              Causal relationship assessment helper for adverse outcome pathways
             </p>
           </div>
-          {isReopen && !embedded && (
+          {isReopen && (
             <button onClick={onComplete} style={{
               background: 'none', border: 'none', cursor: 'pointer',
               color: '#9aa0a6', fontSize: 20, lineHeight: 1, padding: '0 4px',
             }} title="Close settings">✕</button>
           )}
-        </div>
+        </div>}
 
         {/* Clickable step indicators */}
         <StepIndicator step={step} onNavigate={setStep}
@@ -375,6 +371,9 @@ function KeysStep({ provider, apiKey, setApiKey, model, setModel,
   capMaxIter: string; setCapMaxIter: (v: string) => void
   recommendedCaps?: { MAX_ARTICLES: number; MAX_FULL_TEXT: number; MAX_STMTS_PER_KEY: number; MAX_ITER: number } | undefined
 }) {
+  // Focus the key field once, without scrolling the window (the top bar must stay in view).
+  const keyInput = useRef<HTMLInputElement>(null)
+  useEffect(() => { keyInput.current?.focus({ preventScroll: true }) }, [])
   return (
     <div>
       <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>API Keys</h2>
@@ -396,7 +395,7 @@ function KeysStep({ provider, apiKey, setApiKey, model, setModel,
         onKeyDown={(e) => e.key === 'Enter' && onSave()}
         placeholder={keyAlreadySet ? '(saved — enter new key to replace)' : PROVIDERS[provider].keyPlaceholder}
         style={inputStyle}
-        autoFocus
+        ref={keyInput}
       />
 
       <label style={{ ...labelStyle, marginTop: '1rem' }}>Model</label>

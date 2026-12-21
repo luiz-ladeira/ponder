@@ -18,7 +18,7 @@ import { parseHash, hashFor } from '../../useHashRoute'
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
 const patch = axios.patch as unknown as ReturnType<typeof vi.fn>
 
-const ALL = ['run', 'reassess', 'review', 'annotate', 'override', 'visualise', 'edit', 'export', 'share']  // the server's own list
+const ALL = ['run', 'reassess', 'open', 'annotate', 'override', 'edit', 'export', 'share']  // the server's own list
 
 function row(over: Partial<SummaryRow>): SummaryRow {
   return { id: 'r1', ponder_id: '42', origin: 'aopwiki', title: 'A title', visibility: 'private',
@@ -38,7 +38,7 @@ function summary(over: Partial<Summary> = {}): Summary {
         actions: ALL.filter((a) => a !== 'run') }),
       row({ id: 'ev2', ponder_id: 'custom:old', origin: 'ponder', title: 'Old custom', actions: ['read'] }),
     ],
-    kes: [row({ id: '99', ponder_id: '99', title: 'A KE', actions: ['annotate', 'visualise', 'share'],
+    kes: [row({ id: '99', ponder_id: '99', title: 'A KE', actions: ['annotate', 'open', 'share'],
       from_kers: [{ evaluation_id: 'ev1', ker_id: 'uker:abc' }], last_run: '2026-12-02T00:00:00' })],
     ...over,
   }
@@ -63,6 +63,31 @@ function mount(s: Summary, sess = session(), extra: Record<string, unknown> = {}
 
 const post = axios.post as unknown as ReturnType<typeof vi.fn>
 beforeEach(() => { get.mockReset(); patch.mockReset(); post.mockReset() })
+
+describe('one Open action per row', () => {
+  it('replaces Review and Visualise, once on every row', async () => {
+    mount(summary())
+    await screen.findByRole('heading', { name: 'Liver study' })
+    expect(screen.queryByRole('button', { name: /^(Review|Visualise) / })).toBeNull()
+    for (const id of ['row-aop', 'row-ke']) expect(within(screen.getByTestId(id)).getAllByRole('button', { name: /^Open / })).toHaveLength(1)
+    for (const r of screen.getAllByTestId('row-ker')) expect(within(r).getAllByRole('button', { name: /^Open / })).toHaveLength(1)
+  })
+
+  it('is disabled, with the reason, on a KER whose server list allows it but has no assessment', async () => {
+    const s = summary()
+    s.kers = [row({ id: '', ponder_id: '7', actions: ['open'] })]
+    mount(s)
+    await screen.findByRole('heading', { name: 'Liver study' })
+    const open = within(screen.getByTestId('row-ker')).getByRole('button', { name: /^Open / }) as HTMLButtonElement
+    expect(open.disabled).toBe(true)
+    expect(open.title).toMatch(/run an assessment first/i)
+    // The reason is text in the page, named by the button, not the tooltip alone.
+    const why = document.getElementById(open.getAttribute('aria-describedby') ?? '')
+    expect(why?.textContent).toMatch(/run an assessment first/i)
+    const exp = within(screen.getByTestId('row-ker')).getByRole('button', { name: /^Export / }) as HTMLButtonElement
+    expect(document.getElementById(exp.getAttribute('aria-describedby') ?? '')?.textContent).toBeTruthy()
+  })
+})
 
 describe('actions the project page no longer has', () => {
   it('offers neither Annotate nor Reassess, even where the server lists them', async () => {
@@ -151,16 +176,16 @@ describe('the project console page', () => {
     mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
     const [, legacy] = screen.getAllByTestId('row-ker')
-    const review = within(legacy).getByRole('button', { name: /^Review / }) as HTMLButtonElement
-    expect(review.disabled).toBe(true)
-    expect(review.title).toMatch(/run an assessment first/i)
+    const open = within(legacy).getByRole('button', { name: /^Open / }) as HTMLButtonElement
+    expect(open.disabled).toBe(true)
+    expect(open.title).toMatch(/run an assessment first/i)
     const aop = screen.getByTestId('row-aop')
-    expect((within(aop).getByRole('button', { name: /^Review / }) as HTMLButtonElement).disabled).toBe(false)
+    expect((within(aop).getByRole('button', { name: /^Open / }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('words the tooltip by the right the caller lacks', async () => {
     const s = summary({ rights: 'read_only', is_owner: false, capabilities: ['read', 'export'] })
-    s.aops = [row({ actions: ['visualise', 'export'] })]
+    s.aops = [row({ actions: ['open', 'export'] })]
     s.kers = []; s.kes = []
     mount(s)
     await screen.findByRole('heading', { name: 'Liver study' })
@@ -210,9 +235,9 @@ describe('the project console page', () => {
   it('deep-links the row actions and the project flows', async () => {
     const cb = mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
-    await userEvent.click(within(screen.getByTestId('row-aop')).getByRole('button', { name: /^Visualise / }))
+    await userEvent.click(within(screen.getByTestId('row-aop')).getByRole('button', { name: /^Open / }))
     expect(cb.onOpenAop).toHaveBeenCalledWith('aop-e1')
-    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: /^Review / }))
+    await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: /^Open / }))
     expect(cb.onOpenEvaluation).toHaveBeenCalledWith('ev1')
     await userEvent.click(screen.getByRole('button', { name: 'New KER assessment' }))
     await userEvent.click(screen.getByRole('button', { name: 'Assemble an AOP' }))
@@ -236,7 +261,7 @@ describe('a key event row', () => {
     window.location.hash = '#/project/p1'
     const cb = mount(summary())
     await screen.findByRole('heading', { name: 'Liver study' })
-    await userEvent.click(within(screen.getByTestId('row-ke')).getByRole('button', { name: /^Visualise / }))
+    await userEvent.click(within(screen.getByTestId('row-ke')).getByRole('button', { name: /^Open / }))
     expect(parseHash(window.location.hash)).toEqual({ route: 'ke', params: ['99'] })
     expect(cb.onOpenEvaluation).not.toHaveBeenCalled()
   })

@@ -109,10 +109,10 @@ def test_actions_follow_the_rights_matrix(world):
     _ker(world, 1)
     acts = {who: set(_summary(world, who).json()["kers"][0]["actions"])
             for who in ("owner", "curator", "reader")}
-    assert {"reassess", "review", "annotate", "override", "visualise", "export",
+    assert {"reassess", "annotate", "override", "open", "export",
             "share"} <= acts["owner"]
-    assert acts["curator"] == {"review", "annotate", "visualise", "export"}
-    assert acts["reader"] == {"visualise", "export"}
+    assert acts["curator"] == {"annotate", "open", "export"}
+    assert acts["reader"] == {"open", "export"}
 
 
 def test_custom_items_show_origin_ponder_and_private(world):
@@ -133,7 +133,7 @@ def test_non_member_gets_404_and_platform_reader_only_reads(world):
     world["store"].conn.execute(
         "UPDATE projects SET visibility='platform' WHERE id=?", [pid])
     body = _summary(world, "outsider").json()
-    assert set(body["kers"][0]["actions"]) <= {"visualise", "export"}
+    assert set(body["kers"][0]["actions"]) <= {"open", "export"}
     assert body["project"]["owner_id"] is None and body["rights"] is None
 
 
@@ -148,7 +148,7 @@ def test_public_demo_is_anonymised(world):
     assert PII_NAME not in r.text
     body = r.json()
     assert body["project"].get("owner_id") is None
-    assert set(body["kers"][0]["actions"]) <= {"visualise", "export"}
+    assert set(body["kers"][0]["actions"]) <= {"open", "export"}
     # A write is still refused to a non-member of a public project.
     assert world["c"].patch(f"/projects/{pid}", headers=world["outsider"],
                             json={"name": "x"}).status_code in (403, 404)

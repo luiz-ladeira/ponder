@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
+import PageHeading from './PageHeading'
 import { paperUrl } from '../links'
 import { RejectPicker, type VoteSummary } from './RejectReason'
 import StatementCard, { DESIGN_PENDING, KeyedQuote, chipHint, designChips, stanceChip, type PaperRow } from './StatementCard'
@@ -226,11 +227,14 @@ export default function StatementsDatabasePanel({
   onClose,
   embedded = false,
   onOpenEvaluation,
+  above,
 }: {
   onClose: () => void
   /** Render as a full page inside the app shell instead of a modal overlay. */
   embedded?: boolean
   onOpenEvaluation?: (evalId: string) => void
+  /** Shown under the heading, before the statements (the console's review queues). */
+  above?: React.ReactNode
 }) {
   const [rows, setRows] = useState<BankStatement[]>([])
   const [stats, setStats] = useState<BankStats | null>(null)
@@ -340,7 +344,7 @@ export default function StatementsDatabasePanel({
 
   return (
     <div style={embedded
-      ? { height: '100%', overflowY: 'auto', padding: '1.5rem', background: 'white' }
+      ? {}
       : {
         position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.5)',
         display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
@@ -358,10 +362,7 @@ export default function StatementsDatabasePanel({
           borderRadius: 6, padding: '4px 12px', cursor: 'pointer', fontSize: 13, color: '#4b5157',
         }}>✕ Close</button>}
 
-        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>
-          Evidence
-        </h2>
-        <p style={{ fontSize: 13, color: '#5a6168', marginBottom: 12 }}>
+        <PageHeading title="Evidence" sub={<>
           Statements: the shared bank. Grounded statements reused across assessments by mechanism similarity (validated
           preferred). {stats && (
             <>
@@ -369,7 +370,8 @@ export default function StatementsDatabasePanel({
               {' · '}<b>{stats.unvalidated}</b> unvalidated · {stats.distinct_kers} relationship{stats.distinct_kers === 1 ? '' : 's'}.
             </>
           )}
-        </p>
+        </>} />
+        {above}
 
         {/* Statements stored before the code scheme existed carry no code. The
             backfill rewrites stored rows, so it is an explicit action rather than

@@ -1385,8 +1385,31 @@ async def get_job(job_id: str, request: Request):
     Returning the record whole handed that key to anyone who could reach the
     route; it is now never serialised, by construction rather than by
     remembering to delete it.
+
+    A job the registry no longer holds (the server restarted) is answered from
+    its run_usage row, whose run_id is the job id, so a run's address keeps
+    working. Same owner rule and same 404 as a live job.
     """
-    return _job_view(_owned_job(_jobs, job_id, request))
+    if job_id in _jobs:
+        return _job_view(_owned_job(_jobs, job_id, request))
+    # Only the kinds metered under a job id (_metered_job, aop_routes._metered).
+    # query_preview and catalogue_extract are metered inside one request, not a
+    # job, and ke_evaluation is not metered under a job id, so their run_id is
+    # no job's id and a job address must never resolve to one of them.
+    row = _store.conn.execute(
+        "SELECT user_id, status, kind, evaluation_id, aop_eval_id, ker_id, epoch(started_at) "
+        "FROM run_usage WHERE run_id=? AND kind IN ('ker_evaluation','reassess','aop_derive')",
+        [job_id]).fetchone()
+    caller = getattr(request.state, "caller", None)
+    if (row is None or caller is None or not row[0]
+            or (row[0] != caller.user_id and not getattr(caller, "is_admin", False))):
+        raise HTTPException(404, "Job not found")
+    _, status, kind, evaluation_id, aop_eval_id, ker_id, started = row
+    if kind == "ker_evaluation":           # the live registry's names for it
+        kind = "aop_ker" if aop_eval_id else "ker"
+    return {"status": status, "evaluation_id": evaluation_id,
+            "aop_eval_id": aop_eval_id, "ker_id": ker_id, "kind": kind,
+            "started_at": started}
 
 
 @app.get("/evaluation/{eval_id}")
@@ -4165,7 +4188,8 @@ async def _metered_job(job_id: str, kind: str, body, **fields) -> None:
     from backend.run_usage import metered_run
     job = _jobs.get(job_id, {})
     started = job.get("started_at")
-    with metered_run(kind, job.get("owner_id"), store=_store,
+    # run_id is the job id, so GET /jobs/{id} still finds the run after a restart.
+    with metered_run(kind, job.get("owner_id"), store=_store, run_id=job_id,
                      aop_eval_id=job.get("aop_eval_id"),
                      queue_wait_s=(round(time.time() - started, 2) if started else None),
                      **fields) as meter:

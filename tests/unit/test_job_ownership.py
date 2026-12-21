@@ -278,3 +278,109 @@ def test_a_cancelled_reassessment_keeps_the_old_duration(world, monkeypatch):
     rec.duration_seconds = 500.0
     world["app"]._store.save_evaluation(rec)
     assert _reassess(world, monkeypatch, "EV-E", cancel=True) == 500.0
+
+
+# ── a run's address survives a restart (#/run/<job id>) ──────────────────────
+
+def _finished_then_restarted(world, monkeypatch):
+    """One's reassessment runs to the end; then the in-memory registry is lost."""
+    import asyncio
+
+    import backend.assessment as assessment
+    from tests.unit.test_statement_bank import _record
+    app = world["app"]
+    app._store.save_evaluation(_record("EV-R", "1688"))
+    monkeypatch.setattr(assessment, "derive_ratings", lambda record, **_k: None)
+    monkeypatch.setattr(assessment, "run_topics", lambda record, **_k: None)
+    app._jobs["R1"] = {"status": "queued", "progress": [], "error": None,
+                       "cancelled": False, "evaluation_id": "EV-R",
+                       "owner_id": world["one_id"]}
+    asyncio.run(app._run_reassess_job("R1", "EV-R"))
+    assert app._jobs["R1"]["status"] == "done"
+    eval_id = app._jobs["R1"]["evaluation_id"]
+    app._jobs.clear()                       # the server restarted
+    return "R1", eval_id
+
+
+def test_the_run_is_stored_under_its_job_id(world, monkeypatch):
+    jid, _ = _finished_then_restarted(world, monkeypatch)
+    rows = world["app"]._store.conn.execute(
+        "SELECT run_id, status FROM run_usage WHERE user_id=?",
+        [world["one_id"]]).fetchall()
+    assert rows == [(jid, "done")]
+
+
+def test_a_finished_job_is_found_after_a_restart_by_its_owner(world, monkeypatch):
+    jid, eval_id = _finished_then_restarted(world, monkeypatch)
+    for who in ("one", "admin"):
+        r = world["c"].get(f"/jobs/{jid}", headers=world[who])
+        assert r.status_code == 200, (who, r.text)
+        body = r.json()
+        assert body["status"] == "done" and body["evaluation_id"] == eval_id
+        assert body["kind"] == "reassess"
+        assert set(body) <= set(world["app"]._JOB_PUBLIC_FIELDS)
+
+
+def test_a_remembered_job_is_the_same_404_to_anyone_else(world, monkeypatch):
+    jid, _ = _finished_then_restarted(world, monkeypatch)
+    c = world["c"]
+    theirs = c.get(f"/jobs/{jid}", headers=world["two"])
+    invented = c.get("/jobs/never-was", headers=world["one"])
+    assert theirs.status_code == invented.status_code == 404
+    assert theirs.json() == invented.json()
+    # Only the status read remembers it: there is nothing left to stream or stop.
+    assert c.post(f"/jobs/{jid}/cancel", headers=world["one"]).status_code == 404
+    assert c.get(f"/jobs/{jid}/stream", headers=world["one"]).status_code == 404
+
+
+STARTED = "2026-12-01 12:00:00+00"
+STARTED_EPOCH = 1796126400.0      # the same instant in epoch seconds
+
+
+def _stored_run(world, run_id, *, user_id="one", kind="reassess", status="done",
+                evaluation_id=None, aop_eval_id=None, ker_id=None):
+    """A run_usage row for a job the registry no longer holds."""
+    world["app"]._store.conn.execute(
+        "INSERT INTO run_usage (run_id, kind, user_id, evaluation_id, aop_eval_id, "
+        "ker_id, status, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [run_id, kind, world["one_id"] if user_id == "one" else user_id,
+         evaluation_id, aop_eval_id, ker_id, status, STARTED])
+    return run_id
+
+
+def _remembered(world, run_id, who="one"):
+    r = world["c"].get(f"/jobs/{run_id}", headers=world[who])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_an_erased_owners_run_is_404_even_to_an_admin(world):
+    jid = _stored_run(world, "R-ERASED", user_id=None)
+    assert world["c"].get(f"/jobs/{jid}", headers=world["admin"]).status_code == 404
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_an_unfinished_run_keeps_its_status_and_has_no_assessment(world, status):
+    body = _remembered(world, _stored_run(world, "R-" + status, status=status))
+    assert body["status"] == status and body["evaluation_id"] is None
+
+
+def test_an_aop_derive_run_keeps_its_kind_and_aop(world):
+    body = _remembered(world, _stored_run(world, "R-D", kind="aop_derive",
+                                          aop_eval_id="AOPE-1"))
+    assert body["kind"] == "aop_derive" and body["aop_eval_id"] == "AOPE-1"
+
+
+def test_a_ker_evaluation_run_takes_the_registry_kind(world):
+    alone = _remembered(world, _stored_run(world, "R-K", kind="ker_evaluation",
+                                           ker_id="KER-1"))
+    in_aop = _remembered(world, _stored_run(world, "R-AK", kind="ker_evaluation",
+                                            ker_id="KER-1", aop_eval_id="AOPE-1"))
+    assert alone["kind"] == "ker" and alone["aop_eval_id"] is None
+    assert in_aop["kind"] == "aop_ker" and in_aop["aop_eval_id"] == "AOPE-1"
+
+
+def test_started_at_is_epoch_seconds(world):
+    started = _remembered(world, _stored_run(world, "R-T"))["started_at"]
+    assert isinstance(started, (int, float))
+    assert started == pytest.approx(STARTED_EPOCH, abs=1)

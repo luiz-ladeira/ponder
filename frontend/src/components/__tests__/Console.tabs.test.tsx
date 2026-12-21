@@ -80,11 +80,11 @@ describe('the left panel', () => {
   it('lists the tabs in the owner\'s order, and Platform health, Users and Rights for an administrator only', () => {
     const { unmount } = render(<Console session={session(ADMIN)} onOpenProject={() => undefined}
                                         onOpenEvaluation={() => undefined} />)
-    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Users', 'Rights', 'Platform health'])
+    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Prompt manager', 'Users', 'Rights', 'Platform health'])
     unmount()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
-    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings'])
+    expect(names()).toEqual(['Projects', 'KERs', 'KEs', 'AOPs', 'Evidence', 'Methods', 'Account', 'Settings', 'Prompt manager'])
   })
 
   it('gives the abbreviations their full names on hover', () => {
@@ -262,28 +262,41 @@ describe('the key event page', () => {
   })
 })
 
-describe('links to the library views (site map, finding 9)', () => {
-  it('the KERs, Evidence and Settings tabs link their library views, named as the tabs are', async () => {
+describe('the Prompt manager tab', () => {
+  it.each([['a member', MEMBER], ['an administrator', ADMIN]])(
+    'is in the console for %s: prompts are read-only for everyone, with no edit control', async (_who, who) => {
+      const user = userEvent.setup()
+      const base = get.getMockImplementation()!
+      get.mockImplementation((url: string) => url === '/api/prompts' ? Promise.resolve({ data: [
+        { prompt_id: 'p-1', title: 'Query builder', phase: 'retrieval', purpose: 'Builds queries.',
+          builder: 'build_q', topics: [], editable: false }] }) : base(url))
+      render(<Console session={session(who)} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
+      await user.click(within(screen.getByRole('navigation', { name: 'Console sections' }))
+        .getByRole('button', { name: 'Prompt manager' }))
+      expect(window.location.hash).toBe('#/console/prompts')
+      expect(await screen.findByText('Query builder')).toBeTruthy()
+      expect(screen.getByText(/read-only for everyone/)).toBeTruthy()
+      expect(screen.getByText(/search query is edited when you start a KER assessment/)).toBeTruthy()
+      expect(screen.getByText('locked rubric')).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: /show prompt text/i }))
+      expect(screen.queryByRole('textbox')).toBeNull()
+      expect(screen.queryByRole('button', { name: /edit|save|change|delete|reset/i })).toBeNull()
+    })
+})
+
+describe('the Settings tab', () => {
+  it('"Return to app" at the end of the installation setup leaves for the Projects tab', async () => {
     const user = userEvent.setup()
-    const open = vi.fn()
     const base = get.getMockImplementation()!
-    const lists = ['/api/statements', '/api/claim-links/queue']
-    const stats = { total: 0, validated: 0, unvalidated: 0, rejected: 0, distinct_kers: 0 }
-    get.mockImplementation((url: string) => url === '/api/statements/stats' ? Promise.resolve({ data: stats })
-      : url === '/api/admin/papers/review' ? Promise.resolve({ data: { papers: [] } })
-      : lists.includes(url) ? Promise.resolve({ data: [] }) : base(url))
-    render(<Console session={session()} onOpenProject={() => undefined} onOpenEvaluation={() => undefined}
-                    onOpenLibrary={open} />)
-    await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'KERs' }))
-    await user.click(await screen.findByRole('button', { name: /KERs library view/ }))
-    expect(open).toHaveBeenLastCalledWith('database')
-    await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'Evidence' }))
-    await user.click(await screen.findByRole('button', { name: /Evidence library view/ }))
-    expect(open).toHaveBeenLastCalledWith('statements')
+    get.mockImplementation((url: string) => url === '/api/settings/status'
+      ? Promise.resolve({ data: { ncbi_api_key_set: false, aopwiki_snapshot_exists: true,
+          aopwiki_snapshot_size_mb: 1, aopwiki_snapshot_mtime: null, aopwiki_snapshot_release: null,
+          is_configured: true, anthropic_api_key_set: true } }) : base(url))
+    render(<Console session={session(ADMIN)} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
     await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'Settings' }))
-    await user.click(await screen.findByRole('button', { name: /Settings: installation setup/ }))
-    expect(open).toHaveBeenLastCalledWith('settings')
-    await user.click(screen.getByRole('button', { name: /Prompt manager/ }))
-    expect(open).toHaveBeenLastCalledWith('prompts')
+    await user.click(await screen.findByTitle('Go to AOP-Wiki'))
+    await user.click(await screen.findByRole('button', { name: /Continue/ }))
+    await user.click(await screen.findByRole('button', { name: /Return to app/ }))
+    expect(window.location.hash).toBe('#/console/projects')
   })
 })

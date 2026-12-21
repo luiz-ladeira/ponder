@@ -38,9 +38,11 @@ QUERY_BUDGET = {"aops": 2, "items": 4, "summary": 7}
 
 #: The capability each console action needs. The matrix in force decides who
 #: holds the capability; nothing here restates a rule about rights levels.
+#: ``open`` is the one way into an item's page (it replaced Review and
+#: Visualise); what may be done inside is decided by each route's own right.
 ACTION_CAPABILITY = {
-    "run": "assess", "reassess": "assess", "review": "validate",
-    "annotate": "validate", "override": "assess", "visualise": "read", "edit": "assess",
+    "run": "assess", "reassess": "assess", "annotate": "validate",
+    "override": "assess", "open": "read", "edit": "assess",
     "export": "export", "share": "administer",
 }
 
@@ -85,10 +87,10 @@ def _actions(caps: set[str], *, kind: str, origin: str, assessed: bool,
     if kind != "ke":                  # a KE is read through its KER assessments
         want.append("reassess" if assessed else "run")
     if assessed:
-        want += ["review", "annotate"]
+        want.append("annotate")
         if kind != "ke":              # a KE carries no rating to override
             want.append("override")
-    want.append("visualise")
+    want.append("open")
     if origin == "ponder":
         want.append("edit")
     if exportable:

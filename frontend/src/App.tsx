@@ -17,16 +17,13 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
 import KerEntry from './components/KerEntry'
 import EvaluationPanel, { SECTIONS, KER_PAGE_TOC, TOPIC_LABELS, type Section } from './components/EvaluationPanel'
 import EvidencePanel, { AnchorsProvider, clampEvidenceWidth, useAnchors } from './components/EvidencePanel'
-import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry, type AppDestination } from './components/SideNav'
-import PromptManagerPanel from './components/PromptManagerPanel'
+import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry } from './components/SideNav'
 import SetupWizard from './components/SetupWizard'
 import KeyStep from './components/KeyStep'
 import AboutPanel from './components/AboutPanel'
 import LandingPage from './components/LandingPage'
 import ExplorerPage from './components/ExplorerPage'
-import { hashFor, parseHash, useHashRoute, type Route } from './useHashRoute'
-import DatabasePanel from './components/DatabasePanel'
-import StatementsDatabasePanel from './components/StatementsDatabasePanel'
+import { hashFor, legacyTab, parseHash, useHashRoute, type Route } from './useHashRoute'
 import Footer from './components/Footer'
 import Console from './components/Console'
 import ConsoleMenu from './components/ConsoleMenu'
@@ -34,14 +31,15 @@ import ItemControls from './components/ItemControls'
 import { KePage } from './components/KeTab'
 import ProjectConsole from './components/ProjectConsole'
 import ProjectSettings from './components/ProjectSettings'
-import JobProgress from './components/JobProgress'
+import RunPage from './components/RunPage'
+import AopSwitch from './components/AopSwitch'
 import AopWorkspace from './components/aop/AopWorkspace'
 import { guardedStart } from './sources'
 import { srOnly } from './components/ExportMenu'
 import BackLabel from './components/BackLabel'
 import PlatformStatus, { type PlatformJob } from './components/PlatformStatus'
 import AccountMenu from './components/AccountMenu'
-import { useSession, apiError, getActiveProject, getToken } from './session'
+import { useSession, apiError, getToken, type SessionState } from './session'
 import { APP_NAME } from './appInfo'
 import { ORIGIN_KEY, FROM_KEY, readStored, writeStored } from './origin'
 import styles from './app.module.css'
@@ -53,15 +51,16 @@ const PROBE_MAX_RETRIES = 4
 // assessment app proper only opens once a project has been chosen, which is
 // why 'landing' is gone: the console IS the landing place for a signed-in
 // user, and the public page is a separate screen entirely.
-type View = 'loading' | 'console' | 'entry' | 'job' | 'evaluation' | 'database' | 'statements' | 'prompts' | 'settings'
+type View = 'loading' | 'console' | 'entry' | 'job' | 'evaluation'
 
 /**
  * The screen an address stands for, or null when the address does not decide it
  * (a project or key event page draws itself from the route alone). `#/ker` with
- * no id is the KER entry; with an id, that KER workspace.
+ * no id is the KER entry; with an id, that KER workspace. `#/run/<id>` is a run's progress.
  */
 function viewFor(route: Route, params: string[]): View | null {
   if (route === 'ker') return params[0] ? 'evaluation' : 'entry'
+  if (route === 'run') return params[0] ? 'job' : 'console'
   if (route === 'aop') return 'entry'
   if (route === 'ke' || route === 'project') return null
   return 'console'
@@ -84,7 +83,7 @@ function originLabel(key = ORIGIN_KEY): string {
 
 const SCREEN_TITLES: Record<Route, string> = {
   landing: 'Welcome', ker: 'KER workspace', explorer: 'AOP-Wiki explorer', aop: 'AOP workspace',
-  console: 'Console', project: 'Project', ke: 'KE workspace',
+  console: 'Console', project: 'Project', ke: 'KE workspace', run: 'Run progress',
 }
 
 interface SettingsStatus {
@@ -115,6 +114,16 @@ interface SettingsStatus {
 
 export default function App() {
   const session = useSession()
+  // Screens returns early for gates and pages; AopSwitch sits above those returns, on the same session object, so it mounts once.
+  return (
+    <>
+      <Screens session={session} />
+      <AopSwitch session={session} />
+    </>
+  )
+}
+
+function Screens({ session }: { session: SessionState }) {
   const [view, setView] = useState<View>('loading')
   const [route, navigate, routeParams] = useHashRoute()
   const [settingsStatus, setSettingsStatus] = useState<SettingsStatus | null>(null)
@@ -139,11 +148,13 @@ export default function App() {
     localStorage.setItem('ponder.navWidth', String(w))
   }
   const [evalId, setEvalId] = useState<string | null>(null)
-  const [jobId, setJobId] = useState<string | null>(null)
-  // The request body the running job was started from, kept so a failed run can
-  // be retried with the identical settings instead of being re-typed, and the
-  // attempt number, so the second failure can point at the developer.
-  const [jobRequest, setJobRequest] = useState<Record<string, unknown> | null>(null)
+  // The run on screen is the one the address names (#/run/<id>).
+  const runId = route === 'run' ? routeParams[0] || null : null
+  // The request body that run was started from, kept so a failed run can be
+  // retried with the identical settings instead of being re-typed, and the
+  // attempt number, so the second failure can point at the developer. Held
+  // with the job it belongs to: a reload, or another run's address, has none.
+  const [jobRequest, setJobRequest] = useState<{ jobId: string; payload: Record<string, unknown> } | null>(null)
   const [jobAttempt, setJobAttempt] = useState(1)
   const [showAbout, setShowAbout] = useState(false)
   // Set while the key step stands in front of an assessment the user is
@@ -174,8 +185,6 @@ export default function App() {
     if (!next) return
     setView((v) => {
       if (v === 'loading') return v
-      // `#/ker` alone also stands for a run's progress and the library views, which have no address.
-      if (route === 'ker' && !routeParams[0] && v !== 'console' && v !== 'evaluation') return v
       return next
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -188,21 +197,6 @@ export default function App() {
     if (onTab) writeStored(ORIGIN_KEY, window.location.hash)
     if (onTab || (route === 'aop' && routeParams[0])) writeStored(FROM_KEY, window.location.hash)
   }, [route, routeParams])
-
-  // An AOP opened by address (a reload, a link) works in the project that holds it, as opening it from the list does.
-  useEffect(() => {
-    const id = routeParams[0]
-    if (route !== 'aop' || !id) return
-    let live = true   // a late reply for the AOP the reader has left must not switch the project
-    Promise.resolve(axios.get('/api/aops')).then((r) => {
-      if (!live) return
-      const row = (Array.isArray(r?.data) ? r.data : []).find((a: { id: string }) => a.id === id)
-      const held: string[] = row?.project_ids ?? (row?.project_id ? [row.project_id] : [])
-      if (held.length && !held.includes(getActiveProject())) session.setProject(held[0])
-    }).catch(() => { /* the workspace reports a record it cannot read */ })
-    return () => { live = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route, routeParams[0]])
 
   // P-12: the probe used to answer a failure with window.location.reload()
   // after two seconds. A reload re-fires the probe, so a slow or down API made
@@ -252,8 +246,14 @@ export default function App() {
   const explorerBounce = route === 'explorer' && !session.loading && session.signedIn
   useEffect(() => { if (explorerBounce) window.location.replace(hashFor('console')) }, [explorerBounce])
   //  with no id has no project to show: the Projects list.
+  // An old library address (#/database, #/prompts ...) lands on its console tab; Back does not return to it.
+  const legacy = route === 'landing' ? legacyTab(window.location.hash) : null
+  useEffect(() => { if (legacy) window.location.replace(hashFor('console', [legacy])) }, [legacy])
   const noProject = route === 'project' && !routeParams[0]
   useEffect(() => { if (noProject) window.location.replace(hashFor('console', ['projects'])) }, [noProject])
+  // A run address with no job id names nothing: the KERs tab, replacing the entry.
+  const noRun = route === 'run' && !routeParams[0]
+  useEffect(() => { if (noRun) window.location.replace(hashFor('console', ['ker'])) }, [noRun])
   // On a change of screen (not the first load) say where the reader is: the tab title, and focus on the page.
   const screenKey = `${route}/${routeParams[0] ?? ''}`
   const lastScreen = useRef<string | null>(null)
@@ -262,7 +262,7 @@ export default function App() {
     const main = document.querySelector('main')
     if (lastScreen.current !== null && lastScreen.current !== screenKey && main) {
       main.setAttribute('tabindex', '-1')
-      main.focus()
+      main.focus({ preventScroll: true }) // focus must not scroll the top bar out of view
     }
     lastScreen.current = screenKey
   }, [screenKey])
@@ -331,15 +331,16 @@ export default function App() {
 
   const startNewKer = () => void withKeys(() => {
     setEvalId(null)
-    setJobId(null)
     setView('entry')
     navigate('ker')
   })
 
   // The page a finished run leads to: a relationship opens its evaluation, an
   // AOP run opens the AOP workspace, in the project that holds the work.
-  const openEvaluation = (eid: string) => {
-    setEvalId(eid); setSection('review'); setView('evaluation'); navigate('ker', [eid])
+  // `replace` swaps the current history entry (a finished run), so Back does not return to the run.
+  const openEvaluation = (eid: string, replace = false) => {
+    setEvalId(eid); setSection('review'); setView('evaluation')
+    if (replace) window.location.replace(hashFor('ker', [eid])); else navigate('ker', [eid])
   }
   const openJob = (job: PlatformJob) => {
     if (job.project_id) session.setProject(job.project_id)
@@ -347,7 +348,7 @@ export default function App() {
       setView('entry'); navigate('aop', job.aop_eval_id ? [job.aop_eval_id] : [])
     } else if (job.status === 'queued' || job.status === 'running') {
       // A relationship run still going: its progress page, as when it started.
-      setJobId(job.id); setJobRequest(null); setJobAttempt(1); setView('job'); navigate('ker')
+      setJobRequest(null); setJobAttempt(1); setView('job'); navigate('run', [job.id])
     } else if (job.evaluation_id) {
       openEvaluation(job.evaluation_id)
     }
@@ -378,13 +379,6 @@ export default function App() {
   // #/project/<id> is that project's console, #/project/<id>/settings its
   // settings and #/project/new the new-project form. They are pages of the
   // console (its left panel stays), so they are handed to Console below.
-  // A library view: the KER workspace's side menu, also linked from the KERs, Evidence and Settings tabs.
-  const openLibrary = (d: AppDestination) => {
-    if (d === 'settings') {
-      axios.get('/api/settings/status').then((r) => { setSettingsStatus(r.data); setView('settings') })
-    } else setView(d)
-    if (route === 'console') navigate('ker')
-  }
   const toConsole = () => { setView('console'); navigate('console', ['projects']) }
   // The back link of the KER, KE and AOP workspaces: the tab or project they were opened from.
   // The AOP workspace leaves to the tab or project; the KE and KER workspaces go back to the AOP or tab they were opened from.
@@ -471,7 +465,6 @@ export default function App() {
             navigate('project', [pid])
           }}
           onOpenEvaluation={openEvaluation}
-          onOpenLibrary={openLibrary}
           onOpenAop={(row) => {
             // The AOP's own project becomes the active one, then the address
             // names the AOP: the workspace opens that one.
@@ -538,11 +531,6 @@ export default function App() {
             />
           ) : (
           <>
-          {/* showSettings: the Settings screen writes the INSTALLATION's
-              shared keys, caps and AOP-Wiki snapshot, so POST /settings is
-              admin-only. Offering it to everyone produced "This action is
-              restricted to administrators" on save. A user's own model and
-              preset live in the console's Account tab instead. */}
           <SideNav
             header={evalId && evalTitle ? evalTitle : null}
             sections={SECTIONS}
@@ -556,39 +544,38 @@ export default function App() {
                 document.getElementById(`topic-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
               })
             }}
-            destination={view === 'database' || view === 'statements' || view === 'prompts' || view === 'settings' ? view : null}
-            showSettings={isAdmin}
             onNewKer={startNewKer}
             onOpenAop={() => navigate('aop')}
             width={navWidth}
             onWidthChange={setNavWidthPersisted}
-            onDestination={openLibrary}
           />
           <div style={{ flex: 1, minWidth: 0, height: '100%', overflow: 'hidden', background: 'white' }}>
             {view === 'entry' && (
               <div style={{ height: '100%', overflowY: 'auto' }}>
                 <KerEntry
                   onJobStarted={(jid, payload) => {
-                    setJobId(jid); setJobRequest(payload || null); setJobAttempt(1); setView('job')
+                    setJobRequest(payload ? { jobId: jid, payload } : null); setJobAttempt(1); setView('job'); navigate('run', [jid])
                   }}
                   onExisting={openEvaluation}
                 />
               </div>
             )}
-            {view === 'job' && jobId && (
+            {view === 'job' && runId && (
               <div style={{ height: '100%', overflowY: 'auto' }}>
-                <JobProgress
-                  jobId={jobId}
+                <RunPage
+                  key={runId}
+                  jobId={runId}
                   attempt={jobAttempt}
-                  onDone={openEvaluation}
+                  onDone={(eid) => openEvaluation(eid, true)}
                   onOpenConsole={toConsole}
-                  onRetry={jobRequest ? async () => {
+                  onRetry={jobRequest?.jobId === runId ? async () => {
                     // force_new: the previous attempt saved nothing, and the user
                     // asked for this run — never hand back an older evaluation here.
-                    const res = await axios.post('/api/evaluate', { ...jobRequest, force_new: true })
+                    const res = await axios.post('/api/evaluate', { ...jobRequest.payload, force_new: true })
                     if (res.data?.job_id) {
                       setJobAttempt((n) => n + 1)
-                      setJobId(res.data.job_id)
+                      setJobRequest({ jobId: res.data.job_id, payload: jobRequest.payload })
+                      window.location.replace(hashFor('run', [res.data.job_id]))
                     }
                   } : undefined}
                 />
@@ -604,33 +591,6 @@ export default function App() {
                   </ErrorBoundary>
                 </div>
               </div>
-            )}
-            {view === 'prompts' && (
-              <div style={{ height: '100%', overflowY: 'auto', padding: '1.5rem' }}>
-                <PromptManagerPanel />
-              </div>
-            )}
-            {view === 'settings' && settingsStatus && (
-              <SetupWizard
-                embedded
-                status={settingsStatus}
-                isReopen
-                onComplete={() => { setView(evalId ? 'evaluation' : 'entry') }}
-              />
-            )}
-            {view === 'database' && (
-              <DatabasePanel
-                embedded
-                onClose={() => setView(evalId ? 'evaluation' : 'entry')}
-                onOpen={openEvaluation}
-              />
-            )}
-            {view === 'statements' && (
-              <StatementsDatabasePanel
-                embedded
-                onClose={() => setView(evalId ? 'evaluation' : 'entry')}
-                onOpenEvaluation={openEvaluation}
-              />
             )}
           </div>
           {/* Only on the two pages that carry narrative prose. Elsewhere there is

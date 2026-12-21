@@ -128,8 +128,8 @@ _ALLOCATED_WIDTH = 4
 
 _LOCAL_ID = re.compile(r"^P([SEJKRAM])([A-Z0-9]{4,})$")
 
-#: A statement in the Evidence bank is the same entity as the statement a run
-#: extracted, so it keeps its ``PS…`` code there. The bank is a place a
+#: A statement in Evidence is the same entity as the statement a run
+#: extracted, so it keeps its ``PS…`` code there. Evidence is a place a
 #: statement is visible from, not a second kind of thing (plan §3, privacy lane).
 BANK_KIND = EntityKind.STATEMENT
 

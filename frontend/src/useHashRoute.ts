@@ -9,10 +9,11 @@ import { useEffect, useState } from 'react'
  *
  * 'aop' is the AOP workspace: the same application, with a pathway of
  * relationships above the single relationship the rest of the app assesses.
+ * 'run' is the progress page of one assessment run: #/run/<job id>.
  */
-export type Route = 'landing' | 'ker' | 'explorer' | 'aop' | 'console' | 'project' | 'ke'
+export type Route = 'landing' | 'ker' | 'explorer' | 'aop' | 'console' | 'project' | 'ke' | 'run'
 
-const ROUTES: Route[] = ['landing', 'ker', 'explorer', 'aop', 'console', 'project', 'ke']
+const ROUTES: Route[] = ['landing', 'ker', 'explorer', 'aop', 'console', 'project', 'ke', 'run']
 
 /**
  * NU-03 — a route is a known first segment plus the segments after it.
@@ -47,6 +48,15 @@ export function parseHash(hash: string): HashRoute {
       try { return decodeURIComponent(s) } catch { return s }
     }),
   }
+}
+
+/**
+ * The console tab an old library address stands for, or null. The library views had no
+ * address of their own; these are the first segments a link or bookmark may still carry.
+ */
+const LEGACY_TABS: Record<string, string> = { database: 'ker', statements: 'statements', prompts: 'prompts', settings: 'settings' }
+export function legacyTab(hash: string): string | null {
+  return LEGACY_TABS[(hash || '').replace(/^#\/?/, '').split('/')[0]] ?? null
 }
 
 /** The hash a route and its parameters are written as. */

@@ -42,7 +42,7 @@ const EMPTY: KeSpec = {
  * key event is possible but deliberate, and requires a reason: re-typing an event
  * that already exists creates a second entity whose relationship can never be
  * exported against the authored page, compared with the wiki's own assessment, or
- * matched by the evidence bank to the same event assessed earlier.
+ * matched by Evidence to the same event assessed earlier.
  */
 function EndpointEditor({
   label, value, onChange,
@@ -200,7 +200,7 @@ function EndpointEditor({
             <summary style={{ cursor: 'pointer' }}>Why adopt an existing key event?</summary>
             <p style={{ margin: '4px 0 0', lineHeight: 1.5 }}>
               Adopting a wiki key event keeps this relationship comparable with the wiki, exportable
-              against the authored page, and matched by the evidence bank to the same event assessed
+              against the authored page, and matched by Evidence to the same event assessed
               earlier. A re-typed copy becomes a second entity that none of that applies to.
             </p>
           </details>

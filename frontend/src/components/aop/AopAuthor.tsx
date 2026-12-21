@@ -15,7 +15,7 @@
  *    and the reason is the same: re-typing an event that already exists
  *    creates a second entity whose relationships can never be exported
  *    against the authored page, compared with the wiki's own assessment, or
- *    matched by the evidence bank to the same event assessed earlier.
+ *    matched by Evidence to the same event assessed earlier.
  *    Adopting is a click and nothing else adopts; declining keeps what the
  *    author wrote AND records that a match was offered, because "no match
  *    exists" and "a match was offered and refused" are different claims.

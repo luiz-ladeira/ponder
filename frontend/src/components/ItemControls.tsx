@@ -19,7 +19,7 @@ export const DELETE_TEXT: Record<ItemKind, { noun: string; leaves: string }> = {
   evaluation: {
     noun: 'KER assessment',
     leaves: 'Key events and AOPs stay. An AOP that listed this relationship keeps it, shown as not yet assessed. '
-      + 'The statements it found stay in the Evidence bank.',
+      + 'The statements it found stay under Evidence.',
   },
   ke_eval: {
     noun: 'key event assessment',

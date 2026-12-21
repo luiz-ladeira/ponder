@@ -4,9 +4,24 @@
  * Its own component so a page that shows the console's panel somewhere else
  * (the project pages today) draws the same list, in the same order.
  */
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
+import ResizeHandle from './ResizeHandle'
 
-export type Tab = 'projects' | 'methods' | 'ker' | 'ke' | 'aop' | 'statements' | 'account' | 'settings' | 'performance' | 'users' | 'rights'
+const WIDTH_KEY = 'ponder.consoleNavWidth'
+const DEFAULT_WIDTH = 212
+const MIN_WIDTH = 180
+const MAX_WIDTH = 420
+const clampWidth = (px: number) => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(px)))
+
+// A browser that refuses storage (private mode, a policy) just forgets the width.
+function storedWidth(): number {
+  try {
+    const n = Number(localStorage.getItem(WIDTH_KEY))
+    return n > 0 ? clampWidth(n) : DEFAULT_WIDTH
+  } catch { return DEFAULT_WIDTH }
+}
+
+export type Tab = 'projects' | 'methods' | 'ker' | 'ke' | 'aop' | 'statements' | 'account' | 'settings' | 'prompts' | 'performance' | 'users' | 'rights'
 
 const PRIMARY = '#3f464c'
 
@@ -29,6 +44,8 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: bool
     hint: 'Your details, password and model' },
   { id: 'settings', label: 'Settings', admin: false,
     hint: 'The API key your runs are charged to and, for an administrator, the installation setup' },
+  { id: 'prompts', label: 'Prompt manager', admin: false,
+    hint: 'The instructions behind every model call, to read and copy' },
   { id: 'users', label: 'Users', admin: true, after: true, hint: 'Every account' },
   { id: 'rights', label: 'Rights', admin: true,
     hint: 'What each rights level may do, across the whole installation' },
@@ -40,20 +57,27 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: bool
 export const isAdminTab = (s: string | undefined) => TABS.some((t) => t.id === s && t.admin)
 export const isTab = (s: string | undefined): s is Tab => TABS.some((t) => t.id === s)
 
-export default function ConsoleNav({ current, isAdmin, narrow, onSelect }: {
+export default function ConsoleNav({ current, isAdmin, narrow, resizable = false, onSelect }: {
   /** The tab shown now; null on a page that is not a console tab. */
   current: Tab | null
   isAdmin: boolean
   /** Below the breakpoint the panel is a wrapping strip above the content. */
   narrow: boolean
+  /** Offer the drag handle (the console's own panel; not the strip, not the menu dialog). */
+  resizable?: boolean
   onSelect: (tab: Tab) => void
 }) {
+  const [width, setWidth] = useState(storedWidth)
+  const changeWidth = (px: number) => {
+    setWidth(px)
+    try { localStorage.setItem(WIDTH_KEY, String(px)) } catch { /* not remembered */ }
+  }
   return (
     <nav aria-label="Console sections" style={narrow ? {
       background: 'white', borderBottom: '1px solid #e4e5e0', padding: '8px 10px',
       display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 4, flexShrink: 0,
     } : {
-      width: 212, flexShrink: 0, background: 'white',
+      width: resizable ? width : DEFAULT_WIDTH, flexShrink: 0, background: 'white', position: 'relative',
       borderRight: '1px solid #e4e5e0', padding: '16px 10px',
       display: 'flex', flexDirection: 'column', gap: 2,
     }}>
@@ -71,6 +95,10 @@ export default function ConsoleNav({ current, isAdmin, narrow, onSelect }: {
           }}>{t.label}</button>
         </Fragment>
       ))}
+      {resizable && !narrow && (
+        <ResizeHandle width={width} min={MIN_WIDTH} max={MAX_WIDTH} initial={DEFAULT_WIDTH}
+                      label="Resize the console menu" onChange={changeWidth} />
+      )}
     </nav>
   )
 }

@@ -8,7 +8,12 @@ import axios from 'axios'
 import { useState } from 'react'
 import { apiError, type SessionState } from '../session'
 
-export default function KeyStep({ session, onSaved }: { session: SessionState; onSaved: () => void }) {
+export default function KeyStep({ session, onSaved, embedded = false }: {
+  session: SessionState
+  onSaved: () => void
+  /** Inside a console tab: the tab has its own heading, so no title and no centring. */
+  embedded?: boolean
+}) {
   const [apiKey, setApiKey] = useState('')
   const [remember, setRemember] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -24,8 +29,8 @@ export default function KeyStep({ session, onSaved }: { session: SessionState; o
   }
 
   return (
-    <div style={{ maxWidth: 480, margin: '4rem auto', padding: '0 1rem' }}>
-      <h1 style={{ fontSize: '1.4rem', marginBottom: 6 }}>Add your API key to start</h1>
+    <div style={embedded ? { maxWidth: 480 } : { maxWidth: 480, margin: '4rem auto', padding: '0 1rem' }}>
+      {!embedded && <h1 style={{ fontSize: '1.4rem', marginBottom: 6 }}>Add your API key to start</h1>}
       <p style={{ fontSize: 14, color: '#6b7178', lineHeight: 1.5 }}>
         An assessment calls the language model, and this installation has no shared key.
         Your key is stored encrypted and used only for your own runs.

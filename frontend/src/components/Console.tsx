@@ -22,7 +22,8 @@ import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
 import type { SummaryRow } from './ProjectConsole'
 import KeTab from './KeTab'
 import PerformanceTab from './PerformanceTab'
-import type { AppDestination } from './SideNav'
+import PageHeading from './PageHeading'
+import PromptManagerPanel from './PromptManagerPanel'
 import KeyStep from './KeyStep'
 import SetupWizard from './SetupWizard'
 // The narrow-viewport hook lives beside the panel that shares the console's
@@ -131,7 +132,7 @@ function Labeled({ label, width, hint, children }: {
   )
 }
 
-export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob, onOpenLibrary }: {
+export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob }: {
   session: SessionState
   /** A page that takes the Projects tab's place in the main area (a project's
    *  console, settings or the new-project form). The left panel stays. */
@@ -146,8 +147,6 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   onAbout?: () => void
   /** Open the page a finished run leads to (from the Platform button). */
   onOpenJob?: (job: PlatformJob) => void
-  /** Open a library view: the same records on the KER workspace's own side menu. */
-  onOpenLibrary?: (view: AppDestination) => void
 }) {
   const isAdmin = session.user?.role === 'admin' || !session.authEnabled
   const narrow = useNarrow()
@@ -194,15 +193,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   useEffect(() => { if (blocked) window.location.replace(hashFor('console', ['projects'])) }, [blocked])
   // Arriving from the menu, focus lands on the page instead of dropping to the body.
   const main = useRef<HTMLElement>(null)
-  useEffect(() => { if (isTab(routeTab)) main.current?.focus() }, [routeTab])
-  // A link from a tab to the library view of the same records (the KER workspace's side menu).
-  const libraryLink = (view: AppDestination, label: string) => onOpenLibrary && (
-    <p style={{ margin: '0 0 12px', fontSize: 13 }}>
-      <button type="button" onClick={() => onOpenLibrary(view)}
-        style={{ background: 'none', border: 'none', padding: 0, color: PRIMARY, textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>
-        {label} →</button>
-    </p>
-  )
+  useEffect(() => { if (isTab(routeTab)) main.current?.focus({ preventScroll: true }) }, [routeTab])
   const selectTab = (id: Tab) => {
     setTab(id)
     // A page (project, settings) closes; the tab goes into the address.
@@ -298,7 +289,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
         {/* The console's own left bar. Below the breakpoint it is a wrapping
             strip of sections above the content. On a project page it stays,
             with Projects as the current section. */}
-        <ConsoleNav current={shown} isAdmin={isAdmin} narrow={narrow}
+        <ConsoleNav current={shown} isAdmin={isAdmin} narrow={narrow} resizable
           onSelect={selectTab} />
 
         {/* ── the panel ───────────────────────────────────────────────── */}
@@ -333,7 +324,6 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
                             onOpen={(id) => navigate('console', ['methods', id])}
                             onClose={() => navigate('console', ['methods'])} />
             )}
-            {shown === 'ker' && libraryLink('database', 'KERs library view')}
             {shown === 'ker' && (
               <DatabasePanel embedded admin={isAdmin} projects={projects}
                              onClose={() => navigate('console', ['projects'])}
@@ -342,21 +332,18 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
             {shown === 'ke' && <KeTab isAdmin={isAdmin} projects={projects} />}
             {shown === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop} />}
             {shown === 'statements' && (
-              <>
-                {libraryLink('statements', 'Evidence library view')}
-                {isAdmin && <PaperDesignReview />}
-                <ClaimReviewQueue />
-                <StatementsDatabasePanel embedded onClose={() => navigate('console', ['projects'])}
-                                         onOpenEvaluation={onOpenEvaluation} />
-              </>
+              <StatementsDatabasePanel embedded onClose={() => navigate('console', ['projects'])}
+                                       onOpenEvaluation={onOpenEvaluation}
+                                       above={<>
+                                         {isAdmin && <PaperDesignReview />}
+                                         <ClaimReviewQueue />
+                                       </>} />
             )}
             {shown === 'account' && <AccountTab session={session} />}
+            {shown === 'prompts' && <PromptManagerPanel />}
             {shown === 'settings' && (
-              <>
-                {isAdmin && libraryLink('settings', 'Settings: installation setup')}
-                {libraryLink('prompts', 'Prompt manager')}
-                <SettingsTab session={session} isAdmin={isAdmin} />
-              </>
+              <SettingsTab session={session} isAdmin={isAdmin}
+                           onDone={() => navigate('console', ['projects'])} />
             )}
             {shown === 'performance' && isAdmin && <PerformanceTab />}
             {shown === 'users' && (
@@ -1179,7 +1166,7 @@ function AccountTab({ session }: { session: SessionState }) {
 /** An administrator sets the installation up (provider, shared keys, caps, the
  *  AOP-Wiki snapshot); anybody else sets the one thing that is theirs, the key
  *  their runs are charged to. Account holds the person, this holds the setup. */
-function SettingsTab({ session, isAdmin }: { session: SessionState; isAdmin: boolean }) {
+function SettingsTab({ session, isAdmin, onDone }: { session: SessionState; isAdmin: boolean; onDone: () => void }) {
   const [setup, setSetup] = useState<React.ComponentProps<typeof SetupWizard>['status'] | null>(null)
   const [error, setError] = useState('')
   const loadSetup = useCallback(() => {
@@ -1191,11 +1178,11 @@ function SettingsTab({ session, isAdmin }: { session: SessionState; isAdmin: boo
   return (
     <>
       <Heading title="Settings"
-               sub={isAdmin ? 'The provider, the shared keys, how far an assessment reads and the AOP-Wiki snapshot.'
+               sub={isAdmin ? 'The provider, the shared keys, how far an assessment reads and the AOP-Wiki snapshot. They apply to every user of this installation.'
                             : 'The API key your runs are charged to.'} />
       {error && <Empty text={error} />}
-      {isAdmin ? (setup && <SetupWizard embedded isReopen status={setup} onComplete={loadSetup} />)
-               : <KeyStep session={session} onSaved={() => undefined} />}
+      {isAdmin ? (setup && <SetupWizard embedded isReopen status={setup} onComplete={onDone} />)
+               : <KeyStep embedded session={session} onSaved={() => undefined} />}
     </>
   )
 }
@@ -1368,15 +1355,7 @@ function RequestMembershipRow({ busy, act }: {
   )
 }
 
-export function Heading({ title, sub }: { title: string; sub?: string }) {
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <h2 style={{ fontSize: 21, margin: '0 0 4px', color: INK,
-                   letterSpacing: '-0.015em' }}>{title}</h2>
-      {sub && <p style={{ fontSize: 13, color: MUTED, margin: 0, lineHeight: 1.6 }}>{sub}</p>}
-    </div>
-  )
-}
+export const Heading = PageHeading
 
 export function SubHeading({ text }: { text: string }) {
   return (

@@ -214,6 +214,31 @@ def test_a_read_only_user_may_look_and_export_but_not_touch(app_and_client):
     assert c.post("/evaluation/e1/reassess", headers=h).status_code == 403
 
 
+def test_a_read_only_member_may_open_but_not_change(app_and_client):
+    """Review and Visualise became one "Open" (owner, 2026-12-21). Opening
+    needs only ``read``; nothing a reader may DO inside was widened."""
+    app, c = app_and_client
+    pr, tok = _seed(app, c)
+    h = tok[acc.READ_ONLY]
+    assert c.get("/evaluation/e1", headers=h).status_code == 200
+    assert c.get("/evaluation/e1/statements", headers=h).status_code == 200
+    # The rest of what "Open" loads needs the same ``read`` the two calls above
+    # just proved a read-only member holds.
+    for path in ("/evaluation/{eval_id}/anchors", "/ke-eval/{eval_id}",
+                 "/aop/{aop_eval_id}"):
+        assert policy_for("GET", path) == "read", path
+    ker = c.get(f"/projects/{pr['id']}/summary", headers=h).json()["kers"][0]
+    assert "open" in ker["actions"]
+    assert c.post("/evaluation/e1/validate", headers=h,
+                  json={"statement_id": "x", "action": "accepted"}).status_code == 403
+    assert c.post("/evaluation/e1/reassess", headers=h).status_code == 403
+    assert c.post("/evaluation/e1/override", headers=h,
+                  json={"consideration_key": "overall", "rating": "High",
+                        "justification": "x"}).status_code == 403
+    assert c.post(f"/projects/{pr['id']}/items/ker/302/notes", headers=h,
+                  json={"text": "a note"}).status_code == 403
+
+
 def test_a_non_member_is_told_the_assessment_does_not_exist(app_and_client):
     """404, not 403. Telling a stranger an id exists but is not theirs turns
     the API into an existence oracle."""

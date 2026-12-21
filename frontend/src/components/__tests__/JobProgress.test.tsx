@@ -76,7 +76,7 @@ describe('P-14 progress announcements', () => {
     send('[ERROR] PMC returned HTTP 503')
     const retry = screen.getByRole('button', { name: /try again/i }) as HTMLButtonElement
     expect(retry.disabled).toBe(true)
-    const reason = screen.getByText(/reopened from the Platform menu/)
+    const reason = screen.getByText(/page was reloaded/)
     expect(retry.getAttribute('aria-describedby')).toBe(reason.id)
   })
 })

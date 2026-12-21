@@ -144,6 +144,9 @@ def test_platform_lets_an_approved_non_member_read(world):
     r = c.patch(f"/projects/{world['pid']}/visibility", headers=world["owner"],
                 json={"visibility": vis.PLATFORM})
     assert r.status_code == 200, r.text
+    # The interface calls it "Evidence" (owner, 2026-12-21), not "Evidence bank".
+    assert "shared in Evidence whatever" in r.json()["note"]
+    assert "Evidence bank" not in r.text
     assert c.get(f"/projects/{world['pid']}/summary",
                  headers=world["outsider"]).status_code == 200
     # Step 5: visibility shares the work, not the people; names stay with members.

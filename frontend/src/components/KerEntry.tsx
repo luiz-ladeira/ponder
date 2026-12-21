@@ -371,7 +371,7 @@ export default function KerEntry({ onJobStarted, onExisting }: Props) {
           searched against the AOP-Wiki key events in the loaded snapshot, and an existing event is
           offered for adoption: re-typing an event that already exists creates a second entity that
           cannot be exported against the authored page, compared with the wiki's own assessment, or
-          matched by the evidence bank to the same event assessed earlier. Defining a custom event
+          matched by Evidence to the same event assessed earlier. Defining a custom event
           stays possible, with the reason recorded alongside the assessment.
         </p>
         <CustomKerBuilder

@@ -33,10 +33,10 @@ export const EVIDENCE_BANK_NOTICE_TESTID = 'evidence-bank-notice'
  */
 export const EVIDENCE_BANK_NOTICE = {
   heading: 'What stays shared, whatever you choose here',
-  shared: 'Statements extracted and validated in this project become shared evidence in '
-    + 'the Evidence bank, visible to all users.',
+  shared: 'Statements extracted and validated in this project become shared evidence, '
+    + 'visible to all users under Evidence.',
   consequence: 'The papers a private project reads and the mechanisms it looks at therefore '
-    + 'become visible through the bank, together with the verbatim quote and its '
+    + 'become visible through Evidence, together with the verbatim quote and its '
     + 'identifier. The names of the project, of the assessment and of anything authored '
     + 'inside it are not.',
 } as const

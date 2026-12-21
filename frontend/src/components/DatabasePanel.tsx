@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStoredState } from '../useStoredState'
 import axios from 'axios'
+import PageHeading from './PageHeading'
 import AdminEditModal, { ProjectChecklist } from './AdminEditModal'
 import ItemActions from './ItemActions'
 
@@ -265,8 +266,7 @@ export default function DatabasePanel({
       />
     )}
     <div style={embedded
-      ? { height: '100%', overflowY: 'auto', padding: narrow ? '0.75rem' : '1.5rem',
-          background: 'white', boxSizing: 'border-box' }
+      ? {}
       : {
         position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.5)',
         display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
@@ -285,11 +285,10 @@ export default function DatabasePanel({
           padding: '4px 12px', cursor: 'pointer', fontSize: 13, color: '#4b5157',
         }}>✕ Close</button>}
 
-        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>Key Event Relationships</h2>
-        <p style={{ fontSize: 13, color: '#6b7178', marginBottom: 12 }}>
+        <PageHeading title="Key Event Relationships" sub={<>
           {evals.length} evaluation{evals.length !== 1 ? 's' : ''} in {Object.keys(groupedAll).length} relationship{Object.keys(groupedAll).length !== 1 ? 's' : ''}.
           {search.trim() && ` ${filtered.length} match${filtered.length === 1 ? 'es' : ''} the search.`}
-        </p>
+        </>} />
 
         <div style={{ display: 'flex', gap: 8, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <input

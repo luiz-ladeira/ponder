@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
+import PageHeading from './PageHeading'
 
 interface PromptSpec {
   prompt_id: string
@@ -31,10 +32,11 @@ const PHASE_NOTE: Record<string, string> = {
 /**
  * The prompts the pipeline runs, grouped by the phase they belong to.
  *
- * Read-only: the texts are built in ``backend/assessment/prompts.py`` and carry
- * rubric blocks that are reproduced verbatim from the Handbook. Editing them
- * from here would let a run claim a rubric it did not apply, so the registry is
- * published before the editor is.
+ * Read-only for everyone, administrators included (owner decision, 2026-12-21):
+ * the texts are built in ``backend/assessment/prompts.py`` and carry rubric blocks
+ * reproduced verbatim from the Handbook, so a run could claim a rubric it did not
+ * apply. There is no editor. The only thing a user edits is the search query,
+ * in the KER entry.
  */
 export default function PromptManagerPanel() {
   const [prompts, setPrompts] = useState<PromptSpec[] | null>(null)
@@ -95,7 +97,7 @@ export default function PromptManagerPanel() {
   if (error) {
     return (
       <div style={{ maxWidth: 720 }}>
-        <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Prompt manager</h2>
+        <PageHeading title="Prompt manager" />
         <div style={{
           background: '#f8eabe', border: '1px solid #e0b73f', color: '#2b3136',
           borderRadius: 8, padding: '10px 14px', fontSize: 13, lineHeight: 1.6,
@@ -108,7 +110,7 @@ export default function PromptManagerPanel() {
   if (prompts.length === 0) {
     return (
       <div style={{ maxWidth: 720 }}>
-        <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Prompt manager</h2>
+        <PageHeading title="Prompt manager" />
         <p style={{ fontSize: 13, color: '#4b5157', lineHeight: 1.6 }}>
           The backend reports no prompts. This is not normal: every assessment is built from
           them. Reload the page; if the list is still empty, the backend needs attention.
@@ -124,10 +126,12 @@ export default function PromptManagerPanel() {
 
   return (
     <div style={{ maxWidth: 860 }}>
-      <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Prompt manager</h2>
+      <PageHeading title="Prompt manager" sub={<>
+        Prompts are read-only for everyone: you can read and copy them, not change them. The
+        search query is edited when you start a KER assessment, in &quot;Review &amp; edit search strategy&quot;.
+      </>} />
       <p style={{ fontSize: 12.5, color: '#6b7178', lineHeight: 1.65, marginBottom: 16 }}>
-        These prompts are read-only here: you can read and copy them, not change them. Every
-        model call in an assessment is built by one of these prompts. The phase says when in
+        Every model call in an assessment is built by one of these prompts. The phase says when in
         the run it fires and what it is allowed to do. The same list, with the phase of each prompt,
         is written into the methods section of every exported report, so a reader can tell which
         instructions produced which part of the assessment.

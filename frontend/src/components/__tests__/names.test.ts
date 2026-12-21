@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 const files = import.meta.glob(['../../**/*.{ts,tsx}', '!../../**/__tests__/**', '!../../**/*.test.*', '!../../test/**'],
   { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
-const OLD_NAMES = ['KE page', 'KER evaluation', 'Single KER assessment', 'Evaluate a new KER', 'PonderDB']
+const OLD_NAMES = ['KE page', 'KER evaluation', 'Single KER assessment', 'Evaluate a new KER', 'PonderDB', 'Evidence bank', 'evidence bank']
 
 // Kept on purpose, with the reason:
 //  legacy/: AboutPanel.v0.2.0.tsx is a frozen copy of the v0.2.0 About page. It is not shown.
