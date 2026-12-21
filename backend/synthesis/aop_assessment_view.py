@@ -1,4 +1,4 @@
-"""The AOP assessment screen\u2019s payload, in Handbook order 4A\u20134G (NH-17).
+"""The AOP assessment screen\u2019s payload, in AOP-Wiki order (NH-17).
 
 One function builds the whole screen, server-side, because the ordering is a
 Handbook fact and a front end that assembles sections in its own order will
@@ -10,8 +10,9 @@ Handbook runs:
     4C  Weight of evidence summary
     4D  Known modulating factors
     4E  Quantitative considerations
-    4F  Considerations for potential applications
-    4G  References
+
+Considerations for potential applications and References are AOP page
+sections, not part of this screen.
 
 Three properties this payload is built to carry, each of which is an
 acceptance clause rather than a nicety:
@@ -51,16 +52,15 @@ from backend.synthesis.aop_tables import (
 
 log = logging.getLogger(__name__)
 
-#: ``(section, label, topic key)`` in the Handbook's own order. 4G has no
-#: topic: its references are assembled from what the other sections cite.
+#: ``(section, label, topic key)``: the AOP-Wiki Overall Assessment elements and
+#: nothing else, in the schema's order. Potential applications and References
+#: belong to the AOP page.
 SECTION_ORDER: tuple[tuple[str, str, str], ...] = (
     ("4A", "Domain of applicability", "aop_domain_of_applicability"),
-    ("4B", "Essentiality of the key events", "key_event_essentiality"),
-    ("4C", "Weight of evidence summary", "aop_weight_of_evidence"),
-    ("4D", "Known modulating factors", "aop_known_modulating_factors"),
-    ("4E", "Quantitative considerations", "aop_quantitative_considerations"),
-    ("4F", "Considerations for potential applications", "potential_applications"),
-    ("4G", "References", ""),
+    ("4B", "Essentiality of the Key Events", "key_event_essentiality"),
+    ("4C", "Evidence assessment (weight of evidence)", "aop_weight_of_evidence"),
+    ("4D", "Known Modulating Factors", "aop_known_modulating_factors"),
+    ("4E", "Quantitative Understanding", "aop_quantitative_considerations"),
 )
 
 #: Which tables belong under which section.
@@ -165,28 +165,6 @@ def _is_stale(link, child) -> bool:
     return False
 
 
-def _references(record: AopEvaluationRecord, children: dict) -> list[dict]:
-    """\u00a74G: what the sections above actually cite.
-
-    Assembled from the child evaluations' article metadata, de-duplicated by
-    PMCID. NH-14 narrows this further to what the AOP page itself cites; until
-    it lands, this is the union of the citeable material behind the blocks on
-    this screen, and says so.
-    """
-    seen: dict[str, dict] = {}
-    for link in record.ker_links:
-        child = children.get(link.evaluation_id) if link.evaluation_id else None
-        for article in (getattr(child, "articles_metadata", []) or []):
-            key = str(article.get("pmcid") or article.get("pmid") or
-                      article.get("doi") or article.get("title") or "")
-            if not key:
-                continue
-            entry = seen.setdefault(key, {**article, "cited_by_kers": []})
-            if link.ker_id not in entry["cited_by_kers"]:
-                entry["cited_by_kers"].append(link.ker_id)
-    return sorted(seen.values(), key=lambda a: str(a.get("title", "")))
-
-
 def build_assessment_view(record: AopEvaluationRecord, children: dict,
                           *, stale_authored: list[dict] | None = None) -> dict:
     """The whole screen, in Handbook order, from records only."""
@@ -208,12 +186,7 @@ def build_assessment_view(record: AopEvaluationRecord, children: dict,
             "tables": [tables[name] for name in _SECTION_TABLES.get(number, ())],
             "rests_on": rests_on,
         }
-        if topic_key:
-            block.update(_topic_block(record, topic_key))
-        else:
-            block.update({"present": True, "rating": None, "narrative": "",
-                          "uncertainties": "", "statement_ids": [],
-                          "references": _references(record, children)})
+        block.update(_topic_block(record, topic_key))
         sections.append(block)
     structure = validate_structure(record)
     return {

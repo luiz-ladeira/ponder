@@ -331,6 +331,9 @@ class KERAssessor:
         # Grounding instrumentation (PRISMA per-phase exclusions + funnel).
         self._reject_quote_not_found = 0
         self._reject_paragraph_not_found = 0
+        #: pmcid -> proposed statements that failed verification, so a paper whose
+        #: every quote failed can be told from one that proposed nothing.
+        self._quote_failures: dict[str, int] = {}
         self._reanchored = 0       # near-miss quotes rescued by fuzzy re-anchoring
         self._candidate_count = 0  # add_grounded_statement calls (proposed statements)
         # Duplicate canonical spans: the same evidence proposed twice. Counted
@@ -479,6 +482,8 @@ class KERAssessor:
         # It used to be read as "proposed → evidence" and printed 100% while the cap
         # and duplicate exits silently discarded most of the pool.
         record.grounding_acceptance_rate = record.grounding_funnel.span_verification_rate
+        from backend.assessment.reference_use import note_quote_failures
+        note_quote_failures(record, self._quote_failures)
         if self._reject_quote_not_found or self._reject_paragraph_not_found:
             record.prisma_excluded["grounding_rejected"] = (
                 self._reject_quote_not_found + self._reject_paragraph_not_found
@@ -801,27 +806,22 @@ class KERAssessor:
         if not cited:
             return
         try:
-            from backend.retrieval.epmc import fetch_metadata_for_pmcids
+            from backend.retrieval.epmc import article_row, fetch_metadata_for_pmcids
             found = fetch_metadata_for_pmcids(sorted(cited))
         except Exception as exc:  # noqa: BLE001 — never fatal
             log.warning("citation metadata lookup skipped: %s", exc)
             return
         for a in found:
-            row = {
-                "pmcid": a.pmcid, "pmid": a.pmid, "title": a.title,
-                "authors": a.authors, "journal": a.journal, "year": a.year,
-                "doi": a.doi, "apa7": a.apa7_citation(),
-                "pub_types": a.pub_types,
-                "licence": a.licence.value, "licence_url": a.licence_url,
-            }
+            row = article_row(a)
             held = next((m for m in record.articles_metadata
                          if m.get("pmcid") == a.pmcid), None)
             if held is None:
                 record.articles_metadata.append(row)
             elif a.authors and a.year:
                 # Fill the empty row in place; its licence fields stay as they were.
-                held.update({k: row[k] for k in ("authors", "year", "apa7")})
-                for k in ("pmid", "title", "journal", "doi"):
+                held.update({k: row[k] for k in ("authors", "authors_struct", "year", "apa7")})
+                for k in ("pmid", "title", "journal", "doi", "volume", "issue", "pages",
+                          "source", "pub_types"):
                     held[k] = held.get(k) or row[k]
         if progress_cb and found:
             progress_cb(
@@ -1629,6 +1629,8 @@ class KERAssessor:
             self._reanchored += sub._reanchored
             self._reject_quote_not_found += sub._reject_quote_not_found
             self._reject_paragraph_not_found += sub._reject_paragraph_not_found
+            for _p, _n in sub._quote_failures.items():
+                self._quote_failures[_p] = self._quote_failures.get(_p, 0) + _n
             self._retrieval_log.extend(sub._retrieval_log)
         if progress_cb:
             progress_cb(f"  Merged {added} unique statement(s) from {len(groups)} shard(s).")
@@ -1898,6 +1900,7 @@ class KERAssessor:
         ]
         if not candidates:
             self._reject_paragraph_not_found += 1
+            self._quote_failures[pmcid] = self._quote_failures.get(pmcid, 0) + 1
             reason = f"Paragraph {pmcid} §{para_idx} not in index"
             if diagnostics:
                 diagnostics.log_validation_step("paragraph_found", False, reason)
@@ -1921,6 +1924,7 @@ class KERAssessor:
             offsets = candidates[0].sentence_span(_s0, _s1)
             if offsets is None:
                 self._reject_quote_not_found += 1
+                self._quote_failures[pmcid] = self._quote_failures.get(pmcid, 0) + 1
                 _n = len(getattr(candidates[0], "sentence_offsets", []) or [])
                 reason = (f"Sentence range s{_s0}-s{_s1} out of range in {pmcid} "
                           f"§{para_idx} (paragraph has {_n} sentence(s))")
@@ -1938,6 +1942,7 @@ class KERAssessor:
             offsets = candidates[0].span_for_quote(quote)
         if offsets is None:
             self._reject_quote_not_found += 1
+            self._quote_failures[pmcid] = self._quote_failures.get(pmcid, 0) + 1
             reason = f"Quote not found verbatim in {pmcid} §{para_idx}: '{quote[:80]}'"
             if diagnostics:
                 diagnostics.log_validation_step("quote_found", False, reason,

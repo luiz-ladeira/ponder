@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import NavIcon, { type NavIconName } from './NavIcon'
 import ResizeHandle from './ResizeHandle'
+import EntryOrigin from './EntryOrigin'
 
 export const DEFAULT_NAV_WIDTH = 248
 export const MIN_NAV_WIDTH = 184
@@ -82,20 +83,8 @@ export default function SideNav({
                 background: 'white', cursor: 'pointer',
               }}>Edit</button>
           )}
-          {/* Only for a relationship that exists in AOP-Wiki — a custom one has
-              no page to open, so no link is offered. */}
-          {header.wikiUrl && (
-            <a
-              href={header.wikiUrl}
-              target="_blank"
-              rel="noreferrer"
-              style={{
-                display: 'inline-block', marginTop: 6, fontSize: 11, color: '#3f464c',
-                textDecoration: 'none', border: '1px solid #d7d9d3', borderRadius: 6,
-                padding: '2px 8px', minHeight: 24, boxSizing: 'border-box', background: '#f0f1ee',
-              }}
-            >Open in AOP-Wiki ↗</a>
-          )}
+          {/* Beside Edit only: the same sign in the KER, KE and AOP workspaces. */}
+          {onEdit && <EntryOrigin wikiUrl={header.wikiUrl} />}
         </div>
       )}
 

@@ -566,3 +566,29 @@ def test_deleting_a_project_removes_its_requests_and_links(world):
     for table in ("membership_requests", "project_items", "evaluation_projects"):
         assert conn.execute(f"SELECT COUNT(*) FROM {table} WHERE project_id=?",
                             [pid]).fetchone()[0] == 0
+
+
+def test_an_unassessed_key_event_carries_the_terms_edited_from_an_aop(world):
+    """Shared entity_term rows (level, organ, cell) show on the KE list row, and win over the snapshot."""
+    conn = world["store"].conn
+    conn.execute(
+        "INSERT INTO aop_evaluations (id,aop_id,version,snapshot_ver,payload,created_at) "
+        "VALUES ('A-3','277',1,'t',?,?)",
+        [json.dumps({"key_events": [{"structure": {
+            "aop_wiki_id": "1700", "id": "k1700", "title": "Liver injury",
+            "biological_organization_level": "Organ"}}]}),
+         datetime.now(timezone.utc)])
+    entities_db.add_item_to_project(conn, project_id=world["pid"],
+                                    kind="aop_eval", item_id="A-3")
+    c = world["c"]
+    row = {r["ke_id"]: r for r in c.get("/kes", headers=world["owner"]).json()}["1700"]
+    assert (row["level"], row["organ_term"], row["cell_term"]) == ("Organ", "", "")
+    from backend.store import annotations_db as adb
+    adb.ensure_annotation_tables(conn)
+    for field, label in (("level", "Tissue"), ("organ_term", "liver"), ("cell_term", "hepatocyte")):
+        conn.execute(
+            "INSERT INTO entity_term (entity_kind, entity_id, field, label, free_text, mapped, "
+            "source, recorded_at) VALUES ('key_event','1700',?,?,?,FALSE,'curator:aop-annotation',?)",
+            [field, label, label, datetime.now(timezone.utc)])
+    row = {r["ke_id"]: r for r in c.get("/kes", headers=world["owner"]).json()}["1700"]
+    assert (row["level"], row["organ_term"], row["cell_term"]) == ("Tissue", "liver", "hepatocyte")

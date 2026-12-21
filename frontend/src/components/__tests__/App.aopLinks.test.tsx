@@ -1,7 +1,7 @@
 /**
  * Site map step 6: the AOP workspace, the KE workspace and the KER workspace
- * link to each other. The AOP, the open KER and the screen are in the address,
- * and Back returns to them. The AOP workspace here is the real one.
+ * link to each other. The AOP and the screen are in the address, a relationship
+ * opens in the KER workspace, and Back returns. The AOP workspace here is the real one.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -12,7 +12,10 @@ const RECORD = {
     { id: '1', aopwiki_ke_id: '1', title: 'Event one', role: 'MIE', origin: 'aopwiki', order_index: 0 },
     { id: 'user:x', title: 'Authored event', role: 'KE', origin: 'user', order_index: 1 },
   ],
-  ker_links: [{ ker_id: '7', evaluation_id: 'e7', status: 'done', title: 'One to two', order_index: 0 }],
+  ker_links: [
+    { ker_id: '7', evaluation_id: 'e7', status: 'done', title: 'One to two', order_index: 0 },
+    { ker_id: '8', evaluation_id: null, status: 'pending', title: 'Two to three', order_index: 1 },
+  ],
 }
 
 vi.mock('axios', () => ({
@@ -45,10 +48,14 @@ vi.mock('../EvidencePanel', async (orig) => ({
   default: () => <div>evidence-panel</div>,
 }))
 vi.mock('../aop/AopPathway', () => ({
-  default: ({ onOpenKer }: { onOpenKer: (id: string) => void }) => (
-    <div>pathway-screen<button onClick={() => onOpenKer('7')}>open-ker-7</button></div>),
+  default: ({ onOpenKer, onEvaluateKer }: { onOpenKer: (id: string) => void; onEvaluateKer: (id: string) => void }) => (
+    <div>pathway-screen
+      <button onClick={() => onOpenKer('7')}>open-ker-7</button>
+      <button onClick={() => onEvaluateKer('8')}>assess-ker-8</button>
+    </div>),
 }))
 vi.mock('../aop/AopAssessment', () => ({ default: () => <div>assessment-screen</div> }))
+vi.mock('../KerEntry', () => ({ default: () => <div>ker-entry</div> }))
 vi.mock('../KeTab', () => ({
   default: () => null,
   KE_SECTIONS: [],
@@ -60,69 +67,73 @@ import App from '../../App'
 beforeEach(() => { window.location.hash = ''; sessionStorage.clear() })
 
 describe('the real AOP workspace reads the address', () => {
-  it('shows the screen named in the address, the pathway when it names none', async () => {
-    window.location.hash = '#/aop/aop-1/assessment'
-    const { unmount } = render(<App />)
-    expect(await screen.findByText('assessment-screen')).toBeTruthy()
-    unmount()
+  it('opens on the overview, and shows the screen the address names', async () => {
     window.location.hash = '#/aop/aop-1'
-    render(<App />)
-    expect(await screen.findByText('pathway-screen')).toBeTruthy()
-  })
-
-  it('shows the KER named in the address, and ignores one the AOP does not have', async () => {
-    window.location.hash = '#/aop/aop-1/ker/7'
     const { unmount } = render(<App />)
-    expect(await screen.findByText('ker-workspace-e7')).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'First AOP' })).toBeTruthy()
+    expect(screen.getByLabelText('Development strategy')).toBeTruthy()
     unmount()
-    window.location.hash = '#/aop/aop-1/ker/999'
+    window.location.hash = '#/aop/aop-1/assessment'
     render(<App />)
-    expect(await screen.findByText('pathway-screen')).toBeTruthy()
+    expect(await screen.findByText('assessment-screen')).toBeTruthy()
   })
 
-  it('every move writes the address: screen, KER, and back to the screen', async () => {
+  it('the rail moves between the six screens and writes the address', async () => {
     window.location.hash = '#/aop/aop-1/assessment'
     render(<App />)
     await screen.findByText('assessment-screen')
     fireEvent.click(screen.getByRole('button', { name: /Pathway/ }))
-    fireEvent.click(await screen.findByText('open-ker-7'))
-    await screen.findByText('ker-workspace-e7')
-    expect(window.location.hash).toBe('#/aop/aop-1/ker/7')
-    fireEvent.click(screen.getByRole('button', { name: /AOP 42/ }))
     await screen.findByText('pathway-screen')
     expect(window.location.hash).toBe('#/aop/aop-1/pathway')
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    expect(await screen.findByRole('heading', { name: 'Export' })).toBeTruthy()
+    expect(window.location.hash).toBe('#/aop/aop-1/export')
+  })
+
+  it('docks the evidence panel on the assessment screen and not on the pathway', async () => {
+    window.location.hash = '#/aop/aop-1/assessment'
+    render(<App />)
+    expect(await screen.findByText('evidence-panel')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Pathway/ }))
+    await screen.findByText('pathway-screen')
+    expect(screen.queryByText('evidence-panel')).toBeNull()
   })
 })
 
-describe('AOP workspace to KE workspace and back', () => {
-  it('opens a key event from a KER, Back returns to the same KER, then to the AOP', async () => {
+describe('AOP workspace to the KER workspace', () => {
+  it('opens an assessed relationship in the KER workspace', async () => {
     window.location.hash = '#/aop/aop-1/pathway'
     render(<App />)
     fireEvent.click(await screen.findByText('open-ker-7'))
-    await screen.findByText('ker-workspace-e7')
-    // The authored key event has no page; the AOP-Wiki one does.
-    expect(screen.queryByText('Authored event')).toBeNull()
-    fireEvent.click(await screen.findByTitle(/KE workspace for Event one/))
-    await screen.findByText('ke-workspace-1')
-    expect(window.location.hash).toBe('#/ke/1')
-
-    window.history.back()
-    await screen.findByText('ker-workspace-e7')
-    expect(window.location.hash).toBe('#/aop/aop-1/ker/7')
-    window.history.back()
-    await screen.findByText('pathway-screen')
-    expect(window.location.hash).toBe('#/aop/aop-1/pathway')
-  })
-
-  it('the KE workspace back link returns to the AOP with the same KER', async () => {
-    window.location.hash = '#/aop/aop-1/ker/7'
-    render(<App />)
-    fireEvent.click(await screen.findByTitle(/KE workspace for Event one/))
-    fireEvent.click(await screen.findByRole('link', { name: 'AOP workspace' }))
     expect(await screen.findByText('ker-workspace-e7')).toBeTruthy()
-    expect(window.location.hash).toBe('#/aop/aop-1/ker/7')
+    expect(window.location.hash).toBe('#/ker/e7')
   })
 
+  it('assesses an unassessed relationship as a new KER assessment attached to the AOP', async () => {
+    window.location.hash = '#/aop/aop-1/pathway'
+    render(<App />)
+    fireEvent.click(await screen.findByText('assess-ker-8'))
+    await waitFor(() => expect(window.location.hash).toBe('#/ker/new/8/aop-1'))
+    expect(await screen.findByText('ker-entry')).toBeTruthy()
+  })
+})
+
+describe('the back link of an assessment opened for an AOP', () => {
+  const backButton = () => screen.findByTitle('Back to where you came from')
+
+  it('keeps the AOP workspace label and target on the entry form and the run page', async () => {
+    window.location.hash = '#/ker/new/8/aop-1'   // reached by address: nothing remembered
+    render(<App />)
+    expect((await backButton()).textContent).toContain('AOP workspace')
+    window.location.hash = '#/run/job-1'
+    await waitFor(() => expect(screen.getByTitle('Back to where you came from').textContent)
+      .toContain('AOP workspace'))
+    fireEvent.click(screen.getByTitle('Back to where you came from'))
+    await waitFor(() => expect(window.location.hash).toBe('#/aop/aop-1/pathway'))
+  })
+})
+
+describe('the KE workspace', () => {
   it('a KE workspace opened from a console tab still returns to the tab', async () => {
     window.location.hash = '#/console/ke'
     render(<App />)

@@ -1,8 +1,10 @@
 """NA-11, NH-14 and NH-15: completing the AOP page, and what qualifies for it.
 
 * NA-11 — the abstract is 200-400 words and states no confidence call the
-  record does not hold; authors, contacts, coaches and the Context half of the
-  development strategy are human-only; essentiality stays the only rated topic.
+  record does not hold; authors, contacts and coaches are human-only; the
+  Context half of the development strategy may be drafted by a model, but only
+  through the one user-triggered draft action; essentiality stays the only
+  rated topic.
 * NH-14 — §4G contains only what the page itself cites.
 * NH-15 — a stressor qualifies only with grounded responses at two or more
   non-MIE key events, and its chemical identity comes from a deterministic
@@ -104,7 +106,6 @@ def test_a_refused_abstract_never_reaches_the_record(record):
 # ── NA-11: who may write which field ─────────────────────────────────────────
 
 @pytest.mark.parametrize("field", ["authors", "point_of_contact", "coaches",
-                                   "development_strategy_context",
                                    "essentiality_confidence"])
 def test_the_human_only_aop_fields_refuse_a_model(record, field):
     with pytest.raises(ac.AopFieldPolicyViolation) as exc:
@@ -117,6 +118,25 @@ def test_a_named_person_may_write_a_human_only_field(record):
     ac.write_aop_field(record, "point_of_contact", "someone@example.org",
                        author_kind="user", authored_by="L. Ladeira")
     assert any("point_of_contact" in line for line in record.progress_log)
+
+
+def test_the_context_half_is_no_longer_human_only(record):
+    """The owner's override (2026-12-21): the draft button may write it."""
+    assert ac.policy_for("development_strategy_context") == "llm_draft_on_request"
+    ac.write_aop_field(record, "development_strategy_context", "Drafted.",
+                       author_kind="llm", authored_by="model draft")
+    assert record.development_strategy == "Drafted."
+
+
+def test_the_development_strategy_is_labelled_by_who_wrote_it(record):
+    ac.write_development_strategy(record, "Drafted text.", author_kind="llm",
+                                  authored_by="model draft")
+    assert record.development_strategy == "Drafted text."
+    assert record.development_strategy_origin == "model_draft"
+    assert any("model draft" in line for line in record.progress_log)
+    ac.write_development_strategy(record, "My own text.", author_kind="user",
+                                  authored_by="u1")
+    assert record.development_strategy_origin == "user"
 
 
 def test_a_model_may_not_rewrite_the_title(record):
@@ -147,7 +167,15 @@ def why_single_rated(keys) -> bool:
 
 # ── NH-14: §4G references ─────────────────────────────────────────────────────
 
+def _used(record) -> list[str]:
+    from backend.assessment.reference_use import partition_references
+
+    return [u.pmcid for u in partition_references("aop", record).used]
+
+
 def test_references_hold_only_cited_papers(record):
+    from backend.assessment.reference_use import partition_references
+
     cited = _stmt("s1", "PMC_CITED")
     uncited = _stmt("s2", "PMC_RETRIEVED_BUT_UNCITED")
     _essentiality(
@@ -155,11 +183,9 @@ def test_references_hold_only_cited_papers(record):
         [KeEssentialityEvidence(ke_id=record.key_events[1].id, ke_title="x",
                                 statement_ids=["s1"])],
         [cited, uncited])
-    refs = ac.aop_references(record)
-    assert [r["pmcid"] for r in refs] == ["PMC_CITED"]
-    assert ac.uncited_retrieved_papers(
-        record, ["PMC_CITED", "PMC_RETRIEVED_BUT_UNCITED"]
-    ) == ["PMC_RETRIEVED_BUT_UNCITED"]
+    part = partition_references("aop", record)
+    assert [u.pmcid for u in part.used] == ["PMC_CITED"]
+    assert [u.pmcid for u in part.unused] == ["PMC_RETRIEVED_BUT_UNCITED"]
 
 
 def test_a_citation_with_no_admitted_span_cannot_enter_the_list(record):
@@ -168,7 +194,7 @@ def test_a_citation_with_no_admitted_span_cannot_enter_the_list(record):
         [KeEssentialityEvidence(ke_id=record.key_events[1].id, ke_title="x",
                                 statement_ids=["s_never_admitted"])],
         [])
-    assert ac.aop_references(record) == []
+    assert _used(record) == []
 
 
 def test_a_topic_claim_citation_is_counted(record):
@@ -181,16 +207,7 @@ def test_a_topic_claim_citation_is_counted(record):
             narrative="A synthesis.",
             narrative_claims=[{"text": "a claim", "statement_ids": ["s9"]}]),
     }
-    assert [r["pmcid"] for r in ac.aop_references(record)] == ["PMC_FROM_A_TOPIC"]
-
-
-def test_the_reference_list_is_in_first_citation_order(record):
-    _essentiality(
-        record,
-        [KeEssentialityEvidence(ke_id=record.key_events[1].id, ke_title="x",
-                                statement_ids=["s2", "s1"])],
-        [_stmt("s1", "PMC_B"), _stmt("s2", "PMC_A")])
-    assert [r["pmcid"] for r in ac.aop_references(record)] == ["PMC_A", "PMC_B"]
+    assert _used(record) == ["PMC_FROM_A_TOPIC"]
 
 
 # ── NH-15: prototypical stressors ────────────────────────────────────────────

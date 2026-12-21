@@ -7,6 +7,10 @@ interface Props {
   /** The payload travels with the job id so a failed run can be retried as-is. */
   onJobStarted: (jobId: string, payload: Record<string, unknown>) => void
   onExisting: (evalId: string) => void
+  /** A KER id to fill in and preview at once, as when an AOP sends the reader here to assess it. */
+  prefilledKerId?: string
+  /** The AOP assessment this run is for: the finished run is attached to it. */
+  aopEvalId?: string
 }
 
 interface TopicMeta {
@@ -51,8 +55,8 @@ const ARTICLE_TYPE_OPTIONS = [
   { value: 'Book Chapter', label: 'Books & documents', description: 'NCBI BookShelf (limited full-text availability)' },
 ]
 
-export default function KerEntry({ onJobStarted, onExisting }: Props) {
-  const [kerId, setKerId] = useState('')
+export default function KerEntry({ onJobStarted, onExisting, prefilledKerId, aopEvalId }: Props) {
+  const [kerId, setKerId] = useState(prefilledKerId ?? '')
   const [loading, setLoading] = useState(false)
   const [existing, setExisting] = useState<{ id: string; version: number; created_at: string }[] | null>(null)
   const [topics, setTopics] = useState<TopicMeta[]>([])
@@ -154,6 +158,9 @@ export default function KerEntry({ onJobStarted, onExisting }: Props) {
     }
   }
 
+  // Arriving with a KER id (from the AOP workspace) shows its preview without a click.
+  useEffect(() => { if (prefilledKerId) void fetchPreview() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
   async function submit(forceNew = false) {
     if (!customKer && !kerId.trim()) return
     setLoading(true)
@@ -171,12 +178,13 @@ export default function KerEntry({ onJobStarted, onExisting }: Props) {
         // backend answered "existing", and the screen bounced straight back to
         // the panel the reader had already clicked through — the run never
         // started and nothing said why.
-        force_new: forceNew || newRunChosen,
+        force_new: forceNew || newRunChosen || !!aopEvalId,
         topics_selected,
         article_types,
         date_window_years,
         use_statement_bank: useStatementBank,
         search_query: strategy ? editedQuery : null,
+        ...(aopEvalId ? { aop_eval_id: aopEvalId } : {}),
       }
       const res = await axios.post('/api/evaluate', payload)
       if (res.data.status === 'existing') {

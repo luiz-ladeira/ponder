@@ -51,6 +51,10 @@ class AopTopic:
     #: Handbook section. Flagged rather than silently filed under a section.
     non_handbook: bool = False
     notes: str = ""
+    #: Where a client shows this topic, so nothing renders twice: "overview",
+    #: "assessment" (Overall assessment page), "page" (AOP page) or "xml"
+    #: (written to the exported XML only, shown nowhere).
+    placement: str = ""
 
 
 #: The ``aop/overall-assessment`` children that carry PROSE, from
@@ -78,6 +82,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         notes=("Structural fields from the snapshot: title, status, the MIE/KE/AO list with "
                "each event's biological level and where that level came from, and "
                "the ordered relationships with their adjacency. No model call."),
+        placement="overview",
     ),
     AopTopic(
         key="aop_overall_description",
@@ -89,6 +94,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         xsd_target="description",
         notes=("§4's overall description. Integrates the child KER assessments "
                "into one account of the pathway; it does not reproduce them."),
+        placement="xml",
     ),
     AopTopic(
         key="aop_domain_of_applicability",
@@ -101,6 +107,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         notes=("The taxonomic, sex and life-stage domain the WHOLE pathway is "
                "supported in — which is narrower than any one KER's domain "
                "wherever the KERs disagree."),
+        placement="assessment",
     ),
     AopTopic(
         key="key_event_essentiality",
@@ -113,6 +120,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         notes=("The ONLY rated AOP topic. One ConfidenceLevel for the entire AOP "
                "(§4B; Annex 1 fn 5: 'only one rationale is required'), over the "
                "per-KE manipulation evidence, which carries no rating of its own."),
+        placement="assessment",
     ),
     AopTopic(
         key="aop_weight_of_evidence",
@@ -125,6 +133,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         notes=("UNRATED by design. §4C is a holistic narrative; the Handbook "
                "keeps the confidence calls separate and integrates them only "
                "through prose. No aggregate High/Moderate/Low is produced."),
+        placement="assessment",
     ),
     AopTopic(
         key="aop_known_modulating_factors",
@@ -134,6 +143,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         rated=False,
         prompt_id="aop_known_modulating_factors",
         xsd_target="known-modulating-factors",
+        placement="assessment",
     ),
     AopTopic(
         key="aop_quantitative_considerations",
@@ -145,6 +155,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         xsd_target="quantitative-considerations",
         notes=("What can and cannot be predicted quantitatively along the "
                "pathway, from the KERs' own quantitative-understanding results."),
+        placement="assessment",
     ),
     AopTopic(
         key="potential_applications",
@@ -156,6 +167,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         # Not an overall-assessment child: the XSD puts <potential-applications>
         # directly under <aop>, after <overall-assessment>.
         xsd_target="",
+        placement="page",
     ),
     AopTopic(
         key="aop_stressors",
@@ -166,6 +178,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         prompt_id="",
         non_handbook=True,
         notes="Structural field from the snapshot: the declared prototypical stressors.",
+        placement="page",
     ),
 )
 
@@ -202,6 +215,7 @@ def aop_registry_payload() -> list[dict]:
             "xsd_target": t.xsd_target,
             "prompt_id": t.prompt_id,
             "notes": t.notes,
+            "placement": t.placement,
         }
         for t in _AOP_TOPICS
     ]

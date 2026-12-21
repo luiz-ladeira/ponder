@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usingFallback, type SourceState, type SourceStatus } from '../sources'
 import { useSourceStatus } from '../useSourceStatus'
 import { openStream } from '../session'
+import { hashFor } from '../useHashRoute'
 import { formatDuration } from './formatDuration'
 import { normaliseMaintenance } from './dash/perfTypes'
 import { utcDateTime } from './dash/perfHelpers'
@@ -219,6 +220,43 @@ function SnapshotBlock({ info, isAdmin, onUpdated }: {
   )
 }
 
+/** 'ready' when a key is in force (the caller's own or the installation's), 'missing' when none is, null while unknown. */
+export type KeyState = 'ready' | 'missing' | null
+
+export function keyStateOf(data: unknown): KeyState {
+  const d = data as { is_configured?: unknown, caller_key_set?: unknown } | null
+  if (!d || (typeof d.is_configured !== 'boolean' && typeof d.caller_key_set !== 'boolean')) return null
+  return d.is_configured || d.caller_key_set ? 'ready' : 'missing'
+}
+
+/**
+ * The language-model API key, as a standing notice with a way to the Settings page.
+ * It reports whether a key is in place, never the key. An assessment needs one.
+ */
+function KeyBlock({ state, onSettings }: { state: KeyState, onSettings: () => void }) {
+  const head = <div style={{ fontWeight: 700, margin: '8px 0 4px' }}>API key</div>
+  if (state === null) {
+    return <div style={{ borderTop: '1px solid #eceee9' }}>{head}
+      <div style={{ color: '#6b7178' }}>Checking the key.</div></div>
+  }
+  const ready = state === 'ready'
+  return (
+    <div style={{ borderTop: '1px solid #eceee9' }} data-testid="key-block">
+      {head}
+      <div role={ready ? 'status' : 'alert'}
+           style={ready ? undefined : { padding: '5px 8px', borderRadius: 5, background: '#e3eef4', color: '#24475c' }}>
+        {ready
+          ? 'An API key is in place. Assessments can start.'
+          : 'No API key is set. Add one before you start an assessment.'}
+      </div>
+      <button style={{ ...BTN, color: '#2b3136', border: '1px solid #c9ccc6', marginTop: 6 }}
+              onClick={onSettings}>
+        {ready ? 'Go to Settings' : 'Set the API key in Settings'}
+      </button>
+    </div>
+  )
+}
+
 const BTN: React.CSSProperties = {
   fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent',
   border: '1px solid #3f464c', color: '#c9ccc6', cursor: 'pointer', whiteSpace: 'nowrap',
@@ -249,6 +287,11 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
     } catch { /* no notice when it cannot be read */ }
   }, [isAdmin])
   useEffect(() => { void loadBackup() }, [loadBackup])
+  const [keyState, setKeyState] = useState<KeyState>(null)
+  const loadKey = useCallback(async () => {
+    try { setKeyState(keyStateOf((await axios.get('/api/settings/status')).data)) } catch { /* stays unknown */ }
+  }, [])
+  useEffect(() => { void loadKey() }, [loadKey])
   const [jobs, setJobs] = useState<PlatformJob[]>([])
   const [up, setUp] = useState(true)
   const [stats, setStats] = useState<{ avg_seconds: number | null, n_timed: number }>({ avg_seconds: null, n_timed: 0 })
@@ -263,8 +306,8 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
   const timer = useRef<number | undefined>(undefined)
   const sources = useSourceStatus(open || jobs.some((j) => ACTIVE.includes(j.status)))
   const refreshSources = sources.refresh
-  useEffect(() => { if (open) void refreshSources(true) }, [open, refreshSources])
-  useEffect(() => { if (open) void loadBackup() }, [open, loadBackup])
+  useEffect(() => { if (open) { void refreshSources(true); void loadKey(); void loadBackup() } },
+            [open, refreshSources, loadKey, loadBackup])
   // The badge means "an assessment cannot start". A working backup is not a warning.
   const sourceWarn = !!sources.status && !sources.status.assessment_possible
   const snapshotOld = snapshot?.outdated === true || snapshot?.exists === false
@@ -327,7 +370,12 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
                 style={{ width: 14, height: 14, borderRadius: '50%', background: '#d9534f', color: 'white',
                          fontSize: 10, fontWeight: 700, lineHeight: '14px', textAlign: 'center' }}>!</span>
         )}
-        {!sourceWarn && snapshotOld && (
+        {keyState === 'missing' && (
+          <span role="img" aria-label="No API key is set" title="No API key is set"
+                style={{ width: 14, height: 14, borderRadius: '50%', background: '#5bc0de', color: '#1f2328',
+                         fontSize: 10, fontWeight: 700, lineHeight: '14px', textAlign: 'center' }}>!</span>
+        )}
+        {!sourceWarn && keyState !== 'missing' && snapshotOld && (
           <span role="img" aria-label="A newer AOP-Wiki snapshot is available"
                 title="A newer AOP-Wiki snapshot is available"
                 style={{ width: 8, height: 8, borderRadius: '50%', background: '#5bc0de' }} />
@@ -355,6 +403,8 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
               {' '}See Platform health, Maintenance.
             </div>
           )}
+          <KeyBlock state={keyState}
+                    onSettings={() => { setOpen(false); window.location.hash = hashFor('console', ['settings']) }} />
           <SnapshotBlock info={snapshot} isAdmin={isAdmin} onUpdated={() => void loadSnapshot()} />
           {shown.length === 0 && <div style={{ color: '#6b7178' }}>No assessments running.</div>}
           {clearable.length > 0 && (

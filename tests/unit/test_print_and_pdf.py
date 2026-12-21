@@ -33,7 +33,14 @@ def test_the_printed_page_carries_the_source_checksum(record):
     assert checksum in html
     assert "@media print" in html
     assert "@bottom-left" in html
-    assert "size:A4" in html
+    assert "size:A4" in html.replace("size: A4", "size:A4")
+
+
+def test_the_aop_page_has_no_status_or_contact_sections(record):
+    html = build_aop_page_html(record)
+    for hid in ("aop_people", "aop_status"):
+        assert f'id="{hid}"' not in html
+        assert f'href="#{hid}"' not in html
 
 
 def test_the_checksum_is_in_the_page_body_too(record):

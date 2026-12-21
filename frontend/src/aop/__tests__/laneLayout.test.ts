@@ -11,7 +11,7 @@
  * step one level, and skip three (KER 1693, Tissue → Individual).
  */
 import { describe, expect, it } from 'vitest'
-import { LANE_GEOMETRY, buildLanes, edgeClearance, laneLayout } from '../lanes'
+import { GRID, LANE_GEOMETRY, buildLanes, edgeClearance, laneLayout } from '../lanes'
 import fixtureRecord from '../../fixtures/shape/aop_evaluation_record.json'
 import { type AopEvaluationRecord } from '../types'
 
@@ -84,17 +84,14 @@ describe('laneLayout', () => {
     expect(by.Organelle.headroom).toBe(LANE_GEOMETRY.baseHeadroom)
   })
 
-  it('grows a lane that needs a second row of cards', () => {
-    const many = [
-      ...rec.key_events,
-      ...[1, 2, 3].map((n) => ({
-        ...rec.key_events[4], id: `extra-${n}`, order_index: 50 + n,
-      })),
-    ]
-    const before = laneLayout(rec.key_events, rec.ker_links)
-      .find((l) => l.level === 'Cellular')!
-    const after = laneLayout(many, rec.ker_links).find((l) => l.level === 'Cellular')!
-    expect(after.contentHeight).toBe(before.contentHeight * 2)
+  it('grows a lane down to the lowest card, and no further', () => {
+    const lowered = rec.key_events.map((k) => (
+      k.id === 'ke-889' ? { ...k, grid_col: 0, grid_row: 2 } : k))
+    const before = laneLayout(rec.key_events, rec.ker_links).find((l) => l.level === 'Cellular')!
+    const after = laneLayout(lowered, rec.ker_links).find((l) => l.level === 'Cellular')!
+    expect(before.rows).toBe(1)
+    expect(after.rows).toBe(3)
+    expect(after.contentHeight).toBe(3 * GRID.cellH)
     expect(after.minHeight).toBeGreaterThan(before.minHeight)
   })
 

@@ -69,6 +69,7 @@ log = logging.getLogger(__name__)
 
 from backend.api.admin import make_admin
 from backend.api.aop_routes import make_aop_router
+from backend.api.aop_evidence_routes import make_aop_evidence_router
 from backend.api.authored_routes import make_authored_router
 from backend.api.project_items_routes import make_project_items_router
 from backend.api.annotation_routes import make_annotation_router
@@ -369,6 +370,7 @@ async def _run_ker_for_aop(job_id: str, spec: dict) -> str | None:
 
 app.include_router(make_aop_router(lambda: _store, lambda: _snapshot, _jobs,
                                    run_ker=_run_ker_for_aop))
+app.include_router(make_aop_evidence_router(lambda: _store))
 # Versioned authored key events and relationships (NA-06) and what a project
 # holds (NA-16). Separate routers for the reason the AOP layer is one: this
 # file carries one line per layer instead of the layer's handlers.
@@ -547,6 +549,9 @@ class KerRequest(BaseModel):
     # endpoints. When set, ``ker_id`` is generated rather than looked up.
     custom_ker: CustomKerSpec | None = None
     force_new: bool = False
+    # A New KER assessment started from an AOP workspace: when it completes, the
+    # evaluation is attached to this AOP's link for ``ker_id``.
+    aop_eval_id: str | None = None
     # Defaults come from saved settings (or recommended if not set).
     # Evaluated at request time so a settings change takes effect without restart.
     max_articles: int | None = None   # articles retrieved from EPMC
@@ -992,6 +997,8 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
     # before an id is minted or anything is looked up.
     project_id = _project_for_new_work(request)
     mine = _store.visible_project_ids(caller) if caller is not None else None
+    if req.aop_eval_id:
+        _require_aop_link(req, mine)
     if req.custom_ker is not None:
         _require_own_authored(req.custom_ker, mine)
         given = _given_custom_ker_id(req.custom_ker)
@@ -1038,6 +1045,23 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
         _jobs[job_id]["progress"].append(_source_notice)
     bg.add_task(_run_evaluation_job, job_id, req)
     return {"job_id": job_id, "status": "queued"}
+
+
+def _require_aop_link(req: "KerRequest", mine: list[str] | None) -> None:
+    """404 unless the AOP is one the caller can open and it holds this relationship.
+
+    ``mine`` is the caller's project list (None: unrestricted). The attach on
+    completion writes into the AOP, so the AOP is checked before work is queued.
+    """
+    from backend.store import entities_db
+    from backend.store.aop_db import AopStore
+    record = AopStore(_store).get(req.aop_eval_id)
+    if record is None or (mine is not None and record.id not in
+                          entities_db.items_in_projects(_store.conn, "aop_eval", mine)):
+        raise HTTPException(404, "AOP evaluation not found")
+    if not req.ker_id or record.link(req.ker_id) is None:
+        raise HTTPException(
+            422, f"AOP {record.aop_id} does not contain relationship {req.ker_id or ''}.")
 
 
 def _project_for_new_work(request) -> str | None:
@@ -1472,7 +1496,8 @@ async def get_evaluation(eval_id: str):
     # Records stored before the structure-only rule may still hold AOP-Wiki prose.
     for structure in (record.ker_structure, record.upstream_ke, record.downstream_ke):
         strip_to_structure(structure)
-    return record.model_dump()
+    from backend.assessment.reference_lists import attach_references
+    return attach_references(record.model_dump(), "ker", record)
 
 
 @app.get("/evaluation/{eval_id}/anchors")
@@ -3665,6 +3690,23 @@ async def _run_evaluation_job(job_id: str, req: KerRequest) -> None:
                        ker_id=req.ker_id)
 
 
+async def _attach_to_aop(job_id: str, req: KerRequest, eval_id: str) -> None:
+    """Point the AOP's link for this KER at the evaluation the job just made.
+
+    A failure is written to the job's progress, never swallowed: the assessment
+    is saved either way, and the user is told it did not reach the AOP.
+    """
+    from backend.agent import aop_orchestrator as aop_orch
+    try:
+        await asyncio.to_thread(aop_orch.attach_ker_evaluation, req.aop_eval_id,
+                                req.ker_id, eval_id, store=_store)
+        _jobs[job_id]["progress"].append("Attached to the AOP.")
+    except Exception as exc:    # noqa: BLE001 - reported on the job
+        log.exception("Job %s: could not attach to AOP %s", job_id, req.aop_eval_id)
+        _jobs[job_id]["progress"].append(
+            f"The assessment is saved but could not be attached to the AOP: {exc}")
+
+
 async def _evaluation_body(job_id: str, req: KerRequest) -> None:
     # The caller's key, model and preset, captured when the job was queued:
     # a background task runs after the response, outside the request context
@@ -3993,17 +4035,8 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
                 record.prisma_counts["quantitative_pass_sources"] = len(merged)
 
         # Store metadata for all candidate articles
-        record.articles_metadata = [
-            {
-                "pmcid": a.pmcid, "pmid": a.pmid, "title": a.title,
-                "authors": a.authors, "journal": a.journal,
-                "year": a.year, "doi": a.doi,
-                "apa7": a.apa7_citation(),
-                "pub_types": a.pub_types,
-                "licence": a.licence.value, "licence_url": a.licence_url,
-            }
-            for a in articles if a.pmcid
-        ]
+        from backend.retrieval.epmc import article_row
+        record.articles_metadata = [article_row(a) for a in articles if a.pmcid]
 
         # ── Step 2: fetch full texts with backfill ─────────────────────
         # Walk the relevance-ranked candidate pool and keep fetching until we reach
@@ -4025,10 +4058,13 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
         # assessor._build_context / _SYSTEM_INSTRUCTION).
         from backend.retrieval.epmc import reviews_selected, is_review_source
         if eff_article_types and not reviews_selected(eff_article_types):
+            from backend.assessment.reference_use import note_exclusion
             _kept, _dropped = [], 0
             for _a in candidates:
                 if is_review_source(getattr(_a, "pub_types", None)):
                     _dropped += 1
+                    note_exclusion(record, _a.pmcid, "review_excluded",
+                                   "Review, guideline or meta-analysis; reviews not selected in the pub-type filter.")
                 else:
                     _kept.append(_a)
             candidates = _kept
@@ -4372,15 +4408,24 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
         _started = _jobs.get(job_id, {}).get("started_at")
         if _started:
             record.duration_seconds = round(time.time() - _started, 1)
+        # The coverage audit above is a network call: a stop pressed during it
+        # must still save nothing.
+        _raise_if_cancelled(job_id)
         _store.save_evaluation(record, project_id=_jobs.get(job_id, {}).get("project_id"))
         # One claim, many papers: match the stored statements to the claims already
         # held. Needs the rows in the store, never fails the run (statement engine P7).
         await asyncio.to_thread(assessor.match_claims, _store, record.id, progress)
         step("assess", "done")
+        if req.aop_eval_id:
+            # Before the job reads "done", so a client that reloads the AOP the
+            # moment it sees "done" finds the assessment attached.
+            await _attach_to_aop(job_id, req, eval_id)
         step("done", "done")
-        _jobs[job_id]["status"] = "done"
         _jobs[job_id]["evaluation_id"] = eval_id
-        progress(f"Done. Evaluation ID: {eval_id}")
+        # A stop that came after the save keeps the saved work; it does not turn into "done".
+        if not _cancelled(job_id):
+            _jobs[job_id]["status"] = "done"
+            progress(f"Done. Evaluation ID: {eval_id}")
 
     except EpmcUnavailable as exc:
         # Persistent Europe PMC 503/timeout — a user-facing "source temporarily

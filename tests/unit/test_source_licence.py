@@ -237,6 +237,10 @@ def test_the_markdown_report_prints_the_licence_beside_each_reference():
     s = _stmt()
     s.source_licence = "CC BY-NC"
     rec = _record([s])
+    # Only a paper that backs a claim is listed, so a topic cites the statement.
+    from backend.models.evaluation import TopicResult
+    rec.topic_results = {"evidence_strategy": TopicResult(
+        topic_key="evidence_strategy", kind="prose", supporting_statement_ids=[s.id])}
     rec.articles_metadata = [{"pmcid": "PMC1", "apa7": "Author A. (2020). Title.",
                               "licence": "CC BY-NC"}]
     assert "Author A. (2020). Title." in render_report(rec)

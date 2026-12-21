@@ -1,21 +1,15 @@
 /**
  * A-01 / the AOP workspace — the shape of an AOP evaluation as the backend
- * serves it, and the two registries the view reads instead of inventing.
+ * serves it, and the registry the view reads instead of inventing.
  *
- * Both registries are transcriptions of something external and are the only
- * place either is written down in the frontend:
+ * The registry below is a transcription of something external and the only
+ * place it is written down in the frontend:
  *
  *   BIOLOGICAL_LEVELS  — `biological-organization-level-type` from
  *                        schema/aop-wiki.xsd, in the schema's own order. The
  *                        order is the whole point: it is what makes a lane
  *                        layout, a level span and a "cross-level" KER mean
  *                        anything.
- *   AOP_TOPICS         — the AOP-level topics and their OECD Handbook
- *                        sections (contract item A-03). `rated` is the
- *                        Handbook fidelity that matters most: key event
- *                        essentiality (§4B) is the only rated AOP topic, and
- *                        §4C weight of evidence is narrative with no rolled-up
- *                        High/Moderate/Low.
  */
 
 /** The ladder, in AOP-Wiki schema order. Index is the lane index. */
@@ -87,6 +81,9 @@ export interface AopKeyEvent {
   organ_term?: string | null
   cell_term?: string | null
   order_index: number
+  /** Free placement on the lane grid. Null until the reader has moved the card. */
+  grid_col?: number | null
+  grid_row?: number | null
   /** AOP-Wiki key event, or authored here. Decides whether a page exists. */
   origin: EntityOrigin
   /**
@@ -116,6 +113,11 @@ export interface AopKerLink {
   ker_id: string
   /** The KER assessment this link points at, null until it has been assessed. */
   evaluation_id: string | null
+  /**
+   * An earlier KER assessment of the same relationship, found by the backend
+   * and not yet attached to this AOP. Open uses `evaluation_id` first, then this.
+   */
+  existing_evaluation_id?: string | null
   order_index: number
   adjacency: Adjacency
   status: KerLinkStatus
@@ -194,6 +196,8 @@ export interface AopEssentiality {
   evidence: EssentialityEvidence[]
 }
 
+export type DevelopmentStrategyOrigin = '' | 'user' | 'model_draft'
+
 export interface AopStatus {
   oecd_status?: string | null
   saaop_status?: string | null
@@ -211,12 +215,10 @@ export interface AopEvaluationRecord {
   background?: string | null
   status?: AopStatus | null
   oecd_project?: string | null
-  /** AOP-Wiki's author fields. Absent until the server sends them; the workspace then says "Not completed". */
-  point_of_contact?: string | null
-  contributors?: string[] | string | null
-  coaches?: string[] | string | null
+  /** The AOP-Wiki "development strategy" element; editable and draftable here. */
   development_strategy?: string | null
-  references?: string[] | string | null
+  /** Who wrote it: '' (nothing yet), the author, or the model's draft not yet edited. */
+  development_strategy_origin?: DevelopmentStrategyOrigin
   /** 'user' for an AOP built here; its `aop_id` then begins `user:`. */
   origin?: EntityOrigin
   key_events: AopKeyEvent[]
@@ -251,49 +253,6 @@ export interface AopEvaluationSummary {
   n_kers: number
   n_done: number
 }
-
-export interface AopTopicMeta {
-  key: string
-  label: string
-  kind: TopicKind
-  rated: boolean
-  /** Handbook section, or '' where the topic is AOP-Wiki structure, not Handbook. */
-  handbook_section: string
-}
-
-/**
- * The AOP-level topics, in page order (contract item A-03, as corrected).
- *
- * Only `key_event_essentiality` is rated. `aop_weight_of_evidence` is
- * §4C narrative: the Handbook asks for a reasoned account across the pathway,
- * not an arithmetic of the per-KER ratings, so no High/Moderate/Low is rolled
- * up here and the view must not draw a pill for it.
- */
-export const AOP_TOPICS: AopTopicMeta[] = [
-  { key: 'aop_overview', label: 'AOP overview',
-    kind: 'STRUCTURAL', rated: false, handbook_section: '' },
-  // Stressors sit with the summary, as on the AOP-Wiki page.
-  { key: 'aop_stressors', label: 'Stressors',
-    kind: 'STRUCTURAL', rated: false, handbook_section: '' },
-  { key: 'aop_overall_description', label: 'Overall description',
-    kind: 'SYNTHESIS', rated: false, handbook_section: '4' },
-  { key: 'aop_domain_of_applicability', label: 'Domain of applicability',
-    kind: 'SYNTHESIS', rated: false, handbook_section: '4A' },
-  { key: 'key_event_essentiality', label: 'Key event essentiality',
-    kind: 'RATED', rated: true, handbook_section: '4B' },
-  { key: 'aop_weight_of_evidence', label: 'Weight of evidence',
-    kind: 'SYNTHESIS', rated: false, handbook_section: '4C' },
-  { key: 'aop_known_modulating_factors', label: 'Known modulating factors',
-    kind: 'PROSE', rated: false, handbook_section: '4D' },
-  { key: 'aop_quantitative_considerations', label: 'Quantitative considerations',
-    kind: 'SYNTHESIS', rated: false, handbook_section: '4E' },
-  { key: 'potential_applications', label: 'Potential applications',
-    kind: 'PROSE', rated: false, handbook_section: '4F' },
-]
-
-/** topic key -> registry entry, for rendering a result the backend sent. */
-export const AOP_TOPIC_BY_KEY: Record<string, AopTopicMeta> =
-  Object.fromEntries(AOP_TOPICS.map((t) => [t.key, t]))
 
 /* ───────────────────────── authoring an AOP ───────────────────────────────
  *
@@ -372,6 +331,57 @@ export function kerIsWikiEligible(
   const up = byId.get(link.upstream_ke_id)
   const down = byId.get(link.downstream_ke_id)
   return !!up && !!down && up.origin === 'aopwiki' && down.origin === 'aopwiki'
+}
+
+/* ───────────────────── workspace revision routes ───────────────────────────
+ *
+ * Bodies and replies of the routes added for the AOP workspace revision. The
+ * page, anchor and statement payloads are served by the backend and rendered
+ * as sent, so they are typed loosely here and tightened by the packages that
+ * consume them.
+ */
+
+/** One key event position in `PUT /aop/{id}/layout`. */
+export interface KeLayoutPosition {
+  ke_id: string
+  col: number
+  row: number
+}
+
+/**
+ * Body of `PUT /aop/{id}/ke/{ke_id}/annotations`. The field set is owned by
+ * the backend (P1); every field is optional so a partial save is expressible.
+ */
+export type KeAnnotationsBody = Record<string, unknown>
+
+/** `GET /aop/{id}/page` — the page sections as the schema names them. */
+export interface AopPage {
+  aop_eval_id?: string
+  sections: AopPageSection[]
+}
+
+/** `GET /aop/{id}/anchors` — evidence anchors over the statements of the linked relationship assessments. */
+export type AopAnchors = Array<Record<string, unknown>>
+
+/**
+ * One statement cited by an AOP topic. It belongs to a linked relationship assessment,
+ * so `evaluation_id` says where validation must be posted.
+ */
+export interface AopStatement {
+  id: string
+  /** The assessment that owns it; absent for the AOP's own essentiality statements. */
+  evaluation_id?: string | null
+  ker_id?: string
+  owner?: 'ker' | 'aop'
+  [key: string]: unknown
+}
+
+/** One section of `GET /aop/{id}/page`; `html` is built from escaped text. */
+export interface AopPageSection {
+  id: string
+  title: string
+  html: string
+  subsections: { id: string; title: string; html: string }[]
 }
 
 /** The sentence shown wherever an ineligible relationship appears. */

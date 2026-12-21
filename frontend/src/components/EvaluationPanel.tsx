@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { EmptyState } from './UnderConstruction'
 import RunConfiguration, { type RunFingerprint } from './RunConfiguration'
-import StudyRecordTable, { type StudyEvidenceRecord } from './StudyRecordTable'
+import StudyRecordTable, { type Apa, type StudyEvidenceRecord } from './StudyRecordTable'
 import { aopRecordFor, useAopRows } from '../aopLinks'
 import { hashFor } from '../useHashRoute'
 import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
@@ -83,7 +83,7 @@ interface RatingOverride {
   timestamp: string
   released: boolean
   /** One entry per supporting identifier the expert gave. */
-  references?: { type?: string; kind?: string; value: string; apa7?: string | null; access?: string }[] | null
+  references?: { type?: string; kind?: string; value: string; apa7?: string | null; apa?: Apa | null; access?: string }[] | null
   doi?: string | null     // legacy single-reference fields
   pmid?: string | null
   apa7?: string | null
@@ -138,7 +138,12 @@ interface EvalData {
   ratings_stale: boolean
   rating_overrides: RatingOverride[]
   pmcids_retrieved: string[]
-  articles_metadata: { pmcid: string; pmid?: string; title: string; authors: string[]; year: string; doi?: string }[]
+  articles_metadata: { pmcid: string; pmid?: string; title: string; authors: string[]; year: string; doi?: string; apa?: Apa }[]
+  /** Used references in citation order, and the retrieved ones left out with a reason. */
+  references?: {
+    used: { pmcid: string; statement_ids?: string[]; via?: string; apa?: Apa }[]
+    unused: { pmcid: string; reason: string; label?: string; detail?: string; title?: string }[]
+  } | null
   search_terms_used: string[]
   prisma_counts?: Record<string, number>
   prisma_excluded?: Record<string, number>
@@ -746,7 +751,7 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
           tbh={eval_.tailored_bh}
           stale={eval_.ratings_stale}
           studyRecords={eval_.study_records}
-          metaByPmcid={Object.fromEntries((eval_.articles_metadata || []).map(m => [m.pmcid, { pmid: m.pmid, doi: m.doi, authors: m.authors, year: m.year, _suffix: (m as { _suffix?: string })._suffix }]))}
+          metaByPmcid={Object.fromEntries((eval_.articles_metadata || []).map(m => [m.pmcid, { pmid: m.pmid, doi: m.doi, apa: m.apa }]))}
           overrideFor={overrideFor}
           onSetOverride={setOverride}
           onReleaseOverride={releaseOverride}
@@ -757,6 +762,7 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
           strategyNarrative={strategy.narrative}
           ker={{ up: eval_.upstream_ke, down: eval_.downstream_ke }}
           articles={eval_.articles_metadata || []}
+          references={eval_.references}
           onOpenWoe={onSection ? (key) => {
             onSection('tailored')
             requestAnimationFrame(() => document.getElementById(`woe-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
@@ -766,7 +772,7 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
         <StatementsPanel
           statements={statements}
           onValidate={handleValidation}
-          metaByPmcid={Object.fromEntries((eval_.articles_metadata || []).map(m => [m.pmcid, { pmid: m.pmid, doi: m.doi, authors: m.authors, year: m.year, _suffix: (m as { _suffix?: string })._suffix }]))}
+          metaByPmcid={Object.fromEntries((eval_.articles_metadata || []).map(m => [m.pmcid, { pmid: m.pmid, doi: m.doi, apa: m.apa }]))}
         />
       )}
       {tab === 'review' && (
@@ -841,7 +847,7 @@ function RollupRationale({ text, parts }: { text: string; parts?: RollupParts | 
               <span style={{ fontSize: 12.5, color: '#3f464c' }}>
                 {a.label}
                 {a.qualifier && (
-                  <span style={{ fontSize: 11, color: '#9aa0a6' }}> · {a.qualifier}</span>
+                  <span style={{ fontSize: 11, color: '#6b7178' }}> · {a.qualifier}</span>
                 )}
               </span>
               <span style={{ ...pillStyle(a.rating), padding: '1px 9px', fontSize: 11.5 }}>{a.rating}</span>
@@ -1030,12 +1036,12 @@ export function TailoredPanel({
                 {ov ? ov.rating : cr.rating}
               </span>
               {cr.n_distinct_sources != null ? (
-                <span style={{ fontSize: 12, color: '#9aa0a6' }}
+                <span style={{ fontSize: 12, color: '#6b7178' }}
                   title="Distinct Open Access articles behind the supporting statements. A count only: it tests neither independence between the articles, nor consistency, nor risk of bias, so three reviews of the same primary studies count as three.">
                   distinct supporting sources: {cr.n_distinct_sources}
                 </span>
               ) : (
-                <span style={{ fontSize: 12, color: '#9aa0a6' }}
+                <span style={{ fontSize: 12, color: '#6b7178' }}
                   title="The count of distinct supporting sources was not recorded on this evaluation; only the band derived from it is available.">
                   source count not recorded
                 </span>
@@ -1078,7 +1084,7 @@ export function TailoredPanel({
                       }}
                     >{cr.evidence_appraisal.evidence_character} evidence</span>
                   )}
-                  <span style={{ fontSize: 10.5, color: '#9aa0a6' }}
+                  <span style={{ fontSize: 10.5, color: '#6b7178' }}
                     title="Written by a call separate from the rating, so it reads the evidence rather than defending the rating. It describes the evidence base; it does not grade it, and it sets no rating.">
                     characterisation, from a separate call
                   </span>
@@ -1208,9 +1214,11 @@ export function OverrideControl({
           <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
             {refs.map((r, i) => (
               <li key={i} style={{ color: '#7d5200' }}>
-                {r.apa7 || `${(r.type || r.kind || 'ref').toUpperCase()}: ${r.value}`}
+                {r.apa?.reference_html
+                  ? <ApaHtml html={r.apa.reference_html} />
+                  : r.apa7 || `${(r.type || r.kind || 'ref').toUpperCase()}: ${r.value}`}
                 {r.access && <span> ({r.access})</span>}
-                {!r.apa7 && (
+                {!r.apa7 && !r.apa && (
                   <span title="Europe PMC could not resolve this identifier to a citation; it is kept as the expert entered it."
                         style={{ color: '#7d5200' }}> (unresolved)</span>
                 )}
@@ -1357,9 +1365,9 @@ export const SECTIONS: { key: Section; label: string; icon: NavIconName }[] = [
   // its own provenance, and showing it beside the assessment invites it to be read
   // as part of the assessment.
   { key: 'findings',   label: 'Review findings', icon: 'assessment' },
-  { key: 'export',     label: 'Export',          icon: 'export' },
-  // Evidence is the supporting material, so it closes the list.
+  // Evidence is the supporting material; Export closes the list.
   { key: 'statements', label: 'Evidence',        icon: 'bank' },
+  { key: 'export',     label: 'Export',          icon: 'export' },
 ]
 
 // The KER-page sub-navigation mirrors the AOP-Wiki KER page table of contents,
@@ -1447,12 +1455,69 @@ function RefCell({ refs }: { refs?: any[] }) {
 /** The three rated axes: the KER page shows the call, and the WoE evaluation page holds the reasoning. */
 const WOE_AXES = new Set(['biological_plausibility', 'empirical_support', 'quantitative_understanding'])
 
-function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
+/** The server escapes reference_html (only <em> and a DOI link survive), so it is injected as markup. */
+function ApaHtml({ html }: { html: string }) {
+  return <span dangerouslySetInnerHTML={{ __html: html }} />
+}
+
+/** Used references only, in the order the server gives; the unused ones sit in a collapsed block with their reasons. */
+export function ReferenceList({ articles, references }: {
+  articles: EvalData['articles_metadata']
+  references?: EvalData['references']
+}) {
+  const byId = new Map(articles.map((a) => [a.pmcid, a]))
+  // Without the payload field the list is every retrieved article, as before.
+  const rows = references
+    ? references.used.map((u) => ({ pmcid: u.pmcid, apa: u.apa || byId.get(u.pmcid)?.apa, article: byId.get(u.pmcid) }))
+    : articles.map((a) => ({ pmcid: a.pmcid, apa: a.apa, article: a }))
+  const unused = references?.unused || []
+  return (
+    <section aria-label="References" style={{ marginTop: 8 }}>
+      <strong style={{ fontSize: 14 }}>References</strong>
+      {rows.length === 0 ? (
+        <p style={{ fontSize: 12.5, color: '#6b7178', margin: '4px 0' }}>Not completed</p>
+      ) : (
+        <ol style={{ margin: '6px 0 0', paddingLeft: 22, fontSize: 12.5, lineHeight: 1.65 }}>
+          {rows.map(({ pmcid, apa, article: a }) => {
+            if (apa?.reference_html) return <li key={pmcid}><ApaHtml html={apa.reference_html} /></li>
+            if (apa?.reference) return <li key={pmcid}>{apa.reference}</li>
+            if (!a) return <li key={pmcid}>{pmcid}</li>
+            const url = paperUrl(a.pmcid, a.pmid, a.doi)
+            const who = a.authors?.length > 3 ? `${a.authors.slice(0, 3).join(', ')} et al.` : (a.authors || []).join(', ')
+            return (
+              <li key={pmcid}>
+                {who}{who ? ' ' : ''}({a.year || 'n.d.'}). {url
+                  ? <a href={url} target="_blank" rel="noreferrer" style={{ color: '#3f464c' }}>{a.title}</a>
+                  : a.title}
+              </li>
+            )
+          })}
+        </ol>
+      )}
+      {unused.length > 0 && (
+        <details style={{ marginTop: 10, fontSize: 12.5, color: '#4b5157' }}>
+          <summary style={{ cursor: 'pointer' }}>References not used ({unused.length})</summary>
+          <ul style={{ margin: '6px 0 0', paddingLeft: 22, lineHeight: 1.65 }}>
+            {unused.map((u) => (
+              <li key={u.pmcid}>
+                {u.title || byId.get(u.pmcid)?.title || u.pmcid}: {u.label || u.reason}
+                {u.detail && <span style={{ color: '#6b7178' }}>. {u.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  )
+}
+
+function TopicsPanel({ topics, strategyNarrative, ker, articles, references, onOpenWoe }: {
   topics: Record<string, TopicResult>
   /** The same narrative the Review strategy tab opens with. */
   strategyNarrative?: string
   ker: { up: EvalData['upstream_ke']; down: EvalData['downstream_ke'] }
   articles: EvalData['articles_metadata']
+  references?: EvalData['references']
   onOpenWoe?: (key: string) => void
 }) {
   const anchorData = useAnchorContext()
@@ -1469,7 +1534,7 @@ function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
         <strong style={{ fontSize: 14 }}>Key events of this relationship</strong>
         <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 13, lineHeight: 1.7 }}>
           {([['Upstream', ker.up], ['Downstream', ker.down]] as const).map(([role, ke]) => (
-            <li key={role}>{role}: <a href={eventUrl(ke.aop_wiki_id, ke.id)} target="_blank" rel="noreferrer"
+            <li key={role}>{role}: <a href={hashFor('ke', [ke.aop_wiki_id || ke.id])}
               style={{ color: '#3f464c' }}>{ke.title}</a></li>
           ))}
         </ul>
@@ -1525,15 +1590,14 @@ function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
             )}
             {key === 'aops_referencing' && (
               t.no_evidence || t.table_rows.length === 0 ? (
-                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#9aa0a6' }}>No referencing AOPs could be resolved from AOP-Wiki.</p>
+                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#6b7178' }}>No referencing AOPs could be resolved from AOP-Wiki.</p>
               ) : (
                 <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
                   <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
                     <th style={{ padding: '4px 8px', textAlign: 'left' }}>AOP</th>
                     <th style={{ padding: '4px 8px', textAlign: 'left' }}>Title</th>
                     <th style={{ padding: '4px 8px', textAlign: 'left' }}>Adjacency</th>
-                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Author Status</th>
-                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>OECD status of the AOP-Wiki version</th>
+                    <th style={{ padding: '4px 8px', textAlign: 'left' }}>Licence</th>
                   </tr></thead>
                   <tbody>
                     {t.table_rows.map((r, i) => (
@@ -1546,8 +1610,7 @@ function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
                         </td>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.title || 'n/a'}</td>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.adjacency || 'n/a'}</td>
-                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.author_status || 'n/a'}</td>
-                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.oecd_status || 'n/a'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.wiki_license || r.author_status || 'n/a'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1556,7 +1619,7 @@ function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
             )}
             {isApplic(key) && (
               t.no_evidence || t.table_rows.length === 0 ? (
-                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#9aa0a6' }}>No evidence found in the retrieved Open Access literature.</p>
+                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#6b7178' }}>No evidence found in the retrieved Open Access literature.</p>
               ) : key !== 'taxonomic_applicability' ? (
                 <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
                   <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
@@ -1597,7 +1660,7 @@ function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
             )}
             {key === 'modulating_factors' && (
               t.no_evidence || t.table_rows.length === 0 ? (
-                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#9aa0a6' }}>No evidence found in the retrieved Open Access literature.</p>
+                <p style={{ fontSize: 12, fontStyle: 'italic', color: '#6b7178' }}>No evidence found in the retrieved Open Access literature.</p>
               ) : (
                 <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '6px 0' }}>
                   <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
@@ -1624,26 +1687,7 @@ function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
           </div>
         )
       })}
-      <section aria-label="References" style={{ marginTop: 8 }}>
-        <strong style={{ fontSize: 14 }}>References</strong>
-        {articles.length === 0 ? (
-          <p style={{ fontSize: 12.5, color: '#6b7178', margin: '4px 0' }}>Not completed</p>
-        ) : (
-          <ol style={{ margin: '6px 0 0', paddingLeft: 22, fontSize: 12.5, lineHeight: 1.65 }}>
-            {articles.map((a) => {
-              const url = paperUrl(a.pmcid, a.pmid, a.doi)
-              const who = a.authors?.length > 3 ? `${a.authors.slice(0, 3).join(', ')} et al.` : (a.authors || []).join(', ')
-              return (
-                <li key={a.pmcid}>
-                  {who}{who ? ' ' : ''}({a.year || 'n.d.'}). {url
-                    ? <a href={url} target="_blank" rel="noreferrer" style={{ color: '#3f464c' }}>{a.title}</a>
-                    : a.title}
-                </li>
-              )
-            })}
-          </ol>
-        )}
-      </section>
+      <ReferenceList articles={articles} references={references} />
     </div>
   )
 }
@@ -1795,10 +1839,10 @@ export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements, mayAsse
           display: 'flex', flexDirection: 'column', alignItems: 'center',
           justifyContent: 'center', width: note ? 118 : 40, flexShrink: 0, padding: '0 4px',
         }}>
-          <div style={{ color: '#9aa0a6', fontSize: 16, lineHeight: 1 }}>→</div>
+          <div style={{ color: '#6b7178', fontSize: 16, lineHeight: 1 }}>→</div>
           {note && (
             <div style={{
-              fontSize: 10, color: '#9aa0a6', fontStyle: 'italic', textAlign: 'center',
+              fontSize: 10, color: '#6b7178', fontStyle: 'italic', textAlign: 'center',
               lineHeight: 1.35, marginTop: 4,
             }}>{note}</div>
           )}
@@ -1956,7 +2000,7 @@ export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements, mayAsse
               {pct >= 95 && ' ✓'}
               {pct < 85 && ' ⚠'}
             </p>
-            <p style={{ fontSize: 11, color: '#6b7178', margin: '4px 0 0 0' }}>
+            <p style={{ fontSize: 11, color: '#4b5157', margin: '4px 0 0 0' }}>
               Of the spans actually checked, the share whose quote was found
               verbatim in the indexed paragraph. Duplicates and statements dropped
               for exceeding a prompt budget are excluded — neither is a grounding
@@ -2031,7 +2075,7 @@ export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements, mayAsse
         cut by relevance rank, and no eligibility criteria are applied to each record.
       </p>
 
-      <p style={{ fontSize: 11, color: '#9aa0a6', borderTop: '1px solid #e4e5e0', paddingTop: 12 }}>
+      <p style={{ fontSize: 11, color: '#6b7178', borderTop: '1px solid #e4e5e0', paddingTop: 12 }}>
         This automated review follows a pre-specified protocol. Human validation of individual statements is required before regulatory or scientific decision-making.
       </p>
     </div>

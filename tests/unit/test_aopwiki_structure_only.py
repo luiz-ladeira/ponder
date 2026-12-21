@@ -474,6 +474,26 @@ def test_aop_exports_carry_no_wiki_free_text(wiki_aop_record):
         _assert_clean(text, name)
 
 
+def test_aop_exports_state_no_oecd_status_and_the_xml_element_is_empty(wiki_aop_record):
+    from backend.synthesis.aop_page import (
+        build_aop_page_html, build_aop_xml, render_aop_report)
+
+    wiki_aop_record.oecd_project = "WNT project 1.1"
+    wiki_aop_record.status = {"oecd_status": "Under development", "saaop_status": "Open"}
+    page = build_aop_page_html(wiki_aop_record)
+    report = render_aop_report(wiki_aop_record)
+    for text in (page, report):
+        assert "WNT project 1.1" not in text and "Under development" not in text
+        assert "OECD Information and Status" not in text
+        assert "OECD information and status" not in text
+        assert "Point of Contact, Contributors and Coaches" not in text
+        assert "Point of contact, contributors and coaches" not in text
+    root = build_aop_xml(wiki_aop_record)
+    ns = {"a": "http://www.aopkb.org/aop-xml"}
+    [el] = root.xpath("//a:aop/a:oecd-project", namespaces=ns)
+    assert (el.text or "") == ""
+
+
 def test_ke_page_exports_carry_no_wiki_free_text(pinned_snapshot):
     from backend.agent.ke_orchestrator import build_ke_record
     from backend.synthesis.ke_page import (

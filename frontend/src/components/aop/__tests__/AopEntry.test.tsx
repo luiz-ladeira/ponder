@@ -84,3 +84,22 @@ describe('assembling an AOP that the caller already has (UX-06)', () => {
     expect(onOpen).toHaveBeenCalledWith('eval-1')
   })
 })
+
+describe('the preview', () => {
+  it('shows no OECD status or project', async () => {
+    const user = userEvent.setup()
+    get.mockImplementation((url: string) =>
+      url.includes('/preview')
+        ? Promise.resolve({ data: {
+            aop_id: '3', title: 'T', key_events: [], ker_links: [],
+            status: { oecd_status: 'WPHA/WNT Endorsed' }, oecd_project: '1.12',
+          } })
+        : Promise.resolve({ data: { aops: [] } }))
+    render(<AopEntry onOpen={() => undefined} canAssess />)
+    await user.type(screen.getByLabelText('AOP-Wiki identifier'), '3')
+    await user.click(screen.getByText('Preview'))
+    await screen.findByText('Start this AOP')
+    expect(screen.queryByText(/WPHA\/WNT Endorsed/)).toBeNull()
+    expect(screen.queryByText(/OECD/)).toBeNull()
+  })
+})

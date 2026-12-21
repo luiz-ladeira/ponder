@@ -211,3 +211,19 @@ def test_both_renderers_omit_the_block_when_no_fingerprint_was_captured():
     assert rec.run_fingerprint is None
     assert "Run configuration" not in render_report(rec)
     assert "<strong>Run configuration.</strong>" not in build_aopwiki_page_html(rec)
+
+
+def test_the_referencing_aops_table_states_no_oecd_status():
+    from backend.synthesis.report import render_report
+
+    rec = _record()
+    rec.topic_results["aops_referencing"] = TopicResult(
+        topic_key="aops_referencing", kind="structural",
+        table_rows=[{"aop_id": "7", "title": "An AOP", "adjacency": "adjacent",
+                     "wiki_license": "CC-BY-SA", "oecd_status": "WNT Endorsed"}])
+    html = build_aopwiki_page_html(rec)
+    text = render_report(rec)
+    for out in (html, text):
+        assert "An AOP" in out and "CC-BY-SA" in out
+        assert "WNT Endorsed" not in out
+        assert "OECD status" not in out

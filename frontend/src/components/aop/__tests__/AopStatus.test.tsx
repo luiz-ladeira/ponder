@@ -1,5 +1,5 @@
 /**
- * Cancellation, on the three surfaces that report a relationship's state.
+ * Cancellation, on the two surfaces that report a relationship's state.
  *
  * The backend lane makes cancel actually stop the run. This half is that a
  * cancelled relationship is told the truth about: it does not sit as pending
@@ -26,15 +26,12 @@ vi.mock('axios', () => {
 
 import axios from 'axios'
 import AopPathway from '../AopPathway'
-import AopRail from '../AopRail'
 import AopAssessment from '../AopAssessment'
 import { normaliseRecord } from '../../../aop/api'
 import fixtureRecord from '../../../fixtures/shape/aop_evaluation_record.json'
 import { type AopEvaluationRecord, type KerLinkStatus } from '../../../aop/types'
-import { type NavSection } from '../../SideNav'
 
 const put = axios.put as unknown as ReturnType<typeof vi.fn>
-const SECTIONS = [{ key: 'tailored', label: 'Tailored assessment' }] as NavSection[]
 
 function record(): AopEvaluationRecord {
   return JSON.parse(JSON.stringify(fixtureRecord)) as AopEvaluationRecord
@@ -140,44 +137,6 @@ describe('the relationship table', () => {
   })
 })
 
-describe('the rail', () => {
-  function renderRail(rec: AopEvaluationRecord, selected: string) {
-    render(
-      <AopRail
-        record={rec}
-        screen="pathway"
-        onScreen={() => undefined}
-        selectedKerId={selected}
-        onSelectKer={() => undefined}
-        kerSections={SECTIONS}
-        kerSection="tailored"
-        onKerSection={() => undefined}
-        width={260}
-        onLeave={() => undefined}
-        onNewAop={() => undefined}
-      />,
-    )
-  }
-
-  it('does not tell the reader a cancelled relationship has not been run yet', () => {
-    renderRail(withStatus('1689', 'cancelled'), '1689')
-    expect(screen.getByText('cancelled')).toBeTruthy()
-    expect(screen.queryByText(/not assessed yet/i)).toBeNull()
-    expect(screen.getByText(/cancelled before it finished/i)).toBeTruthy()
-  })
-
-  it('says a failed relationship failed, and why', () => {
-    renderRail(withStatus('1688', 'failed'), '1688')
-    expect(screen.getByText(/the run failed/i).textContent)
-      .toMatch(/returned no full texts/)
-  })
-
-  it('does not claim to know what an unrecognised status means', () => {
-    renderRail(withStatus('1687', 'unknown', 'queued'), '1687')
-    expect(screen.getByText(/does not recognise/i).textContent).toMatch(/"queued"/)
-  })
-})
-
 describe('the per-relationship strip', () => {
   it('distinguishes cancelled from failed and from pending', () => {
     const rec = withStatus('1689', 'cancelled')
@@ -189,7 +148,6 @@ describe('the per-relationship strip', () => {
         onJobStarted={() => undefined}
         onOpenKer={() => undefined}
         canAssess
-        canExport
       />,
     )
     const strip = screen.getByLabelText('Per-relationship status')

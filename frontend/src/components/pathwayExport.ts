@@ -1,15 +1,13 @@
 /**
  * NU-11: the pathway as SVG, and as PNG.
  *
- * The network is already drawn as SVG in the browser, so the export is a
- * serialisation rather than a second renderer: a second renderer would drift
- * from the one on screen, and a reader comparing a figure with the page would
- * be comparing two different drawings.
+ * The figure is scripted: `buildPathwaySvg` (aop/pathwaySvg.ts) writes the SVG
+ * from the record, and `svgToPng` rasterises that string through a canvas. No
+ * model is involved and the on-screen drawing is not read.
  *
- * The SVG is made self-contained before it is written out — the page's
- * stylesheet is not in the file, so the colours and fonts are inlined — and it
- * carries a title, a description and the provenance line, because a figure
- * circulates without the page it came from.
+ * `pathwaySvg` and `pathwayPng` below serialise a live `<svg>` element. They
+ * are the older route, kept only until their last caller moves to the scripted
+ * one.
  */
 
 export type PathwayExportMeta = {
@@ -109,4 +107,34 @@ export function download(content: Blob | string, filename: string, type: string)
 export function pathwayFilename(aopId: string, version: number, ext: 'svg' | 'png'): string {
   const safe = String(aopId).replace(/[^A-Za-z0-9_.-]/g, '_')
   return `ponder-aop-${safe}-v${version}-pathway.${ext}`
+}
+
+/** Hand a Blob to the browser under a file name. */
+export function downloadBlob(blob: Blob, filename: string): void {
+  download(blob, filename, blob.type)
+}
+
+/** Rasterise an SVG string (as `buildPathwaySvg` returns) to a PNG blob. */
+export async function svgToPng(svg: string, scale = 2): Promise<Blob> {
+  const m = /<svg[^>]*\swidth="(\d+(?:\.\d+)?)"[^>]*\sheight="(\d+(?:\.\d+)?)"/.exec(svg)
+  const width = m ? Number(m[1]) : 960
+  const height = m ? Number(m[2]) : 540
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
+  try {
+    const image = await loadImage(url)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(width * scale)
+    canvas.height = Math.round(height * scale)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('This browser did not provide a 2D canvas context.')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG encoding failed.'))),
+                    'image/png')
+    })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }

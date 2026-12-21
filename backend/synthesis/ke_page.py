@@ -129,6 +129,10 @@ def render_ke_report(record) -> str:
         f"**Short name:** {structure.short_name}  ",
         f"**Evaluation:** {record.id} (v{record.version})  ",
     ]
+    from backend.assessment.reference_lists import unused_md
+    from backend.assessment.reference_use import partition_references
+
+    partition = partition_references("ke", record)
     for sec in ke_sections(record):
         out += ["", f"## {sec['label']}", ""]
         if not sec["items"]:
@@ -140,6 +144,8 @@ def render_ke_report(record) -> str:
             if note:
                 out += ["", f"*{note}.*"]
             out.append("")
+        if sec["hid"] == "ke_references":
+            out += unused_md(partition)
 
     out += ["", "## About this Ponder draft", ""]
     out.append(provenance_md(record).replace("\n## Provenance", "\n### Provenance", 1))
@@ -169,6 +175,10 @@ def build_ke_page_html(record) -> str:
     )
     from backend.synthesis.export_bundle import provenance_html
 
+    from backend.assessment.reference_lists import unused_html
+    from backend.assessment.reference_use import partition_references
+
+    partition = partition_references("ke", record)
     body = [f"<h6>Key event: {esc(record.ke_id)}</h6>"]
     for sec in ke_sections(record):
         if not sec["items"]:
@@ -183,6 +193,8 @@ def build_ke_page_html(record) -> str:
                 parts.append((f"<p>{shown}</p>" if shown else _paras(text))
                              + (f'<p class="text-muted"><small>{esc(note)}.</small></p>' if note else ""))
             inner = "".join(parts)
+        if sec["hid"] == "ke_references":
+            inner += unused_html(partition)
         body.append(_section(sec["label"], inner, hid=sec["hid"]))
 
     produced = ('<p>This is a Ponder draft for a person to review. It is not an AOP-Wiki '

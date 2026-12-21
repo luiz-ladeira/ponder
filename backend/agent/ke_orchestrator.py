@@ -99,10 +99,29 @@ def extract_for_field(record: KeEvaluationRecord, field: str, *,
         record.topics_failed[field] = str(exc)
         raise
     record.statements.extend(extractor.statements)
+    _note_papers(record, extractor)
     record.progress_log.append(
         f"{field}: {len(extractor.statements)} span(s) admitted, "
         f"{len(extractor.rejected)} rejected.")
     return extractor.statements
+
+
+def _note_papers(record: KeEvaluationRecord, extractor: SubjectExtractor) -> None:
+    """Keep the bibliographic rows of the papers met and the reason each was not used."""
+    from backend.assessment.reference_use import note_exclusion, note_quote_failures
+
+    held = {m.get("pmcid") for m in record.articles_metadata}
+    record.articles_metadata += [m for p, m in extractor.articles.items() if p not in held]
+    for pmcid, (reason, detail) in extractor.dropped.items():
+        note_exclusion(record, pmcid, reason, detail)
+    failures: dict[str, int] = {}
+    for rej in extractor.rejected:
+        raw = rej.get("raw")
+        if isinstance(raw, dict) and raw.get("pmcid"):
+            failures[str(raw["pmcid"])] = failures.get(str(raw["pmcid"]), 0) + 1
+    note_quote_failures(record, failures)
+    for pmcid in extractor.read - {p for s in record.statements for p in s.papers}:
+        note_exclusion(record, pmcid, "no_statement_extracted")
 
 
 def _build_query(subject: ExtractionSubject, field: str) -> str:
@@ -161,22 +180,21 @@ def draft_grounded_field(record: KeEvaluationRecord, field: str, rows: list[dict
 
 
 def assemble_references(record: KeEvaluationRecord) -> object:
-    """§2K, from admitted spans only.
+    """§2K: the papers this key event rests on, in APA order.
 
-    The list is the PMCIDs of the statements this record holds, in first-use
-    order. A citation the model produced that has no admitted span is not in
-    the record's statements, so it cannot reach this list by construction.
+    A paper is listed when a live statement of it is cited by a field sentence,
+    or a table row, group or measurement names it. A citation the model produced
+    that has no admitted span is not in the record's statements, so it cannot
+    reach this list by construction. Papers read but not used are kept apart, with
+    a reason, and printed by the page and the log.
     """
-    from backend.assessment.citations import reference_entry
+    from backend.assessment.reference_lists import listed_references
+    from backend.assessment.reference_use import partition_references
     from backend.export.source_licence import for_source_paper
 
-    meta_by_pmcid = {m.get("pmcid"): m for m in (record.articles_metadata or [])}
-    ordered = list(dict.fromkeys(
-        s.span.pmcid for s in record.statements if s.span and s.span.pmcid))
-    entries = []
-    for pmcid in ordered:
-        entry, _complete = reference_entry(meta_by_pmcid.get(pmcid), pmcid)
-        entries.append(f"{entry} [{for_source_paper(pmcid, record.articles_metadata).label}]")
+    partition = partition_references("ke", record)
+    entries = [f"{ref.text} [{for_source_paper(ref.pmcid, record.articles_metadata).label}]"
+               for ref in listed_references(partition, record.articles_metadata)]
     text = "\n".join(f"{i}. {e}" for i, e in enumerate(entries, 1))
     return write_field(record, "references", text, author_kind=Author.SYSTEM,
                        authored_by="Ponder")

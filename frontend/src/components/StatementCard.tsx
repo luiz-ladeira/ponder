@@ -235,7 +235,8 @@ interface Props {
   // 'pending' withdraws an earlier decision: pressing the active button again
   // undoes it rather than being a dead control.
   // A rejection carries a reason_code from the pick-list.
-  onValidate: (id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string) => void
+  // Absent for a statement that is shown read-only: the buttons are then left out.
+  onValidate?: (id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string) => void
   // PubMed-preferred source link (PMID → DOI → Europe PMC). Falls back to the
   // Europe PMC PMC page when not provided (e.g. legacy callers).
   sourceUrl?: string
@@ -412,6 +413,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'stretch' }}>
           <span style={{ fontSize: 11, fontWeight: 600, color: ss.color, textAlign: 'center' }}>{ss.text}</span>
+          {onValidate && (<>
           <button
             onClick={() => onValidate(s.id, s.status === 'accepted' ? 'pending' : 'accepted')}
             title={s.status === 'accepted' ? 'Undo — return to not reviewed' : 'Accept this statement as evidence'}
@@ -429,6 +431,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
               style={{ padding: '4px 10px', fontSize: 12, fontWeight: 600, borderRadius: 4, border: 'none', background: s.status === 'rejected' ? '#8d3621' : '#e4e5e0', color: s.status === 'rejected' ? 'white' : '#4b5157', cursor: 'pointer' }}
             >{s.status === 'rejected' ? '✗ Rejected' : 'Reject'}</button>
           )}
+          </>)}
         </div>
       </div>
     </div>

@@ -253,7 +253,10 @@ OVERALL_WOE_GUIDANCE = (
 #: being cited, and the stored assessments contain 201 bare ``PMC...`` tokens
 #: written as if they were citations.
 CITATION_FORM = (
-    "CITATION FORM. Cite in prose as (Surname et al., YEAR). NEVER write an "
+    "CITATION FORM. Cite in prose in APA 7 style, with the year after a comma: "
+    "(Surname, YEAR) for one author, (Surname & Surname, YEAR) for two authors, "
+    "(Surname et al., YEAR) for three or more. Copy the author-year label shown "
+    "in the evidence block exactly. NEVER write an "
     "accession \u2014 no PMC..., no PMID \u2014 in the narrative or in any other prose "
     "field. The square-bracket handles in the evidence block are for the "
     "statement_ids field only; they must not appear in prose either.\n\n"

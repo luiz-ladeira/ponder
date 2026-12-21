@@ -14,8 +14,9 @@ import axios from 'axios'
 import {
   isKnownKerLinkStatus,
   type AopAuthorRequest, type AopEvaluationRecord, type AopEvaluationSummary,
-  type AopKerLink, type AopKeyEvent, type AopPreview, type AopStructurePayload,
-  type BiologicalLevel, type EntityOrigin, type KeSearchCandidate,
+  type AopAnchors, type AopKerLink, type AopKeyEvent, type AopPage, type AopPageSection, type AopPreview,
+  type AopStatement, type AopStructurePayload, type BiologicalLevel, type EntityOrigin,
+  type DevelopmentStrategyOrigin, type KeAnnotationsBody, type KeLayoutPosition, type KeSearchCandidate,
 } from './types'
 import { type LevelPlacement } from './lanes'
 
@@ -44,6 +45,8 @@ function normaliseKeyEvents(raw: unknown): AopKeyEvent[] {
     organ_term: ke.organ_term ?? null,
     cell_term: ke.cell_term ?? null,
     order_index: typeof ke.order_index === 'number' ? ke.order_index : i,
+    grid_col: typeof ke.grid_col === 'number' ? ke.grid_col : null,
+    grid_row: typeof ke.grid_row === 'number' ? ke.grid_row : null,
     origin: originOf(ke.origin),
     aopwiki_ke_id: ke.aopwiki_ke_id ?? null,
     custom_justification: ke.custom_justification ?? null,
@@ -56,6 +59,7 @@ function normaliseLinks(raw: unknown): AopKerLink[] {
   return raw.map((l: Partial<AopKerLink>, i: number) => ({
     ker_id: String(l.ker_id ?? ''),
     evaluation_id: l.evaluation_id ?? null,
+    existing_evaluation_id: l.existing_evaluation_id ?? null,
     order_index: typeof l.order_index === 'number' ? l.order_index : i,
     // NU-07 asked for this default to be confirmed before the pathway made
     // the dash pattern mean adjacency and nothing else, so: a link that
@@ -184,12 +188,8 @@ export async function evaluateKer(aopEvalId: string, kerId: string): Promise<str
 }
 
 /** `POST /aop/{id}/assess` — (re)derive the AOP-level assessment. */
-export async function assessAop(
-  aopEvalId: string, articleTypes?: string[] | null,
-): Promise<string> {
-  // Omitted: the server default (research articles). null: all publication types.
-  const body = articleTypes === undefined ? {} : { article_types: articleTypes }
-  const r = await axios.post(`/api/aop/${encodeURIComponent(aopEvalId)}/assess`, body)
+export async function assessAop(aopEvalId: string): Promise<string> {
+  const r = await axios.post(`/api/aop/${encodeURIComponent(aopEvalId)}/assess`, {})
   return String(r.data?.job_id ?? '')
 }
 
@@ -208,6 +208,103 @@ export async function putLevels(
     `/api/aop/${encodeURIComponent(aopEvalId)}/levels`, { placements },
   )
   return normaliseRecord(r.data)
+}
+
+/* ───────────────────── workspace revision routes ───────────────────────────
+ *
+ * Each of these takes the AOP evaluation id. Writes return nothing: the caller
+ * re-reads the record, so a value the server refused is never left on screen.
+ */
+
+/** `PUT /aop/{id}/overview` — the author-entered overview fields. */
+export async function saveOverview(
+  aopEvalId: string, body: { development_strategy: string },
+): Promise<void> {
+  await axios.put(`/api/aop/${encodeURIComponent(aopEvalId)}/overview`, body)
+}
+
+/**
+ * `POST /aop/{id}/development-strategy/draft` — a proposed text, labelled a
+ * model draft until the author edits it.
+ *
+ * A 409 means the server declined to draft (a relationship is not assessed
+ * yet); its message is thrown as the Error message so `apiError` shows it
+ * unchanged.
+ */
+export async function draftDevelopmentStrategy(
+  aopEvalId: string,
+): Promise<{ development_strategy: string; development_strategy_origin: DevelopmentStrategyOrigin }> {
+  try {
+    const r = await axios.post(
+      `/api/aop/${encodeURIComponent(aopEvalId)}/development-strategy/draft`, {},
+    )
+    return {
+      development_strategy: String(r.data?.development_strategy ?? ''),
+      development_strategy_origin: (r.data?.development_strategy_origin ?? 'model_draft') as DevelopmentStrategyOrigin,
+    }
+  } catch (e) {
+    const resp = (e as { response?: { status?: number; data?: { detail?: unknown } } })?.response
+    const d = resp?.data?.detail as { message?: string } | string | undefined
+    if (resp?.status === 409) {
+      const message = typeof d === 'string' ? d : d?.message
+      throw new Error(message || 'A development strategy cannot be drafted for this AOP yet.')
+    }
+    throw e
+  }
+}
+
+/** `PUT /aop/{id}/layout` — grid positions of the key events the reader moved. */
+export async function saveLayout(
+  aopEvalId: string, positions: KeLayoutPosition[],
+): Promise<void> {
+  await axios.put(`/api/aop/${encodeURIComponent(aopEvalId)}/layout`, { positions })
+}
+
+/** `PUT /aop/{id}/ke/{ke_id}/annotations` — the annotation panel's fields. */
+export async function saveKeAnnotations(
+  aopEvalId: string, keId: string, body: KeAnnotationsBody,
+): Promise<void> {
+  await axios.put(
+    `/api/aop/${encodeURIComponent(aopEvalId)}/ke/${encodeURIComponent(keId)}/annotations`, body,
+  )
+}
+
+/** `GET /aop/{id}/page` — the page sections, in AOP-Wiki schema terms. */
+export async function fetchAopPage(aopEvalId: string): Promise<AopPage> {
+  const r = await axios.get(`/api/aop/${encodeURIComponent(aopEvalId)}/page`)
+  const sections = Array.isArray(r.data?.sections) ? r.data.sections : []
+  return {
+    aop_eval_id: r.data?.aop_eval_id,
+    sections: sections.map((s: Partial<AopPageSection>) => ({
+      id: String(s.id ?? ''), title: s.title ?? '', html: s.html ?? '',
+      subsections: Array.isArray(s.subsections) ? s.subsections : [],
+    })),
+  }
+}
+
+/** `GET /aop/{id}/anchors` — anchors over the statements of the linked relationship assessments. */
+export async function fetchAopAnchors(aopEvalId: string): Promise<AopAnchors> {
+  const r = await axios.get(`/api/aop/${encodeURIComponent(aopEvalId)}/anchors`)
+  const rows = r.data?.anchors ?? r.data
+  return Array.isArray(rows) ? rows : []
+}
+
+/** `GET /aop/{id}/statements` — each carries the evaluation that owns it. */
+export async function fetchAopStatements(aopEvalId: string): Promise<AopStatement[]> {
+  const r = await axios.get(`/api/aop/${encodeURIComponent(aopEvalId)}/statements`)
+  const rows = r.data?.statements ?? r.data
+  return Array.isArray(rows) ? (rows as AopStatement[]) : []
+}
+
+/**
+ * User-triggered essentiality extraction: may call the model on cached papers,
+ * so it is only ever run from a button, never on load. Returns the job id.
+ */
+export async function extractEssentiality(aopEvalId: string): Promise<string> {
+  const r = await axios.post(
+    `/api/aop/${encodeURIComponent(aopEvalId)}/essentiality/extract`, {},
+  )
+  return String(r.data?.job_id ?? '')
 }
 
 /** Export links. Followed by the authenticated click handler in session.ts. */

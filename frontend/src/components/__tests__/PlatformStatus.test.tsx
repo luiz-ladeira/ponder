@@ -99,6 +99,40 @@ describe('PlatformStatus', () => {
     })
   })
 
+  describe('the API key notice', () => {
+    const status = (data: object | null) => get.mockImplementation((url: string) =>
+      url === '/api/settings/status'
+        ? (data ? Promise.resolve({ data }) : Promise.reject(new Error('x')))
+        : Promise.resolve({ data: { jobs: [] } }))
+
+    it('says a key is in place and links to Settings', async () => {
+      status({ is_configured: false, caller_key_set: true })
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      fireEvent.click(await screen.findByText(/^Platform:/))
+      expect(await screen.findByText('An API key is in place. Assessments can start.')).toBeTruthy()
+      expect(screen.queryByLabelText('No API key is set')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Go to Settings' }))
+      expect(window.location.hash).toBe('#/console/settings')
+    })
+
+    it('says a key is missing, marks the button and leads to Settings', async () => {
+      status({ is_configured: false, caller_key_set: false })
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      expect(await screen.findByLabelText('No API key is set')).toBeTruthy()
+      fireEvent.click(screen.getByText(/^Platform:/))
+      expect((await screen.findByRole('alert')).textContent).toBe('No API key is set. Add one before you start an assessment.')
+      fireEvent.click(screen.getByRole('button', { name: 'Set the API key in Settings' }))
+      expect(window.location.hash).toBe('#/console/settings')
+    })
+
+    it('stays on "Checking" when the status cannot be read', async () => {
+      status(null)
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      fireEvent.click(await screen.findByText(/^Platform:/))
+      expect(await screen.findByText('Checking the key.')).toBeTruthy()
+    })
+  })
+
   it('names the colleague and the project of a running assessment', async () => {
     get.mockResolvedValue({ data: { jobs: [{
       id: 'j1', kind: 'reassess', status: 'running', started_at: Date.now() / 1000 - 120,

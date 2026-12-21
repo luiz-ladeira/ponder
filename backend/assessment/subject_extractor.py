@@ -84,6 +84,10 @@ class SubjectExtractor:
         self._licences: dict = {}
         self.queries: dict[str, str] = {}
         self.rejected: list[dict] = []
+        #: Bibliographic rows of every paper met, and why a paper was not read.
+        self.articles: dict[str, dict] = {}
+        self.read: set[str] = set()
+        self.dropped: dict[str, tuple[str, str]] = {}
 
     # ── logging ───────────────────────────────────────────────────────────────
 
@@ -146,6 +150,14 @@ class SubjectExtractor:
         epmc, chunker, paragraphs = EpmcClient(cache=self.cache), JatsChunker(), []
         epmc.register_licences(articles)   # the client refuses any paper not on the allow list
         self._licences.update({a.pmcid: (a.licence, a.licence_url) for a in articles})
+        from backend.retrieval.epmc import article_row
+
+        for art in articles:
+            if art.pmcid:
+                self.articles.setdefault(art.pmcid, article_row(art))
+        for art in articles[self.max_full_text:]:
+            if art.pmcid:
+                self.dropped.setdefault(art.pmcid, ("not_requested", ""))
         for art in articles[: self.max_full_text]:
             if not art.pmcid:
                 continue
@@ -154,9 +166,13 @@ class SubjectExtractor:
             except Exception as exc:  # noqa: BLE001
                 log.debug("%s: %s unavailable (%s)", self.topic_key, art.pmcid,
                           exc.__class__.__name__)
+                self.dropped.setdefault(art.pmcid, (_drop_reason(exc), str(exc)[:200]))
                 continue
             if xml_text:
                 paragraphs.extend(chunker.chunk(art.pmcid, xml_text))
+                self.read.add(art.pmcid)
+            else:
+                self.dropped.setdefault(art.pmcid, ("no_fulltext", ""))
         from backend.retrieval.licence import restrict_pairs
         restrict_pairs(self._licences, epmc.text_licences)   # QL-4
         return paragraphs
@@ -221,6 +237,16 @@ class SubjectExtractor:
         stamp_statement(stmt, licence=licence, licence_url=licence_url,
                         paragraph_text=para.text)
         return stmt
+
+
+def _drop_reason(exc: Exception) -> str:
+    """The closed-vocabulary reason (``reference_use.REASON_LABELS``) for a failed fetch."""
+    name = exc.__class__.__name__
+    if name == "LicenceRefused":
+        return "not_open_licence"
+    if name == "FullTextUnrenderable":
+        return "unrenderable"
+    return "upstream_error"
 
 
 def _render_passages(passages: list) -> str:

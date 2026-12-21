@@ -1184,6 +1184,10 @@ class EvaluationRecord(BaseModel):
     #: Papers queued or indexed that yielded nothing, with enough detail to check
     #: by hand. Always rendered — a count alone cannot be judged.
     unread_papers: list[UnreadPaper] = Field(default_factory=list)
+    #: Papers dropped before they could yield a statement, keyed by PMCID, each
+    #: ``{reason, detail}`` with ``reason`` from ``reference_use.REASON_LABELS``.
+    #: Feeds the 'References not used' list. Empty on records stored earlier.
+    paper_exclusions: dict[str, dict[str, str]] = Field(default_factory=dict)
     completeness: RunCompleteness | None = None
     # PRISMA-style review accounting (populated during the evaluation job).
     prisma_counts: dict[str, int] = Field(default_factory=dict)

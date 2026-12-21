@@ -23,7 +23,7 @@ ZIP_FILES = {"report.txt", "report.pdf", "log.txt", "README.txt"}
 KE_ORDER = ["ke_title", "ke_components", "ke_aops", "ke_stressors", "ke_context",
             "ke_applicability", "ke_description", "ke_measured", "ke_domain",
             "ke_references", "about_ponder"]
-AOP_ORDER = ["aop_title", "aop_graphic", "aop_people", "aop_status", "aop_abstract",
+AOP_ORDER = ["aop_title", "aop_graphic", "aop_abstract",
              "aop_background", "aop_strategy", "aop_summary", "aop_overall",
              "aop_applications", "aop_references", "aop_app1", "aop_app2", "aop_about"]
 
@@ -77,6 +77,8 @@ def test_the_aop_page_follows_the_aop_order_with_appendices():
     assert "Appendix 1: Key Events" in html and "Appendix 2: Key Event Relationships" in html
     assert "Not completed." in html
     assert "Submission proposal" not in html and "proposal for a human" not in html
+    assert "OECD Information and Status" not in html
+    assert "Point of Contact, Contributors and Coaches" not in html
 
 
 def test_the_aop_markdown_has_references_and_appendices():

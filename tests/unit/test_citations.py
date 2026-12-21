@@ -30,6 +30,9 @@ def test_single_author_has_no_et_al():
 
 def test_multiple_authors_get_et_al():
     meta = {"authors": ["Bourner LA", "Muro I"], "year": "2022"}
+    assert short_citation(meta, "PMC8944900") == "Bourner & Muro, 2022"
+    assert short_citation(meta, "PMC8944900", parenthetical=True) == "Bourner and Muro (2022)"
+    meta["authors"].append("Roe K")
     assert short_citation(meta, "PMC8944900") == "Bourner et al., 2022"
     assert short_citation(meta, "PMC8944900", parenthetical=True) == "Bourner et al. (2022)"
 
@@ -105,15 +108,8 @@ def test_backfill_fills_empty_rows_and_study_record_papers(monkeypatch):
     from backend.assessment.assessor import KERAssessor
     from backend.retrieval import epmc
 
-    class Found:
-        def __init__(self, pmcid):
-            self.pmcid, self.pmid, self.title, self.journal = pmcid, "9", "T", "J"
-            self.authors, self.year, self.doi, self.pub_types = ["Bourner LA"], "2022", None, []
-            self.licence = NS(value="cc_by")
-            self.licence_url = ""
-
-        def apa7_citation(self):
-            return "Bourner LA (2022). T."
+    def Found(pmcid):
+        return epmc.ArticleMetadata(pmcid, "9", "T", ["Bourner LA"], "J", "2022", None)
 
     asked = []
     monkeypatch.setattr(epmc, "fetch_metadata_for_pmcids",
@@ -129,3 +125,14 @@ def test_backfill_fills_empty_rows_and_study_record_papers(monkeypatch):
     assert held["PMC1"]["authors"] == ["Bourner LA"] and held["PMC1"]["year"] == "2022"
     assert held["PMC1"]["licence"] == "cc_by_nc"          # the row's own licence is kept
     assert len(record.articles_metadata) == 3
+
+
+def test_relabelled_gives_apa_in_text_for_two_and_many_authors():
+    from types import SimpleNamespace
+    from backend.assessment.citations import relabelled
+    rec = SimpleNamespace(articles_metadata=[
+        {"pmcid": "PMC1", "authors": ["Xu J", "Wang L"], "year": 2026, "title": "A"},
+        {"pmcid": "PMC2", "authors": ["Xu J", "Wang L", "Li K"], "year": 2026, "title": "B"}],
+        statements=[], topic_results={})
+    out = relabelled([{"pmcid": "PMC1", "label": "Xu et al. 2026"}, {"pmcid": "PMC2", "label": "x"}], rec)
+    assert [r["label"] for r in out] == ["Xu & Wang, 2026", "Xu et al., 2026"]

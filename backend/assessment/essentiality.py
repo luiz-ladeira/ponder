@@ -481,6 +481,113 @@ class LiveEssentialityCollector:
         )
 
 
+class StoredEssentialityCollector:
+    """What derive uses: the evidence already stored on the record, no retrieval.
+
+    Derive reads the KER results only. The per-key-event evidence is written by
+    the separate, user-triggered extraction (:class:`KerEvidenceExtractor`); this
+    collector hands back whatever that left on the record, so the one confidence
+    call is made over it and a record with none says so (``no_evidence``).
+    """
+
+    def __init__(self, essentiality: AopEssentiality) -> None:
+        self.rows = [r.model_copy(deep=True) for r in essentiality.evidence]
+        self.statements = list(essentiality.statements)
+
+    def __call__(self, record) -> list[KeEssentialityEvidence]:
+        return list(self.rows)
+
+
+class KerEvidenceExtractor(LiveEssentialityCollector):
+    """User-triggered: essentiality statements from the papers the KER
+    assessments read.
+
+    No Europe PMC search. The papers are the ones the child evaluations' own
+    statements cite; each is read from the session cache and fetched again by
+    PMCID only when it is not cached (``EpmcClient`` does that itself, and still
+    refuses any paper whose licence is not on the full-text allow list). The one
+    model call per key event is the existing extraction prompt, and a row is
+    kept only when its quote verifies verbatim, exactly as on the live path.
+    """
+
+    def __init__(self, *, children: dict, max_papers: int = 20, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.children = children
+        self.max_papers = max_papers
+
+    def _papers(self) -> dict[str, tuple]:
+        """pmcid -> (licence, licence url), most-cited papers first."""
+        from collections import Counter
+
+        from backend.export.source_licence import as_licence
+
+        counts: Counter = Counter()
+        licences: dict[str, tuple] = {}
+        for child in self.children.values():
+            for s in child.statements:
+                pmcid = getattr(getattr(s, "span", None), "pmcid", "") or ""
+                if pmcid:
+                    counts[pmcid] += 1
+                    licences.setdefault(
+                        pmcid, (as_licence(s.source_licence), s.source_licence_url))
+        return {p: licences[p] for p, _n in counts.most_common(self.max_papers)}
+
+    def __call__(self, record) -> list[KeEssentialityEvidence]:
+        from types import SimpleNamespace
+
+        from backend.assessment import aop_prompts as P
+        from backend.assessment.topic_engine import _llm_json
+        from backend.retrieval import EpmcClient, JatsChunker
+        from backend.retrieval.licence import restrict_pairs
+        from backend.retrieval.passage_store import PassageStore
+
+        papers = self._papers()
+        self._licences.update(papers)
+        epmc, chunker, paragraphs = EpmcClient(cache=self.cache), JatsChunker(), []
+        epmc.register_licences([SimpleNamespace(pmcid=p, licence=lic)
+                                for p, (lic, _url) in papers.items()])
+        for pmcid in papers:
+            if self.cancel_check is not None and self.cancel_check():
+                from backend.agent.cancellation import JobCancelled
+                raise JobCancelled()
+            try:
+                xml_text = epmc.fetch_fulltext_xml(pmcid)
+            except Exception as exc:   # noqa: BLE001 — one paper must not end the pass
+                self._log(f"  essentiality: {pmcid} could not be read "
+                          f"({exc.__class__.__name__}); skipped.")
+                continue
+            if xml_text:
+                paragraphs.extend(chunker.chunk(pmcid, xml_text))
+        restrict_pairs(self._licences, epmc.text_licences)   # QL-4
+        self._log(f"Essentiality: reading {len(paragraphs)} paragraph(s) from "
+                  f"{len(papers)} paper(s) the KER assessments cite.")
+
+        rows: list[KeEssentialityEvidence] = []
+        store = PassageStore(paragraphs) if paragraphs else None
+        for ke in record.key_events:
+            if self.cancel_check is not None and self.cancel_check():
+                from backend.agent.cancellation import JobCancelled
+                raise JobCancelled()
+            found = 0
+            if store is not None:
+                query = ke.title
+                self.queries[ke.id] = query
+                prompt = P.build_aop_essentiality_extraction_prompt(
+                    ke_title=ke.title,
+                    passages=_render_passages(store.retrieve(query, top_k=12)))
+                out = _llm_json(self.client, prompt) or {}
+                for raw in (out.get("rows") or []):
+                    row = self._verify(record, ke, raw, paragraphs)
+                    if row is not None:
+                        rows.append(row)
+                        found += 1
+            if not found:
+                rows.append(KeEssentialityEvidence(
+                    ke_id=ke.id, ke_title=ke.title, has_no_data=True))
+            self._log(f"  essentiality: {found} verified row(s) for {ke.title!r}.")
+        return rows
+
+
 def _render_passages(passages: list) -> str:
     """Retrieved passages, addressed by paragraph so a quote can be verified.
 

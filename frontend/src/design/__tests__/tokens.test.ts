@@ -78,9 +78,9 @@ describe('the pathway edges (NU-07)', () => {
     expect(contrastRatio('#9aa0a6', PATHWAY_BACKGROUND)).toBeLessThan(3)
   })
 
-  it('keeps the two edge kinds apart under every vision type', () => {
+  it('keeps the adjacent and non-adjacent colours apart under every vision type', () => {
     for (const vision of ['normal', 'protan', 'deutan', 'tritan'] as Vision[]) {
-      expect(deltaE76Under(PATHWAY.withinLevel, PATHWAY.crossesLevels, vision))
+      expect(deltaE76Under(PATHWAY.adjacent, PATHWAY.nonAdjacent, vision))
         .toBeGreaterThanOrEqual(15)
     }
   })

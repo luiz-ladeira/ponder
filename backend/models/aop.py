@@ -191,6 +191,11 @@ class AopKeyEvent(BaseModel):
     level_placed_at: datetime | None = None
     #: Why the model chose this level, when ``level_origin`` is ``inferred``.
     level_inference_basis: str = ""
+    #: Free placement inside a lane of the pathway grid (``None`` until the user
+    #: moves the card). Layout only: moving a card inside its lane says nothing
+    #: about its biological level, so these fields never touch ``level_origin``.
+    grid_col: int | None = None
+    grid_row: int | None = None
 
     # ── the flat contract fields, derived from ``structure`` so they cannot drift ──
 
@@ -416,6 +421,14 @@ class AopEvaluationRecord(BaseModel):
     short_name: str = ""
     abstract: str = ""
     background: str = ""
+    #: The development strategy, free text with a Context and a Strategy part.
+    #: Written by the user, or drafted by a model on the user's request (and
+    #: then labelled so in ``progress_log``). Never copied from the AOP-Wiki
+    #: snapshot.
+    development_strategy: str = ""
+    #: Who wrote the text above: "" (nothing yet), "user" or "model_draft". A
+    #: model draft stays labelled as one until the user saves their own text.
+    development_strategy_origin: str = ""
     #: ``{oecd_status, saaop_status, wiki_development_status}`` — AOP-Wiki's own
     #: development-status tags. Displayed as provenance; never read as evidence.
     status: dict[str, str] = Field(default_factory=dict)

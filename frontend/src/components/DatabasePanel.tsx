@@ -273,14 +273,14 @@ export default function DatabasePanel({
         position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.5)',
         display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
         padding: '2rem 1rem', overflowY: 'auto',
-      }} onClick={embedded ? undefined : onClose}>
+      }} onClick={embedded ? undefined : e => { if (e.target === e.currentTarget) onClose() }}>
       <div style={embedded
         ? { width: '100%', position: 'relative' }
         : {
           background: 'white', borderRadius: 12, padding: '1.5rem',
           maxWidth: 1100, width: '100%', position: 'relative',
           boxShadow: '0 25px 60px rgba(0,0,0,0.3)',
-        }} onClick={e => e.stopPropagation()}>
+        }}>
         {!embedded && <button onClick={onClose} style={{
           position: 'absolute', top: 16, right: 16,
           background: '#f6f7f4', border: 'none', borderRadius: 6,

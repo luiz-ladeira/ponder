@@ -177,10 +177,11 @@ def _event_link(title: str, url: str) -> str:
     return esc(title)
 
 
-def _refs_cell(refs) -> str:
+def _refs_cell(refs, record) -> str:
+    from backend.assessment.citations import relabelled
     from backend.retrieval.links import paper_url
     parts = []
-    for r in refs or []:
+    for r in relabelled(refs, record):
         if not isinstance(r, dict):
             continue
         label = esc(r.get("label") or r.get("pmcid") or "ref")
@@ -373,14 +374,13 @@ def _overview_inner(record) -> str:
             f'<tr><td><a href="{esc(r.get("url") or aop_url(r.get("aop_id","")))}" target="_blank" '
             f'rel="noopener">{esc(r.get("title") or ("AOP " + str(r.get("aop_id",""))))}</a></td>'
             f'<td>{esc(r.get("adjacency","—") or "—")}</td>'
-            f'<td>{esc(r.get("wiki_license") or r.get("author_status","—") or "—")}</td>'
-            f'<td>{esc(r.get("oecd_status","—") or "—")}</td></tr>'
+            f'<td>{esc(r.get("wiki_license") or r.get("author_status","—") or "—")}</td></tr>'
             for r in aops.table_rows
         )
         # "Licence", not "Author Status": the value is the XML <wiki-license>.
         # The real page's Author Status ("Open for citation & comment") is absent
         # from both the snapshot export and the live JSON feed.
-        sub = _table(["AOP Name", "Adjacency", "Licence", "OECD status of the AOP-Wiki version"], rows)
+        sub = _table(["AOP Name", "Adjacency", "Licence"], rows)
     if aops is not None and getattr(aops, "methods", ""):
         sub += f'<p class="text-muted"><small><strong>Methods:</strong> {esc(aops.methods)}</small></p>'
     parts.append(_section("AOPs Referencing Relationship", sub, level=4, hid="aops_referencing",
@@ -437,7 +437,7 @@ def _overview_inner(record) -> str:
                     f'<tr><td>{_term_td(r)}</td><td>{_ncbi_td(r)}</td>'
                     f'<td>{_badge(r.get("evidence","Not Specified")).strip()}</td>'
                     f'<td>{_conservation_td(r)}</td>'
-                    f'<td>{_refs_cell(r.get("references"))}</td></tr>' for r in t.table_rows)
+                    f'<td>{_refs_cell(r.get("references"), record)}</td></tr>' for r in t.table_rows)
                 inner = _table(["Term", "NCBI Taxonomy ID", "Evidence",
                                 "Structure / function / regulation", "References"], rows)
             else:
@@ -445,7 +445,7 @@ def _overview_inner(record) -> str:
                     f'<tr><td>{_term_td(r)}</td>'
                     f'<td>{_badge(r.get("evidence","Not Specified")).strip()}</td>'
                     f'<td>{_conservation_td(r)}</td>'
-                    f'<td>{_refs_cell(r.get("references"))}</td></tr>' for r in t.table_rows)
+                    f'<td>{_refs_cell(r.get("references"), record)}</td></tr>' for r in t.table_rows)
                 inner = _table(["Term", "Evidence",
                                 "Structure / function / regulation", "References"], rows)
         if t is not None and (t.narrative or "").strip():
@@ -481,40 +481,31 @@ def _modulating_inner(record) -> str:
         return ""
     rows = "".join(
         f'<tr><td>{esc(r.get("factor",""))}</td><td>{esc(r.get("details",""))}</td>'
-        f'<td>{esc(r.get("effect_on_ker",""))}</td><td>{_refs_cell(r.get("references"))}</td></tr>'
+        f'<td>{esc(r.get("effect_on_ker",""))}</td><td>{_refs_cell(r.get("references"), record)}</td></tr>'
         for r in t.table_rows)
     return _table(["Factor", "Details", "Effect on KER", "References"], rows)
 
 
 def _references_inner(record) -> str:
+    from backend.assessment.reference_lists import (
+        listed_references, methodology_references, unused_html)
+    from backend.assessment.reference_use import partition_references
     from backend.export.source_licence import for_source_paper
     from backend.retrieval.links import paper_url
+
     meta_by_pmcid = {m["pmcid"]: m for m in (record.articles_metadata or [])}
-    ordered = list(dict.fromkeys(s.span.pmcid for s in record.statements if s.span))
-    if not ordered:
-        return ""
+    partition = partition_references("ker", record)
     items = []
-    for pmcid in ordered:
-        m = meta_by_pmcid.get(pmcid)
-        url = paper_url(pmcid=pmcid, pmid=(m or {}).get("pmid"), doi=(m or {}).get("doi"))
+    for ref in listed_references(partition, record.articles_metadata):
+        m = meta_by_pmcid.get(ref.pmcid) or {}
+        url = paper_url(pmcid=ref.pmcid, pmid=m.get("pmid"), doi=m.get("doi"))
         link = f' <a href="{esc(url)}" target="_blank" rel="noopener">[link]</a>' if url else ""
-        # One renderer for every reference, so a list can never contain a bare
-        # accession: an id names a database row, not a paper, and a reader
-        # cannot tell from it whose work is being cited.
-        from backend.assessment.citations import reference_entry
-        entry, complete = reference_entry(m, pmcid)
-        entry = clean_text(entry)
-        if m and m.get("apa7"):
-            txt = _re.sub(r'(https://doi\.org/[^\s]+)',
-                          r'<a href="\1" target="_blank" rel="noopener">\1</a>',
-                          esc(entry))
-        else:
-            txt = esc(entry)
-        if not complete:
-            txt = f'<span style="color:#92400e">{txt}</span>' 
-        lic = esc(f" [{for_source_paper(pmcid, record.articles_metadata).label}]")
+        txt = ref.html if ref.complete else f'<span style="color:#92400e">{ref.html}</span>'
+        lic = esc(f" [{for_source_paper(ref.pmcid, record.articles_metadata).label}]")
         items.append(f"<li>{txt}{link}{lic}</li>")
-    return f'<ol>{"".join(items)}</ol>'
+    items += [f"<li>{ref.html}</li>" for ref in methodology_references()]   # cited in the methodology
+    out = f'<ol>{"".join(items)}</ol>' if items else ""
+    return out + unused_html(partition)
 
 
 def _toc_html() -> str:

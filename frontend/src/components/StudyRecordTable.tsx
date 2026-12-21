@@ -45,27 +45,18 @@ const SCOPE_STYLE: Record<string, { label: string; bg: string; color: string; he
   },
 }
 
+/** The APA 7 forms the server derives for one article; the client never formats a citation. */
+export interface Apa {
+  in_text: string
+  in_text_narrative?: string
+  reference: string
+  /** Escaped markup: <em> for journal and volume, and a linked DOI. */
+  reference_html?: string
+}
+
 //: What the concordance column means, spelled out on hover. These phrases are
 //: terse by necessity in a table cell, and a reader deciding how much weight a
 //: row carries should not have to infer them.
-/** "Surname et al. 2026" from Europe PMC author strings, as the backend does.
- *  The Source column used to print the accession, which names a database row
- *  and not a paper — a reader could not match a row to the citation used for
- *  the same study everywhere else in the assessment. */
-function citationFor(m: { authors?: string[]; year?: string; _suffix?: string }): string {
-  const authors = m.authors || []
-  const year = (m.year || '').trim()
-  if (!authors.length || !year) return ''
-  const parts = String(authors[0]).trim().split(/\s+/)
-  const tail = (parts[parts.length - 1] || '').replace(/\./g, '')
-  const surname = parts.length > 1 && tail.length <= 3 && tail === tail.toUpperCase()
-    ? parts.slice(0, -1).join(' ')
-    : parts[parts.length - 1]
-  if (!surname) return ''
-  const y = `${year}${m._suffix || ''}`
-  return authors.length > 1 ? `${surname} et al. ${y}` : `${surname} ${y}`
-}
-
 const CONCORDANCE_HELP = {
   oneEvent: 'Only one of the two key events changed in this study, so it '
     + 'cannot show dependent change in both — the quantity the empirical '
@@ -95,9 +86,9 @@ export default function StudyRecordTable({
 }: {
   records?: StudyEvidenceRecord[] | null
   metaByPmcid?: Record<string, {
-    pmid?: string; doi?: string; authors?: string[]; year?: string
-    /** a/b suffix where two papers share first author and year */
-    _suffix?: string
+    pmid?: string; doi?: string
+    /** The Source column prints apa.in_text; the accession is the fallback. */
+    apa?: Pick<Apa, 'in_text'>
   }>
 }) {
   if (!records || records.length === 0) return (
@@ -221,7 +212,7 @@ export default function StudyRecordTable({
                       ? <a href={href} target="_blank" rel="noreferrer"
                            title={r.pmcid}
                            style={{ color: '#3f464c', textDecoration: 'none' }}>
-                          {citationFor(m) || r.pmcid}
+                          {m.apa?.in_text || r.pmcid}
                         </a>
                       : r.pmcid}
                   </td>

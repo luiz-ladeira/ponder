@@ -49,11 +49,13 @@ const NO_RETRY = 'This run was reopened, or the page was reloaded, so its settin
 
 type StepStatus = 'pending' | 'active' | 'done' | 'failed'
 
-export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenConsole }: {
+export default function JobProgress({ jobId, attempt, onDone, onCancelled, onRetry, onOpenConsole }: {
   jobId: string
   /** 1 for the first run, 2+ after a retry — a second failure offers the developer. */
   attempt: number
   onDone: (eid: string) => void
+  /** Called once when the server reports the run cancelled, so the caller can drop the job. */
+  onCancelled?: () => void
   /** Absent when the run's settings are not known (reopened from the Platform menu, or the page reloaded): Retry is then disabled. */
   onRetry?: () => Promise<void> | void
   /** Shows the console screen; the link alone changes the address but not the screen. */
@@ -88,6 +90,24 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
     for (const st of STEPS) if (next[st.key] === 'active') next[st.key] = 'failed'
     return next
   })
+
+  // The stream effect depends on the job id only; the callbacks are read through
+  // refs so a parent that passes a fresh function each render cannot restart it.
+  const onDoneRef = useRef(onDone)
+  const onCancelledRef = useRef(onCancelled)
+  onDoneRef.current = onDone
+  onCancelledRef.current = onCancelled
+
+  const markCancelled = () => {
+    if (doneRef.current) return
+    setCancelled(true)
+    // The stage in flight has stopped: its spinner must stop with it.
+    setStepStatus((prev) => Object.fromEntries(
+      Object.entries(prev).map(([k, v]) => [k, v === 'active' ? 'pending' : v])))
+    setAnnouncement('Assessment cancelled.')
+    finish()
+    onCancelledRef.current?.()
+  }
 
   const finish = () => { doneRef.current = true; setDone(true); esRef.current?.close() }
 
@@ -147,14 +167,10 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
         setAnnouncement('Assessment complete.')
         setStepStatus(() => Object.fromEntries(STEPS.map(st => [st.key, 'done' as StepStatus])))
         finish()
-        if (eid && eid !== 'None') onDone(eid)
+        if (eid && eid !== 'None') onDoneRef.current(eid)
         else setError('Assessment completed but no evaluation ID was returned.')
       }
-      if (msg.startsWith('[CANCELLED]')) {
-        setCancelled(true)
-        setAnnouncement('Assessment cancelled.')
-        finish()
-      }
+      if (msg.startsWith('[CANCELLED]')) markCancelled()
       if (msg.startsWith('[ERROR]')) {
         setError(msg.replace('[ERROR] ', '') || 'Unknown error')
         markFailedWhereItStopped()
@@ -176,12 +192,12 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
           markFailedWhereItStopped()
           finish()
         } else if (st === 'cancelled') {
-          setCancelled(true); finish()
+          markCancelled()
         } else if (st === 'done') {
           const eid = r.data?.evaluation_id
           setStepStatus(() => Object.fromEntries(STEPS.map(x => [x.key, 'done' as StepStatus])))
           finish()
-          if (eid) onDone(eid)
+          if (eid) onDoneRef.current(eid)
         }
         // still queued/running: the browser is reconnecting on its own.
       }).catch(() => {
@@ -202,7 +218,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
       window.clearInterval(heartbeat)
       es?.close()
     }
-  }, [jobId, onDone])
+  }, [jobId])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCancel = async () => {
     setCancelling(true)
@@ -216,12 +232,13 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
       // the button stayed at 'Cancelling…' for good while the run went on
       // spending the caller's API credit.
       await axios.post(`/api/jobs/${jobId}/cancel`)
-      // Only now close the stream. It used to be closed BEFORE the request, so
-      // that a slow server could not make the page look stuck; but a cancel the
-      // server refuses then left the reader with no stream and no button, which
-      // is the worse of the two failures. The 'Cancelling…' label already covers
-      // the wait, and `[CANCELLED]` arrives on the stream when the job stops.
-      esRef.current?.close()
+      // The stream stays open: `[CANCELLED]` arrives on it when the job stops, and
+      // closing it here meant the page never learned the run had ended. The job
+      // state is read as well, for a job that had already stopped.
+      try {
+        const st = (await axios.get(`/api/jobs/${jobId}`)).data?.status
+        if (st === 'cancelled') markCancelled()
+      } catch { /* the stream reports it */ }
     } catch (e) {
       // The server's own words, and the control goes back to being pressable.
       setCancelError(apiError(e, 'The run could not be stopped.'))

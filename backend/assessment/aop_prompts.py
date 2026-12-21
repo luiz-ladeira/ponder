@@ -284,6 +284,36 @@ def build_aop_potential_applications_prompt(
     )
 
 
+# ── development strategy (user-triggered draft) ───────────────────────────────
+
+def build_aop_development_strategy_prompt(
+    aop_title: str, topology: str, ker_digest: str,
+) -> str:
+    """The Context and Strategy text of the development strategy.
+
+    Run only when the user presses the draft button and every relationship is
+    assessed. The text is a draft for the user to edit; it is built from the
+    stored relationship assessments alone.
+    """
+    return (
+        f"{AOP_SYNTHESIS_SYSTEM}\n\n"
+        "## Section: Development strategy of the AOP\n"
+        "Draft two short parts for the author to edit.\n"
+        "Context: why this pathway was assembled and what it is about, from the "
+        "AOP title, the topology and the assessed relationships. Do not invent "
+        "people, projects, programmes or regulatory purposes the material does "
+        "not state.\n"
+        "Strategy: how the pathway was developed and assessed as far as the "
+        "material shows it: which relationships were assessed, where the "
+        "evidence is strong and where it is thin, and what remains to be done. "
+        "Say nothing about a step the material does not describe.\n\n"
+        f"## AOP\n{aop_title}\n\n## Topology\n{topology}\n\n"
+        f"## The assessed relationships\n{ker_digest}\n\n"
+        'Return exactly: {"context": "<the Context text>", '
+        '"strategy": "<the Strategy text>"}\n'
+    )
+
+
 # ── biological level inference ────────────────────────────────────────────────
 
 def build_level_inference_prompt(ke_title: str, ladder: str) -> str:
@@ -430,6 +460,17 @@ def _register() -> None:
             builder="aop_prompts.build_aop_potential_applications_prompt",
             editable=True,
          ), build_aop_potential_applications_prompt),
+        (PromptSpec(
+            prompt_id="aop_development_strategy",
+            title="AOP development strategy draft",
+            phase="synthesis",
+            purpose=("Drafts the Context and Strategy text of the development "
+                     "strategy from the stored relationship assessments. Runs only "
+                     "when the user asks for it and every relationship is assessed; "
+                     "the text is labelled a model draft."),
+            builder="aop_prompts.build_aop_development_strategy_prompt",
+            editable=True,
+         ), build_aop_development_strategy_prompt),
         (PromptSpec(
             prompt_id="aop_level_inference",
             title="Biological level inference",

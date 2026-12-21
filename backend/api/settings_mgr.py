@@ -185,12 +185,12 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-#: When aopwiki.org/downloads was last read by the daily check (ISO time, UTC).
+#: When the AOP-Wiki downloads page was last read by the daily check (ISO time, UTC).
 _daily_check: dict[str, Any] = {"checked_at": None}
 
 
 def check_snapshot_daily() -> dict[str, Any]:
-    """Read aopwiki.org/downloads now, remember when, and return the comparison.
+    """Read the AOP-Wiki downloads page now, remember when, and return the comparison.
 
     The server runs this once a day (``app._snapshot_daily_check``); the Platform
     button shows the answer. Nothing is downloaded: replacing the snapshot changes

@@ -47,6 +47,8 @@ export interface KeRow {
   title?: string
   short_name?: string
   level?: string
+  organ_term?: string
+  cell_term?: string
   public_id?: string
   ratings?: Record<string, string>
   failed_topics?: string[]
@@ -214,13 +216,13 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
   )
 }
 
-/** The left panel's sections of the KE workspace. Evidence closes the list, as in the KER workspace. */
+/** The left panel's sections of the KE workspace. Export closes the list, as in the KER workspace. */
 export const KE_SECTIONS: NavSection[] = [
   { key: 'page', label: 'Key event page', icon: 'page' },
   { key: 'assessment', label: 'Ponder assessment', icon: 'woe' },
   { key: 'methods', label: 'Methods', icon: 'assessment' },
-  { key: 'export', label: 'Export', icon: 'export' },
   { key: 'statements', label: 'Evidence', icon: 'bank' },
+  { key: 'export', label: 'Export', icon: 'export' },
 ]
 export type KeSection = 'page' | 'assessment' | 'methods' | 'export' | 'statements'
 
@@ -320,6 +322,8 @@ function KeDetailView({ row, section }: { row: KeRow; section: KeSection }) {
       : <Empty />
   }
   const st = detail?.structure
+  const organ = st?.organ_term || row.organ_term
+  const cell = st?.cell_term || row.cell_term
   const ratings = Object.entries(row.ratings ?? {})
   const wikiUrl = aopWikiKeUrl(row.ke_id)
   const stem = `KE-${row.ke_id}-v${row.version}`
@@ -384,10 +388,10 @@ function KeDetailView({ row, section }: { row: KeRow; section: KeSection }) {
           <Block label="Stressors">
             {list((st?.stressors ?? []).filter(Boolean))}</Block>
           <Block label="Biological context">
-            {row.level || st?.organ_term || st?.cell_term ? (
+            {row.level || organ || cell ? (
               <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 14px', fontSize: 13, margin: 0 }}>
                 {([['Level of biological organisation', row.level],
-                   ['Organ term', st?.organ_term], ['Cell term', st?.cell_term]] as const)
+                   ['Organ term', organ], ['Cell term', cell]] as const)
                   .filter(([, v]) => v).map(([k, v]) => (
                     <div key={k} style={{ display: 'contents' }}>
                       <dt style={{ color: MUTED }}>{k}</dt><dd style={{ margin: 0 }}>{v}</dd>

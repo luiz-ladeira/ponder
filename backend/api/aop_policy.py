@@ -50,6 +50,9 @@ AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
     # assessment, classified with the other reads.
     ("GET", "/aop/{aop_eval_id}/assessment"): "read",     # QL-1: member of a project holding it
     ("GET", "/aop/{aop_eval_id}"): "read",
+    ("GET", "/aop/{aop_eval_id}/page"): "read",
+    ("GET", "/aop/{aop_eval_id}/anchors"): "read",
+    ("GET", "/aop/{aop_eval_id}/statements"): "read",
     ("GET", "/aop/{aop_eval_id}/report"): "export",
     ("GET", "/aop/{aop_eval_id}/report.html"): "export",
     ("GET", "/aop/{aop_eval_id}/report.pdf"): "export",
@@ -68,6 +71,13 @@ AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("PUT", "/aop/{aop_eval_id}/structure"): "assess",
     ("DELETE", "/aop/{aop_eval_id}/ker/{ker_id}"): "assess",
     ("DELETE", "/aop/{aop_eval_id}/ke/{ke_id}"): "assess",
+    # The workspace revision: each writes the AOP (or the key event it uses), and
+    # the two that call a model or fetch papers only run on the user's request.
+    ("PUT", "/aop/{aop_eval_id}/overview"): "assess",
+    ("POST", "/aop/{aop_eval_id}/development-strategy/draft"): "assess",
+    ("PUT", "/aop/{aop_eval_id}/layout"): "assess",
+    ("PUT", "/aop/{aop_eval_id}/ke/{ke_id}/annotations"): "assess",
+    ("POST", "/aop/{aop_eval_id}/essentiality/extract"): "assess",
 
     # ── privacy: full access only, like the project's own toggle ─────────
     ("PATCH", "/aop/{aop_eval_id}/visibility"): "administer",

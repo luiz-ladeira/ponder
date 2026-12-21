@@ -1,159 +1,107 @@
 /**
- * Two Handbook invariants that a future contributor will otherwise undo,
- * because in both cases the missing thing looks like an oversight.
+ * The overall assessment screen: sections 4A to 4E once each, in server order,
+ * the one user-triggered essentiality extraction, and the composition strip.
  *
- *  §4B — essentiality is rated ONCE for the AOP. The per-key-event evidence
- *        table carries no rating column of any kind. Adding one would put
- *        twelve ratings on the page that the method never produced, and they
- *        would be read, cited and exported as though it had.
- *
- *  §4C — the pathway's weight of evidence is a narrative. There is no
- *        rolled-up High/Moderate/Low, and if the backend ever sends one it is
- *        not drawn: it is reported as a contract violation.
+ * The Handbook rules on ratings (one rating, in §4B only) are tested over the
+ * section view in HandbookAssessment.test.tsx.
  */
-import { describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
-vi.mock('axios', () => {
-  const instance = {
-    get: vi.fn(() => new Promise(() => undefined)),
-    post: vi.fn(),
-    put: vi.fn(),
+vi.mock('axios', () => ({
+  default: {
+    get: vi.fn(), post: vi.fn(), put: vi.fn(),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
-  }
-  return { default: instance }
-})
+  },
+}))
 
+import axios from 'axios'
 import AopAssessment from '../AopAssessment'
-import EssentialityBlock from '../EssentialityBlock'
 import fixtureRecord from '../../../fixtures/shape/aop_evaluation_record.json'
+import fixtureView from '../../../fixtures/shape/aop_assessment_view.json'
 import { type AopEvaluationRecord } from '../../../aop/types'
+
+const get = axios.get as unknown as ReturnType<typeof vi.fn>
+const post = axios.post as unknown as ReturnType<typeof vi.fn>
 
 function record(): AopEvaluationRecord {
   return JSON.parse(JSON.stringify(fixtureRecord)) as AopEvaluationRecord
 }
 
-function renderAssessment(rec: AopEvaluationRecord = record()) {
-  render(
-    <AopAssessment
-      record={rec}
-      onJobStarted={() => undefined}
-      onOpenKer={() => undefined}
-      canAssess
-      canExport
-    />,
-  )
+function renderAssessment(rec: AopEvaluationRecord = record(), onJobStarted = vi.fn(), canAssess = true) {
+  render(<AopAssessment record={rec} onJobStarted={onJobStarted} onOpenKer={() => undefined} canAssess={canAssess} />)
+  return onJobStarted
 }
 
-const RATING_WORD = /\b(High|Moderate|Low|Not Specified)\b/
+beforeEach(() => {
+  get.mockReset(); post.mockReset()
+  get.mockResolvedValue({ data: JSON.parse(JSON.stringify(fixtureView)) })
+})
 
-describe('§4B essentiality', () => {
-  it('rates the AOP once, outside the per-key-event table', () => {
-    const rec = record()
-    renderAssessment(rec)
-    const block = screen.getByTestId('essentiality-block')
-    const table = screen.getByTestId('essentiality-table')
-    // The one rating is in the block...
-    expect(block.textContent).toContain(rec.essentiality!.confidence)
-    // ...and nowhere inside the table.
-    expect(table.textContent).not.toMatch(RATING_WORD)
-  })
-
-  it('renders NO rating column in the per-key-event evidence table', () => {
+describe('the sections', () => {
+  it('shows 4A to 4E once each, and no second per-topic list, references or applications', async () => {
     renderAssessment()
-    const table = screen.getByTestId('essentiality-table')
-    const headers = within(table).getAllByRole('columnheader').map((h) => h.textContent || '')
-    expect(headers).toEqual([
-      'Key event', 'Study type', 'What was manipulated', 'Observed impact', 'Statements',
-    ])
-    for (const h of headers) {
-      expect(h).not.toMatch(/rating|confidence|weight of evidence|woe/i)
-    }
+    const sections = await screen.findAllByTestId('handbook-section')
+    expect(sections.map((s) => s.getAttribute('data-section'))).toEqual(['4A', '4B', '4C', '4D', '4E'])
+    expect(document.querySelector('[data-testid^="aop-topic-"]')).toBeNull()
+    expect(screen.queryByRole('heading', { name: /Potential applications|References/i })).toBeNull()
   })
 
-  it('carries one rationale and one uncertainties narrative, both its own', () => {
-    const rec = record()
-    renderAssessment(rec)
-    const block = screen.getByTestId('essentiality-block')
-    expect(within(block).getByText('Rationale')).toBeTruthy()
-    expect(within(block).getByText('Uncertainties')).toBeTruthy()
-    expect(block.textContent).toContain(rec.essentiality!.rationale.slice(0, 40))
-    expect(block.textContent).toContain(rec.essentiality!.uncertainties.slice(0, 40))
-  })
-
-  it('marks a key event with no essentiality data instead of leaving it blank', () => {
+  it('has no export menu: exporting is on its own page', async () => {
     renderAssessment()
-    const row = screen.getByTestId('essentiality-row-ke-889')
-    expect(row.textContent).toMatch(/No essentiality data/i)
-    expect(row.textContent).toMatch(/unestablished/i)
-  })
-
-  it('says so when essentiality has not been derived at all', () => {
-    const rec = record()
-    rec.essentiality = null
-    renderAssessment(rec)
-    expect(screen.queryByTestId('essentiality-table')).toBeNull()
-    expect(screen.getByText(/has not been derived yet/i)).toBeTruthy()
-  })
-
-  it('still draws no rating when a row is handed one it should not have', () => {
-    // Belt and braces: the row type has no rating field, so a backend that
-    // sends one is sending something the contract does not define. It must not
-    // reach the page by accident through a spread.
-    const ess = record().essentiality!
-    const smuggled = {
-      ...ess,
-      evidence: ess.evidence.map((e) => ({ ...e, rating: 'High', confidence: 'High' })),
-    }
-    render(<EssentialityBlock essentiality={smuggled} />)
-    expect(screen.getByTestId('essentiality-table').textContent).not.toMatch(RATING_WORD)
+    await screen.findAllByTestId('handbook-section')
+    expect(screen.queryByRole('button', { name: /Export/ })).toBeNull()
   })
 })
 
-describe('§4C weight of evidence', () => {
-  it('is narrative, with no rolled-up rating', () => {
+describe('§4B essentiality extraction', () => {
+  it('sits in section 4B and explains that it reuses the cited papers', async () => {
     renderAssessment()
-    const section = screen.getByTestId('aop-topic-aop_weight_of_evidence')
-    expect(section.textContent).toContain('SYNTHESIS')
-    expect(section.textContent).toContain('Handbook §4C')
-    expect(section.textContent).toMatch(/No overall rating is issued/i)
+    const section = (await screen.findAllByTestId('handbook-section')).find((s) => s.getAttribute('data-section') === '4B')!
+    expect(within(section).getByRole('button', { name: 'Extract evidence from the KER papers' })).toBeTruthy()
+    expect(section.textContent).toMatch(/already cited by the relationship assessments/)
+    expect(section.textContent).toMatch(/only the papers that are not cached/)
   })
 
-  it('refuses a rating the backend should not have sent, and reports it', () => {
-    const rec = record()
-    rec.aop_topic_results.aop_weight_of_evidence.rating = 'High'
-    renderAssessment(rec)
-    const section = screen.getByTestId('aop-topic-aop_weight_of_evidence')
-    const alert = within(section).getByRole('alert')
-    expect(alert.textContent).toMatch(/not shown/i)
-    // The rating itself is not on the page as a pill.
-    expect(within(section).queryByTitle(/rating/i)).toBeNull()
+  it('runs nothing on load, and starts the job only when pressed', async () => {
+    const onJobStarted = renderAssessment()
+    await screen.findAllByTestId('handbook-section')
+    expect(post).not.toHaveBeenCalled()
+    post.mockResolvedValue({ data: { job_id: 'job-9', status: 'queued' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Extract evidence from the KER papers' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(`/api/aop/${record().id}/essentiality/extract`, {}))
+    await waitFor(() => expect(onJobStarted).toHaveBeenCalledWith('job-9'))
+  })
+
+  it('is disabled without assessment rights', async () => {
+    renderAssessment(record(), vi.fn(), false)
+    await screen.findAllByTestId('handbook-section')
+    expect((screen.getByRole('button', { name: 'Extract evidence from the KER papers' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('reports a refused start', async () => {
+    renderAssessment()
+    await screen.findAllByTestId('handbook-section')
+    post.mockRejectedValue(new Error('No key set'))
+    fireEvent.click(screen.getByRole('button', { name: 'Extract evidence from the KER papers' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/No key set|could not be extracted/)
   })
 })
 
 describe('the derived account says what it is composed from', () => {
-  it('counts the assessed relationships, not the total', () => {
+  it('counts the assessed relationships, not the total', async () => {
     const rec = record()
     renderAssessment(rec)
     const done = rec.ker_links.filter((l) => l.status === 'done').length
     expect(screen.getByText(
       new RegExp(`Derived from ${done} of ${rec.ker_links.length} assessed relationship`),
     )).toBeTruthy()
+    await screen.findAllByTestId('handbook-section')
   })
 
-  it('shows the non-adjacency note in the per-relationship strip', () => {
+  it('shows the non-adjacency note in the per-relationship strip', async () => {
     renderAssessment()
-    const strip = screen.getByLabelText('Per-relationship status')
-    expect(strip.textContent).toMatch(/non-adjacent in this AOP/i)
-  })
-
-  it('tags every block with its kind and its Handbook section', () => {
-    renderAssessment()
-    expect(screen.getByTestId('aop-topic-aop_domain_of_applicability').textContent)
-      .toContain('Handbook §4A')
-    expect(screen.getByTestId('aop-topic-aop_known_modulating_factors').textContent)
-      .toContain('PROSE')
-    expect(screen.getByTestId('aop-topic-aop_stressors').textContent)
-      .toContain('AOP-Wiki structure')
+    expect(screen.getByLabelText('Per-relationship status').textContent).toMatch(/non-adjacent in this AOP/i)
+    await screen.findAllByTestId('handbook-section')
   })
 })

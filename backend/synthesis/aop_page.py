@@ -51,8 +51,6 @@ NOT_SPECIFIED = "Not Specified"
 _TOC = [
     (1, "aop_title", "Title and Short Name"),
     (1, "aop_graphic", "Graphical Representation"),
-    (1, "aop_people", "Point of Contact, Contributors and Coaches"),
-    (1, "aop_status", "OECD Information and Status"),
     (1, "aop_abstract", "Abstract"),
     (1, "aop_background", "Background"),
     (1, "aop_strategy", "Development Strategy"),
@@ -255,6 +253,13 @@ def _topic_section(record, key: str, title: str, hid: str, level: int = 4) -> st
     if tr is None:
         return _section(title, '<p class="text-muted">Not derived yet.</p>',
                         level=level, hid=hid, source=record)
+    badge = tr.rating.value if tr.rating else None
+    return _section(title, _topic_inner(tr), level=level, hid=hid, badge=badge,
+                    source=[record, _ponder_ref(record)])
+
+
+def _topic_inner(tr) -> str:
+    """One topic's narrative, uncertainties and notes, as escaped HTML."""
     inner = _paras(tr.narrative)
     if tr.uncertainties:
         inner += f"<p><strong>Uncertainties:</strong> {esc(tr.uncertainties)}</p>"
@@ -267,9 +272,7 @@ def _topic_section(record, key: str, title: str, hid: str, level: int = 4) -> st
     prov = (tr.extra or {}).get("provenance", "")
     if prov:
         inner += f'<p class="text-muted"><small><strong>Provenance:</strong> {esc(prov)}</small></p>'
-    badge = tr.rating.value if tr.rating else None
-    return _section(title, inner, level=level, hid=hid, badge=badge,
-                    source=[record, _ponder_ref(record)])
+    return inner
 
 
 def _methods_inner(record) -> str:
@@ -314,13 +317,6 @@ def _or_not_completed(inner: str) -> str:
     return inner if inner.strip() else _NOT_COMPLETED
 
 
-def _status_inner(record) -> str:
-    rows = [("OECD project", record.oecd_project)] + [
-        (k.replace("_", " ").capitalize(), v) for k, v in (record.status or {}).items()]
-    return "".join(
-        f'<tr><th scope="row">{esc(k)}</th><td>{esc(v)}</td></tr>' for k, v in rows if v)
-
-
 def _stressors_inner(record) -> str:
     names = [st.name or st.id for st in record.stressors if st.name or st.id]
     return ("<ul>" + "".join(f"<li>{esc(n)}</li>" for n in names) + "</ul>" if names else "") \
@@ -349,29 +345,37 @@ def _applicability_inner(record) -> str:
     return out
 
 
-def _children_references(children: dict | None) -> list[tuple[str, str]]:
-    """The papers cited by the assessed relationships, once each, as (entry, url)."""
-    from backend.assessment.citations import reference_entry
+def _aop_references(record, children: dict | None):
+    """``(partition, entries)``: the papers the AOP rests on, as APA entries with links.
+
+    The AOP's used papers are the union of the children's used papers and the ones
+    its own essentiality evidence cites; year letters are computed over the union
+    of their metadata, so a letter agrees with the one on each child page.
+    """
+    from backend.assessment.reference_lists import listed_references, unique_metas
+    from backend.assessment.reference_use import partition_references
     from backend.retrieval.links import paper_url
 
-    seen: dict[str, tuple[str, str]] = {}
-    for child in (children or {}).values():
-        meta = {m["pmcid"]: m for m in (child.articles_metadata or [])}
-        for st in child.statements:
-            pmcid = st.span.pmcid if st.span else None
-            if pmcid and pmcid not in seen:
-                m = meta.get(pmcid)
-                seen[pmcid] = (reference_entry(m, pmcid)[0],
-                               paper_url(pmcid=pmcid, pmid=(m or {}).get("pmid"),
-                                         doi=(m or {}).get("doi")) or "")
-    return list(seen.values())
+    kids = list((children or {}).values())
+    metas = unique_metas(getattr(record, "articles_metadata", None),
+                         *[c.articles_metadata for c in kids])
+    by_pmcid = {m["pmcid"]: m for m in metas}
+    partition = partition_references("aop", record, kids)
+    entries = []
+    for ref in listed_references(partition, metas):
+        m = by_pmcid.get(ref.pmcid) or {}
+        entries.append((ref, paper_url(pmcid=ref.pmcid, pmid=m.get("pmid"), doi=m.get("doi")) or ""))
+    return partition, entries
 
 
-def _references_inner(children: dict | None) -> str:
-    refs = _children_references(children)
-    return "<ol>" + "".join(
-        f"<li>{esc(clean_text(text))}" + (f' <a href="{esc(url)}" target="_blank" rel="noopener">[link]</a>' if url else "")
-        + "</li>" for text, url in refs) + "</ol>" if refs else ""
+def _references_inner(record, children: dict | None) -> str:
+    from backend.assessment.reference_lists import unused_html
+
+    partition, entries = _aop_references(record, children)
+    items = "".join(
+        f"<li>{ref.html}" + (f' <a href="{esc(url)}" target="_blank" rel="noopener">[link]</a>' if url else "")
+        + "</li>" for ref, url in entries)
+    return (f"<ol>{items}</ol>" if items else "") + unused_html(partition)
 
 
 def _ke_components(ke) -> str:
@@ -435,15 +439,53 @@ def _about_inner(record) -> str:
                        hid="aop_methods", source=_ponder_ref(record)))
 
 
+def _summary_parts(record) -> list[tuple[str, str, str, object]]:
+    """The Summary's subtopics in AOP-Wiki order: ``(id, title, inner HTML, source)``."""
+    return [
+        ("aop_events", "Events", _events_table(record), record),
+        ("aop_network", "Network", _NOT_COMPLETED, None),
+        ("aop_stressors", "Prototypical Stressors",
+         _or_not_completed(_stressors_inner(record)), [record, _ponder_ref(record)]),
+        ("aop_applicability", "Life Stage, Taxonomic and Sex Applicability",
+         _applicability_inner(record), record),
+    ]
+
+
+def build_aop_page_sections(record, children: dict | None = None) -> list[dict]:
+    """The AOP page's own sections, as escaped HTML fragments.
+
+    Summary of the AOP with its subtopics, Considerations for Potential
+    Applications (only when written) and References. The abstract, development
+    strategy and graphical representation live on the overview and are not here.
+    Every ``html`` value is built from escaped text, so a client can render it
+    as markup. ``children`` is any mapping of the stored child assessments.
+    """
+    def frag(source, inner: str) -> str:
+        return _source_label_html(source) + inner
+
+    sections: list[dict] = [{
+        "id": "aop_summary", "title": "Summary of the AOP", "html": "",
+        "subsections": [
+            {"id": hid, "title": title, "html": frag(source, inner)}
+            for hid, title, inner, source in _summary_parts(record)],
+    }]
+    applications = _topic(record, "potential_applications")
+    if applications is not None and (applications.narrative or "").strip():
+        sections.append({
+            "id": "aop_applications", "title": "Considerations for Potential Applications",
+            "html": frag([record, _ponder_ref(record)], _topic_inner(applications)),
+            "subsections": []})
+    sections.append({
+        "id": "aop_references", "title": "References",
+        "html": _or_not_completed(_references_inner(record, children)), "subsections": []})
+    return sections
+
+
 def _article_html(record, children: dict | None = None) -> str:
     from backend.synthesis.pdf import print_footer_html
 
-    people = "".join(f"<h5>{esc(label)}</h5>{_NOT_COMPLETED}" for label in
-                     ("Point of contact", "Contributors", "Coaches"))
     overall_inner = (
-        _topic_section(record, "aop_overall_description",
-                       "Overall Assessment of the AOP", "aop_overall_inner", level=5)
-        + _topic_section(record, "aop_domain_of_applicability",
+        _topic_section(record, "aop_domain_of_applicability",
                          "Domain of Applicability", "aop_doa", level=5)
         + _section("Essentiality of the Key Events", essentiality_table_html(record),
                    level=5, hid="aop_essentiality",
@@ -456,15 +498,9 @@ def _article_html(record, children: dict | None = None) -> str:
         + _topic_section(record, "aop_quantitative_considerations",
                          "Quantitative Understanding", "aop_quantitative", level=5)
     )
-    summary_inner = (
-        _section("Events", _events_table(record), level=4, hid="aop_events", source=record)
-        + _section("Network", _NOT_COMPLETED, level=4, hid="aop_network")
-        + _section("Prototypical Stressors", _or_not_completed(_stressors_inner(record)),
-                   level=4, hid="aop_stressors", source=[record, _ponder_ref(record)])
-        + _section("Life Stage, Taxonomic and Sex Applicability", _applicability_inner(record),
-                   level=4, hid="aop_applicability", source=record)
-    )
-    status = _status_inner(record)
+    summary_inner = "".join(
+        _section(title, inner, level=4, hid=hid, source=source)
+        for hid, title, inner, source in _summary_parts(record))
     body = (
         f"<h6>AOP: {esc(record.aop_id)}</h6>"
         + _section("Title and Short Name",
@@ -475,11 +511,6 @@ def _article_html(record, children: dict | None = None) -> str:
                    '<p class="text-muted">Not completed. Ponder does not draw the pathway; '
                    "the events and relationships are tabulated in the Summary.</p>",
                    hid="aop_graphic")
-        + _section("Point of Contact, Contributors and Coaches", people, hid="aop_people")
-        + _section("OECD Information and Status",
-                   (f'<table class="table table-bordered thead-light ponder-runconfig"><tbody>'
-                    f"{status}</tbody></table>") if status else _NOT_COMPLETED,
-                   hid="aop_status", source=record)
         + _section("Abstract", _or_not_completed(_paras(record.abstract)), hid="aop_abstract",
                    source=_ponder_ref(record))
         + _section("Background", _or_not_completed(_paras(record.background)), hid="aop_background",
@@ -491,7 +522,7 @@ def _article_html(record, children: dict | None = None) -> str:
         + _topic_section(record, "potential_applications",
                          "Considerations for Potential Applications",
                          "aop_applications", level=2)
-        + _section("References", _or_not_completed(_references_inner(children)),
+        + _section("References", _or_not_completed(_references_inner(record, children)),
                    hid="aop_references", source=_ponder_ref(record))
         + _section("Appendix 1: Key Events", _appendix_events_inner(record), hid="aop_app1",
                    source=record)
@@ -551,17 +582,8 @@ def render_aop_report(record, children: dict | None = None) -> str:
         "## Graphical representation", "",
         "*Not completed.* Ponder does not draw the pathway; the events and "
         "relationships are tabulated in the Summary.", "",
-        "## Point of contact, contributors and coaches", "",
-        "- Point of contact: *Not completed.*",
-        "- Contributors: *Not completed.*",
-        "- Coaches: *Not completed.*", "",
-        "## OECD information and status", "",
     ]
-    status = [("OECD project", record.oecd_project)] + [
-        (k.replace("_", " ").capitalize(), v) for k, v in (record.status or {}).items()]
-    status = [(k, v) for k, v in status if v]
-    out += [f"- **{k}:** {v}" for k, v in status] or ["*Not completed.*"]
-    out += ["", "## Abstract", "", record.abstract or "*Not completed.*", "",
+    out += ["## Abstract", "", record.abstract or "*Not completed.*", "",
             "## Background", "", record.background or "*Not completed.*", "",
             "## Development strategy", "", "*Not completed.*", "",
             "## Summary", "",
@@ -621,7 +643,7 @@ def render_aop_report(record, children: dict | None = None) -> str:
             block_label_md([record, _ponder_ref(record)],
                            fields=("AOP structure (ids, titles, adjacency)",
                                    "every narrative and rating below")), ""]
-    out += topic_md("aop_overall_description") + topic_md("aop_domain_of_applicability")
+    out += topic_md("aop_domain_of_applicability")
 
     ess = record.essentiality
     out += [(f"### Essentiality of the Key Events (Handbook "
@@ -649,9 +671,12 @@ def render_aop_report(record, children: dict | None = None) -> str:
     out += topic_md("potential_applications", "##")
 
     out += ["## References", ""]
-    refs = _children_references(children)
-    out += [f"{i}. {text}" + (f" [link]({url})" if url else "")
-            for i, (text, url) in enumerate(refs, 1)] or ["*Not completed.*"]
+    from backend.assessment.reference_lists import unused_md
+
+    partition, entries = _aop_references(record, children)
+    out += [f"{i}. {ref.md}" + (f" [link]({url})" if url else "")
+            for i, (ref, url) in enumerate(entries, 1)] or ["*Not completed.*"]
+    out += unused_md(partition)
 
     out += ["", "## Appendix 1: Key events", "",
             "| Type | Key event | Short name | Biological level | Organ term | Cell term | "

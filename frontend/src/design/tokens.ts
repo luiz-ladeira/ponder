@@ -121,26 +121,19 @@ export const PAGE_BACKGROUND = '#ffffff'
 /**
  * The pathway diagram's edges (NU-07).
  *
- * A third namespace, because this surface answers a different question from
- * both of the others: not how much of something there is, but what kind of
- * claim an arrow makes. It is listed here so the hexes are counted with the
- * rest and measured by the same test.
+ * Two colours, and each says one thing: an adjacent relationship is drawn in
+ * `adjacent`, a non-adjacent one in grey and dashed. Whether an edge crosses
+ * levels is read from the lanes it runs between, not from its colour.
  *
- * `withinLevel` replaces `#9aa0a6`, which sits at 2.6:1 against the panel and
- * is below the 3:1 floor WCAG 2.2 sets for a non-text graphic. An edge the
- * reader cannot see is not a diagram.
- *
- * Colour here carries the level relation and nothing else. Adjacency is
- * carried by the dash pattern, and the two are deliberately separate: an edge
- * that is dashed because it crosses levels and an edge that is dashed because
- * it is non-adjacent are indistinguishable, and one of those is a claim about
- * evidence.
+ * Both clear 3:1 against the panel, the floor WCAG 2.2 sets for a non-text
+ * graphic; the old grey `#9aa0a6` sat at 2.6:1. An edge the reader cannot see
+ * is not a diagram.
  */
 export const PATHWAY = {
-  /** Upstream and downstream sit in the same lane. */
-  withinLevel: '#6b7178',
-  /** The edge spans lanes. The geometry says so too; this reinforces it. */
-  crossesLevels: '#8a6d1b',
+  /** Adjacent relationship. */
+  adjacent: '#1b5a8f',
+  /** Non-adjacent relationship, always drawn with a dash as well. */
+  nonAdjacent: '#6b7178',
 } as const
 
 export const PATHWAY_HEXES = Object.values(PATHWAY) as string[]

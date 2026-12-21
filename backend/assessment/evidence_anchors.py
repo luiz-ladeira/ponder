@@ -132,7 +132,7 @@ def _citation_label(meta: dict | None, pmcid: str | None,
     if resolved:
         return resolved
     token = " ".join(w.capitalize() if w.islower() else w for w in author.split())
-    return f"{token} et al. {year}".strip()
+    return f"{token} et al., {year}".strip()
 
 
 def _clean_author(raw: str) -> str:
@@ -144,7 +144,7 @@ def _clean_author(raw: str) -> str:
     'Berg' against 'van der Berg' and missed every compound name.
     """
     s = re.sub(r"\b(?:et\s+al|and\s+colleagues)\b\.?", " ", raw, flags=re.I)
-    s = re.sub(r"[.,;&]+", " ", s)
+    s = re.sub(r"[.,;&]+|\band\b", " ", s)
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
@@ -156,17 +156,25 @@ def _author_year_variants(meta: dict, pmcid: str) -> set[str]:
     the whole surname and its final word are registered, because a narrative may
     shorten 'van der Berg' to 'Berg' and that is still the same paper.
     """
-    from .citations import surname
+    from .apa import parse_authors
 
     out: set[str] = set()
-    authors = meta.get("authors") or []
+    authors = parse_authors(meta)
     year = str(meta.get("year") or "").strip()
     if not (authors and year):
         return out
-    full = _clean_author(surname(authors[0]))
-    if full:
-        out.add(f"{full}|{year}")
-        out.add(f"{full.split()[-1]}|{year}")
+    years = {year + str(meta.get("_suffix") or "")}
+    if not meta.get("_suffix"):
+        # Prose written while a letter applied (before the list shrank) still resolves.
+        years.update({year} | {year + c for c in "abcdefghijklmnopqrstuvwxyz"})
+    names = {_clean_author(authors[0].family)}
+    if len(authors) == 2:                      # "Smith & Jones" reads as "smith jones"
+        names.add(_clean_author(f"{authors[0].family} {authors[1].family}"))
+        names.add(_clean_author(authors[1].family).split()[-1])
+    for name in names:
+        for y in years:
+            out.add(f"{name}|{y}")
+            out.add(f"{name.split()[-1]}|{y}")
     return out
 
 

@@ -83,15 +83,13 @@ describe('something authored here', () => {
     expect(within(card).queryByRole('link')).toBeNull()
   })
 
-  it('says why there is no link rather than leaving the absence unexplained', () => {
+  it('says User-created KE rather than leaving the absence unexplained', () => {
     const rec = record()
     rec.key_events[3].origin = 'user'
     rec.key_events[3].aopwiki_ke_id = null
     renderPathway(rec)
     const card = screen.getByTestId('ke-ke-889')
-    const absent = within(card).getByTestId('wiki-link-absent-key_event')
-    expect(absent.textContent).toMatch(/no AOP-Wiki page/i)
-    expect(absent.getAttribute('title')).toMatch(/authored here/i)
+    expect(within(card).getByTestId('user-created-ke').textContent).toBe('User-created KE')
   })
 
   it('renders no anchor on a relationship drawn here', () => {
@@ -125,12 +123,9 @@ describe('the lanes have room for the relationships', () => {
     expect(Math.max(...heights)).toBe(heights[2])
   })
 
-  it('says in the lane label how many relationships cross below it', () => {
+  it('leaves the crossing counts out of the lane label', () => {
     renderPathway(record())
-    expect(screen.getByTestId('lane-Cellular').textContent)
-      .toMatch(/4 relationships cross below/)
-    expect(screen.getByTestId('lane-Individual').textContent)
-      .not.toMatch(/cross(es)? below/)
+    expect(screen.getByTestId('lane-Cellular').textContent).not.toMatch(/cross(es)? below/)
   })
 
   it('declares no fixed width wider than a 1280px viewport', () => {

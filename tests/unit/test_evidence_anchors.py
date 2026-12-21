@@ -74,10 +74,10 @@ def test_a_compound_surname_survives_normalisation():
 # ── the citation form Luiz specified ─────────────────────────────────────────
 
 def test_a_citation_reads_as_surname_et_al_year():
-    meta = {"authors": ["Claus Yding Andersen", "Liv la Cour Poulsen"],
+    meta = {"authors": ["Claus Yding Andersen", "Liv la Cour Poulsen", "Ana Roe"],
             "year": "2026", "pmid": "42344416"}
-    assert display_citation(meta, "PMC13286851") == "Andersen et al. 2026"
-    assert display_citation({"authors": ["Jane Smith"], "year": "2019"}, "PMC1") == "Smith 2019"
+    assert display_citation(meta, "PMC13286851") == "Andersen et al., 2026"
+    assert display_citation({"authors": ["Jane Smith"], "year": "2019"}, "PMC1") == "Smith, 2019"
 
 
 def test_a_citation_links_to_pubmed_and_never_fabricates_the_url():
@@ -98,7 +98,7 @@ def test_an_unretrieved_record_yields_no_citation_rather_than_an_invented_one():
 
 def test_a_bare_accession_is_recognised_as_not_a_citation():
     assert citation_is_identifier("PMC8944900, 2026") is True
-    assert citation_is_identifier("Andersen et al. 2026") is False
+    assert citation_is_identifier("Andersen et al., 2026") is False
 
 
 # ── the resolver, against real stored records ────────────────────────────────
@@ -472,16 +472,16 @@ def test_two_papers_with_the_same_author_and_year_are_told_apart():
     and cannot tell from one source cited twice."""
     from backend.assessment.citations import _apply_disambiguation, display_citation
     idx = _apply_disambiguation({
-        "PMC13203172": {"pmcid": "PMC13203172", "authors": ["Zhang W", "Li N"], "year": "2026"},
-        "PMC12989541": {"pmcid": "PMC12989541", "authors": ["Zhang H", "Bi J"], "year": "2026"},
+        "PMC13203172": {"pmcid": "PMC13203172", "authors": ["Zhang W", "Li N", "Wu X"], "year": "2026"},
+        "PMC12989541": {"pmcid": "PMC12989541", "authors": ["Zhang H", "Bi J", "Wu X"], "year": "2026"},
         "PMC12913061": {"pmcid": "PMC12913061", "authors": ["Niu Y"], "year": "2026"},
         "PMC11111111": {"pmcid": "PMC11111111", "authors": ["Zhang W"], "year": "2025"},
     })
-    assert display_citation(idx["PMC12989541"], "") == "Zhang et al. 2026a"
-    assert display_citation(idx["PMC13203172"], "") == "Zhang et al. 2026b"
+    assert display_citation(idx["PMC12989541"], "") == "Zhang et al., 2026a"
+    assert display_citation(idx["PMC13203172"], "") == "Zhang et al., 2026b"
     # a different year, and a different author, are not collisions
-    assert display_citation(idx["PMC11111111"], "") == "Zhang 2025"
-    assert display_citation(idx["PMC12913061"], "") == "Niu 2026"
+    assert display_citation(idx["PMC11111111"], "") == "Zhang, 2025"
+    assert display_citation(idx["PMC12913061"], "") == "Niu, 2026"
 
 
 def test_the_suffix_is_stable_whatever_order_the_papers_arrive_in():

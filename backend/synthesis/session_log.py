@@ -6,17 +6,29 @@ from datetime import UTC, datetime
 from backend.app_info import APP_NAME, APP_VERSIONED
 
 
-def render_progress_log(kind: str, label: str, record) -> str:
+def _unused_block(kind: str, record, children=None) -> list[str]:
+    """The 'REFERENCES NOT USED' block: every paper met but not relied on, with its reason."""
+    from backend.assessment.reference_use import partition_references, unused_lines
+
+    partition = partition_references(kind, record, children)
+    lines = ["", "REFERENCES NOT USED"]
+    lines += [f"  {x}" for x in unused_lines(partition)] or [
+        "  None: every paper this run met is used in the assessment."]
+    return lines
+
+
+def render_progress_log(kind: str, label: str, record, children=None) -> str:
     """``kind`` is 'AOP' or 'Key event'; ``label`` names the item, e.g. 'AOP 42'."""
     now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     lines = [f"{APP_NAME} - Session Log", f"Version:    {APP_VERSIONED}",
              f"Exported:   {now}", f"{kind}:".ljust(12) + label,
-             f"Assessment: {record.id} (version {record.version})", "", "PROGRESS LOG"]
+             f"Evaluation: {record.id} (version {record.version})", "", "PROGRESS LOG"]
     lines += [f"  {m}" for m in (record.progress_log or [])] or ["  (no messages were recorded)"]
     degradations = getattr(record, "degradations", None)
     if degradations:
         lines += ["", "WHAT THE RUN DID DIFFERENTLY FROM ITS CONFIGURATION"]
         lines += [f"  {d}" for d in degradations]
+    lines += _unused_block("aop" if kind == "AOP" else "ke", record, list((children or {}).values()))
     return "\n".join(lines) + "\n"
 
 
@@ -97,7 +109,10 @@ def render_ker_log(record, stmts) -> str:
             + (f"\n      {u.journal}" if u.journal else "")
         )
     if not (record.unread_papers or []):
-        lines.append("  None: every paper this run read produced at least one statement.")
+        lines.append("  None: every paper this run requested was read.")
+    if stmts and not record.statements:
+        record = record.model_copy(update={"statements": list(stmts)})
+    lines += _unused_block("ker", record)
 
     lines += ["", "STATEMENTS"]
     for s in stmts:

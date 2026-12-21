@@ -15,7 +15,7 @@
  * quietly renders nothing.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 
 vi.mock('axios', () => {
   const instance = {
@@ -27,6 +27,7 @@ vi.mock('axios', () => {
 })
 
 import HandbookAssessment, { type AssessmentView } from '../HandbookAssessment'
+import { AnchorsProvider, type AnchorPayload } from '../../EvidencePanel'
 import fixture from '../../../fixtures/shape/aop_assessment_view.json'
 
 function view(): AssessmentView {
@@ -36,11 +37,11 @@ function view(): AssessmentView {
 const RATING_WORD = /^(High|Moderate|Low|Not Specified)$/
 
 describe('Handbook order', () => {
-  it('draws the seven sections in the order \u00a74 states', () => {
+  it('draws sections 4A to 4E in the order \u00a74 states', () => {
     render(<HandbookAssessment view={view()} />)
     const sections = screen.getAllByTestId('handbook-section')
     expect(sections.map((s) => s.getAttribute('data-section')))
-      .toEqual(['4A', '4B', '4C', '4D', '4E', '4F', '4G'])
+      .toEqual(['4A', '4B', '4C', '4D', '4E'])
   })
 
   it('puts each table under the section it belongs to', () => {
@@ -163,5 +164,28 @@ describe('the concordance and factor tables', () => {
     render(<HandbookAssessment view={view()} />)
     const kerCells = screen.getAllByTestId('factor-kers').map((c) => c.textContent)
     expect(kerCells).toContain('1688, 1689')
+  })
+})
+
+describe('narratives bound to the evidence', () => {
+  it('carries a statement marker where the anchors name one, and plain text without anchors', () => {
+    const v = view()
+    const first = v.sections[0]
+    first.narrative = 'The pathway holds in the species tested.'
+    const anchors = {
+      anchors: [{
+        topic_key: first.topic_key, char_start: 0, char_end: first.narrative.length, label: '', url: '',
+        pmcid: null, statement_ids: ['s1'], level: '', unresolved_reason: '', redundant: false,
+        rejected_statement_ids: [], replace_span: false, marker: true,
+      }],
+      unanchored: {}, cards: {}, report: {},
+    } as AnchorPayload
+    const { unmount } = render(
+      <AnchorsProvider value={anchors}><HandbookAssessment view={v} /></AnchorsProvider>)
+    expect(screen.getByRole('button', { name: /Show the 1 statement/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Show the 1 statement/ }))
+    unmount()
+    render(<HandbookAssessment view={v} />)
+    expect(screen.queryByRole('button', { name: /Show the 1 statement/ })).toBeNull()
   })
 })

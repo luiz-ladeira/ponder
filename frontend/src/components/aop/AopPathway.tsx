@@ -12,40 +12,45 @@
  *
  *  - Provenance. Every level carries where it came from. An inferred level is
  *    marked as inferred and never dressed as an AOP-Wiki lookup.
- *  - A placement is the reader's. Dragging a key event sets `level_origin` to
- *    'user' and persists it through PUT /aop/{id}/levels; nothing replaces it
- *    silently, and if the server refuses, the card goes back where it was
- *    rather than sitting there looking saved.
- *  - The drag is not the only way. Every move is also available from the
- *    keyboard (arrow keys on the focused card) and from a labelled select,
- *    and each move is announced — WCAG 2.2 AA, and the only usable path for
- *    anyone moving a key event ten lanes.
+ *  - A placement is the reader's. Each lane is a transparent grid and a card
+ *    sits in one cell of it. Moving a card inside its lane saves the cell
+ *    through PUT /aop/{id}/layout; moving it into another lane also saves the
+ *    level through PUT /aop/{id}/levels, which sets `level_origin` to 'user'.
+ *    Every key event moves alike, the MIE and the AO included. Nothing
+ *    replaces a placement silently, and if the server refuses, the card goes
+ *    back where it was rather than sitting there looking saved.
+ *  - The drag is not the only way. The arrow keys move the focused card by one
+ *    cell, Shift with the up or down arrow moves it to the adjacent lane, and
+ *    the Edit panel has a labelled level select. Each move is announced
+ *    (WCAG 2.2 AA).
+ *
+ * Edit opens KeAnnotationPanel, which changes annotations only. The scripted
+ * SVG and PNG export is built from the record, not from this drawing: see
+ * aop/pathwaySvg.ts.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiError } from '../../session'
-import { putLevels } from '../../aop/api'
+import { fetchAopRecord, putLevels, saveLayout } from '../../aop/api'
 import {
-  BIOLOGICAL_LEVELS, type AopEvaluationRecord, type AopKerLink, type AopKeyEvent,
-  type BiologicalLevel,
+  type AopEvaluationRecord, type AopKerLink, type AopKeyEvent, type BiologicalLevel,
 } from '../../aop/types'
 import {
-  LANE_GEOMETRY, isPinned, kerGeometry, laneIndex, laneLayout, levelsPayload, placeLabels,
-  placementAnnouncement, pointAlong, roundedPath, routeEdges, stepLevel, unplacedEvents,
-  type EdgeRoute, type LaneLayout, type Point,
+  GRID, LANE_GEOMETRY, cellAt, freeCell, gridCells, gridColumns, kerGeometry, laneIndex,
+  laneLayout, layoutPayload, levelsPayload, placeLabels, placementAnnouncement, pointAlong,
+  roundedPath, routeEdges, stepCell, stepLevel, unplacedEvents, withCell,
+  type Cell, type EdgeRoute, type Point,
 } from '../../aop/lanes'
 import { aopWikiKerUrl, aopWikiKeUrl } from '../../links'
 import { PATHWAY } from '../../design/tokens'
+import { navigate } from '../../useHashRoute'
 import {
   ConfidencePill, LevelOriginMark, OriginMark, StatusPill, WikiLink, srOnly,
 } from './pills'
+import KeAnnotationPanel from './KeAnnotationPanel'
 
 const LANE_LABEL_WIDTH = 108
 /** Width of one character of the 11px plate text, with a margin for the wide ones. */
 const PLATE_CHAR_WIDTH = 6.3
-/** Space between two cards in a row, wide enough for an edge to run between them. */
-const CARD_GAP_X = 24
-/** Space between two rows of cards in one lane, for the same reason. */
-const CARD_GAP_Y = 22
 /** Narrowest the drawing is allowed to get; below it the page scrolls sideways. */
 const DIAGRAM_MIN_WIDTH = 620
 /** The AOP-Wiki key event id of a key event, or '' when it has none. */
@@ -57,10 +62,13 @@ interface Props {
   onRecordChange: (record: AopEvaluationRecord) => void
   /** Open one relationship in the KER workspace. */
   onOpenKer: (kerId: string) => void
-  /** Run the KER engine for one relationship. */
+  /** Assess one relationship. What that starts is the workspace's decision. */
   onEvaluateKer: (kerId: string) => void
   canAssess: boolean
 }
+
+/** What a lane needs to size itself: the room above, the grid rows, the room below. */
+interface LaneGeometry { headroom: number; rows: number; corridor: number; minHeight: number }
 
 export default function AopPathway({
   record, onRecordChange, onOpenKer, onEvaluateKer, canAssess,
@@ -73,52 +81,70 @@ export default function AopPathway({
   const [announcement, setAnnouncement] = useState('')
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<BiologicalLevel | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
 
   useEffect(() => { setKes(record.key_events) }, [record.key_events])
 
   /**
-   * Move one key event to another lane and persist it.
+   * Move one key event to a cell, in its own lane or another, and persist it.
    *
    * Optimistic on screen, authoritative from the server: the placement is
-   * shown at once so the drag feels like a drag, then PUT returns the record
-   * and that record is what the workspace keeps. A refusal puts the previous
-   * placement back and says why in the server's words.
+   * shown at once so the drag feels like a drag, then the record is read again
+   * and that is what the workspace keeps. A refusal puts the previous
+   * placement back and says why in the server's words. A cell that is taken
+   * resolves to the first free cell below it.
    */
-  const place = useCallback(async (keId: string, level: BiologicalLevel) => {
+  const move = useCallback(async (keId: string, level: BiologicalLevel, want: Cell) => {
     const before = kes
     const target = before.find((k) => k.id === keId)
-    if (!target || isPinned(target) || target.level === level) return
-    const next = before.map((ke) => (
-      ke.id === keId ? { ...ke, level, level_origin: 'user' as const } : ke
-    ))
+    if (!target) return
+    const cell = freeCell(before, level, want, keId)
+    const here = gridCells(before)[keId]
+    const sameLevel = target.level === level
+    if (sameLevel && here.col === cell.col && here.row === cell.row) return
+    const next = withCell(before, keId, level, cell)
+    const name = target.short_name || target.title
     setKes(next)
     setError(null)
-    const moved = next.find((k) => k.id === keId)!
-    setAnnouncement(placementAnnouncement(moved))
+    setAnnouncement(sameLevel
+      ? `${name} moved to column ${cell.col + 1}, row ${cell.row + 1} of ${level}.`
+      : placementAnnouncement(next.find((k) => k.id === keId)!))
     setSaving(true)
     try {
-      const updated = await putLevels(record.id, levelsPayload(next).placements)
-      onRecordChange(updated)
+      if (!sameLevel) await putLevels(record.id, levelsPayload(next).placements)
+      await saveLayout(record.id, layoutPayload(next, [level, target.level]))
+      onRecordChange(await fetchAopRecord(record.id))
     } catch (e) {
       setKes(before)
       setError(apiError(e, 'The placement could not be saved.'))
-      setAnnouncement(`${moved.short_name || moved.title} was not moved: the placement was refused.`)
+      setAnnouncement(`${name} was not moved: the placement was refused.`)
     } finally {
       setSaving(false)
     }
   }, [kes, record.id, onRecordChange])
 
-  const moveByKeyboard = (ke: AopKeyEvent, direction: 'up' | 'down') => {
-    const level = stepLevel(ke.level, direction)
-    if (!level) {
-      setAnnouncement(
-        direction === 'up'
-          ? `${ke.short_name || ke.title} is already on the first level, Molecular.`
-          : `${ke.short_name || ke.title} is already on the last level, Biosphere.`,
-      )
+  const cells = gridCells(kes)
+  const columns = gridColumns(cells)
+
+  const moveByKeyboard = (ke: AopKeyEvent, e: React.KeyboardEvent) => {
+    const name = ke.short_name || ke.title
+    const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown'
+    if (e.shiftKey && vertical) {
+      const level = stepLevel(ke.level, e.key === 'ArrowUp' ? 'up' : 'down')
+      if (!level) {
+        setAnnouncement(e.key === 'ArrowUp'
+          ? `${name} is already on the first level, Molecular.`
+          : `${name} is already on the last level, Biosphere.`)
+        return
+      }
+      void move(ke.id, level, cells[ke.id])
       return
     }
-    void place(ke.id, level)
+    if (!ke.level) {
+      setAnnouncement(`${name} has no level. Choose one with Edit, or press Shift and the down arrow.`)
+      return
+    }
+    void move(ke.id, ke.level, stepCell(cells[ke.id], e.key as Parameters<typeof stepCell>[1]))
   }
 
   // While a card is being dragged every lane is a target, including the empty
@@ -127,13 +153,21 @@ export default function AopPathway({
   // The layout is computed from the relationships as well as the placement,
   // so a lane is as tall as what passes through it rather than a fixed strip:
   // see LANE_GEOMETRY in aop/lanes.ts for what each band is for.
-  const lanes = laneLayout(kes, record.ker_links, { collapseEmpty: !draggingId })
+  // An empty lane drawn for the drag is a compact strip with no corridor, so the lanes it
+  // opens between do not grow and nothing moves once the drag has begun.
+  const lanes = laneLayout(kes, record.ker_links, { collapseEmpty: !draggingId }).map((l) => (
+    l.events.length > 0 ? l : {
+      ...l, headroom: LANE_GEOMETRY.baseHeadroom, corridor: 0,
+      minHeight: LANE_GEOMETRY.baseHeadroom + LANE_GEOMETRY.emptyLaneHeight,
+    }
+  ))
   const unplaced = unplacedEvents(kes)
+  const unplacedRows = Math.max(0, ...unplaced.map((k) => cells[k.id].row + 1))
 
   // ---- edge geometry -------------------------------------------------------
   // The edges are measured from the laid-out cards rather than computed from a
-  // grid, because lane heights depend on how many cards and how long the
-  // titles are. Measurement is cheap and re-run whenever the layout can move.
+  // grid, because lane heights depend on where the cards are. Measurement is
+  // cheap and re-run whenever the layout can move.
   const containerRef = useRef<HTMLDivElement>(null)
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const [box, setBox] = useState<{ w: number; h: number; pts: Record<string, Pt> }>(
@@ -159,7 +193,7 @@ export default function AopPathway({
     setBox({ w: base.width, h: base.height, pts })
   }, [])
 
-  useLayoutEffect(() => { measure() }, [measure, kes, lanes.length, draggingId])
+  useLayoutEffect(() => { measure() }, [measure, kes, lanes.length, draggingId, editingId])
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
     const host = containerRef.current
@@ -188,8 +222,8 @@ export default function AopPathway({
     ? record.ker_links.filter((l) => l.adjacency !== 'non-adjacent')
     : record.ker_links
 
-  // The routes. Computed from the measured cards, so they follow a drag, a
-  // wrapped row and a resize; see routeEdges in aop/lanes.ts for the rules.
+  // The routes. Computed from the measured cards, so they follow a drag and a
+  // resize; see routeEdges in aop/lanes.ts for the rules.
   const drawnLevels = lanes.map((l) => l.index)
   const infos = useMemo(
     () => drawnLinks.map((l) => edgeInfo(l, kes, drawnLevels)),
@@ -239,18 +273,40 @@ export default function AopPathway({
     )
   }
 
+  const editing = kes.find((k) => k.id === editingId) ?? null
+
+  const renderCard = (ke: AopKeyEvent, headroom: number) => (
+    <KeCard
+      key={ke.id}
+      ke={ke}
+      cell={cells[ke.id]}
+      headroom={headroom}
+      cardRef={setCardRef(ke.id)}
+      dragging={draggingId === ke.id}
+      onDragStart={(e) => {
+        setDraggingId(ke.id)
+        e.dataTransfer?.setData('text/plain', ke.id)
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+      }}
+      onDragEnd={() => { setDraggingId(null); setDragOver(null) }}
+      onKeyMove={(e) => moveByKeyboard(ke, e)}
+      onEdit={() => setEditingId(ke.id)}
+    />
+  )
+
   return (
-    <div style={{ padding: '1.25rem 1.5rem 2rem' }}>
+    <div style={{ padding: '1.25rem 1.5rem 2rem', display: 'flex', gap: 18, alignItems: 'flex-start' }}>
+    <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 4 }}>
         <h2 style={{ fontSize: '1.15rem', margin: 0 }}>Pathway and biological levels</h2>
         {saving && <span style={{ fontSize: 12, color: '#6b7178' }}>saving placement…</span>}
       </div>
       <p style={{ fontSize: 12.5, color: '#6b7178', lineHeight: 1.65, maxWidth: 760, marginBottom: 14 }}>
         One lane per level of biological organisation, in the order the AOP-Wiki schema defines.
-        Drag a key event to another lane to correct its level, or move the focused card with the
-        arrow keys. Your placement is recorded as yours and travels into the reports and exports.
-        The molecular initiating event and the adverse outcome are anchored to their levels: those
-        two are what the pathway is defined between.
+        Drag a key event inside its lane to arrange it, or into another lane to change its level.
+        The arrow keys move the focused card by one cell, and Shift with the up or down arrow moves
+        it to the adjacent lane. Edit opens the annotations of a key event. Your placements are
+        recorded as yours and travel into the reports and exports.
       </p>
 
       {error && (
@@ -274,7 +330,12 @@ export default function AopPathway({
           it: squeezed into a phone-width column the routes have nowhere to
           run, and the choice is between a sideways scroll and an unreadable
           diagram. */}
-      <div style={{ overflowX: 'auto', marginBottom: 20 }}>
+      {/* With the Edit panel open the drawing is narrower than its columns: it scrolls sideways
+          inside a box no taller than the screen, so the scrollbar is in reach. */}
+      <div
+        data-testid="pathway-scroll"
+        style={{ overflow: 'auto', marginBottom: 20, maxHeight: editing ? '80vh' : undefined }}
+      >
       <div ref={containerRef} style={{ position: 'relative', minWidth: DIAGRAM_MIN_WIDTH }}>
         {/* Above the cards (they are zIndex 2). The routes keep clear of every
             card, so nothing is hidden by this; it is what makes the plates
@@ -292,10 +353,9 @@ export default function AopPathway({
           <defs>
             {/* One marker per edge colour. `context-stroke` would be one
                 marker, and is not carried everywhere this has to run. The
-                head is a fixed 9px in user space, so a heavy edge and a light
-                one carry the same arrowhead and it is the same at any width. */}
-            {[['ker-arrow-within', PATHWAY.withinLevel],
-              ['ker-arrow-cross', PATHWAY.crossesLevels]].map(([id, fill]) => (
+                head is a fixed 9px in user space. */}
+            {[['ker-arrow-adjacent', PATHWAY.adjacent],
+              ['ker-arrow-non-adjacent', PATHWAY.nonAdjacent]].map(([id, fill]) => (
                 <marker
                   key={id} id={id} viewBox="0 0 10 10" refX="9" refY="5"
                   markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10"
@@ -340,67 +400,43 @@ export default function AopPathway({
           <Lane
             key={lane.level}
             level={lane.level}
-            index={lane.index}
-            events={lane.events}
-            metrics={lane}
+            columns={columns}
+            geometry={lane}
+            empty={lane.events.length === 0}
             dragOver={dragOver === lane.level}
             dragging={!!draggingId}
             onDragOver={(e) => { e.preventDefault(); setDragOver(lane.level) }}
             onDragLeave={() => setDragOver((l) => (l === lane.level ? null : l))}
-            onDrop={(e) => {
+            onDrop={(e, cell) => {
               e.preventDefault()
               setDragOver(null)
               const id = draggingId || e.dataTransfer?.getData('text/plain') || ''
               setDraggingId(null)
-              if (id) void place(id, lane.level)
+              if (id) void move(id, lane.level, cell)
             }}
           >
-            {lane.events.map((ke) => (
-              <KeCard
-                key={ke.id}
-                ke={ke}
-                cardRef={setCardRef(ke.id)}
-                dragging={draggingId === ke.id}
-                onDragStart={(e) => {
-                  setDraggingId(ke.id)
-                  e.dataTransfer?.setData('text/plain', ke.id)
-                  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-                }}
-                onDragEnd={() => { setDraggingId(null); setDragOver(null) }}
-                onKeyMove={(d) => moveByKeyboard(ke, d)}
-                onSelectLevel={(level) => void place(ke.id, level)}
-              />
-            ))}
+            {lane.events.map((ke) => renderCard(ke, lane.headroom))}
           </Lane>
         ))}
 
         {unplaced.length > 0 && (
           <Lane
             level={null}
-            index={-1}
-            events={unplaced}
-            metrics={null}
+            columns={columns}
+            geometry={{
+              headroom: LANE_GEOMETRY.baseHeadroom, rows: unplacedRows,
+              corridor: LANE_GEOMETRY.baseCorridor,
+              minHeight: LANE_GEOMETRY.baseHeadroom + unplacedRows * GRID.cellH
+                + LANE_GEOMETRY.baseCorridor,
+            }}
+            empty={false}
             dragOver={false}
             dragging={!!draggingId}
             onDragOver={(e) => e.preventDefault()}
             onDragLeave={() => undefined}
             onDrop={(e) => e.preventDefault()}
           >
-            {unplaced.map((ke) => (
-              <KeCard
-                key={ke.id}
-                ke={ke}
-                cardRef={setCardRef(ke.id)}
-                dragging={draggingId === ke.id}
-                onDragStart={(e) => {
-                  setDraggingId(ke.id)
-                  e.dataTransfer?.setData('text/plain', ke.id)
-                }}
-                onDragEnd={() => { setDraggingId(null); setDragOver(null) }}
-                onKeyMove={(d) => moveByKeyboard(ke, d)}
-                onSelectLevel={(level) => void place(ke.id, level)}
-              />
-            ))}
+            {unplaced.map((ke) => renderCard(ke, LANE_GEOMETRY.baseHeadroom))}
           </Lane>
         )}
       </div>
@@ -442,51 +478,62 @@ export default function AopPathway({
         </tbody>
       </table>
     </div>
+    {editing && (
+      <KeAnnotationPanel
+        key={editing.id}
+        aopEvalId={record.id}
+        ke={editing}
+        onSaved={async () => onRecordChange(await fetchAopRecord(record.id))}
+        onClose={() => setEditingId(null)}
+      />
+    )}
+    </div>
   )
 }
 
 interface Pt { cx: number; cy: number; left: number; right: number; top: number; bottom: number }
 
 /**
- * One lane: the level, and the key events on it. A drop target.
+ * One lane: the level, and its grid of key-event cells. A drop target.
  *
- * The height is not a constant. `metrics` carries the room this lane's own
+ * The height is not a constant. `geometry` carries the room this lane's own
  * traffic needs — headroom above the cards for a relationship that arcs
- * inside the level, and a corridor below them for the relationships crossing
- * out of it — so an edge that skips three lanes has somewhere to be drawn and
- * its label is not laid over a card. `metrics` is null for the band of key
- * events that are on no level: nothing is routed through it.
+ * inside the level, rows down to the lowest card, and a corridor below for the
+ * relationships crossing out of it — so an edge that skips three lanes has
+ * somewhere to be drawn and its label is not laid over a card.
+ *
+ * The cards are placed by the parent, absolutely, inside the grid box; the
+ * dotted cells are only a guide to where a card will snap.
  */
 function Lane({
-  level, index, events, metrics, children, dragOver, dragging,
+  level, columns, geometry, empty, children, dragOver, dragging,
   onDragOver, onDragLeave, onDrop,
 }: {
   level: BiologicalLevel | null
-  index: number
-  events: AopKeyEvent[]
-  metrics: LaneLayout | null
+  columns: number
+  geometry: LaneGeometry
+  empty: boolean
   children: React.ReactNode
   dragOver: boolean
   dragging: boolean
   onDragOver: (e: React.DragEvent) => void
   onDragLeave: () => void
-  onDrop: (e: React.DragEvent) => void
+  onDrop: (e: React.DragEvent, cell: Cell) => void
 }) {
-  const empty = events.length === 0
-  const headroom = metrics?.headroom ?? LANE_GEOMETRY.baseHeadroom
-  const corridor = metrics?.corridor ?? LANE_GEOMETRY.baseCorridor
-  const minHeight = metrics?.minHeight
-    ?? (empty ? LANE_GEOMETRY.emptyLaneHeight : LANE_GEOMETRY.cardRowHeight)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const { headroom, rows, corridor, minHeight } = geometry
   return (
     <div
       data-testid={level ? `lane-${level}` : 'lane-unplaced'}
       data-level={level ?? ''}
       data-lane-min-height={minHeight}
       data-lane-corridor={corridor}
-      data-lane-crossing={metrics?.crossingBelow ?? 0}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      onDrop={(e) => {
+        const r = gridRef.current?.getBoundingClientRect()
+        onDrop(e, cellAt(e.clientX - (r?.left ?? 0), e.clientY - (r?.top ?? 0) - headroom))
+      }}
       style={{
         display: 'flex', alignItems: 'stretch', gap: 10,
         borderTop: '1px solid #e4e5e0',
@@ -501,32 +548,34 @@ function Lane({
         borderRight: '1px solid #f0f1ee', lineHeight: 1.3,
       }}>
         {level ?? 'No level'}
-        {index >= 0 && (
-          <span style={{ display: 'block', fontSize: 11, color: '#6b7178', fontWeight: 400 }}>
-            level {index + 1} of {BIOLOGICAL_LEVELS.length}
-          </span>
-        )}
         {level === null && (
           <span style={{ display: 'block', fontSize: 11, color: '#7d6212', fontWeight: 400 }}>
             not on the ladder
           </span>
         )}
-        {!!metrics && metrics.crossingBelow > 0 && (
-          <span style={{ display: 'block', fontSize: 11, color: '#6b7178', fontWeight: 400 }}>
-            {metrics.crossingBelow} relationship{metrics.crossingBelow === 1 ? '' : 's'} cross
-            {metrics.crossingBelow === 1 ? 'es' : ''} below
-          </span>
-        )}
       </div>
-      {/* The cards sit at the top of the lane so the corridor beneath them
-          stays clear for the edges routed through it. */}
-      <div style={{
-        flex: 1, display: 'flex', columnGap: CARD_GAP_X, rowGap: CARD_GAP_Y, flexWrap: 'wrap',
-        alignItems: 'flex-start',
-        padding: `${headroom}px 4px ${corridor}px`, minWidth: 0, boxSizing: 'border-box',
-      }}>
+      <div
+        ref={gridRef}
+        data-testid={`lane-grid-${level ?? 'unplaced'}`}
+        style={{ position: 'relative', flex: '0 0 auto', width: columns * GRID.cellW, height: minHeight }}
+      >
+        {/* The transparent grid: faint dotted cells, a guide and nothing more. */}
+        {Array.from({ length: rows * columns }, (_, i) => (
+          <div
+            key={i} aria-hidden="true" data-testid="grid-cell"
+            style={{
+              position: 'absolute', boxSizing: 'border-box', pointerEvents: 'none',
+              left: (i % columns) * GRID.cellW + 2,
+              top: headroom + Math.floor(i / columns) * GRID.cellH,
+              width: GRID.cellW - 4, height: GRID.cellH - 12,
+              border: '1px dotted #e4e5e0', borderRadius: 8,
+            }}
+          />
+        ))}
         {empty && dragging && (
-          <span style={{ fontSize: 11, color: '#6b7178' }}>drop here to place on {level}</span>
+          <span style={{ position: 'absolute', left: 8, top: headroom, fontSize: 11, color: '#6b7178' }}>
+            drop here to place on {level}
+          </span>
         )}
         {children}
       </div>
@@ -534,105 +583,107 @@ function Lane({
   )
 }
 
-/** One key event. Draggable unless it is the MIE or the AO. */
+/**
+ * One key event, in a fixed-size card placed on its cell. Every card moves,
+ * the MIE and the AO as well; Edit opens its annotations and Open KE workspace goes
+ * to its page in Ponder.
+ */
 function KeCard({
-  ke, cardRef, dragging, onDragStart, onDragEnd, onKeyMove, onSelectLevel,
+  ke, cell, headroom, cardRef, dragging, onDragStart, onDragEnd, onKeyMove, onEdit,
 }: {
   ke: AopKeyEvent
+  cell: Cell
+  headroom: number
   cardRef: (el: HTMLDivElement | null) => void
   dragging: boolean
   onDragStart: (e: React.DragEvent) => void
   onDragEnd: () => void
-  onKeyMove: (direction: 'up' | 'down') => void
-  onSelectLevel: (level: BiologicalLevel) => void
+  onKeyMove: (e: React.KeyboardEvent) => void
+  onEdit: () => void
 }) {
-  const pinned = isPinned(ke)
   const label = ke.short_name || ke.title
   const roleColour = ke.role === 'MIE' ? '#2d4a66' : ke.role === 'AO' ? '#8d3621' : '#3f464c'
+  const small: React.CSSProperties = {
+    fontSize: 11, padding: '2px 8px', borderRadius: 5, background: 'white', color: '#3f464c',
+    border: '1px solid #c9ccc6', cursor: 'pointer',
+  }
   return (
     <div
       ref={cardRef}
       data-testid={`ke-${ke.id}`}
-      draggable={!pinned}
+      data-col={cell.col}
+      data-row={cell.row}
+      draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      tabIndex={pinned ? -1 : 0}
-      aria-roledescription={pinned ? undefined : 'movable key event'}
-      aria-label={pinned
-        ? `${ke.role} ${label}, anchored to ${ke.level}`
-        : `${ke.role} ${label}, on ${ke.level ?? 'no level'}. Press the up or down arrow to move it `
-          + 'to the adjacent level, or choose a level from the menu on this card.'}
+      tabIndex={0}
+      aria-roledescription="movable key event"
+      aria-label={`${ke.role} ${label}, on ${ke.level ?? 'no level'}, column ${cell.col + 1}, `
+        + `row ${cell.row + 1}. Press an arrow key to move it to the next cell, or Shift with `
+        + 'the up or down arrow to move it to the adjacent level.'}
       onKeyDown={(e) => {
-        if (pinned) return
-        if (e.key === 'ArrowUp') { e.preventDefault(); onKeyMove('up') }
-        if (e.key === 'ArrowDown') { e.preventDefault(); onKeyMove('down') }
+        // The keys belong to the card only while the card itself has focus.
+        if (e.target !== e.currentTarget) return
+        if (e.key.startsWith('Arrow')) { e.preventDefault(); onKeyMove(e) }
       }}
       style={{
-        position: 'relative', zIndex: 2,
-        borderStyle: 'solid',
-        borderWidth: '1px 1px 1px 3px',
-        borderTopColor: dragging ? '#8cba6e' : '#d7d9d3',
-        borderRightColor: dragging ? '#8cba6e' : '#d7d9d3',
-        borderBottomColor: dragging ? '#8cba6e' : '#d7d9d3',
-        borderLeftColor: roleColour,
-        borderRadius: 8, background: 'white', padding: '7px 10px', maxWidth: 300,
-        cursor: pinned ? 'default' : 'grab', opacity: dragging ? 0.5 : 1,
+        position: 'absolute', zIndex: 2, boxSizing: 'border-box',
+        left: cell.col * GRID.cellW + 12, top: headroom + cell.row * GRID.cellH + 8,
+        width: GRID.cardW, height: GRID.cardH, overflow: 'hidden',
+        display: 'flex', flexDirection: 'column',
+        border: `1px solid ${dragging ? '#8cba6e' : '#d7d9d3'}`,
+        borderRadius: 8, background: 'white', padding: '6px 9px',
+        cursor: 'grab', opacity: dragging ? 0.5 : 1,
         boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
       }}
     >
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3, flexWrap: 'wrap',
-      }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: roleColour, letterSpacing: '0.04em' }}>
           {ke.role}
         </span>
         <OriginMark origin={ke.origin} />
-        <LevelOriginMark origin={ke.level_origin} level={ke.level} />
-        {pinned && (
-          <span title="Anchored: the pathway is defined between its initiating event and its outcome"
-            style={{ fontSize: 11.5, color: '#6b7178' }}>
-            <span aria-hidden="true">⚓</span> anchored
-          </span>
-        )}
+        {/* An AOP-Wiki level is already said by the origin mark beside the role. */}
+        {ke.level_origin !== 'aopwiki' && <LevelOriginMark origin={ke.level_origin} level={ke.level} />}
       </div>
-      <div style={{ fontSize: 12.5, color: '#1f2328', lineHeight: 1.35 }} title={ke.title}>
+      <div
+        title={ke.title}
+        style={{
+          fontSize: 12.5, color: '#1f2328', lineHeight: 1.3, overflow: 'hidden',
+          display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+        }}
+      >
         {label}
       </div>
       {(ke.organ_term || ke.cell_term) && (
-        <div style={{ fontSize: 11.5, color: '#6b7178', marginTop: 2 }}>
+        <div style={{
+          fontSize: 11.5, color: '#6b7178', marginTop: 2, whiteSpace: 'nowrap',
+          overflow: 'hidden', textOverflow: 'ellipsis',
+        }}>
           {[ke.organ_term, ke.cell_term].filter(Boolean).join(' · ')}
         </div>
       )}
       {/* The key event's own AOP-Wiki page, or the statement that it has none.
-          A key event authored here renders no anchor at all: a link to a page
-          that does not exist looks checkable and is not. */}
-      <div style={{ marginTop: 3 }}>
-        <WikiLink
-          href={aopWikiKeUrl(wikiKeId(ke), ke.origin)}
-          label={`AOP-Wiki KE ${wikiKeId(ke)}`}
-          kind="key_event"
-        />
+          A key event authored here is named as such and renders no anchor: a
+          link to a page that does not exist looks checkable and is not. */}
+      <div style={{ marginTop: 2 }}>
+        {ke.origin === 'user' ? (
+          <span data-testid="user-created-ke" style={{ fontSize: 10.5, color: '#6b7178' }}>
+            User-created KE
+          </span>
+        ) : (
+          <WikiLink
+            href={aopWikiKeUrl(wikiKeId(ke), ke.origin)}
+            label={`AOP-Wiki KE ${wikiKeId(ke)}`}
+            kind="key_event"
+          />
+        )}
       </div>
-      {!pinned && (
-        <label style={{ display: 'block', marginTop: 5 }}>
-          <span style={srOnly}>Biological level for {label}</span>
-          <select
-            value={ke.level ?? ''}
-            onChange={(e) => {
-              const v = e.target.value
-              if (v) onSelectLevel(v as BiologicalLevel)
-            }}
-            style={{
-              fontSize: 11.5, padding: '1px 4px', borderRadius: 5,
-              border: '1px solid #e4e5e0', color: '#4b5157', background: '#fcfcfb',
-              maxWidth: '100%',
-            }}
-          >
-            {!ke.level && <option value="">move to a level…</option>}
-            {BIOLOGICAL_LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
-          </select>
-        </label>
-      )}
+      <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+        <button type="button" onClick={onEdit} aria-label={`Edit annotations for ${label}`}
+          style={small}>Edit</button>
+        <button type="button" onClick={() => navigate('ke', [wikiKeId(ke)])}
+          aria-label={`Open KE workspace for ${label}`} style={small}>Open KE workspace</button>
+      </div>
     </div>
   )
 }
@@ -640,11 +691,9 @@ function KeCard({
 /**
  * NU-08 — the legend, and the one control over what is drawn.
  *
- * The diagram uses four channels and each one means one thing. Said here, in
- * words, beside a sample of the mark: a key that the reader has to infer from
- * the drawing is not a key.
- *
- * The samples carry a text label each, so the legend works without colour.
+ * Each mark means one thing, said here in words beside a sample of the mark:
+ * a key that the reader has to infer from the drawing is not a key. The
+ * samples carry a text label each, so the legend works without colour.
  */
 function PathwayLegend({
   hideNonAdjacent, onToggleNonAdjacent, nonAdjacentCount, anyEmptySkipped,
@@ -668,7 +717,7 @@ function PathwayLegend({
         </marker>
       </defs>
       <line
-        x1={1} y1={5} x2={27} y2={5} stroke={stroke} strokeWidth={2}
+        x1={1} y1={5} x2={27} y2={5} stroke={stroke} strokeWidth={1.75}
         strokeDasharray={dash}
         markerEnd={`url(#legend-${stroke.slice(1)}${dash ? '-d' : ''})`}
       />
@@ -683,23 +732,16 @@ function PathwayLegend({
         flexWrap: 'wrap', alignItems: 'center', maxWidth: 1000,
       }}
     >
-      <div style={item}>{sample(PATHWAY.withinLevel)}<span>Adjacent, within one level</span></div>
-      <div style={item}>
-        {sample(PATHWAY.crossesLevels)}<span>Adjacent, crossing levels</span>
-      </div>
-      <div style={item}>
-        {sample(PATHWAY.withinLevel, '6 4')}<span>Non-adjacent</span>
-      </div>
-      <div style={item}>
-        <svg width={34} height={10} aria-hidden="true" style={{ flex: '0 0 auto' }}>
-          <line x1={1} y1={5} x2={27} y2={5} stroke={PATHWAY.crossesLevels} strokeWidth={3} />
-        </svg>
-        <span>Heavier line: skips two levels or more</span>
-      </div>
+      <div style={item}>{sample(PATHWAY.adjacent)}<span>Adjacent</span></div>
+      {nonAdjacentCount > 0 && (
+        <div style={item}>
+          {sample(PATHWAY.nonAdjacent, '6 4')}<span>Non-adjacent</span>
+        </div>
+      )}
       {anyEmptySkipped && (
         <div style={item}>
           <span style={{
-            border: `0.75px solid ${PATHWAY.crossesLevels}`, borderRadius: 4, padding: '0 5px',
+            border: `0.75px solid ${PATHWAY.adjacent}`, borderRadius: 4, padding: '0 5px',
             fontSize: 11, background: '#fcfcfb',
           }}>3 levels (2 empty)</span>
           <span>Levels between with no key event are not drawn</span>
@@ -708,13 +750,13 @@ function PathwayLegend({
       <div style={item}>
         <svg width={16} height={16} aria-hidden="true" style={{ flex: '0 0 auto' }}>
           <circle cx={8} cy={8} r={7} fill="#fcfcfb"
-                  stroke={PATHWAY.withinLevel} strokeWidth={1} />
+                  stroke={PATHWAY.adjacent} strokeWidth={1} />
           <path d="M 4.8 9.6 a 3.2 3.2 0 1 1 3.2 2.4" fill="none"
-                stroke={PATHWAY.withinLevel} strokeWidth={1.2} />
+                stroke={PATHWAY.adjacent} strokeWidth={1.2} />
         </svg>
         <span>Closes a feedback loop</span>
       </div>
-      <div style={{ ...item, marginLeft: 'auto' }}>
+      {nonAdjacentCount > 0 && <div style={{ ...item, marginLeft: 'auto' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
           <input
             type="checkbox"
@@ -726,7 +768,7 @@ function PathwayLegend({
               ? 'relationship' : 'relationships'} in the diagram
           </span>
         </label>
-      </div>
+      </div>}
     </section>
   )
 }
@@ -785,20 +827,18 @@ function edgeInfo(
     + `${link.feedback_loop ? ', closes a feedback loop' : ''}`
   return {
     id: link.ker_id, text, spoken, geometry: g, nonAdjacent, emptySkipped,
-    colour: g.crossesLevels ? PATHWAY.crossesLevels : PATHWAY.withinLevel,
+    colour: nonAdjacent ? PATHWAY.nonAdjacent : PATHWAY.adjacent,
   }
 }
 
 /**
  * One relationship, drawn as the route `routeEdges` found for it.
  *
- * NU-07, the whole of it: the dash pattern means adjacency and nothing else,
- * so a reader can read one property off one channel. Level-crossing was the
- * other thing the dashes used to mean; it is now the lane the edge runs
- * between and the colour it runs in. An edge skipping two lanes or more is
- * drawn heavier, because that is the one to question. The stroke width, the
- * dash and the arrowhead do not change with the viewport: an edge looks the
- * same on a phone and on a wall.
+ * NU-07, the whole of it: adjacency is the one property an edge shows. An
+ * adjacent relationship is drawn in one colour, a non-adjacent one in grey and
+ * dashed, so the property is carried by the dash as well as the colour. Which
+ * levels an edge crosses is read from the lanes it runs between. The stroke
+ * width, the dash and the arrowhead do not change with the viewport.
  */
 function KerEdge({
   link, info, route, loopAt, dimmed, onActivate, onHighlight,
@@ -817,11 +857,10 @@ function KerEdge({
   onHighlight: (kerId: string | null) => void
 }) {
   if (!route) return null
-  const g = info.geometry
   const colour = info.colour
-  const strokeWidth = g.skipsLanes ? 3 : g.crossesLevels ? 2 : 1.5
+  const strokeWidth = 1.75
   const dash = info.nonAdjacent ? '6 4' : undefined
-  const marker = g.crossesLevels ? 'url(#ker-arrow-cross)' : 'url(#ker-arrow-within)'
+  const marker = info.nonAdjacent ? 'url(#ker-arrow-non-adjacent)' : 'url(#ker-arrow-adjacent)'
   const d = roundedPath(route.points)
   const [fx, fy] = loopAt ?? pointAlong(route.points, 0.5)
 
@@ -940,6 +979,15 @@ function KerRow({ link, kes, canAssess, onOpen, onEvaluate }: {
     fontSize: 12, color: '#4b5157', padding: '7px 8px',
     borderBottom: '1px solid #f0f1ee', verticalAlign: 'top',
   }
+  // An assessment made outside this AOP counts: Open takes the reader to it.
+  const hasAssessment = !!(link.evaluation_id || link.existing_evaluation_id)
+  const rating = (abbr: string, title: string, value: NonNullable<AopKerLink['ratings']>[
+    'biological_plausibility']) => (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <span style={{ fontSize: 11.5, color: '#6b7178' }}>{abbr}</span>
+      <ConfidencePill rating={value} title={title} />
+    </span>
+  )
   return (
     <tr data-testid={`ker-row-${link.ker_id}`}>
       <td style={cell}>
@@ -973,7 +1021,6 @@ function KerRow({ link, kes, canAssess, onOpen, onEvaluate }: {
           {g.levelSpan === null ? 'span unknown'
             : g.levelSpan === 0 ? 'within one level'
             : `crosses ${g.levelSpan} level${g.levelSpan === 1 ? '' : 's'}`}
-          {g.skipsLanes && ' · skips lanes'}
         </div>
       </td>
       <td style={cell}>
@@ -992,32 +1039,30 @@ function KerRow({ link, kes, canAssess, onOpen, onEvaluate }: {
           </div>
         )}
       </td>
-      <td style={cell}>
+      <td style={{ ...cell, whiteSpace: 'nowrap' }}>
         {link.ratings ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span><span style={{ fontSize: 11.5, color: '#6b7178' }}>BP </span>
-              <ConfidencePill rating={link.ratings.biological_plausibility} title="Biological plausibility" /></span>
-            <span><span style={{ fontSize: 11.5, color: '#6b7178' }}>ES </span>
-              <ConfidencePill rating={link.ratings.empirical_support} title="Empirical support" /></span>
-            <span><span style={{ fontSize: 11.5, color: '#6b7178' }}>QU </span>
-              <ConfidencePill rating={link.ratings.quantitative_understanding} title="Quantitative understanding" /></span>
+          <div data-testid={`ratings-${link.ker_id}`} style={{
+            display: 'flex', flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', gap: 10,
+          }}>
+            {rating('BP', 'Biological plausibility', link.ratings.biological_plausibility)}
+            {rating('ES', 'Empirical support', link.ratings.empirical_support)}
+            {rating('QU', 'Quantitative understanding', link.ratings.quantitative_understanding)}
           </div>
         ) : (
           <span style={{ fontSize: 11.5, color: '#6b7178' }}>—</span>
         )}
       </td>
       <td style={{ ...cell, whiteSpace: 'nowrap' }}>
-        {link.evaluation_id && (
+        {hasAssessment && (
           <button onClick={onOpen} style={btn('#3f464c', 'white', '#3f464c')}>Open</button>
         )}
-        {link.status !== 'running' && (
+        {!hasAssessment && link.status !== 'running' && (
           <button
             onClick={onEvaluate}
             disabled={!canAssess}
             title={canAssess ? undefined : 'Running an assessment needs assessment rights in this project'}
-            style={{ ...btn('white', '#3f464c', '#c9ccc6'), marginLeft: 6 }}
-          >{link.status === 'done' ? 'Re-assess'
-            : link.status === 'cancelled' ? 'Assess again' : 'Assess'}</button>
+            style={btn('white', '#3f464c', '#c9ccc6')}
+          >{link.status === 'cancelled' || link.status === 'failed' ? 'Assess again' : 'Assess'}</button>
         )}
       </td>
     </tr>

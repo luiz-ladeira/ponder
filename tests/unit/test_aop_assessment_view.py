@@ -1,4 +1,4 @@
-"""The AOP assessment screen in Handbook order 4A-4G (NH-17).
+"""The AOP assessment screen in AOP-Wiki order 4A-4E (NH-17).
 
 The two acceptance clauses:
 
@@ -143,10 +143,17 @@ def test_every_table_row_names_its_evaluation():
 
 # ── the Handbook order ───────────────────────────────────────────────────────
 
-def test_the_sections_are_in_handbook_order_4a_to_4g():
+def test_the_sections_are_the_overall_assessment_elements_only():
     view = build_assessment_view(_record(), _children())
-    assert [s["section"] for s in view["sections"]] == \
-        ["4A", "4B", "4C", "4D", "4E", "4F", "4G"]
+    assert [s["section"] for s in view["sections"]] == ["4A", "4B", "4C", "4D", "4E"]
+    assert [s["topic_key"] for s in view["sections"]] == [
+        "aop_domain_of_applicability", "key_event_essentiality",
+        "aop_weight_of_evidence", "aop_known_modulating_factors",
+        "aop_quantitative_considerations"]
+    assert [s["label"] for s in view["sections"]] == [
+        "Domain of applicability", "Essentiality of the Key Events",
+        "Evidence assessment (weight of evidence)", "Known Modulating Factors",
+        "Quantitative Understanding"]
     assert [s[0] for s in SECTION_ORDER] == [s["section"] for s in view["sections"]]
 
 
@@ -160,11 +167,10 @@ def test_the_tables_sit_under_the_sections_they_belong_to():
     assert by_section["4A"] == []
 
 
-def test_section_4g_lists_only_what_the_blocks_cite():
+def test_potential_applications_and_references_are_not_on_this_screen():
     view = build_assessment_view(_record(), _children())
-    references = [s for s in view["sections"] if s["section"] == "4G"][0]
-    assert [r["pmcid"] for r in references["references"]] == ["PMC100"]
-    assert sorted(references["references"][0]["cited_by_kers"]) == ["1688", "1689"]
+    assert not any("references" in s for s in view["sections"])
+    assert "potential_applications" not in [s["topic_key"] for s in view["sections"]]
 
 
 # ── read-only calls, staleness, the banner ───────────────────────────────────
@@ -250,7 +256,7 @@ def test_the_route_serves_the_screen_in_order(client):
     assert got.status_code == 200, got.text
     payload = got.json()
     assert [s["section"] for s in payload["sections"]] == \
-        ["4A", "4B", "4C", "4D", "4E", "4F", "4G"]
+        ["4A", "4B", "4C", "4D", "4E"]
     assert aop_wide_call_fields(payload) == []
 
 

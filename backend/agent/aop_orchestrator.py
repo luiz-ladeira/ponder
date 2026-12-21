@@ -10,8 +10,8 @@ Mirrors ``run_ker_assessment`` one layer up, and the mirroring is deliberate:
    returns;
 3. :func:`derive_aop_assessment` fills the §4 topics and the essentiality block
    from the child records. It is re-runnable at any time (the "Recompute AOP"
-   control) and is cheap, because it is mostly roll-up: it retrieves nothing
-   except the one essentiality evidence pass.
+   control) and retrieves nothing: essentiality evidence is extracted only when
+   the user triggers it (``KerEvidenceExtractor``).
 
 The KER engine is called, never edited. A relationship assessed inside an AOP is
 an ordinary standalone assessment and stays openable on its own KER page.
@@ -31,6 +31,7 @@ from backend.assessment.bio_levels import LEVEL_LADDER, evidence_advice, level_s
 from backend.assessment.essentiality import (
     ESSENTIALITY_RUBRIC_ATTRIBUTION,
     ESSENTIALITY_RUBRIC_PROVENANCE,
+    StoredEssentialityCollector,
     assess_essentiality,
 )
 from backend.sources.aopwiki import AdjacencyMissing, fetch_aop, fetch_ke, is_stub
@@ -464,8 +465,8 @@ def derive_aop_assessment(
     *,
     store,
     llm_json,
-    essentiality_collector,
     essentiality_rater,
+    essentiality_collector=None,
     progress_cb: Callable[[str], None] | None = None,
     persist: bool = True,
     cancel_check: Callable[[], bool] | None = None,
@@ -475,11 +476,11 @@ def derive_aop_assessment(
     Re-runnable at any time. User-placed biological levels are never touched by
     it: a recompute rewrites the narratives, not the placements.
 
-    ``cancel_check`` is polled at each stage boundary — before the essentiality
-    retrieval pass, before the synthesis calls and before anything is written —
-    and is handed to the essentiality collector, which is the only stage here
-    that retrieves. A cancelled derivation writes nothing, so the record keeps
-    the §4 block it had.
+    The derivation retrieves nothing. ``essentiality_collector`` defaults to the
+    evidence already stored on the record (written by the user-triggered
+    extraction), so no Europe PMC query runs here. ``cancel_check`` is polled at
+    each stage boundary and before anything is written; a cancelled derivation
+    writes nothing, so the record keeps the §4 block it had.
     """
     def _log(msg: str) -> None:
         log.info(msg)
@@ -510,9 +511,11 @@ def derive_aop_assessment(
             f"from the {assessed} that are, and say so.")
     _log(f"Deriving the AOP assessment from {assessed} stored KER assessment(s)…")
 
-    # §4B first: §4C reads it. This is the only stage here that retrieves, so it
-    # is both the longest and the one whose cancellation matters most.
+    # §4B first: §4C reads it. The one confidence call is made over the evidence
+    # already on the record; nothing is retrieved here.
     raise_if_cancelled(cancel_check)
+    if essentiality_collector is None:
+        essentiality_collector = StoredEssentialityCollector(record.essentiality)
     record.essentiality = assess_essentiality(
         record, collector=essentiality_collector, rater=essentiality_rater,
         progress_cb=progress_cb, cancel_check=cancel_check)
@@ -621,16 +624,145 @@ def apply_level_placements(
         record.progress_log.append(
             f"Key event {ke_id} placed at {level} by {placed_by or 'an unidentified user'}.")
 
-    # The spans depend on the levels, so they are recomputed here rather than
-    # left stale until the next full derivation.
+    _refresh_spans(record)
+    if persist and store is not None:
+        AopStore(store).save(record)
+    return record
+
+
+def _refresh_spans(record: AopEvaluationRecord) -> None:
+    """The spans depend on the levels, so they are recomputed when a level moves
+    rather than left stale until the next full derivation."""
     for link in record.ker_links:
         up, dn = record.ke(link.upstream_ke_id), record.ke(link.downstream_ke_id)
         link.level_span = level_span(up.level if up else None, dn.level if dn else None)
         link.crosses_levels = link.level_span > 0
     record.aop_topic_results.update(structural_topics(record))
+
+
+def apply_layout(
+    record: AopEvaluationRecord,
+    positions: list[dict],
+    *,
+    store=None,
+    persist: bool = True,
+) -> AopEvaluationRecord:
+    """Persist where the user put key event cards on the lane grid.
+
+    Layout only. A card moved inside its lane keeps its level and its
+    ``level_origin``: a position says nothing about biological organisation, so
+    this never records a user placement (that is :func:`apply_level_placements`,
+    called when a card is dropped in another lane). Every position is checked
+    before any is applied, so a refused request changes nothing.
+    """
+    checked: list[tuple[AopKeyEvent, int, int]] = []
+    for item in positions:
+        ke_id = str(item.get("ke_id") or "")
+        ke = record.ke(ke_id)
+        if ke is None:
+            raise LookupError(f"AOP {record.aop_id} has no key event {ke_id}")
+        col, row = item.get("col"), item.get("row")
+        for name, value in (("col", col), ("row", row)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    f"{name} of key event {ke_id} must be a whole number of 0 or more.")
+        checked.append((ke, col, row))
+    for ke, col, row in checked:
+        ke.grid_col, ke.grid_row = col, row
     if persist and store is not None:
         AopStore(store).save(record)
     return record
+
+
+def apply_ke_annotations(
+    record: AopEvaluationRecord,
+    ke_id: str,
+    changes: dict,
+    *,
+    store=None,
+    placed_by: str = "",
+    persist: bool = True,
+) -> AopEvaluationRecord:
+    """Edit one key event's annotations inside this AOP: level, organ and cell term.
+
+    ``changes`` holds only the keys the user sent; an empty string clears a
+    value. Textual content (title, description) is not reachable from here. A
+    level the user sets is recorded as theirs, like a drag to another lane.
+    """
+    from backend.models.xsd_types import BiologicalTermRef
+
+    ke = record.ke(ke_id)
+    if ke is None:
+        raise LookupError(f"AOP {record.aop_id} has no key event {ke_id}")
+    if "level" in changes:
+        level = (changes["level"] or "").strip() or None
+        if level is not None and level not in set(LEVEL_LADDER):
+            raise ValueError(
+                f"{level!r} is not a value of the AOP-Wiki "
+                f"biological-organization-level enumeration.")
+        ke.set_level(level, origin=LevelOrigin.USER,
+                     by=placed_by or "an unidentified user")
+    for key in ("organ_term", "cell_term"):
+        if key in changes:
+            name = (changes[key] or "").strip()
+            current = getattr(ke.structure, key)
+            if not name:
+                setattr(ke.structure, key, None)
+            elif current is None or current.name != name:
+                setattr(ke.structure, key, BiologicalTermRef(name=name))
+    record.progress_log.append(
+        f"Annotations of key event {ke.id} edited by {placed_by or 'an unidentified user'}.")
+    _refresh_spans(record)
+    if persist and store is not None:
+        AopStore(store).save(record)
+    return record
+
+
+class NotAllAssessed(ValueError):
+    """The development strategy can only be drafted once every relationship is assessed."""
+
+
+def draft_development_strategy(
+    record: AopEvaluationRecord,
+    children: dict[str, EvaluationRecord],
+    *,
+    llm_json,
+    authored_by: str = "",
+    store=None,
+    persist: bool = True,
+) -> str:
+    """One model call, built from the child KER results, written as a draft.
+
+    Refused with :class:`NotAllAssessed` unless every relationship is assessed
+    and its stored evaluation can be read: a draft over a partly assessed AOP
+    would describe the pathway as if the missing relationships did not matter.
+    The text lands in ``development_strategy`` labelled ``model_draft``; the user
+    edits it from there.
+    """
+    from backend.agent import aop_completion as ac
+    from backend.assessment import aop_prompts as P
+
+    unassessed = [link.ker_id for link in record.ker_links
+                  if not (link.is_assessed() and link.evaluation_id in children)]
+    if not record.ker_links or unassessed:
+        raise NotAllAssessed(
+            "A development strategy can only be drafted once every relationship "
+            "of this AOP is assessed."
+            + (f" Still to assess: {', '.join(unassessed)}." if unassessed else ""))
+    digest = AopSynthesisAgent(llm_json)._ker_digest(record, children)
+    out = llm_json(P.build_aop_development_strategy_prompt(
+        aop_title=record.title, topology=render_topology(record),
+        ker_digest=digest)) or {}
+    context = str(out.get("context") or "").strip()
+    strategy = str(out.get("strategy") or "").strip()
+    if not (context or strategy):
+        raise RuntimeError("The model returned no development strategy text.")
+    text = f"Context\n{context}\n\nStrategy\n{strategy}"
+    ac.write_development_strategy(record, text, author_kind="llm",
+                                  authored_by=authored_by or "model draft")
+    if persist and store is not None:
+        AopStore(store).save(record)
+    return text
 
 
 def level_ladder_payload() -> list[str]:

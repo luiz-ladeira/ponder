@@ -226,16 +226,41 @@ def test_rejected_rows_are_counted_not_discarded():
 
 # ── §2K: references from admitted spans only ─────────────────────────────────
 
-def test_references_hold_only_papers_with_an_admitted_span(record):
-    _admit(record, "Inhibition of the enzyme reduced androgen output")
-    record.articles_metadata = [
-        {"pmcid": "PMC1", "apa7": "Smith, J. (2019). A paper."},
-        {"pmcid": "PMC_NEVER_ADMITTED", "apa7": "Jones, K. (2020). Another."},
+def _meta_rows():
+    return [
+        {"pmcid": "PMC1", "authors": ["Smith J"], "year": 2019, "title": "A paper.",
+         "journal": "J Tox"},
+        {"pmcid": "PMC_NEVER_ADMITTED", "authors": ["Jones K"], "year": 2020,
+         "title": "Another."},
     ]
+
+
+def test_references_hold_only_papers_a_sentence_cites(record):
+    sid = _admit(record, "Inhibition of the enzyme reduced androgen output")
+    record.articles_metadata = _meta_rows()
+    ko.draft_grounded_field(record, "description",
+                            [{"text": "It reduced output.", "statement_ids": [sid]}])
     value = ko.assemble_references(record)
-    assert "PMC1" in value.text or "Smith" in value.text
+    assert value.text.startswith("1. Smith, J. (2019). A paper.")
     assert "Jones" not in value.text
     assert value.policy is FieldPolicy.SYSTEM
+
+
+def test_an_admitted_statement_nothing_cites_is_not_listed_and_says_why(record):
+    from backend.assessment.reference_use import partition_references
+    from backend.synthesis.ke_page import render_ke_report
+
+    _admit(record, "Inhibition of the enzyme reduced androgen output")
+    record.articles_metadata = _meta_rows()
+    record.paper_exclusions["PMC_NEVER_ADMITTED"] = {"reason": "no_fulltext", "detail": ""}
+    assert ko.assemble_references(record).text == ""
+    part = partition_references("ke", record)
+    assert {u.pmcid: u.reason for u in part.unused} == {
+        "PMC1": "statement_not_cited", "PMC_NEVER_ADMITTED": "no_fulltext"}
+    report = render_ke_report(record)
+    assert "References not used" in report
+    assert "nothing in the assessment cites them" in report
+    assert "no open full text is available" in report
 
 
 # ── NA-14: a partial run gets 409 with a named reason ────────────────────────

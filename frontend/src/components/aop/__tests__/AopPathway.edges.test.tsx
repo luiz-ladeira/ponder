@@ -96,7 +96,7 @@ describe('the dash means adjacency, and nothing else', () => {
     }
   })
 
-  it('keeps a level-crossing ADJACENT relationship solid', () => {
+  it('keeps a level-crossing ADJACENT relationship solid, in the one adjacent colour', () => {
     const { rec } = renderPathway()
     const crossing = rec.ker_links.find(
       (l) => l.adjacency === 'adjacent' && l.crosses_levels,
@@ -104,13 +104,24 @@ describe('the dash means adjacency, and nothing else', () => {
     expect(crossing.ker_id).toBe('1685')
     const path = edgeFor(crossing.ker_id)
     expect(path.getAttribute('stroke-dasharray')).toBeNull()
-    // The crossing is said by colour and by the lanes it runs between.
-    expect(path.getAttribute('stroke')).toBe(PATHWAY.crossesLevels)
+    expect(path.getAttribute('stroke')).toBe(PATHWAY.adjacent)
   })
 
-  it('uses the within-level colour inside a lane', () => {
+  it('uses the same adjacent colour inside a lane', () => {
     renderPathway()
-    expect(edgeFor('1684').getAttribute('stroke')).toBe(PATHWAY.withinLevel)
+    expect(edgeFor('1684').getAttribute('stroke')).toBe(PATHWAY.adjacent)
+  })
+
+  it('draws a non-adjacent relationship in grey', () => {
+    renderPathway()
+    expect(edgeFor('1694').getAttribute('stroke')).toBe(PATHWAY.nonAdjacent)
+  })
+
+  it('draws every edge at one width, and has no heavier-line legend item', () => {
+    renderPathway()
+    const widths = new Set(edgePaths().map((p) => p.getAttribute('stroke-width')))
+    expect(widths.size).toBe(1)
+    expect(screen.queryByText(/Heavier line/)).toBeNull()
   })
 })
 
@@ -204,8 +215,9 @@ describe('the legend and the toggle', () => {
   it('says what each mark means', () => {
     renderPathway()
     const legend = screen.getByLabelText('How to read the pathway diagram')
-    expect(legend.textContent).toContain('Adjacent, within one level')
-    expect(legend.textContent).toContain('Adjacent, crossing levels')
+    expect(legend.textContent).toContain('Adjacent')
+    expect(legend.textContent).not.toContain('Heavier line')
+    expect(legend.textContent).not.toContain('crossing levels')
     expect(legend.textContent).toContain('Non-adjacent')
     expect(legend.textContent).toContain('Closes a feedback loop')
   })

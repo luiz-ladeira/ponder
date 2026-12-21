@@ -342,3 +342,60 @@ def test_reassess_cancel_abandons_a_model_call_in_flight(world, monkeypatch):
     held.release.set()
     time.sleep(0.3)
     assert later_calls == [], "a cancelled job saved or went on"
+
+
+# ── /evaluate: a stop after the last stage is not turned into "done" ──────────
+#
+# The pipeline checked the flag after assess() and again before the coverage
+# audit, then ran the audit (a PubMed request), the save and the claim matching
+# with no check, and ended by setting the status to "done" whatever it was. A
+# stop pressed in that window showed "cancelled", and a moment later the run
+# saved its assessment, attached it to the AOP and read "done".
+
+def _late_window_world(app_mod, c, headers, monkeypatch, saved):
+    _pid, rec = _seed_evaluation(app_mod, c, headers)
+    monkeypatch.setattr(app_mod, "_resolve_ker_inputs",
+                        lambda req, mint=False: (rec.ker_structure, rec.upstream_ke,
+                                                 rec.downstream_ke, "999"))
+    monkeypatch.setattr(app_mod, "search_articles", lambda *a, **k: ([], [], 0))
+
+    async def fake_fetch(*a, **k):
+        from backend.retrieval.fulltext import FetchResult
+        return FetchResult()
+    monkeypatch.setattr("backend.retrieval.fulltext.fetch_full_texts", fake_fetch)
+    monkeypatch.setattr("backend.assessment.assessor.KERAssessor.assess",
+                        lambda self, record, **kw: record)
+    monkeypatch.setattr(app_mod._store, "save_evaluation",
+                        lambda *a, **k: saved.append("saved"))
+
+
+def test_evaluate_cancelled_during_coverage_audit_saves_nothing(world, monkeypatch):
+    app_mod, c, headers = world
+    held, saved = _Held(), []
+    _late_window_world(app_mod, c, headers, monkeypatch, saved)
+    monkeypatch.setattr("backend.assessment.assessor.KERAssessor.match_claims",
+                        lambda *a, **k: saved.append("matched"))
+    monkeypatch.setattr("backend.retrieval.pubmed_coverage.audit_coverage",
+                        lambda *a, **k: held.call())
+
+    job_id = _new_job(app_mod, c, headers, project_id=None)
+    req = app_mod.KerRequest(ker_id="999", search_query="x y", force_new=True)
+    t = _run_on_app_loop(c, app_mod._evaluation_body, job_id, req)
+    _assert_cancel_is_immediate(app_mod, c, headers, job_id, held, t, {})
+    assert saved == [], "a run stopped during the coverage audit was saved"
+
+
+def test_evaluate_cancelled_during_claim_matching_does_not_become_done(world, monkeypatch):
+    app_mod, c, headers = world
+    held, saved = _Held(), []
+    _late_window_world(app_mod, c, headers, monkeypatch, saved)
+    monkeypatch.setattr("backend.retrieval.pubmed_coverage.audit_coverage",
+                        lambda *a, **k: type("C", (), {"identified": None, "error": ""})())
+    monkeypatch.setattr("backend.assessment.assessor.KERAssessor.match_claims",
+                        lambda *a, **k: held.call())
+
+    job_id = _new_job(app_mod, c, headers, project_id=None)
+    req = app_mod.KerRequest(ker_id="999", search_query="x y", force_new=True)
+    t = _run_on_app_loop(c, app_mod._evaluation_body, job_id, req)
+    _assert_cancel_is_immediate(app_mod, c, headers, job_id, held, t, {})
+    assert app_mod._jobs[job_id]["status"] == "cancelled"

@@ -1,8 +1,8 @@
 /**
- * The AOP assessment screen, in Handbook order 4A\u20134G (NH-17).
+ * The AOP assessment screen, in Handbook order 4A to 4E (NH-17).
  *
  * The order, the tables and the staleness all come from the server
- * (`GET /aop/{id}/assessment`): \u00a74's order is a Handbook fact, and a screen
+ * (`GET /aop/{id}/assessment`): §4's order is a Handbook fact, and a screen
  * that assembled its own sections would eventually assemble them in a
  * different order without anyone noticing.
  *
@@ -10,18 +10,20 @@
  * otherwise undo because in each case the missing thing looks like an
  * oversight:
  *
- * 1. **No AOP-wide confidence call is drawn.** \u00a74C integrates the component
+ * 1. **No AOP-wide confidence call is drawn.** §4C integrates the component
  *    calls in narrative. Every confidence value on this screen belongs either
- *    to one relationship (marked `data-ker`) or to essentiality, which \u00a74B
+ *    to one relationship (marked `data-ker`) or to essentiality, which §4B
  *    places at AOP level and which is the only AOP-level call the Handbook
  *    defines. A test asserts exactly that over the DOM.
  * 2. **A KER call is read-only here.** Each row says where it is editable.
  *    An editable copy at AOP level is a second verdict with no rubric
  *    behind it.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import axios from 'axios'
 import { apiError } from '../../session'
+import BoundNarrative from '../BoundNarrative'
+import { useAnchorContext } from '../EvidencePanel'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
@@ -55,7 +57,6 @@ export interface AssessmentSection {
   uncertainties: string
   tables: AssessmentTable[]
   rests_on: Provenance[]
-  references?: Record<string, unknown>[]
 }
 
 export interface AssessmentView {
@@ -89,7 +90,7 @@ function RestsOn({ entries }: { entries: Provenance[] }) {
             <span key={e.evaluation_id} data-testid="rests-on-entry"
               data-evaluation={e.evaluation_id} data-version={e.evaluation_version}>
               {i > 0 ? '; ' : ''}
-              KER {e.ker_id} \u2014 evaluation {e.evaluation_id} v{e.evaluation_version}
+              KER {e.ker_id}, evaluation {e.evaluation_id} v{e.evaluation_version}
               {e.stale ? ' (re-assessed since; this block is stale)' : ''}
             </span>
           ))}
@@ -131,12 +132,12 @@ function CallTable({ table }: { table: AssessmentTable }) {
                 <td style={cellStyle}>
                   <Call value={String(row.call ?? 'Not Specified')} kerId={kerId} />
                   <div style={{ fontSize: 11, color: MUTED }}>
-                    read-only here \u2014 {String(row.edit_note ?? '')}
+                    read-only here. {String(row.edit_note ?? '')}
                   </div>
                 </td>
                 <td style={cellStyle}>{String(row.rationale ?? '')}</td>
                 <td style={{ ...cellStyle, fontSize: 11.5, color: MUTED }}>
-                  evaluation {String(row.evaluation_id ?? '\u2014')} v
+                  evaluation {String(row.evaluation_id ?? 'none')} v
                   {String(row.evaluation_version ?? 0)}
                 </td>
               </tr>
@@ -310,7 +311,7 @@ function SummaryTable({ table }: { table: AssessmentTable }) {
                   <Call value={String(row.empirical_support)} kerId={kerId} />
                 </td>
                 <td style={{ ...cellStyle, fontSize: 11.5, color: MUTED }}>
-                  evaluation {String(row.evaluation_id ?? '\u2014')} v
+                  evaluation {String(row.evaluation_id ?? 'none')} v
                   {String(row.evaluation_version ?? 0)}
                 </td>
               </tr>
@@ -331,10 +332,14 @@ function TableFor({ table }: { table: AssessmentTable }) {
   return <CallTable table={table} />
 }
 
-export default function HandbookAssessment({ view, aopEvalId }: {
+export default function HandbookAssessment({ view, aopEvalId, essentialityAction }: {
   view?: AssessmentView
   aopEvalId?: string
+  /** Shown inside section 4B, where the essentiality evidence is. */
+  essentialityAction?: ReactNode
 }) {
+  // Narratives are bound to the evidence when the workspace supplies the anchors.
+  const anchorData = useAnchorContext()
   const [loaded, setLoaded] = useState<AssessmentView | null>(view ?? null)
   const [error, setError] = useState('')
 
@@ -377,7 +382,7 @@ export default function HandbookAssessment({ view, aopEvalId }: {
         <section key={section.section} style={card}
           data-testid="handbook-section" data-section={section.section}>
           <h3 style={{ margin: 0, fontSize: 14 }}>
-            <span style={{ color: MUTED }}>\u00a7{section.section}</span>{' '}
+            <span style={{ color: MUTED }}>§{section.section}</span>{' '}
             {section.label}
           </h3>
 
@@ -389,7 +394,9 @@ export default function HandbookAssessment({ view, aopEvalId }: {
           )}
 
           {section.narrative
-            ? <p style={{ fontSize: 12.5 }}>{section.narrative}</p>
+            ? <BoundNarrative text={section.narrative} topicKey={section.topic_key}
+                anchors={anchorData?.anchors} cards={anchorData?.cards}
+                style={{ fontSize: 12.5, whiteSpace: 'pre-wrap' }} />
             : <p style={{ fontSize: 12.5, color: MUTED }}>
                 Not written yet.
               </p>}
@@ -402,16 +409,7 @@ export default function HandbookAssessment({ view, aopEvalId }: {
 
           {section.tables.map((t) => <TableFor key={t.id} table={t} />)}
 
-          {section.section === '4G' && (
-            <ul style={{ fontSize: 12.5 }}>
-              {(section.references ?? []).map((r, i) => (
-                <li key={i} data-testid="reference">
-                  {String(r.title ?? r.pmcid ?? '')}
-                  {r.year ? ` (${String(r.year)})` : ''}
-                </li>
-              ))}
-            </ul>
-          )}
+          {section.section === '4B' && essentialityAction}
 
           <RestsOn entries={section.rests_on} />
         </section>

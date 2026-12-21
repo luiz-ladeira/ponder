@@ -280,6 +280,18 @@ describe('the key event workspace', () => {
     expect(screen.getByText('Cellular')).toBeTruthy()
   })
 
+  it('shows organ and cell terms from the list row for a key event with no assessment', async () => {
+    get.mockImplementation((url: string) => Promise.resolve({
+      data: url === '/api/kes'
+        ? [{ id: '', ke_id: '1700', version: 0, complete: false, title: 'Liver injury', level: 'Tissue',
+             organ_term: 'liver', cell_term: 'hepatocyte', projects: [] }]
+        : url.startsWith('/api/catalogue/key-events/') ? { methods: [] } : {} }))
+    render(<KePage keId="1700" />)
+    expect(await screen.findByText('hepatocyte')).toBeTruthy()
+    expect(screen.getByText('liver')).toBeTruthy()
+    expect(screen.getByText('Tissue')).toBeTruthy()
+  })
+
   it('offers the initiation section to an MIE and the regulatory one to an AO', async () => {
     mockKes({ structure: {
       components: [{ process: 'increase', object: 'cytokine', action: '' }], stressors: ['amiodarone'],

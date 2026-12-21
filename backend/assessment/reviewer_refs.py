@@ -153,11 +153,8 @@ async def _to_thread(fn, *args):
 def _hold_metadata(record, a) -> None:
     if any(m.get("pmcid") == a.pmcid for m in record.articles_metadata):
         return
-    record.articles_metadata.append({
-        "pmcid": a.pmcid, "pmid": a.pmid, "title": a.title, "authors": a.authors,
-        "journal": a.journal, "year": a.year, "doi": a.doi, "apa7": a.apa7_citation(),
-        "pub_types": a.pub_types, "licence": a.licence.value, "licence_url": a.licence_url,
-    })
+    from backend.retrieval.epmc import article_row
+    record.articles_metadata.append(article_row(a))
 
 
 def prompt_lines(record) -> list[str]:

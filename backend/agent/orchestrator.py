@@ -21,6 +21,7 @@ from backend.sources.aopwiki import AopWikiSnapshot, fetch_ke, fetch_ker
 from backend.models import EvaluationRecord
 from backend.retrieval import EpmcClient, JatsChunker, search_articles
 from backend.retrieval.epmc import (
+    article_row,
     _DATE_WINDOW_YEARS, FullTextUnrenderable, resolve_date_range,
 )
 from backend.retrieval.fulltext import FetchResult, build_manifest_rows
@@ -140,12 +141,7 @@ def run_ker_assessment(
     record.retrieval_specs.append(spec_from_resolved(
         _resolved, source=SOURCE_MAIN, epmc_total_hit_count=total_hits))
     record.articles_metadata = [
-        {
-            "pmcid": a.pmcid, "pmid": a.pmid, "title": a.title,
-            "authors": a.authors, "journal": a.journal,
-            "year": a.year, "doi": a.doi, "apa7": a.apa7_citation(),
-            "licence": a.licence.value, "licence_url": a.licence_url,
-        }
+        article_row(a)
         for a in articles if a.pmcid
     ]
     _log(f"Found {len(articles)} articles. Fetching full texts…")

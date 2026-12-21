@@ -487,17 +487,17 @@ def test_applicability_scan_renders_whole_paragraphs_not_the_ranked_quote():
     assert "adult male Sprague-Dawley rats (n=25, 8 weeks)" in block   # was invisible
     # Europe PMC writes "Surname Initials", so the surname is the FIRST token here —
     # taking the last one rendered citations as "J et al., 2024".
-    assert "Smith et al., 2024" in block
+    assert "Smith & Doe, 2024" in block
     assert "Methods" in block                                          # section labelled
 
 
 @pytest.mark.parametrize("authors,expected", [
     (["Smith J"], "Smith, 2024"),
-    (["Smith J", "Doe A"], "Smith et al., 2024"),
+    (["Smith J", "Doe A"], "Smith & Doe, 2024"),
     # Multi-word surname: drop the trailing initials, keep the whole surname.
     # This used to assert "van et al., 2024" — taking the first token alone
     # truncated "van der Berg" to "van".
-    (["van der Berg AB", "Doe A"], "van der Berg et al., 2024"),
+    (["van der Berg AB", "Doe A"], "van der Berg & Doe, 2024"),
     (["John Smith"], "Smith, 2024"),                      # "Given Surname" form
     ([], "PMC1 (record not retrieved)"),
 ])

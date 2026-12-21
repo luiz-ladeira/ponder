@@ -1,8 +1,8 @@
 /**
  * The stratified-pathway arithmetic, kept out of the component so it can be
- * tested without a DOM: which lane a key event sits in, which lanes are drawn,
- * what a drag or a keyboard move produces, and how far a KER reaches across
- * the ladder.
+ * tested without a DOM: which lane a key event sits in, which cell of the lane
+ * grid it occupies, which lanes are drawn, what a drag or a keyboard move
+ * produces, and how far a KER reaches across the ladder.
  *
  * `level_span` and `crosses_levels` arrive on every KER link from the backend,
  * but a placement the reader has just made has not reached the backend yet.
@@ -60,17 +60,116 @@ export function unplacedEvents(keyEvents: AopKeyEvent[]): AopKeyEvent[] {
     .sort((a, b) => a.order_index - b.order_index)
 }
 
-/**
- * Whether a key event is anchored to its lane.
+/* ───────────────────────── the grid inside a lane ─────────────────────────
  *
- * A molecular initiating event and an adverse outcome are defined by where
- * they sit: the MIE is the molecular interaction that starts the pathway and
- * the AO is the regulatory endpoint it ends at. Dragging either one to another
- * lane would not be a correction, it would be a different AOP. Intermediate
- * key events are the ones whose level is genuinely uncertain, and they move.
+ * A lane is a transparent grid of fixed-size cells and a key event sits in one
+ * of them. A card the reader has placed has `grid_col` and `grid_row`; a card
+ * with neither flows into the first free cell in `order_index` order, so an AOP
+ * nobody has arranged still draws in a sensible order. Two cards never share a
+ * cell: the later one drops to the next free row.
  */
-export function isPinned(ke: AopKeyEvent): boolean {
-  return ke.role === 'MIE' || ke.role === 'AO'
+
+export const GRID = {
+  /** Size of one cell: the card plus the space an edge needs between two cards. */
+  cellW: 232,
+  cellH: 156,
+  /** Size of a card. Fixed, so the on-screen drawing and the exported SVG agree. */
+  cardW: 208,
+  cardH: 128,
+  /** Columns an unarranged lane flows into before it starts a new row. */
+  autoCols: 4,
+} as const
+
+export interface Cell { col: number; row: number }
+
+const cellKey = (c: Cell) => `${c.col},${c.row}`
+const hasCell = (ke: AopKeyEvent) => ke.grid_col != null && ke.grid_row != null
+
+/** The cell every key event occupies, from its stored position or by flowing. */
+export function gridCells(keyEvents: AopKeyEvent[]): Record<string, Cell> {
+  const byLane = new Map<string, AopKeyEvent[]>()
+  for (const ke of [...keyEvents].sort((a, b) => a.order_index - b.order_index)) {
+    const key = ke.level ?? ''
+    byLane.set(key, [...(byLane.get(key) ?? []), ke])
+  }
+  const out: Record<string, Cell> = {}
+  byLane.forEach((list) => {
+    const taken = new Set<string>()
+    for (const ke of list.filter(hasCell)) {
+      const cell = { col: Math.max(0, ke.grid_col!), row: Math.max(0, ke.grid_row!) }
+      while (taken.has(cellKey(cell))) cell.row += 1
+      taken.add(cellKey(cell))
+      out[ke.id] = cell
+    }
+    let i = 0
+    for (const ke of list.filter((k) => !hasCell(k))) {
+      let cell = { col: i % GRID.autoCols, row: Math.floor(i / GRID.autoCols) }
+      while (taken.has(cellKey(cell))) {
+        i += 1
+        cell = { col: i % GRID.autoCols, row: Math.floor(i / GRID.autoCols) }
+      }
+      taken.add(cellKey(cell))
+      out[ke.id] = cell
+      i += 1
+    }
+  })
+  return out
+}
+
+/** The wanted cell, or the first free one below it, in a lane without `ignoreId`. */
+export function freeCell(
+  keyEvents: AopKeyEvent[], level: BiologicalLevel | null, want: Cell, ignoreId: string,
+): Cell {
+  const others = keyEvents.filter((k) => k.id !== ignoreId && (k.level ?? null) === level)
+  const taken = new Set(Object.values(gridCells(others)).map(cellKey))
+  const cell = { col: Math.max(0, want.col), row: Math.max(0, want.row) }
+  while (taken.has(cellKey(cell))) cell.row += 1
+  return cell
+}
+
+/** The cell under a point, measured from the top-left of the lane's grid. */
+export function cellAt(x: number, y: number): Cell {
+  return {
+    col: Math.max(0, Math.floor(x / GRID.cellW)),
+    row: Math.max(0, Math.floor(y / GRID.cellH)),
+  }
+}
+
+/** Columns every lane draws: enough for the furthest card, plus one to move into. */
+export function gridColumns(cells: Record<string, Cell>): number {
+  const furthest = Math.max(-1, ...Object.values(cells).map((c) => c.col))
+  return Math.max(GRID.autoCols, furthest + 2)
+}
+
+/** A key event with its position set; a level change makes the level the reader's. */
+export function withCell(
+  keyEvents: AopKeyEvent[], keId: string, level: BiologicalLevel, cell: Cell,
+): AopKeyEvent[] {
+  return keyEvents.map((ke) => {
+    if (ke.id !== keId) return ke
+    const moved = ke.level !== level
+    return {
+      ...ke, level, grid_col: cell.col, grid_row: cell.row,
+      level_origin: moved ? ('user' as const) : ke.level_origin,
+    }
+  })
+}
+
+/** The body of `PUT /aop/{id}/layout` for every key event on the named levels. */
+export function layoutPayload(
+  keyEvents: AopKeyEvent[], levels: Array<BiologicalLevel | null>,
+): Array<{ ke_id: string; col: number; row: number }> {
+  const cells = gridCells(keyEvents)
+  return keyEvents
+    .filter((ke) => levels.includes(ke.level ?? null))
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((ke) => ({ ke_id: ke.id, col: cells[ke.id].col, row: cells[ke.id].row }))
+}
+
+/** The cell one arrow key away, never left of the first column or above the first row. */
+export function stepCell(cell: Cell, key: 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown'): Cell {
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key]
+  return { col: Math.max(0, cell.col + d[0]), row: Math.max(0, cell.row + d[1]) }
 }
 
 export interface KerGeometry {
@@ -80,8 +179,6 @@ export interface KerGeometry {
   crossesLevels: boolean
   /** Lanes crossed, 0 within one lane; null when a level is missing. */
   levelSpan: number | null
-  /** True when the link skips two or more lanes, which is worth noticing. */
-  skipsLanes: boolean
 }
 
 /** Where a KER reaches, from the placement currently on screen. */
@@ -101,13 +198,12 @@ export function kerGeometry(link: AopKerLink, keyEvents: AopKeyEvent[]): KerGeom
       upstreamLevel: up, downstreamLevel: down,
       crossesLevels: !!link.crosses_levels,
       levelSpan: span,
-      skipsLanes: (span ?? 0) >= 2,
     }
   }
   const span = Math.abs(di - ui)
   return {
     upstreamLevel: up, downstreamLevel: down,
-    crossesLevels: span > 0, levelSpan: span, skipsLanes: span >= 2,
+    crossesLevels: span > 0, levelSpan: span,
   }
 }
 
@@ -116,14 +212,14 @@ export function kerGeometry(link: AopKerLink, keyEvents: AopKeyEvent[]): KerGeom
  *
  * `level_origin` becomes 'user' here and nothing else may set it back: a
  * placement the reader made must never be silently replaced by an inference.
- * Returns the same array when the move is refused (pinned event, unknown id,
- * or the level it already has) so a caller can tell nothing happened.
+ * Returns the same array when the move is refused (unknown id, or the level it
+ * already has) so a caller can tell nothing happened.
  */
 export function withPlacement(
   keyEvents: AopKeyEvent[], keId: string, level: BiologicalLevel,
 ): AopKeyEvent[] {
   const target = keyEvents.find((ke) => ke.id === keId)
-  if (!target || isPinned(target) || target.level === level) return keyEvents
+  if (!target || target.level === level) return keyEvents
   if (laneIndex(level) < 0) return keyEvents
   return keyEvents.map((ke) => (
     ke.id === keId ? { ...ke, level, level_origin: 'user' as const } : ke
@@ -186,8 +282,7 @@ export function placementAnnouncement(ke: AopKeyEvent): string {
  *
  *   headroom  — above the cards. A within-level relationship arcs over its two
  *               cards; without headroom the arc is drawn into the lane above.
- *   content   — the card rows themselves. Cards wrap, so a lane with more
- *               cards than fit on one row is as tall as the rows it needs.
+ *   content   — the grid rows, down to the lowest card in the lane.
  *   corridor  — below the cards, sized by the number of relationships crossing
  *               the boundary beneath this lane. Each one needs its own curve
  *               and its own label plate; three sharing 12px is the bundle the
@@ -199,22 +294,20 @@ export function placementAnnouncement(ke: AopKeyEvent): string {
 export const LANE_GEOMETRY = {
   /** A lane holding nothing, drawn only as a drop target during a drag. */
   emptyLaneHeight: 34,
-  /** One row of key-event cards: role line, title, level control. */
-  cardRowHeight: 78,
-  /** Cards of the 300px maximum that fit beside the lane label at 1280px. */
-  cardsPerRow: 3,
+  /** One row of the lane grid: the height of a cell. */
+  cardRowHeight: GRID.cellH,
   /** Always-present breathing room above the cards. */
-  baseHeadroom: 8,
+  baseHeadroom: 12,
   /** Added when a relationship arcs over cards inside this lane. */
   withinLevelHeadroom: 28,
-  /** The corridor below a lane nothing crosses. */
-  baseCorridor: 10,
+  /** The corridor below a lane nothing crosses: the gap between two lanes. */
+  baseCorridor: 28,
   /** The corridor one crossing relationship needs: its curve and its label. */
-  corridorForOneEdge: 26,
+  corridorForOneEdge: 40,
   /** Each further relationship crossing the same boundary. */
   corridorPerExtraEdge: 17,
   /** Above this the lanes stop growing and the reader scrolls instead. */
-  corridorMax: 120,
+  corridorMax: 130,
 } as const
 
 export interface LaneLayout extends Lane {
@@ -223,6 +316,8 @@ export interface LaneLayout extends Lane {
   /** Relationships with both endpoints inside this lane. */
   withinLevel: number
   headroom: number
+  /** Grid rows the lane draws: the lowest card's row plus one; 0 for an empty lane. */
+  rows: number
   contentHeight: number
   corridor: number
   /** The floor for the whole lane: headroom + content + corridor. */
@@ -257,6 +352,7 @@ export function laneLayout(
 ): LaneLayout[] {
   const lanes = buildLanes(keyEvents, { collapseEmpty })
   const byId = new Map(keyEvents.map((ke) => [ke.id, ke]))
+  const cells = gridCells(keyEvents)
   const spans = kerLinks
     .map((l) => linkSpanIndices(l, byId))
     .filter((s): s is [number, number] => s !== null)
@@ -272,8 +368,9 @@ export function laneLayout(
     const withinLevel = spans.filter(([lo, hi]) => lo === lane.index && hi === lane.index).length
 
     const headroom = g.baseHeadroom + (withinLevel > 0 ? g.withinLevelHeadroom : 0)
+    // As many rows as the lowest card needs, so a card moved down grows the lane.
     const rows = lane.events.length === 0
-      ? 0 : Math.ceil(lane.events.length / g.cardsPerRow)
+      ? 0 : Math.max(...lane.events.map((e) => cells[e.id].row)) + 1
     const contentHeight = rows === 0 ? g.emptyLaneHeight : rows * g.cardRowHeight
     const corridor = crossingBelow === 0 ? g.baseCorridor : Math.min(
       g.corridorMax,
@@ -285,6 +382,7 @@ export function laneLayout(
       crossingBelow,
       withinLevel,
       headroom,
+      rows,
       contentHeight,
       corridor,
       minHeight: headroom + contentHeight + corridor,

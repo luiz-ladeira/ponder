@@ -58,12 +58,12 @@ describe('the KER workspace', () => {
     expect(window.location.hash).toBe('#/ker/e-1')
   })
 
-  it('has the item sections, Evidence last, and none of the library entries', async () => {
+  it('has the item sections, Evidence then Export, and none of the library entries', async () => {
     await openWorkspace()
     const nav = screen.getByRole('navigation', { name: 'Sections' })
     const labels = within(nav).getAllByRole('button').map((b) => b.textContent?.replace('▸', '').trim())
     expect(labels.slice(-6)).toEqual(
-      ['Review strategy', 'WoE evaluation', 'KER page', 'Review findings', 'Export', 'Evidence'])
+      ['Review strategy', 'WoE evaluation', 'KER page', 'Review findings', 'Evidence', 'Export'])
     for (const gone of ['New KER assessment', 'Assemble an AOP', 'KERs', 'Prompt manager', 'Settings']) {
       expect(within(nav).queryByRole('button', { name: gone })).toBeNull()
     }

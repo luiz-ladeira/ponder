@@ -52,13 +52,13 @@ def report_text(kind: str, record, children: dict | None = None) -> str:
     return render_aop_report(record, children)
 
 
-def session_log(kind: str, record, statements=None) -> str:
+def session_log(kind: str, record, statements=None, children: dict | None = None) -> str:
     from backend.synthesis import session_log as log
     if kind == "ker":
         return log.render_ker_log(record, statements or [])
     if kind == "ke":
         return log.render_progress_log("Key event", f"KE {record.ke_id}: {record.structure.title}", record)
-    return log.render_progress_log("AOP", f"AOP {record.aop_id}: {record.title}", record)
+    return log.render_progress_log("AOP", f"AOP {record.aop_id}: {record.title}", record, children)
 
 
 def report_pdf(kind: str, record, children: dict | None = None) -> bytes:
@@ -84,13 +84,16 @@ def readme_text(kind: str, label: str, *, has_pdf: bool, note: str = "") -> str:
         "               follow the AOP-Wiki page order. Everything that is Ponder's own (the",
         "               weight-of-evidence evaluation, run configuration, provenance, how the",
         "               report was produced, expert actions and methodology) sits in the",
-        "               trailing section \"About this Ponder draft\".",
+        "               trailing section \"About this Ponder draft\". The reference list holds",
+        "               only the papers the assessment rests on; the papers it met but did not",
+        "               use follow it under \"References not used\", each with a reason.",
     ]
     if has_pdf:
         lines += ["  report.pdf   The same report laid out for reading and printing."]
     lines += [
         "  log.txt      The session log: settings, counts, progress messages and, where the",
-        "               run kept them, ratings, unread papers and statements.",
+        "               run kept them, ratings, unread papers, statements and the references",
+        "               not used, each with its reason.",
         "  README.txt   This file.",
     ]
     if note:
@@ -104,7 +107,7 @@ def item_files(kind: str, record, *, statements=None, children: dict | None = No
     """The four files of one item, keyed by their name in the ZIP."""
     files: dict[str, str | bytes] = {
         "report.txt": report_text(kind, record, children),
-        "log.txt": session_log(kind, record, statements),
+        "log.txt": session_log(kind, record, statements, children),
     }
     note = ""
     try:

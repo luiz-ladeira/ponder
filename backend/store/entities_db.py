@@ -329,6 +329,34 @@ def backfill_unassigned(conn, *, kind: str, table: str, id_column: str = "id",
     return len(rows)
 
 
+def ke_user_terms(conn) -> dict[str, dict[str, str]]:
+    """``{ke_id: {"level"|"organ_term"|"cell_term": value}}`` from the shared ``entity_term`` rows.
+
+    These are the values a person set from an AOP or the KE workspace; they win
+    over the AOP-Wiki snapshot's. Empty when the table does not exist yet.
+    """
+    if not _table_columns(conn, "entity_term"):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for ke_id, field, label in conn.execute(
+            "SELECT entity_id, field, COALESCE(label, free_text, '') FROM entity_term "
+            "WHERE entity_kind='key_event' AND field IN ('level','organ_term','cell_term')"
+            ).fetchall():
+        if label:
+            out.setdefault(str(ke_id), {})[field] = label
+    return out
+
+
+def ke_user_edits(conn, ke_id: str) -> dict[str, tuple[str, str]]:
+    """``{field: (value, edited_by)}`` for one key event's level, organ and cell term."""
+    if not _table_columns(conn, "entity_term"):
+        return {}
+    return {field: (label, by or "") for field, label, by in conn.execute(
+        "SELECT field, COALESCE(label, free_text, ''), annotated_by FROM entity_term "
+        "WHERE entity_kind='key_event' AND entity_id=? "
+        "AND field IN ('level','organ_term','cell_term')", [str(ke_id)]).fetchall() if label}
+
+
 def ke_directory(conn, project_ids: list[str] | None = None) -> dict[str, dict]:
     """The key events these projects work on, read from what they hold.
 

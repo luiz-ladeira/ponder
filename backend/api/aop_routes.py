@@ -33,6 +33,7 @@ from backend.sources.aopwiki import AdjacencyMissing, AopStructureUnavailable, f
 from backend.models.aop import AopEvaluationRecord, AuthoredOrigin, LinkStatus
 from backend.run_usage import metered_run
 from backend.store.aop_db import AopStore
+from backend.store.authored_db import VersionConflict
 
 log = logging.getLogger(__name__)
 
@@ -40,16 +41,6 @@ log = logging.getLogger(__name__)
 class AopEvaluateRequest(BaseModel):
     aop_id: str
     force_new: bool = False
-
-
-class AopAssessRequest(BaseModel):
-    """Options for (re)deriving the AOP assessment.
-
-    ``article_types`` filters the essentiality literature search like the KER
-    search does. Essentiality rests on perturbation experiments, so the default
-    is research articles only; ``null`` searches all types.
-    """
-    article_types: list[str] | None = ["Journal Article"]
 
 
 class AopAuthorRequest(BaseModel):
@@ -119,11 +110,197 @@ class LevelPlacementRequest(BaseModel):
     placements: list[LevelPlacement] = Field(default_factory=list)
 
 
+class OverviewRequest(BaseModel):
+    """The overview fields a user writes by hand. ``None`` leaves a field alone."""
+    development_strategy: str | None = None
+
+
+class KePosition(BaseModel):
+    ke_id: str
+    col: int
+    row: int
+
+
+class LayoutRequest(BaseModel):
+    positions: list[KePosition] = Field(default_factory=list)
+
+
+class TermIn(BaseModel):
+    ontology: str = Field(max_length=40)
+    curie: str = Field(max_length=100)
+
+
+class KeAnnotationsRequest(BaseModel):
+    """Annotations only: no title, description or other textual content.
+
+    A field that is left out is left alone; an empty string clears a level or a
+    term. ``terms`` is the complete set of ontology-term annotations wanted.
+    """
+    level: str | None = None
+    organ_term: str | None = None
+    cell_term: str | None = None
+    terms: list[TermIn] | None = None
+
+
 class AopOverrideRequest(BaseModel):
     """Override of the AOP's one rated topic (§4B essentiality). No reviewer
     field: the reviewer is the signed-in caller."""
     rating: str             # High | Moderate | Low | Not Specified
     rationale: str
+
+
+class _KeEntryWriter:
+    """Writes a key event's annotation edits to the key event's own entry.
+
+    An AOP-Wiki key event has no editable record of its own, so its entry is the
+    shared ``entity_term`` rows (read by every AOP that uses the event) and the
+    structure of its stored key-event assessments, which the KE workspace reads.
+    An authored key event is edited through the authored store, which makes a new
+    version. Ontology-term annotations go to the project item annotations of the
+    key event, in the first project that holds this AOP.
+    """
+
+    def __init__(self, store, record, ke, request: Request) -> None:
+        self.store, self.record, self.ke = store, record, ke
+        self.caller = getattr(request.state, "caller", None)
+        self.authored = bool(ke.authored_id)
+        self.entry_id = ke.authored_id or ke.aopwiki_ke_id or ""
+
+    def _project_ids(self) -> list[str]:
+        from backend.store import entities_db
+        return entities_db.projects_of_item(self.store.conn, "aop_eval", self.record.id)
+
+    def check(self) -> None:
+        """The caller must be able to see an authored entry before editing it."""
+        if not self.authored:
+            return
+        from backend.store import entities_db
+        mine = (self.store.visible_project_ids(self.caller)
+                if self.caller is not None else None)
+        holders = entities_db.projects_of_item(
+            self.store.conn, "authored_ke", self.ke.authored_id)
+        if mine is not None and not set(holders) & set(mine):
+            raise LookupError(f"Key event {self.ke.id} was not found in your projects.")
+
+    def validated_terms(self, terms: list[TermIn]) -> list[dict]:
+        """Each term resolved against a loaded ontology subset, or a ValueError."""
+        from backend import annotators
+        from backend.ontology import term_validator as tv
+
+        if terms and not self.entry_id:
+            raise ValueError("This key event has no entry of its own, so it "
+                             "cannot hold term annotations.")
+        out = []
+        for t in terms:
+            try:
+                ontology = annotators.canonical_prefix(t.ontology)
+                term = tv.validate_term(self.store.conn, "annotation", t.curie,
+                                        source=f"annotator:{annotators.ANNOTATOR}")
+            except (annotators.UnknownPrefix, tv.UnknownTermId, tv.WrongOntology) as exc:
+                raise ValueError(str(exc)) from None
+            if not term["mapped"] or term["ontology"] != ontology or term["obsolete"]:
+                raise ValueError(
+                    f"{t.curie!r} is not a current {ontology} term in a loaded subset.")
+            out.append(term)
+        return out
+
+    def write(self, sent: dict, terms: list[dict] | None, by: str) -> None:
+        if not self.entry_id:           # a key event local to this AOP: nothing else to write
+            return
+        if sent:
+            (self._write_authored if self.authored else self._write_wiki)(sent, by)
+        if terms is not None:
+            self._write_terms(terms, by)
+
+    # an authored key event: a new version, the AOP then rests on it
+    def _write_authored(self, sent: dict, by: str) -> None:
+        from backend.store.authored_db import AuthoredStore, NotFound
+
+        authored = AuthoredStore(self.store)
+        try:
+            current = authored.get(self.ke.authored_id)
+            payload = current["payload"]
+            structure = payload["structure"]
+            if "level" in sent:
+                structure["biological_organization_level"] = (sent["level"] or "").strip() or None
+            for key in ("organ_term", "cell_term"):
+                if key in sent:
+                    name = (sent[key] or "").strip()
+                    held = structure.get(key) or {}
+                    structure[key] = (None if not name else
+                                      held if held.get("name") == name else {"name": name})
+            updated = authored.update(
+                self.ke.authored_id, payload=payload, if_match=current["etag"], by=by,
+                change_note="annotations edited from an AOP")
+        except NotFound as exc:
+            raise LookupError(str(exc)) from exc
+        self.ke.authored_version = int(updated["version"])
+
+    # an AOP-Wiki key event: shared rows, and the structure the KE workspace reads
+    def _write_wiki(self, sent: dict, by: str) -> None:
+        from datetime import datetime, timezone
+
+        from backend.assessment.ke_topics import policy_for
+        from backend.models.ke import KeFieldValue
+        from backend.models.xsd_types import BiologicalOrganizationLevel, BiologicalTermRef
+        from backend.store import annotations_db as adb
+        from backend.store.ke_db import KeStore
+
+        conn = self.store.conn
+        adb.ensure_annotation_tables(conn)
+        fields = {"level": "biological_organization_level",
+                  "organ_term": "organ_term", "cell_term": "cell_term"}
+        for key in sent:
+            value = (sent[key] or "").strip()
+            conn.execute("DELETE FROM entity_term WHERE entity_kind='key_event' "
+                         "AND entity_id=? AND field=?", [self.entry_id, key])
+            if value:
+                conn.execute(
+                    "INSERT INTO entity_term (entity_kind, entity_id, field, curie, "
+                    "iri, label, ontology, release_id, free_text, mapped, source, "
+                    "recorded_at, annotated_by) VALUES "
+                    "('key_event',?,?,NULL,NULL,?,'',NULL,?,FALSE,'curator:aop-annotation',?,?)",
+                    [self.entry_id, key, value, value, datetime.now(timezone.utc), by])
+        ke_store = KeStore(self.store)
+        for (eval_id,) in conn.execute(
+                "SELECT id FROM ke_evaluations WHERE ke_id=?",
+                [self.entry_id]).fetchall():
+            rec = ke_store.get(eval_id)
+            if rec is None:
+                continue
+            for key in sent:
+                value = (sent[key] or "").strip()
+                if key == "level":
+                    rec.structure.biological_organization_level = (
+                        BiologicalOrganizationLevel(value) if value else None)
+                else:
+                    held = getattr(rec.structure, key)
+                    setattr(rec.structure, key,
+                            None if not value else
+                            held if held is not None and held.name == value
+                            else BiologicalTermRef(name=value))
+                name = fields[key]
+                rec.fields[name] = KeFieldValue(
+                    field=name, text=value, policy=policy_for(name),
+                    authored_by=by, author_kind="user")
+            ke_store.save(rec)
+
+    def _write_terms(self, terms: list[dict], by: str) -> None:
+        from backend import annotators
+        from backend.store import annotations_db as adb
+
+        projects = self._project_ids()
+        if not projects:
+            raise ValueError("This AOP is in no project, so its key event "
+                             "cannot hold term annotations.")
+        pid, conn = projects[0], self.store.conn
+        wanted = {t["curie"] for t in terms}
+        for held in adb.list_item_terms(conn, pid, "ke", self.entry_id):
+            if held["curie"] not in wanted:
+                adb.remove_item_term(conn, pid, "ke", self.entry_id, held["curie"])
+        for term in terms:
+            adb.add_item_term(conn, pid, "ke", self.entry_id, term,
+                              annotators.ANNOTATOR, by)
 
 
 def make_aop_router(get_store: Callable[[], object],
@@ -395,11 +572,154 @@ def make_aop_router(get_store: Callable[[], object],
             r["can_manage"] = removal.may_manage(store, caller, "aop_eval", r["id"])
         return rows
 
+    def _existing_evaluation_id(request: Request, ker_id: str) -> str | None:
+        """The newest evaluation of this KER the caller may open, or None.
+
+        The AOP link points at the evaluation made inside this AOP; this is the
+        one a New KER assessment, or an earlier standalone run, left behind.
+        """
+        from backend.store.entity_ids import equivalent_ids
+
+        store = _store()
+        caller = getattr(request.state, "caller", None)
+        forms = equivalent_ids(store.conn, ker_id) or [ker_id]
+        marks = ",".join("?" * len(forms))
+        sql = f"SELECT id FROM evaluations WHERE ker_id IN ({marks})"
+        args: list = list(forms)
+        pids = store.visible_project_ids(caller) if caller is not None else None
+        if pids is not None:
+            if not pids:
+                return None
+            sql += (" AND id IN (SELECT evaluation_id FROM evaluation_projects "
+                    f"WHERE project_id IN ({','.join('?' * len(pids))}))")
+            args += pids
+        row = store.conn.execute(sql + " ORDER BY version DESC LIMIT 1", args).fetchone()
+        return row[0] if row else None
+
     @router.get("/aop/{aop_eval_id}")
-    async def get_aop_evaluation(aop_eval_id: str):
-        payload = _record(aop_eval_id).api_payload()
+    async def get_aop_evaluation(aop_eval_id: str, request: Request):
+        record = _record(aop_eval_id)
+        payload = record.api_payload()
         payload["level_ladder"] = orch.level_ladder_payload()
-        return payload
+        for link in payload["ker_links"]:
+            link["existing_evaluation_id"] = _existing_evaluation_id(
+                request, link["ker_id"])
+        from backend.assessment.reference_lists import attach_references
+        return attach_references(payload, "aop", record,
+                                 _children_by_evaluation(record).values())
+
+    # ── overview, development strategy, layout, annotations ───────────────────
+
+    def _children_by_evaluation(record) -> dict:
+        store = _store()
+        out = {}
+        for link in record.ker_links:
+            if link.evaluation_id:
+                child = store.get_evaluation(link.evaluation_id)
+                if child is not None:
+                    out[link.evaluation_id] = child
+        return out
+
+    @router.put("/aop/{aop_eval_id}/overview")
+    async def put_overview(aop_eval_id: str, req: OverviewRequest, request: Request):
+        """Save the overview text the user wrote. It is stored as the user's."""
+        from backend.agent import aop_completion as ac
+
+        record = _record(aop_eval_id)
+        if req.development_strategy is not None:
+            ac.write_development_strategy(
+                record, req.development_strategy, author_kind="user",
+                authored_by=_placed_by(request))
+        _aop_store().save(record)
+        return record.api_payload()
+
+    @router.post("/aop/{aop_eval_id}/development-strategy/draft")
+    async def draft_development_strategy(aop_eval_id: str, request: Request):
+        """One model call that drafts the Context and Strategy text from the
+        child KER assessments. 409 until every relationship is assessed.
+
+        The draft is stored in ``development_strategy`` and labelled
+        ``model_draft``; the user edits it with ``PUT /aop/{id}/overview``.
+        """
+        from backend.assessment.topic_engine import _llm_json
+
+        record = _record(aop_eval_id)
+        children = _children_by_evaluation(record)
+        client = _llm_client()
+        if client is None:
+            raise HTTPException(400, "No model key is configured, so nothing "
+                                     "can be drafted.")
+        try:
+            text = await asyncio.to_thread(
+                orch.draft_development_strategy, record, children,
+                llm_json=lambda prompt: _llm_json(client, prompt),
+                authored_by=_placed_by(request), store=_store())
+        except orch.NotAllAssessed as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return {"development_strategy": text,
+                "development_strategy_origin": record.development_strategy_origin}
+
+    @router.put("/aop/{aop_eval_id}/layout")
+    async def put_layout(aop_eval_id: str, req: LayoutRequest):
+        """Where the user put key event cards on the lane grid. Layout only: it
+        never records a level placement."""
+        record = _record(aop_eval_id)
+        try:
+            record = orch.apply_layout(
+                record, [p.model_dump() for p in req.positions], store=_store())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return record.api_payload()
+
+    @router.put("/aop/{aop_eval_id}/ke/{ke_id}/annotations")
+    async def put_ke_annotations(aop_eval_id: str, ke_id: str,
+                                 req: KeAnnotationsRequest, request: Request):
+        """Edit a key event's annotations (level, organ term, cell term,
+        ontology terms), in this AOP and in the key event's own entry."""
+        record = _record(aop_eval_id)
+        ke = record.ke(ke_id)
+        if ke is None:
+            raise HTTPException(404, f"AOP {record.aop_id} has no key event {ke_id}")
+        sent = req.model_dump(exclude_unset=True, exclude={"terms"})
+        by = _placed_by(request)
+        store = _store()
+        try:
+            entry = _KeEntryWriter(store, record, ke, request)
+            entry.check()                       # refuses before anything is written
+            terms = (None if req.terms is None
+                     else entry.validated_terms(req.terms))
+            record = orch.apply_ke_annotations(record, ke_id, sent, placed_by=by,
+                                               persist=False)
+            entry.write(sent, terms, by)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except VersionConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        _aop_store().save(record)
+        return record.api_payload()
+
+    # ── essentiality extraction, only when the user asks ──────────────────────
+
+    @router.post("/aop/{aop_eval_id}/essentiality/extract")
+    async def extract_essentiality(aop_eval_id: str, bg: BackgroundTasks):
+        """Start the user-triggered extraction of essentiality statements from
+        the KER assessments' papers. Nothing else ever runs it."""
+        _record(aop_eval_id)
+        job_id = str(uuid.uuid4())
+        jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
+                        "aop_eval_id": aop_eval_id, "error": None, "cancelled": False}
+        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+        jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
+        jobs[job_id]["model"] = CURRENT_MODEL.get()
+        jobs[job_id]["preset"] = CURRENT_PRESET.get()
+        bg.add_task(_run_extract_job, job_id, aop_eval_id)
+        return {"job_id": job_id, "status": "queued"}
 
     # ── assess one relationship, with the unmodified KER engine ───────────────
 
@@ -437,13 +757,11 @@ def make_aop_router(get_store: Callable[[], object],
     # ── (re)derive the AOP-level assessment ───────────────────────────────────
 
     @router.post("/aop/{aop_eval_id}/assess")
-    async def assess_aop(aop_eval_id: str, bg: BackgroundTasks,
-                         req: AopAssessRequest = AopAssessRequest()):
+    async def assess_aop(aop_eval_id: str, bg: BackgroundTasks):
         _record(aop_eval_id)
         job_id = str(uuid.uuid4())
         jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
-                        "aop_eval_id": aop_eval_id, "error": None, "cancelled": False,
-                        "article_types": req.article_types}
+                        "aop_eval_id": aop_eval_id, "error": None, "cancelled": False}
         from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
         jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
         jobs[job_id]["model"] = CURRENT_MODEL.get()
@@ -583,7 +901,8 @@ def make_aop_router(get_store: Callable[[], object],
 
         record = _record(aop_eval_id)
         return PlainTextResponse(
-            render_progress_log("AOP", f"AOP {record.aop_id}: {record.title}", record),
+            render_progress_log("AOP", f"AOP {record.aop_id}: {record.title}", record,
+                                _children(record)),
             media_type="text/plain; charset=utf-8")
 
     @router.get("/aop/{aop_eval_id}/export.zip")
@@ -725,30 +1044,18 @@ def make_aop_router(get_store: Callable[[], object],
             record = _record(aop_eval_id)
             store = _store()
             client = _llm_client()
-            from backend.assessment.essentiality import (
-                LiveEssentialityCollector,
-                make_llm_rater,
-            )
+            from backend.assessment.essentiality import make_llm_rater
             from backend.assessment.topic_engine import _llm_json
-            from backend.retrieval.fulltext_cache import workspace_for
 
-            article_types = job.get("article_types")
-            progress("Essentiality publication types: "
-                     + (", ".join(article_types) if article_types else "all"))
-            collector = LiveEssentialityCollector(
-                store=store, client=client, progress_cb=progress,
-                article_types=article_types,
-                cache=workspace_for(jobs[job_id].get("session_digest"),
-                                    jobs[job_id].get("owner_id")))
+            # No retrieval here: the derivation reads the KER results and the
+            # essentiality evidence already stored on the record.
             record = await asyncio.to_thread(
                 orch.derive_aop_assessment,
                 record, store=store,
                 llm_json=lambda prompt: _llm_json(client, prompt),
-                essentiality_collector=collector,
                 essentiality_rater=make_llm_rater(client),
                 progress_cb=progress,
                 cancel_check=lambda: _cancelled(job_id))
-            record.essentiality.queries_issued = dict(collector.queries)
             if _cancelled(job_id):          # nothing is written after a stop
                 raise JobCancelled()
             AopStore(store).save(record)
@@ -768,6 +1075,81 @@ def make_aop_router(get_store: Callable[[], object],
             log.info("AOP derivation job %s cancelled by the user", job_id)
         except Exception as exc:
             log.exception("AOP derivation job %s failed", job_id)
+            jobs[job_id]["status"] = "error"
+            jobs[job_id]["error"] = str(exc)
+        finally:
+            CURRENT_API_KEY.reset(tokens[0])
+            CURRENT_MODEL.reset(tokens[1])
+            CURRENT_PRESET.reset(tokens[2])
+
+    async def _run_extract_job(job_id: str, aop_eval_id: str) -> None:
+        await _metered(job_id, "aop_essentiality_extract",
+                       _extract_job_body(job_id, aop_eval_id))
+
+    async def _extract_job_body(job_id: str, aop_eval_id: str) -> None:
+        """The user-triggered essentiality extraction.
+
+        Reads the papers the child KER assessments cite (session cache first,
+        re-fetched by PMCID only when not cached) and makes one model call per
+        key event. The verified rows and their statements are stored on
+        ``record.essentiality`` (evidence and statements), where the grounding
+        and validation machinery finds them. The confidence call is not remade
+        here: a recompute does that over the stored evidence.
+        """
+        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+
+        job = jobs.get(job_id, {})
+        tokens = (CURRENT_API_KEY.set(job.get("api_key") or ""),
+                  CURRENT_MODEL.set(job.get("model") or ""),
+                  CURRENT_PRESET.set(job.get("preset") or ""))
+
+        def progress(msg: str) -> None:
+            jobs[job_id]["progress"].append(msg)
+
+        try:
+            jobs[job_id]["status"] = "running"
+            jobs[job_id]["progress"].append("[STEP] aop-essentiality running")
+            _mark(job_id, "aop-essentiality", "running")
+            record = _record(aop_eval_id)
+            store = _store()
+            client = _llm_client()
+            if client is None:
+                raise RuntimeError("No model key is configured, so essentiality "
+                                   "statements cannot be extracted.")
+            from backend.assessment.essentiality import KerEvidenceExtractor
+            from backend.retrieval.fulltext_cache import workspace_for
+
+            extractor = KerEvidenceExtractor(
+                children=_children_by_evaluation(record), store=store, client=client,
+                progress_cb=progress, cancel_check=lambda: _cancelled(job_id),
+                cache=workspace_for(jobs[job_id].get("session_digest"),
+                                    jobs[job_id].get("owner_id")))
+            rows = await asyncio.to_thread(extractor, record)
+            if _cancelled(job_id):          # nothing is written after a stop
+                raise JobCancelled()
+            record.essentiality.evidence = rows
+            record.essentiality.statements = list(extractor.statements)
+            record.essentiality.queries_issued = {}
+            record.aop_topic_results["key_event_essentiality"] = (
+                orch._essentiality_topic(record))
+            record.progress_log.append(
+                f"Essentiality statements extracted on the user's request: "
+                f"{len(extractor.statements)} verified, from the papers the KER "
+                f"assessments cite. Recompute the AOP to re-rate.")
+            AopStore(store).save(record)
+            jobs[job_id]["evaluation_id"] = record.id
+            jobs[job_id]["progress"].append("[STEP] aop-essentiality done")
+            _mark(job_id, "aop-essentiality", "done")
+            if not _cancelled(job_id):
+                jobs[job_id]["status"] = "done"
+        except JobCancelled:
+            jobs[job_id]["status"] = "cancelled"
+            jobs[job_id]["error"] = None
+            jobs[job_id]["progress"].append(
+                "[CANCELLED] The essentiality extraction stopped at the user's "
+                "request, so nothing was written.")
+        except Exception as exc:
+            log.exception("AOP essentiality extraction job %s failed", job_id)
             jobs[job_id]["status"] = "error"
             jobs[job_id]["error"] = str(exc)
         finally:

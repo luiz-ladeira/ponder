@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  buildLanes, isPinned, kerGeometry, levelsPayload, stepLevel, unplacedEvents, withPlacement,
+  GRID, buildLanes, cellAt, freeCell, gridCells, gridColumns, kerGeometry, layoutPayload,
+  levelsPayload, stepCell, stepLevel, unplacedEvents, withCell, withPlacement,
 } from '../lanes'
 import { type AopKerLink, type AopKeyEvent } from '../types'
 
@@ -60,12 +61,9 @@ describe('placement', () => {
     ke({ id: 'ao', role: 'AO', level: 'Individual', order_index: 2 }),
   ]
 
-  it('anchors the molecular initiating event and the adverse outcome', () => {
-    expect(isPinned(kes[0])).toBe(true)
-    expect(isPinned(kes[2])).toBe(true)
-    expect(isPinned(kes[1])).toBe(false)
-    expect(withPlacement(kes, 'mie', 'Tissue')).toBe(kes)
-    expect(withPlacement(kes, 'ao', 'Tissue')).toBe(kes)
+  it('moves the molecular initiating event and the adverse outcome like any key event', () => {
+    expect(withPlacement(kes, 'mie', 'Tissue').find((k) => k.id === 'mie')!.level).toBe('Tissue')
+    expect(withPlacement(kes, 'ao', 'Tissue').find((k) => k.id === 'ao')!.level).toBe('Tissue')
   })
 
   it('records a move as the user\'s, overwriting an inference', () => {
@@ -119,14 +117,12 @@ describe('kerGeometry', () => {
     const g = kerGeometry(link({ ker_id: '1', upstream_ke_id: 'a', downstream_ke_id: 'b' }), kes)
     expect(g.crossesLevels).toBe(false)
     expect(g.levelSpan).toBe(0)
-    expect(g.skipsLanes).toBe(false)
   })
 
   it('counts the lanes a cross-level relationship reaches over', () => {
     const g = kerGeometry(link({ ker_id: '2', upstream_ke_id: 'a', downstream_ke_id: 'c' }), kes)
     expect(g.crossesLevels).toBe(true)
     expect(g.levelSpan).toBe(3)       // Molecular -> Tissue
-    expect(g.skipsLanes).toBe(true)
   })
 
   it('recomputes the span from the placement on screen, not from the stored value', () => {
@@ -144,5 +140,88 @@ describe('kerGeometry', () => {
     }), kes)
     expect(g.levelSpan).toBe(2)
     expect(g.crossesLevels).toBe(true)
+  })
+})
+
+describe('the grid inside a lane', () => {
+  const cell = (id: string, extra: Partial<AopKeyEvent> = {}) =>
+    ke({ id, level: 'Cellular', order_index: Number(id.slice(1)), ...extra })
+
+  it('flows cards without a position into the first free cells by order', () => {
+    const cells = gridCells([cell('k5'), cell('k1'), cell('k3')])
+    expect(cells.k1).toEqual({ col: 0, row: 0 })
+    expect(cells.k3).toEqual({ col: 1, row: 0 })
+    expect(cells.k5).toEqual({ col: 2, row: 0 })
+  })
+
+  it('starts a new row after the columns an unarranged lane uses', () => {
+    const many = Array.from({ length: GRID.autoCols + 1 }, (_, i) => cell(`k${i}`))
+    expect(gridCells(many)[`k${GRID.autoCols}`]).toEqual({ col: 0, row: 1 })
+  })
+
+  it('keeps a placed card where it is and flows the others around it', () => {
+    const cells = gridCells([cell('k1', { grid_col: 0, grid_row: 0 }), cell('k2'), cell('k3', { grid_col: 1, grid_row: 0 })])
+    expect(cells.k1).toEqual({ col: 0, row: 0 })
+    expect(cells.k3).toEqual({ col: 1, row: 0 })
+    expect(cells.k2).toEqual({ col: 2, row: 0 })
+  })
+
+  it('never lets two cards share a cell', () => {
+    const cells = gridCells([
+      cell('k1', { grid_col: 1, grid_row: 1 }), cell('k2', { grid_col: 1, grid_row: 1 }),
+    ])
+    expect(cells.k1).toEqual({ col: 1, row: 1 })
+    expect(cells.k2).toEqual({ col: 1, row: 2 })
+  })
+
+  it('numbers lanes apart: the same cell in two lanes is two places', () => {
+    const cells = gridCells([
+      cell('k1', { grid_col: 0, grid_row: 0 }),
+      cell('k2', { grid_col: 0, grid_row: 0, level: 'Tissue' }),
+    ])
+    expect(cells.k2).toEqual({ col: 0, row: 0 })
+  })
+
+  it('snaps a point to the cell under it', () => {
+    expect(cellAt(0, 0)).toEqual({ col: 0, row: 0 })
+    expect(cellAt(GRID.cellW * 2 + 5, GRID.cellH + 5)).toEqual({ col: 2, row: 1 })
+    expect(cellAt(-40, -40)).toEqual({ col: 0, row: 0 })
+  })
+
+  it('finds the first free cell below a taken one, ignoring the card being moved', () => {
+    const kes = [cell('k1', { grid_col: 0, grid_row: 0 }), cell('k2', { grid_col: 1, grid_row: 0 })]
+    expect(freeCell(kes, 'Cellular', { col: 1, row: 0 }, 'k1')).toEqual({ col: 1, row: 1 })
+    expect(freeCell(kes, 'Cellular', { col: 0, row: 0 }, 'k1')).toEqual({ col: 0, row: 0 })
+    expect(freeCell(kes, 'Tissue', { col: 1, row: 0 }, 'k1')).toEqual({ col: 1, row: 0 })
+  })
+
+  it('draws one column past the furthest card, and at least the auto columns', () => {
+    expect(gridColumns({ a: { col: 0, row: 0 } })).toBe(GRID.autoCols)
+    expect(gridColumns({ a: { col: 6, row: 0 } })).toBe(8)
+  })
+
+  it('steps one cell and stops at the edge of the grid', () => {
+    expect(stepCell({ col: 1, row: 1 }, 'ArrowRight')).toEqual({ col: 2, row: 1 })
+    expect(stepCell({ col: 0, row: 0 }, 'ArrowLeft')).toEqual({ col: 0, row: 0 })
+    expect(stepCell({ col: 0, row: 0 }, 'ArrowUp')).toEqual({ col: 0, row: 0 })
+    expect(stepCell({ col: 0, row: 0 }, 'ArrowDown')).toEqual({ col: 0, row: 1 })
+  })
+
+  it('records a cell move in the lane without making the level the reader\'s', () => {
+    const kes = [cell('k1')]
+    const next = withCell(kes, 'k1', 'Cellular', { col: 2, row: 1 })
+    expect(next[0]).toMatchObject({ grid_col: 2, grid_row: 1, level_origin: 'aopwiki' })
+  })
+
+  it('records a move to another lane as the reader\'s level', () => {
+    const next = withCell([cell('k1')], 'k1', 'Tissue', { col: 0, row: 0 })
+    expect(next[0]).toMatchObject({ level: 'Tissue', level_origin: 'user' })
+  })
+
+  it('sends every card of the named lanes to the layout call', () => {
+    const kes = [cell('k1'), cell('k2'), cell('k3', { level: 'Tissue' })]
+    expect(layoutPayload(kes, ['Cellular'])).toEqual([
+      { ke_id: 'k1', col: 0, row: 0 }, { ke_id: 'k2', col: 1, row: 0 },
+    ])
   })
 })

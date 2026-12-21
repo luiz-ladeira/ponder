@@ -91,7 +91,10 @@ def _parse_label(label: str) -> set[tuple[str, str]]:
     author = re.sub(r"\b(?:et al\.?|and colleagues)\b", "", author, flags=re.I).strip(" ,.&")
     if not author:
         return set()
-    return {(author.split()[-1].lower(), m.group("year"))}
+    names = {author.split()[-1].lower()}
+    if re.search(r"\s(?:&|and)\s", author):          # "Smith & Jones": either surname names it
+        names.add(re.split(r"\s(?:&|and)\s", author)[0].split()[-1].lower())
+    return {(n, m.group("year")) for n in names}
 
 
 #: The same shape the anchor resolver recognises, so the guard and the renderer
@@ -102,33 +105,44 @@ _NOT_A_SURNAME = re.compile(r"^(?:see|e\.?g\.?|cf\.?|and|or|the|in|from|per)$", 
 _ACCESSION_FRAGMENT = re.compile(r"^pmc\d*$", re.I)
 
 
+#: The narrative form, ``Smith (2020)``, ``Smith & Jones (2020)``, ``Smith et al. (2020)``.
+_NARRATIVE = re.compile(
+    r"(?P<author>[A-Z][\w'\u2019\-]+(?:\s+(?:and|&)\s+[A-Z][\w'\u2019\-]+|\s+et\s+al\.)?)"
+    r"\s*\((?P<year>(?:1[89]|20)\d{2}[a-z]?)\)")
+
+
+def _cited_papers(narrative: str):
+    """Every ``(author, year, token)`` citation in the prose, either form."""
+    for match in _CITATION.finditer(narrative or ""):
+        for paper in _ONE_PAPER.finditer(match.group("body")):
+            yield paper.group("author"), paper.group("year"), paper.group(0)
+    for match in _NARRATIVE.finditer(narrative or ""):
+        yield match.group("author"), match.group("year"), match.group(0)
+
+
 def find_ungrounded(narrative: str, allowed: set[tuple[str, str]]) -> list[Violation]:
     """Every citation in ``narrative`` that names no paper in ``allowed``."""
     out: list[Violation] = []
     seen: set[tuple[str, str]] = set()
-    for match in _CITATION.finditer(narrative or ""):
-        for paper in _ONE_PAPER.finditer(match.group("body")):
-            raw = paper.group("author").strip(" ,.&")
-            raw = re.sub(r"\b(?:et al\.?|and colleagues)\b", "", raw, flags=re.I).strip(" ,.&")
-            if not raw:
-                continue
-            surname = raw.split()[-1]
-            if _NOT_A_SURNAME.match(surname) or _ACCESSION_FRAGMENT.match(surname):
-                continue
-            year = paper.group("year")[:4]
-            key = (surname.lower(), year)
-            if key in allowed or key in seen:
-                continue
-            seen.add(key)
-            meth = METHODOLOGY_SOURCES.get(surname.lower())
-            out.append(Violation(
-                token=paper.group(0).strip(), surname=surname, year=year,
-                kind="methodology" if meth else "ungrounded",
-                reason=meth or (
-                    "no paper with a grounding statement in this topic's evidence "
-                    "carries that author and year"
-                ),
-            ))
+    for author, year_text, token in _cited_papers(narrative):
+        raw = re.sub(r"\b(?:et al\.?|and colleagues)\b", "", author.strip(" ,.&"), flags=re.I).strip(" ,.&")
+        if not raw:
+            continue
+        surname = raw.split()[-1]
+        if _NOT_A_SURNAME.match(surname) or _ACCESSION_FRAGMENT.match(surname):
+            continue
+        year = year_text[:4]
+        key = (surname.lower(), year)
+        if key in allowed or key in seen:
+            continue
+        seen.add(key)
+        meth = METHODOLOGY_SOURCES.get(surname.lower())
+        out.append(Violation(
+            token=token.strip(), surname=surname, year=year,
+            kind="methodology" if meth else "ungrounded",
+            reason=meth or ("no paper with a grounding statement in this topic's "
+                            "evidence carries that author and year"),
+        ))
     return out
 
 

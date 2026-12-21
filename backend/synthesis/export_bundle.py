@@ -115,10 +115,13 @@ def provenance_facts(record) -> dict[str, str]:
 
 def _wiki_status(record) -> str:
     status = getattr(record, "status", None) or {}
-    if not isinstance(status, dict) or not any(status.values()):
+    # The OECD status is not restated by Ponder; only the other development
+    # statuses are listed.
+    status = {k: v for k, v in status.items() if v and k != "oecd_status"} \
+        if isinstance(status, dict) else {}
+    if not status:
         return "AOP-Wiki development status not recorded in this snapshot"
-    parts = [f"{k.replace('_', ' ')}: {v}" for k, v in sorted(status.items()) if v]
-    return "; ".join(parts)
+    return "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in sorted(status.items()))
 
 
 def _ponder_status(record) -> str:

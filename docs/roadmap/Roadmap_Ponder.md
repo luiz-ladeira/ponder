@@ -37,6 +37,14 @@ Raised 2026-12-22. Not started; both wait for the owner.
   disk-encryption note, and `compose.yaml` cites a `scripts/deploy.sh` that does not exist: write it or fix
   the references. Related audit items: LS-06 and O-03 in `docs/audit/2026-12-02/DEPLOYMENT_SECURITY.md`.
 
+## AOP workspace revision, APA references and used-references lists
+
+Done 2026-12-21. The owner's request, verbatim: [AOP_workspace_revision_request.md](AOP_workspace_revision_request.md).
+Plan, decisions and checks: [PLAN_aop_workspace_revision.md](PLAN_aop_workspace_revision.md). It also adds an APA 7
+engine for in-text citations and reference lists, lists of references used and not used (with the reason) in every
+report and log, a cancel fix, a Platform notice for the API key, and downloads of key events that carry the
+user's edits. These apply to new assessments only; stored assessments and their references are not rewritten.
+
 ## Console pages rework
 
 Started 2026-12-18. The project pages load inside the console and are redesigned, cancelling an

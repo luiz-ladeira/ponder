@@ -158,18 +158,6 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
             {preview.title}
           </div>
 
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-            {[preview.status?.oecd_status, preview.status?.saaop_status,
-              preview.status?.wiki_development_status]
-              .filter((s): s is string => !!s && !!s.trim())
-              .map((s) => (
-                <span key={s} style={{
-                  fontSize: 11, padding: '2px 8px', borderRadius: 999, background: '#fcfcfb',
-                  border: '1px solid #d7d9d3', color: '#4b5157',
-                }}>{s}</span>
-              ))}
-          </div>
-
           {preview.abstract && (
             <p style={{ fontSize: 12.5, color: '#4b5157', lineHeight: 1.65, marginBottom: 12 }}>
               {preview.abstract}
@@ -297,7 +285,7 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
           </div>
           <p style={{ fontSize: 11.5, color: '#6b7178', margin: '10px 0 0', lineHeight: 1.6 }}>
             Starting creates the AOP with every relationship unassessed. Each one is then run on its
-            own, from the pathway screen or from the list on the left.
+            own, with Assess or Open in the relationship table.
           </p>
         </div>
       )}

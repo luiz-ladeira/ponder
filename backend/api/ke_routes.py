@@ -18,6 +18,7 @@ with the policy's own sentence in it.
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Callable
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -44,6 +45,32 @@ class KeFieldWrite(BaseModel):
     field: str
     text: str = ""
     sentences: list[dict] = Field(default_factory=list)
+
+
+def apply_user_edits(record: KeEvaluationRecord, edits: dict[str, tuple[str, str]]) -> None:
+    """Level, organ term and cell term a person set, labelled as theirs, over the snapshot's.
+
+    A key event without an assessment of its own has no stored record to carry
+    these edits, so its downloads are built from the structure and this overlay.
+    """
+    from backend.assessment.ke_topics import policy_for
+    from backend.models.ke import KeFieldValue
+    from backend.models.xsd_types import BiologicalOrganizationLevel, BiologicalTermRef
+
+    names = {"level": "biological_organization_level",
+             "organ_term": "organ_term", "cell_term": "cell_term"}
+    for key, (value, by) in edits.items():
+        if key == "level":
+            try:
+                record.structure.biological_organization_level = BiologicalOrganizationLevel(value)
+            except ValueError:
+                continue
+        else:
+            setattr(record.structure, key, BiologicalTermRef(name=value))
+        field = names[key]
+        record.fields[field] = KeFieldValue(
+            field=field, text=value, policy=policy_for(field),
+            authored_by=by or "a Ponder user", author_kind="user")
 
 
 def _structure_payload(s) -> dict:
@@ -161,8 +188,10 @@ def make_ke_router(get_store: Callable[[], object],
             if r["ke_id"] not in latest or r["version"] > latest[r["ke_id"]]["version"]:
                 latest[r["ke_id"]] = r
         out = []
+        edited = entities_db.ke_user_terms(store.conn)
         for ke_id, d in entities_db.ke_directory(store.conn, pids).items():
             ev = latest.get(ke_id, {})
+            mine = edited.get(ke_id, {})
             out.append({
                 "ke_id": ke_id, "id": ev.get("id", ""), "version": ev.get("version", 0),
                 "public_id": ev.get("public_id", ""),
@@ -172,7 +201,9 @@ def make_ke_router(get_store: Callable[[], object],
                 "code": ev.get("public_id") or f"KE-{ke_id}",
                 "title": ev.get("title") or d["title"],
                 "short_name": ev.get("short_name") or d["short_name"],
-                "level": ev.get("level") or d["level"],
+                "level": mine.get("level") or ev.get("level") or d["level"],
+                "organ_term": mine.get("organ_term", ""),
+                "cell_term": mine.get("cell_term", ""),
                 "n_statements": ev.get("n_statements", 0),
                 "ratings": ev.get("ratings", {}),
                 "failed_topics": ev.get("failed_topics", []),
@@ -210,7 +241,13 @@ def make_ke_router(get_store: Callable[[], object],
     async def get_ke_evaluation(eval_id: str):
         record = _record(eval_id)
         complete, why = record.is_complete()
-        return {
+        from backend.assessment.reference_lists import attach_references
+        from backend.store import entities_db
+        structure = _structure_payload(record.structure)
+        mine = entities_db.ke_user_terms(get_store().conn).get(record.ke_id, {})
+        for key in ("organ_term", "cell_term"):
+            structure[key] = mine.get(key) or structure[key]
+        return attach_references({
             "id": record.id, "ke_id": record.ke_id, "version": record.version,
             "complete": complete, "incomplete_reason": why,
             "fields": {k: {"text": v.text, "policy": v.policy.value,
@@ -218,8 +255,8 @@ def make_ke_router(get_store: Callable[[], object],
                            "statement_ids": v.statement_ids()}
                        for k, v in record.fields.items()},
             "n_statements": len(record.statements),
-            "structure": _structure_payload(record.structure),
-        }
+            "structure": structure,
+        }, "ke", record)
 
     # ── writing ───────────────────────────────────────────────────────────────
 
@@ -325,10 +362,14 @@ def make_ke_router(get_store: Callable[[], object],
             raise HTTPException(404, f"Key event {ke_id} is not in a project you can open.")
         from backend.agent.ke_orchestrator import build_ke_record
         try:
-            return build_ke_record(ke_id)
+            # A fixed id: the report and the log of one export must name the same record.
+            record = build_ke_record(
+                ke_id, evaluation_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"ponder:ke-structure:{ke_id}")))
         except Exception as exc:  # noqa: BLE001
             log.warning("no structure for key event %s: %s", ke_id, exc)
             raise HTTPException(404, f"Ponder holds no structure for key event {ke_id}.") from exc
+        apply_user_edits(record, entities_db.ke_user_edits(store.conn, ke_id))
+        return record
 
     @router.get("/ke/{ke_id}/report")
     async def ke_structure_report(ke_id: str, request: Request):

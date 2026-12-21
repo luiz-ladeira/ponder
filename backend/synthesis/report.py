@@ -41,10 +41,11 @@ def _snapshot_label(version: str) -> str:
         return version or "unknown"
 
 
-def _refs_cell(refs: list) -> str:
+def _refs_cell(refs: list, record=None) -> str:
+    from backend.assessment.citations import relabelled
     from backend.retrieval.links import paper_url
     parts = []
-    for r in refs or []:
+    for r in (relabelled(refs, record) if record is not None else refs) or []:
         if not isinstance(r, dict):
             continue
         label = r.get("label") or r.get("pmcid") or "ref"
@@ -141,22 +142,21 @@ def _topic_body_md(record: EvaluationRecord, key: str, t) -> list[str]:
             # <wiki-license> element.
             _has_poc = any((r.get("point_of_contact") or "—") != "—" for r in t.table_rows)
             if _has_poc:
-                lines += ["| AOP | Title | Adjacency | Point of Contact | Licence | OECD status (AOP-Wiki version) |",
-                          "|---|---|---|---|---|---|"]
-            else:
-                lines += ["| AOP | Title | Adjacency | Licence | OECD status (AOP-Wiki version) |",
+                lines += ["| AOP | Title | Adjacency | Point of Contact | Licence |",
                           "|---|---|---|---|---|"]
+            else:
+                lines += ["| AOP | Title | Adjacency | Licence |",
+                          "|---|---|---|---|"]
             for row in t.table_rows:
                 aid = row.get("aop_id", "")
                 url = row.get("url") or _source_links.aop_url(aid)
                 adjacency = row.get("adjacency", "—") or "—"
                 licence = row.get("wiki_license") or row.get("author_status", "—") or "—"
-                oecd_status = row.get("oecd_status", "—") or "—"
                 _poc = row.get("point_of_contact", "—") or "—"
                 _mid = f"{adjacency} | {_poc} | " if _has_poc else f"{adjacency} | "
                 lines.append(
                     f"| [AOP {aid}]({url}) | {row.get('title','') or '—'} | "
-                    f"{_mid}{licence} | {oecd_status} |"
+                    f"{_mid}{licence} |"
                 )
             lines.append("")
     elif key in ("taxonomic_applicability", "sex_applicability", "life_stage_applicability"):
@@ -173,14 +173,14 @@ def _topic_body_md(record: EvaluationRecord, key: str, t) -> list[str]:
                     _idcell = (f"[{_tid}]({_turl})" if _tid and _turl else (_tid or "—"))
                     lines.append(
                         f"| {row.get('term','')} | {_idcell} | "
-                        f"{row.get('evidence','')} | {_refs_cell(row.get('references'))} |"
+                        f"{row.get('evidence','')} | {_refs_cell(row.get('references'), record)} |"
                     )
             else:
                 lines += ["| Term | Evidence | References |", "|---|---|---|"]
                 for row in t.table_rows:
                     lines.append(
                         f"| {row.get('term','')} | "
-                        f"{row.get('evidence','')} | {_refs_cell(row.get('references'))} |"
+                        f"{row.get('evidence','')} | {_refs_cell(row.get('references'), record)} |"
                     )
             lines.append("")
     elif key == "modulating_factors":
@@ -191,7 +191,7 @@ def _topic_body_md(record: EvaluationRecord, key: str, t) -> list[str]:
             for row in t.table_rows:
                 lines.append(
                     f"| {row.get('factor','')} | {row.get('details','')} | "
-                    f"{row.get('effect_on_ker','')} | {_refs_cell(row.get('references'))} |"
+                    f"{row.get('effect_on_ker','')} | {_refs_cell(row.get('references'), record)} |"
                 )
             lines.append("")
     if t.methods:
@@ -589,40 +589,34 @@ def render_report(
     # Every selected topic in KER-page order (rated inline + prose/applicability).
     lines += _render_topics_md(record)
 
-    # Reference list — only sources cited in grounded statements
+    # Reference list: only the papers the assessment rests on, in APA order.
+    from backend.assessment.reference_lists import (
+        listed_references, methodology_references, unused_md)
+    from backend.assessment.reference_use import partition_references
+    from backend.retrieval.links import paper_url as _paper_url
+
     lines += ["---", "", "## References", ""]
-    meta_by_pmcid: dict[str, dict] = {m["pmcid"]: m for m in (record.articles_metadata or [])}
+    metas = list(record.articles_metadata or [])
+    meta_by_pmcid: dict[str, dict] = {m["pmcid"]: m for m in metas}
     if article_metadata:
         for pmcid, m in article_metadata.items():
             if pmcid not in meta_by_pmcid:
-                meta_by_pmcid[pmcid] = {"apa7": m.apa7_citation()}
-    # Only list PMCIDs that back at least one grounded statement
-    cited_pmcids = list(dict.fromkeys(s.span.pmcid for s in record.statements if s.span))
-    if not cited_pmcids:
-        lines.append("*No statements were grounded; no sources to cite.*")
-    import re as _re
-    from backend.retrieval.links import paper_url as _paper_url
-
-    def _pubmed_suffix(m: dict | None, pmcid: str) -> str:
-        """Append a PubMed (preferred) link to a reference entry."""
-        url = _paper_url(
-            pmcid=pmcid,
-            pmid=(m or {}).get("pmid"),
-            doi=(m or {}).get("doi"),
-        )
-        return f" [[link]]({url})" if url else ""
-
-    for pmcid in cited_pmcids:
-        m = meta_by_pmcid.get(pmcid)
+                metas.append({"pmcid": pmcid, "apa7": m.apa7_citation()})
+                meta_by_pmcid[pmcid] = metas[-1]
+    partition = partition_references("ker", record)
+    listed = listed_references(partition, metas)
+    if not listed:
+        lines.append("*No statements were cited; no sources to list.*")
+    for ref in listed:
+        m = meta_by_pmcid.get(ref.pmcid) or {}
+        url = _paper_url(pmcid=ref.pmcid, pmid=m.get("pmid"), doi=m.get("doi"))
+        link = f" [[link]]({url})" if url else ""
         # The licence of the cited paper, printed with the reference (plan 7c).
-        lic = f" [{for_source_paper(pmcid, record.articles_metadata).label}]"
-        if m and m.get("apa7"):
-            apa = _re.sub(r'(https://doi\.org/\S+)', r'[\1](\1)', m["apa7"])
-            lines.append(f"- {apa}{_pubmed_suffix(m, pmcid)}{lic}")
-        else:
-            from backend.assessment.citations import reference_entry
-            entry, _complete = reference_entry(m, pmcid)
-            lines.append(f"- {entry}{_pubmed_suffix(m, pmcid)}{lic}")
+        lic = f" [{for_source_paper(ref.pmcid, record.articles_metadata).label}]"
+        lines.append(f"- {ref.md}{link}{lic}")
+    # The methodology note below cites these three, so they close the list.
+    lines += [f"- {ref.md}" for ref in methodology_references()]
+    lines += unused_md(partition)
 
     # Everything that is Ponder's own comes last, in a fixed order: the WoE
     # evaluation, run configuration, provenance, how the report was produced,

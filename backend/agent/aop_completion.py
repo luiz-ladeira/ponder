@@ -5,9 +5,12 @@ Three rules, each written as a function that can refuse:
 
 **NA-11 — who may write which AOP field.** The abstract, the Strategy half of
 the development strategy, and the background are drafted from the child
-records. Authors, points of contact, coaches and the **Context** half of the
-development strategy are human-only, for the same reason a key event's
-regulatory significance is: inventing a contact invents a person. The abstract
+records. Authors, points of contact and coaches are human-only, for the same
+reason a key event's regulatory significance is: inventing a contact invents a
+person. The **Context** half of the development strategy was human-only too; it
+is now ``llm_draft_on_request`` (owner decision, 2026-12-21): a model may draft
+it, but only as the single action of the user pressing the draft button once
+every relationship is assessed, and the text is labelled a model draft. The abstract
 is 200 to 400 words, and any confidence call it states has to be the one the
 record holds — an abstract that says "high confidence" over a Moderate
 essentiality call contradicts the page it introduces. AOP-level essentiality
@@ -41,7 +44,8 @@ AOP_FIELD_POLICY: dict[str, str] = {
     "abstract": "llm_draft_grounded",
     "background": "llm_draft_grounded",
     "development_strategy_strategy": "llm_draft_grounded",
-    "development_strategy_context": "human_only",
+    #: Overrides human_only for the one user-triggered draft action only.
+    "development_strategy_context": "llm_draft_on_request",
     "authors": "human_only",
     "point_of_contact": "human_only",
     "coaches": "human_only",
@@ -135,9 +139,9 @@ def write_aop_field(record, field: str, text: str, *, author_kind: str,
     policy = policy_for(field)
     if policy == "human_only" and author_kind != "user":
         raise AopFieldPolicyViolation(
-            f"{field!r} is human_only: authors, contacts, coaches and the "
-            "Context of the development strategy are written by a person, and "
-            f"this write came from {author_kind!r}. Ponder never invents them.")
+            f"{field!r} is human_only: authors, contacts and coaches are "
+            f"written by a person, and this write came from {author_kind!r}. "
+            "Ponder never invents them.")
     if policy == "human_only" and not authored_by:
         raise AopFieldPolicyViolation(
             f"{field!r} is human_only and names no author.")
@@ -146,11 +150,32 @@ def write_aop_field(record, field: str, text: str, *, author_kind: str,
             f"{field!r} is read from the source; a model may not write it.")
     if field == "abstract":
         check_abstract(text, record)
-    target = {"development_strategy_strategy": "background"}.get(field, field)
+    target = {"development_strategy_strategy": "development_strategy",
+              "development_strategy_context": "development_strategy"}.get(field, field)
     if hasattr(record, target):
         setattr(record, target, text)
     record.progress_log.append(
         f"{field} written by {authored_by or author_kind} ({policy}).")
+    return text
+
+
+def write_development_strategy(record, text: str, *, author_kind: str,
+                              authored_by: str = "") -> str:
+    """Set the development strategy, as the user's own text or a model draft.
+
+    A model draft is allowed here and nowhere else in the Context half: this is
+    the one user-triggered action that overrides the earlier human-only rule,
+    and the record says which kind of text it holds.
+    """
+    for field in ("development_strategy_context", "development_strategy_strategy"):
+        if policy_for(field) == "human_only" and author_kind != "user":
+            raise AopFieldPolicyViolation(
+                f"{field!r} is human_only and this write came from {author_kind!r}.")
+    record.development_strategy = text
+    record.development_strategy_origin = "user" if author_kind == "user" else "model_draft"
+    kind = "the user" if author_kind == "user" else "a model draft, requested by the user"
+    record.progress_log.append(
+        f"development strategy written by {authored_by or author_kind} ({kind}).")
     return text
 
 
@@ -171,71 +196,6 @@ def cited_statement_ids(record) -> set[str]:
         for claim in (getattr(tr, "narrative_claims", None) or []):
             ids.update(claim.get("statement_ids") or [])
     return ids
-
-
-def aop_references(record) -> list[dict]:
-    """§4G: one entry per paper the page cites, in first-citation order.
-
-    NH-14's clause, as construction rather than as a filter: the list is built
-    FROM the cited statements, so a retrieved-but-uncited paper has no path
-    into it.
-    """
-    from backend.assessment.citations import reference_entry
-    from backend.export.source_licence import SourcePaperLicence, as_licence
-
-    wanted = cited_statement_ids(record)
-    by_id = {s.id: s for s in (record.essentiality.statements or [])}
-    meta = {m.get("pmcid"): m for m in (getattr(record, "articles_metadata", None) or [])}
-    out: list[dict] = []
-    seen: set[str] = set()
-    for sid in _ordered(record, wanted):
-        stmt = by_id.get(sid)
-        if stmt is None or not stmt.span or not stmt.span.pmcid:
-            continue
-        pmcid = stmt.span.pmcid
-        if pmcid in seen:
-            continue
-        seen.add(pmcid)
-        entry, complete = reference_entry(meta.get(pmcid), pmcid)
-        # The AOP record holds no article metadata; the statement carries the
-        # licence the gate read for its paper.
-        entry += " [" + SourcePaperLicence(
-            as_licence(stmt.source_licence), stmt.source_licence_url).label + "]"
-        out.append({"pmcid": pmcid, "entry": entry, "complete": complete,
-                    "statement_ids": [sid]})
-    for row in out:
-        row["statement_ids"] = sorted(
-            sid for sid in wanted
-            if (s := by_id.get(sid)) is not None and s.span
-            and s.span.pmcid == row["pmcid"])
-    return out
-
-
-def uncited_retrieved_papers(record, retrieved: list[str] | None = None) -> list[str]:
-    """Papers the run retrieved that the page does not cite.
-
-    Reported, not hidden: how much retrieved material the page did not use is
-    a property of the assessment, and §4G is the wrong place to show it.
-    ``AopEvaluationRecord`` carries no article metadata of its own — the
-    retrieved list belongs to the child evaluations — so the caller passes it.
-    """
-    cited = {r["pmcid"] for r in aop_references(record)}
-    if retrieved is None:
-        retrieved = [m.get("pmcid") for m in
-                     (getattr(record, "articles_metadata", None) or [])
-                     if m.get("pmcid")]
-    return sorted(set(retrieved) - cited)
-
-
-def _ordered(record, wanted: set[str]) -> list[str]:
-    order: list[str] = []
-    for row in record.essentiality.evidence:
-        order.extend(i for i in (row.statement_ids or []) if i in wanted)
-    for tr in (record.aop_topic_results or {}).values():
-        for claim in (getattr(tr, "narrative_claims", None) or []):
-            order.extend(i for i in (claim.get("statement_ids") or []) if i in wanted)
-    seen: set[str] = set()
-    return [i for i in order if not (i in seen or seen.add(i))]
 
 
 # ── NH-15: prototypical stressors ────────────────────────────────────────────
@@ -335,8 +295,8 @@ def _stressor_name(row) -> str:
 __all__ = [
     "ABSTRACT_MAX_WORDS", "ABSTRACT_MIN_WORDS", "AOP_FIELD_POLICY",
     "AbstractOutOfRange", "AopFieldPolicyViolation", "ConfidenceMismatch",
-    "MIN_NON_MIE_KES", "StressorQualification", "aop_references",
+    "MIN_NON_MIE_KES", "StressorQualification",
     "check_abstract", "cited_statement_ids", "policy_for",
     "prototypical_stressors", "qualify_stressors", "stated_confidence_calls",
-    "uncited_retrieved_papers", "write_aop_field",
+    "write_aop_field", "write_development_strategy",
 ]

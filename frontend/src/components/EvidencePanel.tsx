@@ -57,6 +57,10 @@ export interface AnchorPayload {
     bank_validation_status: string | null
     mechanism_similarity: number | null
     validation?: VoteSummary | null
+    /** The evaluation that owns this statement, where the cards of several evaluations are pooled (the AOP workspace). */
+    evaluation_id?: string
+    /** 'aop' for a statement extracted for the AOP itself: no assessment holds it, so it cannot be validated. */
+    owner?: string
   }>
   report: Record<string, {
     citations_resolved: number; citations_unresolved: number
@@ -65,18 +69,23 @@ export interface AnchorPayload {
   }>
 }
 
-/** Fetched once per evaluation and shared by the panel and the markers. */
-export function useAnchors(evalId: string | null): [AnchorPayload | null, () => void] {
+/**
+ * Fetched once per source and shared by the panel and the markers.
+ *
+ * `source` is an evaluation id, or an explicit anchors URL (starting with `/`),
+ * as the AOP workspace passes `/api/aop/{id}/anchors`.
+ */
+export function useAnchors(source: string | null): [AnchorPayload | null, () => void] {
   const [data, setData] = useState<AnchorPayload | null>(null)
   const [tick, setTick] = useState(0)
   useEffect(() => {
-    if (!evalId) { setData(null); return }
+    if (!source) { setData(null); return }
     let live = true
-    axios.get(`/api/evaluation/${evalId}/anchors`)
+    axios.get(source.startsWith('/') ? source : `/api/evaluation/${source}/anchors`)
       .then((r) => { if (live) setData(r.data) })
       .catch(() => { if (live) setData(null) })
     return () => { live = false }
-  }, [evalId, tick])
+  }, [source, tick])
   // Anchors are computed on read, so accepting or rejecting a statement changes
   // them. The reload is explicit rather than polled: the only thing that moves
   // them is an action taken here.
@@ -101,6 +110,7 @@ export default function EvidencePanel({
   data, evalId, width, onWidthChange, onValidated,
 }: {
   data: AnchorPayload | null
+  /** The evaluation validated against, unless a card names its own. */
   evalId: string | null
   width: number
   onWidthChange: (w: number) => void
@@ -153,10 +163,11 @@ export default function EvidencePanel({
   async function validate(
     id: string, action: 'accepted' | 'rejected' | 'pending', reasonCode?: string,
   ) {
-    if (!evalId) return
+    const owner = data?.cards[id]?.evaluation_id ?? evalId
+    if (!owner) return
     setPending((p) => ({ ...p, [id]: action }))
     try {
-      await axios.post(`/api/evaluation/${evalId}/validate`, {
+      await axios.post(`/api/evaluation/${owner}/validate`, {
         statement_id: id, action,
         ...(action === 'rejected' ? { reason_code: reasonCode } : {}),
       })
@@ -434,7 +445,7 @@ function Card({ card: c, flash, pending, onValidate }: {
       borderRadius: 8, transition: 'box-shadow .25s',
       boxShadow: flash ? '0 0 0 3px rgba(63,70,76,0.18)' : 'none',
     }}>
-      <StatementCard statement={statement} onValidate={onValidate} sourceUrl={c.url || undefined}
+      <StatementCard statement={statement} onValidate={c.owner === 'aop' ? undefined : onValidate} sourceUrl={c.url || undefined}
                      header={citation} footer={flagged} />
     </div>
   )

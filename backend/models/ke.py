@@ -114,6 +114,9 @@ class KeEvaluationRecord(BaseModel):
     topics_completed: list[str] = Field(default_factory=list)
     topics_failed: dict[str, str] = Field(default_factory=dict)
     articles_metadata: list[dict] = Field(default_factory=list)
+    #: Papers dropped before they could yield a statement, keyed by PMCID, each
+    #: ``{reason, detail}``. Same contract as ``EvaluationRecord.paper_exclusions``.
+    paper_exclusions: dict[str, dict[str, str]] = Field(default_factory=dict)
     run_fingerprint: object | None = None
     progress_log: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

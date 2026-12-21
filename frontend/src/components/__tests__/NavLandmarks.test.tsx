@@ -67,7 +67,7 @@ describe('SideNav', () => {
     render(<SideNav {...props} onEdit={() => undefined}
       header={{ title: 'T', wikiUrl: 'https://example.org' }} />)
     expect(screen.getByRole('button', { name: 'Edit' }).style.minHeight).toBe('24px')
-    expect(screen.getByRole('link', { name: /Open in AOP-Wiki/ }).style.minHeight).toBe('24px')
+    expect(screen.getByRole('link', { name: /Open AOP-Wiki version/ }).style.minHeight).toBe('24px')
   })
   it('gives table-of-contents entries a 24px minimum height', () => {
     render(<SideNav {...props} sections={[{ key: 'topics', label: 'Topics', icon: 'page' as const }]}
@@ -88,12 +88,11 @@ describe('the menu button and its drawer', () => {
 })
 
 describe('AopRail current marks', () => {
-  it('mark in-page buttons as the current item, as SideNav does, not as a page', () => {
-    const record = { aop_id: '1', title: 'x', ker_links: [{ ker_id: '5', title: 'k', status: 'pending', evaluation_id: null }] }
-    render(<AopRail {...({ record, screen: 'overview', selectedKerId: '5', kerSections: [], kerSection: '',
-      onScreen: () => undefined, onSelectKer: () => undefined, onKerSection: () => undefined,
-      onLeave: () => undefined, onNewAop: () => undefined, width: 250 } as any)} />)
-    expect(screen.getByRole('button', { name: /KER 5/ }).getAttribute('aria-current')).toBe('true')
+  it('mark the open screen as the current item, as SideNav does, not as a page', () => {
+    const record = { aop_id: '1', title: 'x', ker_links: [] }
+    render(<AopRail {...({ record, screen: 'overview', onScreen: () => undefined,
+      onLeave: () => undefined, width: 250 } as any)} />)
+    expect(screen.getByRole('button', { name: /AOP overview/ }).getAttribute('aria-current')).toBe('true')
     expect(document.querySelector('[aria-current="page"]')).toBeNull()
   })
 })

@@ -305,14 +305,16 @@ def _fulltext_wait(retry_state) -> float:
 
 
 class ArticleMetadata:
-    __slots__ = ("pmcid", "pmid", "title", "authors", "journal", "year", "doi", "abstract",
-                 "pub_types", "licence", "licence_url", "licence_source")
+    __slots__ = ("pmcid", "pmid", "title", "authors", "authors_struct", "journal", "year", "doi",
+                 "abstract", "pub_types", "licence", "licence_url", "licence_source",
+                 "volume", "issue", "pages", "source")
 
     def __init__(self, pmcid: str, pmid: str, title: str, authors: list[str],
                  journal: str, year: str | None, doi: str | None,
                  abstract: str | None = None, pub_types: list[str] | None = None,
                  licence: Licence = Licence.UNKNOWN, licence_url: str | None = None,
-                 licence_source: str | None = None) -> None:
+                 licence_source: str | None = None, authors_struct: list[dict] | None = None,
+                 volume: str = "", issue: str = "", pages: str = "", source: str = "") -> None:
         self.licence = licence
         self.licence_url = licence_url
         #: "search_result" or "batch_lookup"; None while the licence is UNKNOWN.
@@ -321,44 +323,43 @@ class ArticleMetadata:
         self.pmid = pmid
         self.title = title
         self.authors = authors
+        #: [{"family", "given"} or {"org"}] when Europe PMC returned a structured list.
+        self.authors_struct = authors_struct or []
         self.pub_types = pub_types or []
         self.journal = journal
         self.year = year
         self.doi = doi
+        self.volume, self.issue, self.pages = volume, issue, pages
+        #: Europe PMC source code ("MED", "PMC", "PPR" for a preprint).
+        self.source = source
         self.abstract = abstract or ""
 
     def apa7_citation(self) -> str:
-        """Generate APA 7th edition citation string deterministically."""
-        author_str = _format_authors_apa(self.authors)
-        year_str = f"({self.year})" if self.year else "(n.d.)"
-        doi_str = f" https://doi.org/{self.doi}" if self.doi else ""
-        return f"{author_str} {year_str}. {self.title}. {self.journal}.{doi_str}"
+        """The APA 7th edition reference line, from the one engine."""
+        from backend.assessment.apa import format_reference
+        return format_reference(_bibliographic(self)).text
 
 
-def _format_authors_apa(authors: list[str]) -> str:
-    if not authors:
-        return "Unknown"
-    if len(authors) > 20:
-        first_19 = "; ".join(_invert_name(a) for a in authors[:19])
-        return f"{first_19}; ... {_invert_name(authors[-1])}"
-    return "; ".join(_invert_name(a) for a in authors)
+_ROW_FIELDS = (("pmcid", ""), ("pmid", ""), ("title", ""), ("authors", []), ("authors_struct", []),
+               ("journal", ""), ("year", None), ("doi", None), ("volume", ""), ("issue", ""),
+               ("pages", ""), ("source", ""), ("pub_types", []))
 
 
-def _invert_name(name: str) -> str:
-    """Convert 'First Last' or 'Last, F.' to APA 'Last, F.' format."""
-    name = name.strip()
-    if not name:
-        return name
-    # Already inverted: "Last, F. M." — keep as-is
-    if "," in name:
-        return name
-    parts = name.split()
-    if len(parts) == 1:
-        return name
-    # "First [Middle] Last" → "Last, F. [M.]"
-    last = parts[-1]
-    initials = " ".join(p[0].upper() + "." for p in parts[:-1] if p)
-    return f"{last}, {initials}"
+def _bibliographic(a) -> dict:
+    return {k: getattr(a, k, default) for k, default in _ROW_FIELDS}
+
+
+def article_row(a) -> dict:
+    """The bibliographic row the runs store in ``articles_metadata`` for one article.
+
+    Fields an article object does not carry are left at their empty value, so the
+    APA engine omits them.
+    """
+    row = _bibliographic(a)
+    row["apa7"] = a.apa7_citation()      # cache only; the engine renders from the fields
+    row["licence"] = a.licence.value
+    row["licence_url"] = a.licence_url
+    return row
 
 
 def resolve_date_range(
@@ -784,7 +785,13 @@ def _parse_metadata(h: dict[str, Any], source: str = "search_result") -> Article
     licence_text = h.get("license")
     licence = classify(licence_text)
     authors = []
+    struct = []
     for a in h.get("authorList", {}).get("author", []):
+        if a.get("collectiveName"):
+            struct.append({"org": a["collectiveName"].strip()})
+        elif a.get("lastName"):
+            struct.append({"family": a["lastName"].strip(),
+                           "given": (a.get("firstName") or a.get("initials") or "").strip()})
         first = a.get("firstName", "").strip()
         last = a.get("lastName", "").strip()
         if first and last:
@@ -795,6 +802,7 @@ def _parse_metadata(h: dict[str, Any], source: str = "search_result") -> Article
         if name:
             authors.append(name)
     if not authors:
+        struct = []
         # "Bourner LA, Smith J." when the structured list is absent.
         authors = [p.strip().rstrip(".") for p in (h.get("authorString") or "").split(",")
                    if p.strip().rstrip(".")]
@@ -810,9 +818,14 @@ def _parse_metadata(h: dict[str, Any], source: str = "search_result") -> Article
         pmid=str(h.get("pmid", "")),
         title=h.get("title", ""),
         authors=authors,
+        authors_struct=struct,
         journal=journal,
         year=str(year) if year else None,
         doi=h.get("doi"),
+        volume=str(journal_info.get("volume") or ""),
+        issue=str(journal_info.get("issue") or ""),
+        pages=str(h.get("pageInfo") or ""),
+        source=str(h.get("source") or ""),
         abstract=abstract,
         pub_types=pub_types,
         licence=licence,

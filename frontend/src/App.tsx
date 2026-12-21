@@ -63,7 +63,8 @@ type View = 'loading' | 'console' | 'entry' | 'job' | 'evaluation'
  * no id is the KER entry; with an id, that KER workspace. `#/run/<id>` is a run's progress.
  */
 function viewFor(route: Route, params: string[]): View | null {
-  if (route === 'ker') return params[0] ? 'evaluation' : 'entry'
+  // `#/ker/new/<ker id>/<aop eval id>` is the entry form, filled in by an AOP workspace.
+  if (route === 'ker') return params[0] && params[0] !== 'new' ? 'evaluation' : 'entry'
   if (route === 'run') return params[0] ? 'job' : 'console'
   if (route === 'aop') return 'entry'
   if (route === 'ke' || route === 'project') return null
@@ -222,7 +223,7 @@ function Screens({ session }: { session: SessionState }) {
   // The screen follows the address: Back and Forward, a reload and a pasted link
   // land on the screen the address names, not the one last drawn.
   useEffect(() => {
-    if (route === 'ker') setEvalId(routeParams[0] || null)
+    if (route === 'ker') setEvalId(routeParams[0] && routeParams[0] !== 'new' ? routeParams[0] : null)
     const next = viewFor(route, routeParams)
     if (!next) return
     setView((v) => {
@@ -232,12 +233,21 @@ function Screens({ session }: { session: SessionState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, routeParams[0]])
 
+  // A route change closes the key set-up overlay.
+  useEffect(() => { setKeyGate(null) }, [route, routeParams[0]])  // eslint-disable-line react-hooks/exhaustive-deps
+
   // Remember the console tab or project page the reader is on, for the back link of the page they open from it.
   useEffect(() => {
     // A tab or a project page only: a user's drawer or a method's page (a second segment) is not somewhere to return to.
     const onTab = (route === 'console' || (route === 'project' && routeParams[0] !== 'new')) && !routeParams[1]
     if (onTab) writeStored(ORIGIN_KEY, window.location.hash)
     if (onTab || (route === 'aop' && routeParams[0])) writeStored(FROM_KEY, window.location.hash)
+    // An assessment opened for an AOP's relationship returns to that AOP, however the address was reached.
+    const forAop = route === 'ker' && routeParams[0] === 'new' ? routeParams[2] : undefined
+    const from = parseHash(readStored(FROM_KEY))
+    if (forAop && !(from.route === 'aop' && from.params[0] === forAop)) {
+      writeStored(FROM_KEY, hashFor('aop', [forAop, 'pathway']))
+    }
   }, [route, routeParams])
 
   // P-12: the probe used to answer a failure with window.location.reload()
@@ -416,16 +426,16 @@ function Screens({ session }: { session: SessionState }) {
   if (keyGate && settingsStatus) {
     const proceed = () => { const { go } = keyGate; setKeyGate(null); go() }
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#1f2328' }}>
         <main aria-label="Set up an API key" style={{ flex: 1 }}>
           {isAdmin ? (
             <SetupWizard status={settingsStatus} onComplete={proceed} />
           ) : (
             <KeyStep session={session} onSaved={proceed} />
           )}
-          <div style={{ textAlign: 'center', padding: 12 }}>
+          <div style={{ textAlign: 'center', padding: '12px 12px 64px' }}>
             <button onClick={() => setKeyGate(null)}
-              style={{ background: 'none', border: 'none', color: '#6b7178', cursor: 'pointer', textDecoration: 'underline' }}>
+              style={{ background: 'none', border: 'none', color: '#c9ccc6', cursor: 'pointer', textDecoration: 'underline' }}>
               Not now
             </button>
           </div>
@@ -645,6 +655,9 @@ function Screens({ session }: { session: SessionState }) {
             {view === 'entry' && (
               <div style={{ height: '100%', overflowY: 'auto' }}>
                 <KerEntry
+                  key={`${routeParams[1] ?? ''}/${routeParams[2] ?? ''}`}
+                  prefilledKerId={route === 'ker' && routeParams[0] === 'new' ? routeParams[1] : undefined}
+                  aopEvalId={route === 'ker' && routeParams[0] === 'new' ? routeParams[2] : undefined}
                   onJobStarted={(jid, payload) => {
                     setJobRequest(payload ? { jobId: jid, payload } : null); setJobAttempt(1); setView('job'); navigate('run', [jid])
                   }}
