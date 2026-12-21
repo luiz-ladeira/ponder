@@ -20,7 +20,7 @@ from backend.retrieval.jats import Paragraph
 from backend.assessment.study_extractor import (
     extract_study_records, format_study_records,
 )
-from backend.assessment.assessor import build_topic_queries, topic_date_window
+from backend.assessment.assessor import build_topic_queries
 
 
 # ── a tiny in-memory passage store ────────────────────────────────────────────
@@ -172,12 +172,6 @@ def test_build_topic_queries_only_axes_with_their_own_corpus():
     assert "ker_description" not in q
     assert "evidence_strategy" not in q
     assert "biological_plausibility" not in q
-
-
-def test_bp_relaxes_date_window():
-    assert topic_date_window("biological_plausibility") is None
-    assert topic_date_window("empirical_support") == 15
-    assert topic_date_window("quantitative_understanding") == 15
 
 
 def test_empirical_prompt_includes_study_records():

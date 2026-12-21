@@ -301,11 +301,6 @@ def build_topic_queries(base_query: str, topics_selected: list[str] | None) -> d
     return out
 
 
-def topic_date_window(topic_key: str, default_years: int | None = 15) -> int | None:
-    """Biological plausibility relaxes the publication-date window (Handbook §3G-i)."""
-    return None if topic_key == "biological_plausibility" else default_years
-
-
 class KERAssessor:
     """
     Drives an LLM tool-calling loop to:
