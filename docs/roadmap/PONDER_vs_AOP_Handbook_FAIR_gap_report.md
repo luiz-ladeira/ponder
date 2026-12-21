@@ -54,6 +54,73 @@ Ordered by value over cost. Section 6 gives the full table with sizes and owner 
 9. Add an independent-manipulation field and a counter-only evidence state at relationship level (W12 and W13). Medium.
 10. Publish a Ponder FAIR Implementation Profile and a Handbook self-check view, labelled as Ponder's own and not as the certified coach check (M2, M3, roadmap items). Small to medium.
 
+## Status update 2026-12-21
+
+Read from the code at commit `a02d178` (branch `ker-workspace`, equal to `main`) on 2026-12-21 and compared with commit `e00815e`, which added this report. Nothing was run for this update: no test, build or assessment. Every status below rests on a reading of the source and on a diff between the two commits. A commit message was never taken as evidence on its own. The body of the report after this section is unchanged and keeps the line numbers of 2026-12-17; the pointers in this section are line numbers at `a02d178`. The item-by-item checklist is [PONDER_vs_AOP_Handbook_FAIR_gap_checklist.md](PONDER_vs_AOP_Handbook_FAIR_gap_checklist.md) (PDF: [PONDER_vs_AOP_Handbook_FAIR_gap_checklist.pdf](PONDER_vs_AOP_Handbook_FAIR_gap_checklist.pdf)).
+
+### What changed since 2026-12-17
+
+Twenty commits landed between the two. They added a per-run usage ledger and a Performance dashboard; an NCBI PMC fallback for full text with a calmer Europe PMC status; a cancel that stops a job for good; one console layout with site-map navigation; platform sharing on by default; a projects page with visibility and members at creation and a project export that holds every AOP, KER and KE; KER, KE and AOP workspaces that carry every AOP-Wiki section (structure only), with "Not completed" for an empty one and Ponder's own material in a trailing "About this Ponder draft" section; exports in AOP-Wiki page order as an HTML report, a server-side PDF and a workspace ZIP (`report.txt`, `report.pdf`, `log.txt`, `README.txt`); the removal of the submission proposal; overrides that require a validated DOI or PMID, which reassessment reads; a real percentage and stage on jobs; an evidence collection strategy narrative with reviewer-added searches and references; three more study types on methods (ex vivo, human observational, clinical); one fixed wording for papers without a bibliographic record, with an author and year backfill; a confirmation on every delete or remove; and a report on uncertainty (`REPORT_uncertainty_in_ker_and_aop_assessment.md`, a proposal with nothing implemented).
+
+Most files that hold the 2026-12-17 findings did not change between the two commits: `topics.py`, `essentiality.py`, `aop_structure_rules.py`, `ponder_snapshots.py`, `native_json.py`, `graded_reference.py`, `aop_completion.py`, `xml_builder.py`, `ker_page_order.py`, `modularity_lint.py`, `ke_topics.py`, `aop_topics.py`, `aop_tables.py`, `study_extractor.py`, `reviewers.py`, `pubmed_coverage.py`, every module in `backend/export` except `catalogue_export.py`, `schema/aop-wiki.xsd`, `pyproject.toml`, `CITATION.cff`, `codemeta.json`, `compose.yaml`, `.github/workflows`, `frontend/src/features.ts` and `docs/PRISMA.md`. In `prompts.py` only three citation lines changed. A finding located in one of these files stands as written.
+
+### Counts
+
+| Status at `a02d178` | Lines |
+|---|---|
+| Closed | 0 |
+| Partly closed | 3 |
+| Still open | 69 |
+| Superseded | 1 |
+| **All lines of the checklist** | **73** |
+| New gaps found in this review | 8 |
+
+The 73 lines are the 58 WEAK and MISSING items of Appendices A to C, the residues I5 and J4, the W8 defect, the research-software and FAIR-profile rows, the five items of Sections 7.1 and 7.4, and five verified items of Sections 7.2 and 7.3. The work since the report changed the shape of the pages and the record of evidence collection. It touched few of the files where the report's items sit, and it closed none of them in full.
+
+### Partly closed
+
+- **D4 Data extraction strategy.** The strategy narrative now states how many statements were extracted and how many a reviewer accepted (`backend/synthesis/evidence_strategy.py:99-103`). The extraction pipeline (statement gate, span canonicalisation, study extractor) is still described nowhere as this element.
+- **D5 Repository links and tabular summaries.** Every search arm is listed with query, database, filters, date window, record count and run date at `GET /evaluation/{eval_id}/strategy` (`evidence_strategy.py:27-45, 118-134`), reviewer searches and references are listed under "Added by reviewers" in both reports (`report.py:121-122`, `aopwiki_page.py:353-356`), and the issued queries travel in `log.txt` (`backend/synthesis/session_log.py:48-51`). No Europe PMC query URL is emitted and the searches table itself is absent from the report.
+- **W23 Dual independent screening and extraction.** The share of statements a human accepted now appears in the strategy narrative (`evidence_strategy.py:99-103`; `ACCEPTED` is a reviewer action, `backend/models/evaluation.py:360`). It is one figure for the record, with no breakdown per axis and no share of stance-recheck disagreements; the gates stay log-only.
+
+### Superseded
+
+- **Wiki release 2.9 collections (Section 7.4).** The question was whether a Ponder project could be expressed as a wiki collection on submission. The submission proposal and its routes are removed (`docs/roadmap/ker_workspace_contract.md:32`; test `test_the_retired_proposal_routes_are_gone` in `tests/unit/test_workspace_exports.py:174`), so Ponder has no submission artefact to carry it. The question returns only if a submission route returns.
+
+### Still open, with a change worth recording
+
+- **N1 Handbook edition.** Still recorded nowhere. The only `handbook-version` writer, with no version, is `build_aop_xml` (`backend/synthesis/aop_page.py:229`), and no route reaches it since the AOP-Wiki ZIP was retired (see new gap G-6). `RUBRIC_EDITION` still carries no edition (`backend/store/ponder_snapshots.py:54`).
+- **F2 and the Bradford Hill wording.** The methodology note still credits Becker et al. 2015 for the framework, for the rubric as "Table 1 descriptors verbatim" and for the most-influential-consideration claim (`backend/synthesis/report.py:510-535`). It also names the tool "the OECD Bradford Hill helper" (`report.py:510`), one more site for the wording item of Section 7.1, beside `backend/api/app.py:2087, 2097-2100`.
+- **Svingen et al. 2021.** The wrong title and DOI are still at `app.py:2746-2748`.
+- **A10 and A11 Development strategy and the people fields.** The AOP page now shows Development Strategy and Point of contact, Contributors and Coaches as "Not completed" (`aop_page.py:858-859, 904`; Markdown `aop_page.py:971-983`). That is an honest declaration and the fields are still not on the AOP record; the frontend type declares them (`frontend/src/aop/types.ts:214-219`) and no server route sends them.
+- **M3 Independent scientific review.** The independence statement travels in every report and every workspace README (`backend/synthesis/policy_text.py:22-26`, `backend/synthesis/workspace_export.py:98-99`). It still names none of the review elements that were not performed.
+- **FA-2 and FA-28 Descriptive metadata and PROV.** Both regressed. With the submission proposal went `attach_bundle_files` and `proposal_readme`, so the KER and AOP exports no longer carry the provenance files, the PROV-O graph or the per-field origin table (see G-5).
+- **P5 Reference formatting.** One helper and one fixed wording now cover a paper without a bibliographic record (`backend/assessment/citations.py:39, 174-212`), and override references store an APA 7 citation. The exported methodology note still states no reference format; only a module docstring does (`report.py:3`).
+- **Custom-method sharing switch (Section 7.4).** Platform sharing is now on by default (`start.sh:15-18`; `backend/api/visibility.py:35-44`). The catalogue's custom-method visibility still does not read `sharing_enabled` (`backend/api/catalogue_routes.py:753-761`), so switching sharing off would leave platform-visible custom methods visible. The owner decision is still needed.
+
+All other open lines are unchanged in substance; the checklist gives one evidence pointer for each.
+
+### New gaps found in this review
+
+- **G-1 The AOP record does not store point of contact, contributors, coaches or development strategy.** This restates A10 and A11 for the new workspace: the AOP page prints the four as "Not completed" and the contract records them as not held (`ker_workspace_contract.md:33`). Readers for the ingested values exist (`backend/sources/aopwiki/dropped_fields.py:114-140`). The development strategy is AOP-Wiki free text, so the structure-only rule bars copying it from the snapshot and only an author-entered value is possible. The people fields are names, and the release rules strip personal names, so carrying them needs an owner decision. Stage 7.
+- **G-2 Evidence for chemical initiation has no data source.** The KE page adds the section for every molecular initiating event and always leaves it empty (`backend/synthesis/ke_page.py:105-107`); no KE topic produces it (no match for "initiation" in `backend/assessment/ke_topics.py`). Every MIE page therefore shows "Not completed" there. Stage 7.
+- **G-3 Stressor order is not stored.** `AopStressor` holds id, name and description only (`backend/models/aop.py:112-116`), and the AOP page lists stressors in record order (`aop_page.py:741-744`). Nothing records the order the AOP declares or whether a stressor is prototypical by the Handbook's qualification (K1). Stage 7.
+- **G-4 The AOP export says Ponder does not draw the pathway.** The Graphical Representation section reads that Ponder does not draw the pathway (`aop_page.py:891-894`, Markdown `aop_page.py:969`), while the AOP workspace draws it (`frontend/src/components/aop/AopPathway.tsx`). The sentence should say that the export carries no figure. The Network section is always "Not completed" (`aop_page.py:878`). Stage 4.
+- **G-5 KER and AOP exports lost their provenance sidecars.** The workspace ZIP holds four files (`workspace_export.py:103-126`). The PROV-O graph is reachable only for a key event (`GET /ke-eval/{id}/prov.jsonld`, `backend/api/ke_routes.py:319-321`). The provenance block in the report text remains; the machine-readable PROV, the origins table and the manifest no longer travel with a KER or AOP. Stage 3.
+- **G-6 The AOP XML builder is connected to nothing.** `build_aop_xml` and `export_aop_to_file` (`aop_page.py:170, 519`) have no caller in `backend/api` since `GET /aop/{id}/aopwiki.zip` was removed. The KER XML stays reachable at `GET /evaluation/{eval_id}/xml` (`app.py:2800`). Section 7.2 gains one entry. Stage 4.
+- **G-7 Reviewer references reach the rating prompts without span verification.** At reassessment each override or added reference is resolved and its citation, access level and up to 800 characters of abstract go into the prompts (`backend/assessment/reviewer_refs.py:115-175`); the papers are not run through statement extraction (`ker_workspace_contract.md:44`). The methodology note still says that all claims are grounded in verbatim passages (`report.py:510-513`). Either the note names this exception or the references pass through the statement gate. Stage 4.
+- **G-8 The uncertainty proposal is not acted on.** `REPORT_uncertainty_in_ker_and_aop_assessment.md` recommends dropping the mandatory uncertainties field on structural sections and separating assessment-process limits from biological uncertainty. Nothing is implemented, so structural sections still carry forced uncertainty text. It bears on W21 (risk of bias as a count-based statement) and W22 (publication bias deferred). Stage 4, after the owner decides.
+
+### The five open items that matter most now
+
+Ordered by the order of work in `.claude/agent-team/WORKFLOW.md`.
+
+1. **Stage 1. No backend tests in CI** (`.github/workflows/ci.yml:3-4`). Until the suite runs on every push, each status in this section is a reading.
+2. **Stage 2. Licence and attribution of what leaves Ponder** (FA-14, FA-30, FAIR4RS). Sharing is on by default and a project export now holds every item, so more content leaves with `NOASSERTION` (`backend/export/release.py:29`) and with no share-alike notice in the release deposit.
+3. **Stage 3. Traceability of an export to its edition and provenance** (N1, G-5, FA-28). No artefact names the Handbook edition, and the KER and AOP exports lost their PROV-O graph.
+4. **Stage 4. Statements that are not true** (Bradford Hill wording, F2, Svingen, G-4, G-7). All small; together they decide whether a reviewer can trust the methods section.
+5. **Stage 6. The gold-standard comparison and mediation** (W28, W13). Still the two largest scientific gaps, and still unmeasured.
+
 ## Method and evidence base
 
 ### Marks used for every reference
@@ -270,8 +337,8 @@ The strategy narrative is strong where Ponder searches (D1) and silent on the Ha
 
 - **D2 Screening.** There is no screening step, by documented decision (`docs/PRISMA.md:30-45, 129`). One line naming the absent element and the reason.
 - **D3 Study quality.** `backend/assessment/paper_design.py:1-19` records a closed design code with the evidencing sentence and computes no score. One sentence naming the design-code summary as what is recorded in place of an appraisal instrument (see also W21).
-- **D4 Data extraction strategy.** The extraction pipeline (statement gate, span canonicalisation, study extractor) is described nowhere as this section's element. One paragraph generated from the run configuration already printed.
-- **D5 Repository links.** Europe PMC is named, the export bundle is not. Name the bundle and the Europe PMC query URL per search arm.
+- **D4 Data extraction strategy.** *Partly closed by 2026-12-21 (status update).* The extraction pipeline (statement gate, span canonicalisation, study extractor) is described nowhere as this section's element. One paragraph generated from the run configuration already printed.
+- **D5 Repository links.** *Partly closed by 2026-12-21 (status update).* Europe PMC is named, the export bundle is not. Name the bundle and the Europe PMC query URL per search arm.
 - **D6 Alternatives to a literature search.** Ponder cannot run novel experiments or read unpublished data. Extend the open-access boundary statement to name those routes as not exercised.
 
 *Why it matters:* Handbook section 3 lists these five elements as the evidence collection strategy and Ponder's design is better than most method sections on D1. *Size:* small for the five together.
@@ -312,7 +379,7 @@ The strategy narrative is strong where Ponder searches (D1) and silent on the Ha
 
 **W22. Reporting and publication bias has a denominator and no assessment.** `backend/retrieval/pubmed_coverage.py` records how many records the question reaches next to how many Ponder grounded in, and `docs/PRISMA.md:141` correctly marks the item not met. Open-access reachability correlates with funder, discipline, country and era, and nothing measures the direction. *Strategy:* state the coverage fraction and the unmeasured direction of bias in every report (small); report the fraction by publication year and study system (medium).
 
-**W23. No dual independent screening or extraction.** Screening was removed by documented decision and extraction is one pass per paper. Four partial analogues exist: four-tier span verification, the entailment check, the blind stance recheck and the two non-mutating reviewers. The entailment check, scope exclusion and claim auto-merge are log-only or off until measured against human labels. A reader today reads output whose automated second readings are recorded and inert. *Why it matters:* the LLM extraction literature finds omissions to be the dominant error and contradiction handling the weakest task (Fan et al. 2026, Taffache 2026, Kokkas et al. 2026, all V abstract). *Strategy:* show per axis the share of statements human-validated and the share whose stance recheck disagreed (small); make the entailment and stance gates blocking once agreement with human labels is measured (medium); true dual extraction is large and a separate project.
+**W23. No dual independent screening or extraction.** *Partly closed by 2026-12-21 (status update).* Screening was removed by documented decision and extraction is one pass per paper. Four partial analogues exist: four-tier span verification, the entailment check, the blind stance recheck and the two non-mutating reviewers. The entailment check, scope exclusion and claim auto-merge are log-only or off until measured against human labels. A reader today reads output whose automated second readings are recorded and inert. *Why it matters:* the LLM extraction literature finds omissions to be the dominant error and contradiction handling the weakest task (Fan et al. 2026, Taffache 2026, Kokkas et al. 2026, all V abstract). *Strategy:* show per axis the share of statements human-validated and the share whose stance recheck disagreed (small); make the entailment and stance gates blocking once agreement with human labels is measured (medium); true dual extraction is large and a separate project.
 
 **W24. Source independence across linked relationships is not measured.** `n_sources` counts distinct papers and reviews are distinguished from primary research, and automatic claim merging is held off until precision is measured. Adjacent relationships in one AOP are assessed from overlapping corpora and the statement bank reuses statements across them on purpose. The replicate study showed the overlap quantity is computable (selected-span Jaccard 16 to 27 percent, source-paper overlap 53 to 80 percent between replicates), but nothing computes it between linked relationships. *Strategy:* at AOP derivation, compute the Jaccard overlap of retrieved PMCIDs for each linked pair and the count of statements shared through the bank, and publish both in the pathway synthesis, including the zero case (medium); pass bank origin and validation status into the rating context (small).
 
@@ -463,7 +530,7 @@ These items are places where Ponder's text, documents or code say something that
 
 - **Custom-method sharing switch.** Platform visibility on a hand-entered custom method may not read the sharing switch decided on 2026-12-16 (part 04, J7 and mismatch 7). Decide whether platform-visible custom methods must obey the switch, which is off by default, and if so enforce it at the read path and test it.
 - **Rated-topics helper.** It returns four keys, so consumers see four rated axes. Separating the indicator from the three Handbook axes is a precondition for several fixes.
-- **Wiki release 2.9 collections.** The wiki now has shareable, reviewable collections with a JSON endpoint. Whether a Ponder project can be expressed as a collection on submission is a design question, and a wiki collection status should be labelled as the wiki's and kept apart from Ponder's own statuses.
+- **Wiki release 2.9 collections.** *Superseded by 2026-12-21: the submission proposal is removed.* The wiki now has shareable, reviewable collections with a JSON endpoint. Whether a Ponder project can be expressed as a collection on submission is a design question, and a wiki collection status should be labelled as the wiki's and kept apart from Ponder's own statuses.
 
 ### 7.5 Limits of the evidence in this report
 

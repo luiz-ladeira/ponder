@@ -4,6 +4,9 @@ Gap report against the AOP Developers' Handbook, FAIR principles and the AOP lit
 Ponder handles well, implements, does weakly, and lacks, with a prioritised plan):
 [PONDER_vs_AOP_Handbook_FAIR_gap_report.md](PONDER_vs_AOP_Handbook_FAIR_gap_report.md)
 (PDF: [PONDER_vs_AOP_Handbook_FAIR_gap_report.pdf](PONDER_vs_AOP_Handbook_FAIR_gap_report.pdf)).
+Status update and checklist of 2026-12-21, one line per gap with status, evidence and stage of work:
+[PONDER_vs_AOP_Handbook_FAIR_gap_checklist.md](PONDER_vs_AOP_Handbook_FAIR_gap_checklist.md)
+(PDF: [PONDER_vs_AOP_Handbook_FAIR_gap_checklist.pdf](PONDER_vs_AOP_Handbook_FAIR_gap_checklist.pdf)).
 
 ## Console pages rework
 
