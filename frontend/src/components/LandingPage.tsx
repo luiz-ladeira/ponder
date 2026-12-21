@@ -184,7 +184,7 @@ export default function LandingPage({ onSignedIn }: { onSignedIn: () => void }) 
         <section className="pl-hero">
           <div className="shell pl-hero-grid">
             <div className="pl-hero-copy">
-              <p className="pl-eyebrow">AOP causality assessment</p>
+              <p className="pl-eyebrow">AOP assessment helper</p>
               <h1>Weight of evidence for every link in a pathway.</h1>
               <div className="pl-trio" aria-hidden="true">
                 <span style={{ background: '#8cba6e' }} />
@@ -201,7 +201,7 @@ export default function LandingPage({ onSignedIn }: { onSignedIn: () => void }) 
                 </p>
                 <p>
                   Every assessment follows the <strong>OECD AOP Developers’ Handbook</strong>,
-                  line by line, and Ponder delivers the evaluation report for you to use in your
+                  and Ponder delivers the evaluation report drafts for you to use in your
                   AOP projects.
                 </p>
               </div>
