@@ -159,14 +159,12 @@ def test_aop_ker_job_cancel_is_immediate_and_api_stays_responsive(world, monkeyp
     ker_id = record.ker_links[0].ker_id
     held = _Held()
 
-    def fake_run(aop_eval_id, kid, *, store, progress_cb=None, cancel_check=None,
-                 **_kw):
-        held.call()                      # the model call in flight
-        if cancel_check():               # the engine's own check before more work
-            raise JobCancelled()
-        raise AssertionError("job was not cancelled")
+    async def fake_pipeline(job_id, req):
+        # The /evaluate pipeline: the model call runs off the event loop.
+        import asyncio
+        await asyncio.to_thread(held.call)
 
-    monkeypatch.setattr(orch, "run_ker_in_aop", fake_run)
+    monkeypatch.setattr(app_mod, "_run_evaluation_job", fake_pipeline)
     t, out = _post_in_thread(
         c, f"/aop/{record.id}/ker/{ker_id}/evaluate", headers)
     job_id = _find_job(app_mod, lambda j: j.get("aop_eval_id") == record.id)

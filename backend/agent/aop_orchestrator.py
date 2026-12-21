@@ -278,24 +278,21 @@ def structural_topics(record: AopEvaluationRecord,
 KerRunner = Callable[..., EvaluationRecord]
 
 
-def run_ker_in_aop(
+def begin_ker_in_aop(
     aop_eval_id: str,
     ker_id: str,
     *,
     store,
-    runner: KerRunner | None = None,
     progress_cb: Callable[[str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
-    **runner_kwargs,
-) -> AopEvaluationRecord:
-    """Assess ONE relationship of an AOP and record the result on its link.
+):
+    """Prepare one AOP-Wiki relationship for assessment: ``(aop_store, record, link)``.
 
-    ``cancel_check`` is handed straight to the KER engine, which polls it at
-    every stage boundary and raises
-    :class:`~backend.agent.cancellation.JobCancelled`. The link is then left in
-    the ``cancelled`` state — not ``pending``, which would read as never
-    started, and not ``failed``, which would blame the tool — and no evaluation
-    is recorded for it.
+    Applies the non-adjacent policy, honours a stop that arrived while the job was
+    queued, and marks the link running. A link the policy skipped is returned
+    still ``pending``; the caller runs the engine only when the link is
+    ``running``. Shared by :func:`run_ker_in_aop` and the API route, so both
+    start a relationship the same way whichever engine then assesses it.
     """
     def _log(msg: str) -> None:
         log.info(msg)
@@ -318,39 +315,12 @@ def run_ker_in_aop(
         record.progress_log.append(
             f"KER {ker_id} skipped: non-adjacent, and the configured policy is 'skip'.")
         aop_store.save(record)
-        return record
-
-    if link.origin is AuthoredOrigin.USER:
-        raise ValueError(
-            f"Relationship {ker_id} was authored by a user and is not in the "
-            f"AOP-Wiki snapshot, so run_ker_assessment cannot resolve it. It is "
-            f"assessed through the custom-KER pipeline instead "
-            f"(see custom_ker_spec and attach_ker_evaluation).")
-
-    if runner is None:
-        from backend.agent.orchestrator import run_ker_assessment as runner
-        # Reuse the caller's store; a second one on the same files cannot
-        # attach them when PONDER_SPLIT_DB is on.
-        runner_kwargs.setdefault("store", store)
-
-    def _record_cancellation() -> None:
-        """Leave the link truthful, and distinguishable from a failure.
-
-        Nothing partial is stored: the engine raises before it persists, so the
-        link carries no evaluation id and does not count as assessed.
-        """
-        link.status = LinkStatus.CANCELLED
-        link.evaluation_id = None
-        link.error = ""
-        record.progress_log.append(
-            f"KER {ker_id} stopped at the user's request; no assessment was stored.")
-        aop_store.save(record)
-        _log(f"⛔ KER {ker_id} stopped at the user's request.")
+        return aop_store, record, link
 
     # Before anything is marked running or spent: a stop requested while the job
     # was still queued must not start the engine at all.
     if cancel_check is not None and cancel_check():
-        _record_cancellation()
+        _record_cancellation(aop_store, record, link, _log)
         raise JobCancelled()
 
     link.status = LinkStatus.RUNNING
@@ -360,12 +330,78 @@ def run_ker_in_aop(
     advice = _link_advice(record, link)
     if advice.get("crosses_levels"):
         _log(f"KER {ker_id}: {advice['note']}")
+    return aop_store, record, link
+
+
+def _record_cancellation(aop_store, record, link, _log) -> None:
+    """Leave the link truthful, and distinguishable from a failure.
+
+    Nothing partial is stored: the engine raises before it persists, so the
+    link carries no evaluation id and does not count as assessed.
+    """
+    link.status = LinkStatus.CANCELLED
+    link.evaluation_id = None
+    link.error = ""
+    record.progress_log.append(
+        f"KER {link.ker_id} stopped at the user's request; no assessment was stored.")
+    aop_store.save(record)
+    _log(f"⛔ KER {link.ker_id} stopped at the user's request.")
+
+
+def run_ker_in_aop(
+    aop_eval_id: str,
+    ker_id: str,
+    *,
+    store,
+    runner: KerRunner | None = None,
+    progress_cb: Callable[[str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    **runner_kwargs,
+) -> AopEvaluationRecord:
+    """Assess ONE relationship of an AOP with the standalone ``run_ker_assessment``.
+
+    The API does not use this: it runs the ``/evaluate`` pipeline instead (see
+    ``begin_ker_in_aop``), so an AOP relationship is assessed exactly like one
+    started from the KER panel. This remains the engine-level entry point.
+
+    ``cancel_check`` is handed straight to the KER engine, which polls it at
+    every stage boundary and raises
+    :class:`~backend.agent.cancellation.JobCancelled`. The link is then left in
+    the ``cancelled`` state — not ``pending``, which would read as never
+    started, and not ``failed``, which would blame the tool — and no evaluation
+    is recorded for it.
+    """
+    def _log(msg: str) -> None:
+        log.info(msg)
+        if progress_cb:
+            progress_cb(msg)
+
+    link0 = AopStore(store).get(aop_eval_id)
+    link0 = link0.link(ker_id) if link0 is not None else None
+    if link0 is not None and link0.origin is AuthoredOrigin.USER:
+        raise ValueError(
+            f"Relationship {ker_id} was authored by a user and is not in the "
+            f"AOP-Wiki snapshot, so run_ker_assessment cannot resolve it. It is "
+            f"assessed through the custom-KER pipeline instead "
+            f"(see custom_ker_spec and attach_ker_evaluation).")
+
+    aop_store, record, link = begin_ker_in_aop(
+        aop_eval_id, ker_id, store=store, progress_cb=progress_cb,
+        cancel_check=cancel_check)
+    if link.status is not LinkStatus.RUNNING:
+        return record
+
+    if runner is None:
+        from backend.agent.orchestrator import run_ker_assessment as runner
+        # Reuse the caller's store; a second one on the same files cannot
+        # attach them when PONDER_SPLIT_DB is on.
+        runner_kwargs.setdefault("store", store)
 
     try:
         child = runner(str(ker_id), progress_cb=progress_cb,
                        cancel_check=cancel_check, **runner_kwargs)
     except JobCancelled:
-        _record_cancellation()
+        _record_cancellation(aop_store, record, link, _log)
         raise
     except Exception as exc:
         log.exception("KER %s failed inside AOP %s", ker_id, record.aop_id)

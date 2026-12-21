@@ -554,7 +554,7 @@ def _router(store, snapshot, jobs, run_custom_ker=None):
     from backend.api.aop_routes import make_aop_router
 
     return make_aop_router(lambda: store, lambda: snapshot, jobs,
-                           run_custom_ker=run_custom_ker)
+                           run_ker=run_custom_ker)
 
 
 def _job_fn(router, name: str):
@@ -655,3 +655,4 @@ async def test_cancelling_an_authored_relationship_leaves_it_cancelled(
     assert jobs["j4"]["status"] == "cancelled"
     assert any(line.startswith("[CANCELLED]") for line in jobs["j4"]["progress"])
     assert AopStore(store).get(record.id).link(ker_id).status is LinkStatus.CANCELLED
+
