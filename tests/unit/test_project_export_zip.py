@@ -7,6 +7,7 @@ import zipfile
 from backend.models.aop import AopEvaluationRecord
 from backend.store import entities_db
 from backend.store.aop_db import AopStore
+from tests.unit.test_project_privacy import _create_authored_ke
 from tests.unit.test_project_summary import _ker, world  # noqa: F401  (fixture)
 
 
@@ -34,9 +35,36 @@ def test_zip_has_the_three_folders_and_a_readme_listing_skips(world):
     assert "AOPs/42_Liver_fibrosis/session-log.txt" in names
     assert any(n.startswith("KERs/1688_") and n.endswith("report.txt") for n in names)
     readme = z.read("README.txt").decode()
-    # The two KEs only appear as ends of the KER, so they have no report.
-    assert readme.count("no assessment of its own") == 2
-    assert "KEs/" in readme
+    # The two KEs only appear as ends of the KER: each gets a summary report
+    # and the README says so.
+    assert readme.count("summary only (no assessment of its own") == 2
+    ke_reports = [n for n in names if n.startswith("KEs/") and n.endswith("report.txt")]
+    assert len(ke_reports) == 2
+    assert "Belongs to KER(s): 1688" in z.read(ke_reports[0]).decode()
+
+
+def test_incomplete_ke_and_unassessed_items_are_exported(world):
+    from backend.models.ke import KeEvaluationRecord
+    from backend.models.xsd_types import KeyEventStructure
+    from backend.store.ke_db import KeStore
+    store = world["store"]
+    KeStore(store).save(KeEvaluationRecord(
+        id="KE-9", ke_id="77", structure=KeyEventStructure(
+            id="77", title="Partial event", short_name="PE", description="d")))
+    entities_db.add_item_to_project(store.conn, project_id=world["pid"],
+                                    kind="ke_eval", item_id="KE-9", allow_share=True)
+    authored = _create_authored_ke(world)
+    r, z = _zip(world)
+    assert r.status_code == 200
+    readme = z.read("README.txt").decode()
+    partial = [n for n in z.namelist()
+               if n.startswith("KEs/77_") and n.endswith("report.txt")]
+    assert partial and z.read(partial[0]).decode().startswith("PARTIAL RUN")
+    assert "partial run, exported as it stands" in readme
+    assert any(authored in n or "Reduced_testosterone" in n
+               for n in z.namelist() if n.endswith("report.txt"))
+    assert "Not assessed in this project" in "".join(
+        z.read(n).decode() for n in z.namelist() if n.endswith("report.txt"))
 
 
 def test_non_member_is_refused(world):

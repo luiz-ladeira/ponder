@@ -49,7 +49,7 @@ beforeEach(() => {
     if (url === '/api/projects') return Promise.resolve({ data: { projects: [PROJECT] } })
     if (url === '/api/projects/p1/members') return Promise.resolve({ data: { members: PROJECT.members } })
     if (url === '/api/projects/p1/summary') return Promise.resolve({ data: {
-      project: { start_mode: 'ker', visibility: 'private', owner_id: 'owner' }, aops: [], kes: [] } })
+      project: { visibility: 'private', owner_id: 'owner' }, aops: [], kes: [] } })
     return Promise.resolve({ data: {} })
   })
 })
@@ -75,10 +75,19 @@ describe('the project Edit button', () => {
     await u.click(await screen.findByRole('button', { name: 'Edit the project Liver' }))
     const name = await screen.findByLabelText('Name')
     await u.clear(name); await u.type(name, 'Kidney')
-    await u.selectOptions(screen.getByLabelText('Who can see it'), 'platform')
+    await u.click(screen.getByRole('radio', { name: 'Platform' }))
     await u.click(screen.getByRole('button', { name: 'Save' }))
     expect(patch).toHaveBeenCalledWith('/api/projects/p1', { name: 'Kidney', description: 'old' })
     expect(patch).toHaveBeenCalledWith('/api/projects/p1/visibility', { visibility: 'platform' })
+  })
+
+  it('shows the visibility choice with the Evidence bank notice and no Started as field', async () => {
+    const u = userEvent.setup()
+    renderAs(user('owner', 'user'))
+    await u.click(await screen.findByRole('button', { name: 'Edit the project Liver' }))
+    expect(await screen.findByRole('radio', { name: 'Private' })).toBeTruthy()
+    expect(screen.getByRole('note').textContent).toContain('Evidence bank')
+    expect(screen.queryByText(/Started as/)).toBeNull()
   })
 
   it('offers delete to an administrator only, with the rule stated', async () => {

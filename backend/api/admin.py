@@ -32,6 +32,14 @@ from backend.store import accounts as acc
 
 log = logging.getLogger("ponder.admin")
 
+#: Members a creator may add when starting a project, and the rights they may
+#: give. "full" includes administer, which stays with administrators.
+MAX_NEW_MEMBERS = 20
+CREATION_RIGHTS = (acc.READ_ONLY, acc.CURATOR)
+#: One text for every refused person, so it cannot tell a missing account from
+#: one the creator does not share a project with.
+NOT_SHARED = "Choose from people you share a project with."
+
 
 def make_admin(store, current_caller, require_admin, public_user, jobs=None):
     """Build the admin router plus the signed-in project listing."""
@@ -495,16 +503,6 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
 
     # ── projects and membership ───────────────────────────────────────────
 
-    def _start_mode(payload: dict) -> str | None:
-        from backend.store.entities_db import PROJECT_START_MODES
-        mode = payload.get("start_mode")
-        if mode in (None, ""):
-            return None
-        if mode not in PROJECT_START_MODES:
-            raise HTTPException(
-                400, f"start_mode must be one of {list(PROJECT_START_MODES)}")
-        return mode
-
     @router.post("/projects")
     async def create_project(payload: dict,
                              caller: acc.Caller = Depends(current_caller)):
@@ -514,8 +512,7 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
         owner = str(payload.get("owner_id") or caller.user_id)
         if not store.get_user(owner):
             raise HTTPException(400, "No such owner")
-        start_mode = _start_mode(payload)
-        p = store.create_project(name=name, owner_id=owner, start_mode=start_mode,
+        p = store.create_project(name=name, owner_id=owner,
                                  description=str(payload.get("description") or ""))
         acc.record_audit(store.conn, actor=caller, action="project.create",
                          subject_kind="project", subject_id=p["id"],
@@ -1067,17 +1064,82 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
     @plain.post("/projects")
     async def create_own_project(payload: dict,
                                  caller: acc.Caller = Depends(current_caller)):
-        """Any approved user starts a project and owns it (full member)."""
+        """Any approved user starts a project and owns it (full member).
+
+        Optionally sets the visibility and adds members. A creator may add only
+        people they already share a project with, at read_only or curator, so
+        this is not a way to find or reach other accounts. Everything is
+        checked before anything is written.
+        """
+        from backend.api import visibility as vis
         name = str(payload.get("name") or "").strip()
         if not name:
             raise HTTPException(400, "A project needs a name.")
+        level = str(payload.get("visibility") or vis.PRIVATE).strip().lower()
+        try:
+            vis.check_change(store.conn, caller=caller, project_ids=[],
+                             new_level=level, confirmed=True, kind="project")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        raw = payload.get("members") or []
+        if not isinstance(raw, list) or len(raw) > MAX_NEW_MEMBERS:
+            raise HTTPException(
+                400, f"Add at most {MAX_NEW_MEMBERS} members at creation.")
+        known = {p["id"]: p for p in _known_people(caller)}
+        members: dict[str, str] = {}
+        for entry in raw:
+            uid = str(entry.get("user_id") or "") if isinstance(entry, dict) else ""
+            rights = entry.get("rights") if isinstance(entry, dict) else None
+            if rights not in CREATION_RIGHTS:
+                raise HTTPException(
+                    400, "Members start as read_only or curator.")
+            if uid not in known:
+                raise HTTPException(400, NOT_SHARED)
+            members[uid] = rights
         p = store.create_project(
-            name=name, owner_id=caller.user_id, start_mode=_start_mode(payload),
+            name=name, owner_id=caller.user_id,
             description=str(payload.get("description") or "").strip())
         acc.record_audit(store.conn, actor=caller, action="project.create",
                          subject_kind="project", subject_id=p["id"],
                          field="name", after=name)
-        return {**p, "rights": acc.FULL, "is_owner": True}
+        for uid, rights in members.items():
+            store.set_membership(project_id=p["id"], user_id=uid,
+                                 rights=rights, granted_by=caller.user_id)
+            acc.record_audit(store.conn, actor=caller, action="membership.grant",
+                             subject_kind="membership",
+                             subject_id=f"{p['id']}:{uid}", field="rights",
+                             after=rights, note="at creation by owner")
+        if level != vis.PRIVATE:
+            store.conn.execute("UPDATE projects SET visibility=? WHERE id=?",
+                               [level, p["id"]])
+            acc.record_audit(store.conn, actor=caller,
+                             action="visibility.change", subject_kind="project",
+                             subject_id=p["id"], field="visibility",
+                             before=vis.PRIVATE, after=level)
+        return {**p, "rights": acc.FULL, "is_owner": True, "visibility": level,
+                "members": [{"user_id": caller.user_id, "name": caller.name,
+                             "rights": acc.FULL}]
+                + [{"user_id": u, "name": known[u]["name"], "rights": r}
+                   for u, r in members.items()]}
+
+    def _known_people(caller: acc.Caller) -> list[dict]:
+        """Approved, enabled people who hold a real membership row on a project
+        the caller is a member of. Platform-visible reading does not count."""
+        rows = store.conn.execute(
+            "SELECT DISTINCT u.id, u.name, u.affiliation FROM project_members me "
+            "JOIN project_members m ON m.project_id=me.project_id "
+            "JOIN users u ON u.id=m.user_id "
+            "WHERE me.user_id=? AND u.id<>? AND u.deleted_at IS NULL "
+            "AND NOT u.disabled AND u.role IN (?,?) ORDER BY u.name, u.id",
+            [caller.user_id, caller.user_id, *sorted(acc.APPROVED_ROLES)]
+        ).fetchall()
+        return [{"id": r[0], "name": r[1], "affiliation": r[2] or ""}
+                for r in rows]
+
+    @plain.get("/people/known")
+    async def people_known(caller: acc.Caller = Depends(current_caller)):
+        """Who the caller may add to a new project: no addresses."""
+        return {"people": _known_people(caller)}
 
     def _owned(project_id: str, caller: acc.Caller) -> str:
         """The project's owner id; 404 if absent, 403 unless caller owns it
@@ -1102,8 +1164,6 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
                 raise HTTPException(400, "A project needs a name.")
         if "description" in payload:
             changes["description"] = str(payload["description"] or "").strip()
-        if "start_mode" in payload:
-            changes["start_mode"] = _start_mode(payload)
         for field, value in changes.items():      # field names are fixed above
             before = store.conn.execute(
                 f"SELECT {field} FROM projects WHERE id=?", [project_id]).fetchone()[0]

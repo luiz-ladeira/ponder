@@ -2,7 +2,7 @@
  * Edit dialog for a project, opened from its card in the console.
  *
  * It edits what the server already lets the owner or a tool administrator
- * change: name, description, what the project started as, who may read it
+ * change: name, description, who may read it
  * (`PATCH /projects/{id}` and `/visibility`) and who owns it (`transfer-owner`).
  * A tool administrator may also delete it, through the dialog's two-step
  * remove. Membership and rights stay in the card's member table.
@@ -11,7 +11,8 @@ import axios from 'axios'
 import { useEffect, useState } from 'react'
 import { apiError, type Project } from '../session'
 import AdminEditModal from './AdminEditModal'
-import { LEVEL_LABEL, type ProjectVisibility } from './ProjectAopControls'
+import { type ProjectVisibility } from './ProjectAopControls'
+import VisibilityChoice from './VisibilityChoice'
 
 const MUTED = '#6b7178'
 const box: React.CSSProperties = {
@@ -31,27 +32,26 @@ export default function ProjectEditModal({ project, isAdmin, onClose, onChanged 
   const id = encodeURIComponent(project.id)
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description || '')
-  const [startMode, setStartMode] = useState('')
   const [visibility, setVisibility] = useState<ProjectVisibility>('private')
-  const [first, setFirst] = useState({ startMode: '', visibility: 'private' })
+  const [first, setFirst] = useState({ visibility: 'private' })
   const [newOwner, setNewOwner] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  // The list the card was drawn from does not carry these two; the summary does.
+  // The list the card was drawn from does not carry the visibility; the summary does.
   useEffect(() => {
     let live = true
     axios.get(`/api/projects/${id}/summary`).then((r) => {
       if (!live) return
       const p = r.data?.project ?? {}
-      setStartMode(p.start_mode || ''); setVisibility(p.visibility || 'private')
-      setFirst({ startMode: p.start_mode || '', visibility: p.visibility || 'private' })
+      setVisibility(p.visibility || 'private')
+      setFirst({ visibility: p.visibility || 'private' })
     }).catch(() => undefined)
     return () => { live = false }
   }, [id])
 
   const dirty = name !== project.name || description !== (project.description || '')
-    || startMode !== first.startMode || visibility !== first.visibility || !!newOwner
+    || visibility !== first.visibility || !!newOwner
   const candidates = (project.members || []).filter(
     (m) => m.rights === 'full' && m.user_id !== project.owner_id)
 
@@ -59,12 +59,8 @@ export default function ProjectEditModal({ project, isAdmin, onClose, onChanged 
     if (!name.trim()) { setError('A project needs a name.'); return }
     setSaving(true); setError('')
     try {
-      if (name !== project.name || description !== (project.description || '')
-          || startMode !== first.startMode) {
-        await axios.patch(`/api/projects/${id}`, {
-          name, description,
-          ...(startMode !== first.startMode ? { start_mode: startMode } : {}),
-        })
+      if (name !== project.name || description !== (project.description || '')) {
+        await axios.patch(`/api/projects/${id}`, { name, description })
       }
       if (visibility !== first.visibility) {
         await axios.patch(`/api/projects/${id}/visibility`, { visibility })
@@ -107,20 +103,7 @@ export default function ProjectEditModal({ project, isAdmin, onClose, onChanged 
       <label htmlFor="pe-desc" style={label}>Description</label>
       <textarea id="pe-desc" style={box} rows={3} value={description}
                 onChange={(e) => setDescription(e.target.value)} />
-      <label htmlFor="pe-start" style={label}>Started as</label>
-      <select id="pe-start" style={box} value={startMode}
-              onChange={(e) => setStartMode(e.target.value)}>
-        <option value="">Not set</option>
-        <option value="ker">KER project</option>
-        <option value="aop">AOP project</option>
-      </select>
-      <label htmlFor="pe-vis" style={label}>Who can see it</label>
-      <select id="pe-vis" style={box} value={visibility === 'public' ? 'platform' : visibility}
-              onChange={(e) => setVisibility(e.target.value as ProjectVisibility)}>
-        {(['private', 'platform'] as ProjectVisibility[]).map((l) => (
-          <option key={l} value={l}>{LEVEL_LABEL[l]}</option>
-        ))}
-      </select>
+      <VisibilityChoice idPrefix="pe" value={visibility} onChange={setVisibility} />
       <label htmlFor="pe-owner" style={label}>Transfer ownership</label>
       <select id="pe-owner" style={box} value={newOwner}
               onChange={(e) => setNewOwner(e.target.value)}>

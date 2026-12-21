@@ -34,7 +34,6 @@ import PaperDesignReview from './PaperDesignReview'
 import ClaimReviewQueue from './ClaimReviewQueue'
 import StatementsDatabasePanel from './StatementsDatabasePanel'
 import UserEditDrawer from './UserEditDrawer'
-import EvidenceBankNotice from './EvidenceBankNotice'
 import ProjectExportButton from './ProjectExportButton'
 import ProjectEditModal from './ProjectEditModal'
 
@@ -64,7 +63,7 @@ export const SCROLL_CUE: React.CSSProperties = {
     + 'linear-gradient(to left, rgba(31,35,40,.18), rgba(31,35,40,0)) 100% 0 / 10px 100% no-repeat scroll',
 }
 
-const RIGHTS: { value: Rights; label: string; hint: string }[] = [
+export const RIGHTS: { value: Rights; label: string; hint: string }[] = [
   { value: 'full', label: 'Full access', hint: 'Run, re-run, override, export' },
   { value: 'curator', label: 'Curator', hint: 'Accept and reject evidence only' },
   { value: 'read_only', label: 'Read only', hint: 'Read and export, change nothing' },
@@ -555,12 +554,9 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act, meId, onR
                     `/api/admin/projects/${p.id}/members`, { user_id: uid, rights }))} />
               ) : mayAdminister(p) ? (
                 <p style={{ fontSize: 12, color: MUTED, lineHeight: 1.6, margin: '10px 0 0' }}>
-                  Access to a project is granted by an administrator of the
-                  installation. The grant-by-address control that stood here asked
-                  the server whether an address had an account, which answered a
-                  question about the installation to anyone who could create a
-                  project. Somebody who needs access to this project asks for it
-                  from their own console, and an administrator decides.
+                  You can add people you already share a project with when you create
+                  a project. An administrator adds anyone else; somebody who needs
+                  access asks for it from their own console.
                 </p>
               ) : null}
             </div>
@@ -592,9 +588,6 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act, meId, onR
         <button style={primaryBtn} onClick={() => navigate('project', ['new'])}>
           New project
         </button>
-        <div style={{ marginTop: 12 }}>
-          <EvidenceBankNotice />
-        </div>
       </div>
       {!isAdmin && (
         <div style={{ marginTop: 20 }}>

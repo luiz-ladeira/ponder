@@ -1,68 +1,49 @@
 /**
- * NP-04 — what is never private, said where the decision is made.
+ * NP-04: what is never private, said where the decision is made.
  *
- * Phase 2 settled the behaviour: every grounded statement and its validation
- * records enter the shared bank and are readable by every approved user,
- * whatever the visibility of the project they came from. Phase 2 also left
- * the telling to the interface, which is this file.
+ * Every grounded statement and its validation records enter the shared bank
+ * and are readable by every approved user, whatever the visibility of the
+ * project they came from. The second paragraph is the one a shorter notice
+ * would drop. What is disclosed is which papers were read and which
+ * mechanisms were looked at, the shape of the work as well as its output.
+ * Somebody deciding whether to mark a project private is deciding about that
+ * and has to be told before they choose.
  *
- * The second sentence is the one that matters and the one a shorter notice
- * would drop. A reader who is told "statements are shared" hears something
- * about sentences. What is actually disclosed is which papers were read and
- * which mechanisms were looked at — the shape of the work, not only its
- * output. Somebody deciding whether to mark a project private is deciding
- * about that, and has to be told so before they choose, not after.
- *
- * One component, used in every place the decision appears, so the three
- * places cannot come to say three different things:
- *
- *   - the project-creation form;
- *   - the visibility control on a project and on each component (NU-10,
- *     which is not built yet — the component is exported ready for it);
- *   - the privacy notice (NS-12), which is a document and names the bank in
- *     its own words.
+ * One component, so the places that show it cannot come to say different
+ * things. It appears inside VisibilityChoice, which the new-project form and
+ * the project edit dialog both use. The privacy notice (NS-12) is a document
+ * and names the bank in its own words.
  */
 
 const MUTED = '#6b7178'
 
 export const EVIDENCE_BANK_NOTICE_TESTID = 'evidence-bank-notice'
 
-/**
- * The sentences themselves, exported so a test can assert that the notice in
- * one place is the notice in the other and not a paraphrase of it.
- */
+/** The sentences, exported so a test can assert the notice is this text and not a paraphrase. */
 export const EVIDENCE_BANK_NOTICE = {
-  heading: 'What stays shared, whatever you choose here',
-  shared: 'Statements extracted and validated in this project become shared evidence, '
-    + 'visible to all users under Evidence.',
-  consequence: 'The papers a private project reads and the mechanisms it looks at therefore '
-    + 'become visible through Evidence, together with the verbatim quote and its '
-    + 'identifier. The names of the project, of the assessment and of anything authored '
-    + 'inside it are not.',
+  heading: 'What stays shared with either choice',
+  shared: 'Statements extracted and validated in this project are added to the Evidence bank. '
+    + 'Every approved user can read them.',
+  consequence: 'The bank shows each statement with its verbatim quote and the identifier of '
+    + 'its paper. A private project therefore still discloses which papers it read and which '
+    + 'mechanisms it looked at. It never discloses the name of the project, the name of an '
+    + 'assessment, or anything authored inside the project.',
 } as const
 
-export default function EvidenceBankNotice({ compact = false }: {
-  /** One paragraph instead of two, for a control with little room. */
-  compact?: boolean
-}) {
+export default function EvidenceBankNotice() {
   return (
-    <aside
+    <div
+      role="note"
       data-testid={EVIDENCE_BANK_NOTICE_TESTID}
       style={{
         border: '1px solid #e4e5e0', borderLeft: '3px solid #3f464c', borderRadius: 8,
-        background: '#fcfcfb', padding: compact ? '8px 11px' : '11px 13px',
+        background: '#fcfcfb', padding: '11px 13px',
         fontSize: 12, color: '#3f464c', lineHeight: 1.6, maxWidth: 620,
       }}
     >
-      {!compact && (
-        <div style={{ fontWeight: 650, marginBottom: 5 }}>
-          {EVIDENCE_BANK_NOTICE.heading}
-        </div>
-      )}
+      <div style={{ fontWeight: 650, marginBottom: 5 }}>{EVIDENCE_BANK_NOTICE.heading}</div>
       <p style={{ margin: 0 }}>{EVIDENCE_BANK_NOTICE.shared}</p>
-      <p style={{ margin: '6px 0 0', color: MUTED }}>
-        {EVIDENCE_BANK_NOTICE.consequence}
-      </p>
-    </aside>
+      <p style={{ margin: '6px 0 0', color: MUTED }}>{EVIDENCE_BANK_NOTICE.consequence}</p>
+    </div>
   )
 }

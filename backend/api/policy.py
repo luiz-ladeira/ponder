@@ -286,6 +286,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/projects"): "approved",
     # The rule itself, so the interface offers only what the server allows.
     ("GET", "/capabilities"): "approved",
+    # People the caller shares a project with, for the new-project form.
+    ("GET", "/people/known"): "approved",
     ("GET", "/admin/rights"): "admin",
     ("PUT", "/admin/rights"): "admin",
     # Who shares this project. Any member may see it; the middleware resolves

@@ -27,7 +27,7 @@ const session = {
 } as unknown as SessionState
 
 const summary = {
-  project: { id: 'p1', public_id: 'PJ1', name: 'Liver study', description: '', start_mode: null,
+  project: { id: 'p1', public_id: 'PJ1', name: 'Liver study', description: '',
     visibility: 'private', owner_id: 'me' },
   rights: 'full', is_owner: true, capabilities: ['read', 'assess'], aops: [], kers: [], kes: [],
 }

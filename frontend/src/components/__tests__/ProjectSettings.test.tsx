@@ -11,7 +11,7 @@ vi.mock('axios', () => {
 })
 
 import axios from 'axios'
-import ProjectSettings, { startModeOf } from '../ProjectSettings'
+import ProjectSettings from '../ProjectSettings'
 
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
 const post = axios.post as unknown as ReturnType<typeof vi.fn>
@@ -19,24 +19,63 @@ const patch = axios.patch as unknown as ReturnType<typeof vi.fn>
 
 beforeEach(() => { get.mockReset(); post.mockReset(); patch.mockReset() })
 
+const PEOPLE = { data: { people: [
+  { id: 'u2', name: 'Ada', affiliation: 'Lab A' },
+  { id: 'u3', name: 'Bo', affiliation: '' }] } }
+
 describe('new project', () => {
-  it('posts the form and reports the new id', async () => {
+  beforeEach(() => { get.mockResolvedValue(PEOPLE) })
+
+  it('posts the form with its visibility and reports the new id', async () => {
     post.mockResolvedValue({ data: { id: 'p9' } })
     const onDone = vi.fn()
     render(<ProjectSettings isAdmin={false} onDone={onDone} onCancel={() => undefined} />)
     expect((screen.getByRole('button', { name: 'Create project' }) as HTMLButtonElement).disabled).toBe(true)
     await userEvent.type(screen.getByLabelText('Name'), '  Liver  ')
-    await userEvent.click(screen.getByRole('checkbox', { name: /KER project/ }))
+    expect((screen.getByRole('radio', { name: 'Private' }) as HTMLInputElement).checked).toBe(true)
+    await userEvent.click(screen.getByRole('radio', { name: 'Platform' }))
     await userEvent.click(screen.getByRole('button', { name: 'Create project' }))
     expect(post).toHaveBeenCalledWith('/api/projects',
-      { name: 'Liver', description: '', start_mode: 'ker' })
+      { name: 'Liver', description: '', visibility: 'platform' })
     expect(onDone).toHaveBeenCalledWith('p9')
   })
 
-  it('has two non-exclusive cards that map to one start mode', () => {
-    expect(startModeOf(new Set(['ker', 'aop']))).toBeUndefined()
-    expect(startModeOf(new Set(['aop']))).toBe('aop')
-    expect(startModeOf(new Set())).toBeUndefined()
+  it('adds, changes and removes member rows, one row per person', async () => {
+    post.mockResolvedValue({ data: { id: 'p9' } })
+    render(<ProjectSettings isAdmin={false} onDone={() => undefined} onCancel={() => undefined} />)
+    await userEvent.type(screen.getByLabelText('Name'), 'Liver')
+    const add = await screen.findByRole('button', { name: 'Add member' }) as HTMLButtonElement
+    await userEvent.click(add)
+    await userEvent.click(add)
+    expect(add.disabled).toBe(true)
+    const first = screen.getByLabelText('Member 1') as HTMLSelectElement
+    expect(first.value).toBe('u2')
+    expect((screen.getByLabelText('Member 2') as HTMLSelectElement).value).toBe('u3')
+    // A person already in a row is not offered in the other.
+    expect(Array.from((screen.getByLabelText('Member 2') as HTMLSelectElement).options)
+      .map((o) => o.value)).toEqual(['u3'])
+    await userEvent.selectOptions(screen.getByLabelText('Rights of member 2'), 'read_only')
+    await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+    expect(screen.queryByLabelText('Member 2')).toBeNull()
+    expect(add.disabled).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Create project' }))
+    expect(post).toHaveBeenCalledWith('/api/projects', { name: 'Liver', description: '',
+      visibility: 'private', members: [{ user_id: 'u3', rights: 'read_only' }] })
+  })
+
+  it('says so, with no Add button, when the user shares a project with nobody', async () => {
+    get.mockResolvedValue({ data: { people: [] } })
+    render(<ProjectSettings isAdmin={false} onDone={() => undefined} onCancel={() => undefined} />)
+    expect(await screen.findByText(/You do not share a project with anyone yet/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add member' })).toBeNull()
+  })
+
+  it('shows the Evidence bank notice and no Start as cards', async () => {
+    render(<ProjectSettings isAdmin={false} onDone={() => undefined} onCancel={() => undefined} />)
+    expect(screen.getByRole('note').textContent).toContain('Evidence bank')
+    expect(screen.queryByText(/Start as/)).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    await screen.findByRole('button', { name: 'Add member' })
   })
 
   it('shows the server error', async () => {
@@ -50,7 +89,7 @@ describe('new project', () => {
 
 describe('edit and transfer', () => {
   const summary = (is_owner: boolean) => ({ data: { is_owner, project: {
-    name: 'Old', description: 'd', start_mode: 'aop', owner_id: 'u1' } } })
+    name: 'Old', description: 'd', owner_id: 'u1' } } })
   const members = { data: { members: [
     { user_id: 'u1', name: 'Owner', rights: 'full' },
     { user_id: 'u2', name: 'Second', rights: 'full' },
@@ -66,7 +105,7 @@ describe('edit and transfer', () => {
     await userEvent.clear(name); await userEvent.type(name, 'New')
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     expect(patch).toHaveBeenCalledWith('/api/projects/p1',
-      { name: 'New', description: 'd', start_mode: 'aop' })
+      { name: 'New', description: 'd' })
     const options = screen.getAllByRole('option').map((o) => o.textContent)
     expect(options).toContain('Second')
     expect(options).not.toContain('Owner')

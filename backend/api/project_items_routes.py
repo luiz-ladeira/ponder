@@ -271,7 +271,7 @@ def make_project_items_router(get_store: Callable[[], object],
         store = _store()
         c = store.conn
         project = c.execute(
-            "SELECT public_id, name, description, start_mode, owner_id, "
+            "SELECT public_id, name, description, owner_id, "
             "visibility FROM projects WHERE id=?", [project_id]).fetchone()
         if not project:
             raise HTTPException(404, "Not found")
@@ -288,7 +288,7 @@ def make_project_items_router(get_store: Callable[[], object],
         else:
             caps = {"read", "export"}      # visibility never grants writing
         from backend.api.visibility import sharing_enabled
-        plevel = project[5] if (sharing_enabled() and project[5] in (
+        plevel = project[4] if (sharing_enabled() and project[4] in (
             "private", "platform", "public")) else "private"
 
         def row(kind, item_id, ponder_id, title, own, *, rating=None,
@@ -424,10 +424,10 @@ def make_project_items_router(get_store: Callable[[], object],
         return {
             "project": {"id": project_id, "public_id": project[0] or "",
                         "name": project[1], "description": project[2] or "",
-                        "start_mode": project[3], "visibility": plevel,
-                        "owner_id": project[4] if member else None},
+                        "visibility": plevel,
+                        "owner_id": project[3] if member else None},
             "rights": rights if member else None,
-            "is_owner": member and project[4] == caller.user_id,
+            "is_owner": member and project[3] == caller.user_id,
             "capabilities": sorted(caps),
             "sharing_enabled": sharing_enabled(),   # QL-1: the UI hides sharing controls
             "aops": aops, "kers": list(kers.values()),
@@ -474,6 +474,20 @@ def make_project_items_router(get_store: Callable[[], object],
                 skipped.append(f"{folder}/report.pdf: no PDF engine on this server; "
                                "report.html is included to print to PDF.")
 
+        def summary_only(zf, folder: str, label: str, row: dict, why: str) -> None:
+            """A short report from the summary row, for an item with no stored
+            assessment, so nothing in the project is silently left out."""
+            lines = [f"{label} {row['ponder_id']}: {row['title']}",
+                     f"Not assessed in this project: {why}."]
+            if label == "KE":
+                kers = [k["ker_id"] for k in row.get("from_kers", [])]
+                lines.append("Belongs to KER(s): " + (", ".join(kers) or "none"))
+            else:
+                lines.append(f"Upstream KE: {row.get('upstream_ke') or 'unknown'}")
+                lines.append(f"Downstream KE: {row.get('downstream_ke') or 'unknown'}")
+            add(zf, folder, "report.txt", "\n".join(lines) + "\n")
+            skipped.append(f"{folder}: summary only ({why}).")
+
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             for row in data["aops"]:
                 folder = f"AOPs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
@@ -489,7 +503,7 @@ def make_project_items_router(get_store: Callable[[], object],
                 folder = f"KERs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
                 record = store.get_evaluation(row["id"])
                 if record is None:
-                    skipped.append(f"{folder}: not assessed yet, so it has no report.")
+                    summary_only(zf, folder, "KER", row, "not assessed yet")
                     continue
                 if ker_html:
                     add_pdf(zf, folder, ker_html(record))
@@ -498,22 +512,24 @@ def make_project_items_router(get_store: Callable[[], object],
                 folder = f"KEs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
                 record = KeStore(store).get(row["id"])
                 if record is None:
-                    skipped.append(f"{folder}: no assessment of its own (it only appears "
-                                   "in a KER or an AOP), so it has no report.")
+                    summary_only(zf, folder, "KE", row,
+                                 "no assessment of its own, it only appears in a KER")
                     continue
+                report = render_ke_report(record)
                 complete, why = record.is_complete()
                 if not complete:
-                    skipped.append(f"{folder}: partial run, not exported ({why}).")
-                    continue
+                    note = f"PARTIAL RUN: the assessment is incomplete ({why})."
+                    report = f"{note}\n\n{report}"
+                    skipped.append(f"{folder}: partial run, exported as it stands ({why}).")
                 add_pdf(zf, folder, build_ke_page_html(record))
-                add(zf, folder, "report.txt", render_ke_report(record))
+                add(zf, folder, "report.txt", report)
                 add(zf, folder, "session-log.txt", render_progress_log(
                     "Key event", f"KE {record.ke_id}: {record.structure.title}", record))
             readme = [f"Ponder project export: {data['project']['name']}",
                       f"{len(data['aops'])} AOP(s), {len(data['kers'])} KER(s), "
                       f"{len(data['kes'])} KE(s) in the project.", "",
                       "Included files:"] + [f"  {n}" for n in listed]
-            readme += ["", "Not included or changed:"] + (
+            readme += ["", "Summary only, partial or changed:"] + (
                 [f"  {n}" for n in skipped] or ["  nothing"])
             zf.writestr("README.txt", "\n".join(readme) + "\n")
         name = _safe(data["project"]["public_id"] or data["project"]["name"])

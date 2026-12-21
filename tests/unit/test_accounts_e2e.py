@@ -591,27 +591,24 @@ def test_an_approved_user_creates_and_owns_a_project(client):
     admin = _admin(client)
     uid, user = _make_user(client, admin, "founder@x.org", "Founder")
     assert client.post("/projects", headers=user, json={}).status_code == 400
-    assert client.post("/projects", headers=user, json={
-        "name": "Mine", "start_mode": "nope"}).status_code == 400
+    # A client that still sends the retired start_mode is not refused.
     r = client.post("/projects", headers=user, json={
         "name": " Mine ", "description": "d", "start_mode": "ker"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["owner_id"] == uid and body["name"] == "Mine"
-    assert body["start_mode"] == "ker" and body["is_owner"] is True
+    assert "start_mode" not in body and body["is_owner"] is True
     mine = {p["id"]: p for p in client.get(
         "/projects", headers=user).json()["projects"]}[body["id"]]
     assert mine["rights"] == acc.FULL and mine["is_owner"] is True
-    assert mine["start_mode"] == "ker" and mine["owner_id"] == uid
+    assert "start_mode" not in mine and mine["owner_id"] == uid
     audit = client.get("/admin/audit", headers=admin).json()["entries"]
     assert any(e["action"] == "project.create" and e["subject_id"] == body["id"]
                for e in audit)
-    # The administrator's route still works, with start_mode too.
+    # The administrator's route still works.
     created = client.post("/admin/projects", headers=admin,
-                          json={"name": "Mine", "owner_id": uid,
-                                "start_mode": "aop"})
+                          json={"name": "Mine", "owner_id": uid})
     assert created.status_code == 200, created.text
-    assert created.json()["start_mode"] == "aop"
 
 
 def test_only_the_owner_edits_or_transfers_a_project(client):
@@ -632,15 +629,12 @@ def test_only_the_owner_edits_or_transfers_a_project(client):
                            json={"user_id": full_id}).status_code == code
 
     r = client.patch(f"/projects/{pid}", headers=owner, json={
-        "name": "Renamed", "description": "new", "start_mode": "aop"})
+        "name": "Renamed", "description": "new"})
     assert r.status_code == 200, r.text
     row = client.get("/projects", headers=owner).json()["projects"][0]
-    assert (row["name"], row["description"], row["start_mode"]) == (
-        "Renamed", "new", "aop")
+    assert (row["name"], row["description"]) == ("Renamed", "new")
     assert client.patch(f"/projects/{pid}", headers=owner,
                         json={"name": " "}).status_code == 400
-    assert client.patch(f"/projects/{pid}", headers=owner,
-                        json={"start_mode": "x"}).status_code == 400
 
     # The target must be an existing FULL member.
     for target in (_ro_id, _sid, "nobody"):

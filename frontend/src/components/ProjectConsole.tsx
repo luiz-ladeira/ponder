@@ -41,7 +41,7 @@ export interface SummaryRow {
 
 export interface Summary {
   project: { id: string; public_id: string; name: string; description: string;
-             start_mode: string | null; visibility: ProjectVisibility; owner_id: string | null }
+             visibility: ProjectVisibility; owner_id: string | null }
   rights: string | null
   is_owner: boolean
   capabilities: string[]
@@ -318,7 +318,6 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
           {project.public_id && <span style={{ ...chip, ...mono }}>{project.public_id}</span>}
           {data.is_owner && <span style={chip}>You own this project</span>}
           {data.rights && <span style={chip}>Your role: {data.rights.replace('_', ' ')}</span>}
-          {project.start_mode && <span style={chip}>Started as {project.start_mode.toUpperCase()} project</span>}
           <VisibilityBadge level={project.visibility} />
         </div>
         <p style={{ fontSize: 13, color: MUTED, margin: '10px 0 0' }}>

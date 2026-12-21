@@ -27,7 +27,7 @@ function row(over: Partial<SummaryRow>): SummaryRow {
 
 function summary(over: Partial<Summary> = {}): Summary {
   return {
-    project: { id: 'p1', public_id: 'PJ0001', name: 'Liver study', description: '', start_mode: 'ker',
+    project: { id: 'p1', public_id: 'PJ0001', name: 'Liver study', description: '',
       visibility: 'private', owner_id: 'u1' },
     rights: 'full', is_owner: true, capabilities: ['read', 'export', 'validate', 'assess', 'administer'],
     aops: [row({ id: 'aop-e1', ponder_id: '150', title: 'Steatosis AOP', rating: 'High',
@@ -150,7 +150,7 @@ describe('the project console page', () => {
     expect(screen.getByText('PJ0001')).toBeTruthy()
     expect(screen.getByText('You own this project')).toBeTruthy()
     expect(screen.getByText('Your role: full')).toBeTruthy()
-    expect(screen.getByText('Started as KER project')).toBeTruthy()
+    expect(screen.queryByText(/Started as/)).toBeNull()
     expect(screen.getAllByTestId('visibility-badge')[0].getAttribute('data-level')).toBe('private')
     expect(screen.queryByTestId('demo-banner')).toBeNull()
   })

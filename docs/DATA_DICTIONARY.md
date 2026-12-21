@@ -800,7 +800,7 @@ Accounts, sessions, projects, memberships, rights and the admin audit. Personal 
 | `owner_id` | VARCHAR | The user who owns the project. |
 | `created_at` | TIMESTAMP WITH TIME ZONE | When the project was created. |
 | `visibility` | VARCHAR | Privacy level of the project, which its contents inherit (NP-01, NP-02). |
-| `start_mode` | VARCHAR | How the project was started, aop or ker; informational, NULL when not said. |
+| `start_mode` | VARCHAR | Retired and unused; kept only so older databases keep their shape. |
 
 ### `rights_capabilities`
 

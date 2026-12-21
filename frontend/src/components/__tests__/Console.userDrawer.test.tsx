@@ -27,7 +27,7 @@ vi.mock('axios', () => {
 
 import axios from 'axios'
 import Console from '../Console'
-import { EVIDENCE_BANK_NOTICE, EVIDENCE_BANK_NOTICE_TESTID } from '../EvidenceBankNotice'
+import { EVIDENCE_BANK_NOTICE_TESTID } from '../EvidenceBankNotice'
 import type { SessionState, User } from '../../session'
 
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
@@ -129,27 +129,10 @@ describe('editing an account is a place', () => {
 })
 
 describe('NP-04, what is never private', () => {
-  it('stands beside the project-creation form', async () => {
+  it('no longer stands at the foot of the Projects tab', async () => {
     renderConsole()
-    const notice = await screen.findByTestId(EVIDENCE_BANK_NOTICE_TESTID)
-    expect(notice.textContent).toContain(EVIDENCE_BANK_NOTICE.shared)
-  })
-
-  it('says which papers and mechanisms become visible, not only which statements', async () => {
-    renderConsole()
-    const notice = await screen.findByTestId(EVIDENCE_BANK_NOTICE_TESTID)
-    expect(notice.textContent).toContain('papers a private project reads')
-    expect(notice.textContent).toContain('under Evidence')
-  })
-
-  it('is shown to a user who cannot create a project either', async () => {
-    get.mockImplementation((url: string) => {
-      if (url === '/api/projects') return Promise.resolve({ data: { projects: [] } })
-      if (url === '/api/evaluations') return Promise.resolve({ data: [] })
-      return Promise.resolve({ data: {} })
-    })
-    renderConsole(MEMBER)
-    expect(await screen.findByTestId(EVIDENCE_BANK_NOTICE_TESTID)).toBeDefined()
+    await screen.findByRole('button', { name: 'New project' })
+    expect(screen.queryByTestId(EVIDENCE_BANK_NOTICE_TESTID)).toBeNull()
   })
 })
 

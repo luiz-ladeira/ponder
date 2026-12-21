@@ -2,38 +2,29 @@
  * Project settings: the new-project form (any approved user) and, for the
  * owner or a tool administrator, the same form to edit it and hand it over.
  *
- * "Start as" is a starting point, not a lock: both cards may be on, and the
- * other kind of work can always be added later. One card sets `start_mode`
- * to that kind; both or neither leaves it unsaid, because the column holds a
- * single value.
+ * The new-project form also sets who can see the project and who its first
+ * members are. Members come from the people the creator already shares a
+ * project with (`GET /api/people/known`); anyone else is added by an
+ * administrator.
  */
 import BackLabel from './BackLabel'
 import axios from 'axios'
 import { useEffect, useState } from 'react'
 import { apiError } from '../session'
-import { Card, Heading, MUTED, btn, primaryBtn } from './Console'
-import EvidenceBankNotice from './EvidenceBankNotice'
+import { Card, Heading, MUTED, RIGHTS, btn, primaryBtn } from './Console'
+import { type ProjectVisibility } from './ProjectAopControls'
+import VisibilityChoice from './VisibilityChoice'
 
 const RULE = '#c9ccc6'
 const input: React.CSSProperties = { display: 'block', width: '100%', boxSizing: 'border-box',
   fontSize: 13, padding: '8px 10px', borderRadius: 8, border: `1px solid ${RULE}`, margin: '4px 0 14px' }
 const label: React.CSSProperties = { fontWeight: 600, fontSize: 12.5, color: MUTED }
-
-const CARDS = [
-  { key: 'ker', title: 'KER project',
-    text: 'Assess single key event relationships against the literature.' },
-  { key: 'aop', title: 'AOP project',
-    text: 'Assemble and assess a whole adverse outcome pathway.' },
-] as const
-
-type Mode = 'ker' | 'aop'
-
-/** The `start_mode` the two cards stand for, or undefined when unsaid. */
-export function startModeOf(picked: Set<Mode>): Mode | undefined {
-  return picked.size === 1 ? [...picked][0] : undefined
-}
+const MAX_MEMBERS = 20
+const MEMBER_RIGHTS = RIGHTS.filter((r) => r.value !== 'full')
 
 interface Member { user_id: string; name: string; rights: string }
+interface Person { id: string; name: string; affiliation?: string }
+interface NewMember { user_id: string; rights: string }
 
 export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }: {
   /** Set to edit that project; absent to create a new one. */
@@ -46,7 +37,10 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
   const editing = !!projectId
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [picked, setPicked] = useState<Set<Mode>>(new Set())
+  const [visibility, setVisibility] = useState<ProjectVisibility>('private')
+  const [people, setPeople] = useState<Person[]>([])
+  const [peopleLoaded, setPeopleLoaded] = useState(editing)
+  const [picked, setPicked] = useState<NewMember[]>([])
   const [allowed, setAllowed] = useState(!editing)
   const [loaded, setLoaded] = useState(!editing)
   const [members, setMembers] = useState<Member[]>([])
@@ -56,13 +50,22 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
+    if (projectId) return
+    let live = true
+    axios.get('/api/people/known')
+      .then((r) => { if (live) setPeople(r.data?.people ?? []) })
+      .catch(() => undefined)
+      .finally(() => { if (live) setPeopleLoaded(true) })
+    return () => { live = false }
+  }, [projectId])
+
+  useEffect(() => {
     if (!projectId) return
     let live = true
     axios.get(`/api/projects/${encodeURIComponent(projectId)}/summary`).then((r) => {
       if (!live) return
       const p = r.data?.project ?? {}
       setName(p.name ?? ''); setDescription(p.description ?? '')
-      setPicked(new Set(p.start_mode ? [p.start_mode as Mode] : []))
       setOwnerId(p.owner_id ?? '')
       setAllowed(!!r.data?.is_owner || isAdmin)
       setLoaded(true)
@@ -73,25 +76,21 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
     return () => { live = false }
   }, [projectId, isAdmin])
 
-  const toggle = (k: Mode) => setPicked((s) => {
-    const next = new Set(s)
-    if (next.has(k)) next.delete(k); else next.add(k)
-    return next
-  })
-
   async function run(fn: () => Promise<string>) {
     setBusy(true); setError('')
     try { onDone(await fn()) } catch (e) { setError(apiError(e)) } finally { setBusy(false) }
   }
 
   const save = () => run(async () => {
-    const body = { name: name.trim(), description: description.trim(),
-                   ...(startModeOf(picked) ? { start_mode: startModeOf(picked) } : {}) }
+    const body = { name: name.trim(), description: description.trim() }
     if (projectId) {
       await axios.patch(`/api/projects/${encodeURIComponent(projectId)}`, body)
       return projectId
     }
-    const r = await axios.post('/api/projects', body)
+    const r = await axios.post('/api/projects', {
+      ...body, visibility,
+      ...(picked.length ? { members: picked } : {}),
+    })
     return String(r.data?.id)
   })
 
@@ -100,6 +99,11 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
       { user_id: newOwner })
     return projectId!
   })
+
+  const unused = people.filter((p) => !picked.some((m) => m.user_id === p.id))
+  const addMember = () => setPicked([...picked, { user_id: unused[0].id, rights: 'curator' }])
+  const changeMember = (i: number, change: Partial<NewMember>) =>
+    setPicked(picked.map((m, j) => (j === i ? { ...m, ...change } : m)))
 
   const crumb = (
     <button onClick={onCancel} style={{ ...btn, marginBottom: 14 }}>
@@ -137,24 +141,48 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
         <textarea id="ps-desc" value={description} rows={3}
           onChange={(e) => setDescription(e.target.value)} style={input} />
 
-        <fieldset style={{ border: 'none', padding: 0, margin: '0 0 8px' }}>
-          <legend style={label}>Start as</legend>
-          <div style={{ display: 'flex', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
-            {CARDS.map((c) => (
-              <label key={c.key} style={{ flex: '1 1 220px', borderRadius: 10, padding: 12,
-                cursor: 'pointer', fontSize: 13,
-                border: `1px solid ${picked.has(c.key) ? '#3f464c' : RULE}` }}>
-                <input type="checkbox" checked={picked.has(c.key)}
-                  onChange={() => toggle(c.key)} /> <strong>{c.title}</strong>
-                <div style={{ color: MUTED, marginTop: 4 }}>{c.text}</div>
-              </label>
-            ))}
-          </div>
-          <p style={{ fontSize: 12.5, color: MUTED }}>
-            This is only a starting point. You can add the other kind of work to the
-            project later.
-          </p>
-        </fieldset>
+        {!editing && (
+          <>
+            <VisibilityChoice idPrefix="ps" value={visibility} onChange={setVisibility} />
+            <div style={{ ...label, margin: '16px 0 2px' }}>Members</div>
+            <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 8px' }}>
+              You are added as owner. Add others now or change members later.
+            </p>
+            {peopleLoaded && people.length === 0 ? (
+              <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 14px' }}>
+                You do not share a project with anyone yet. An administrator can add people
+                to the project, or others can ask for access from the project page.
+              </p>
+            ) : (
+              <>
+                {picked.map((m, i) => (
+                  <div key={m.user_id} style={{ display: 'flex', gap: 8, margin: '0 0 8px',
+                    flexWrap: 'wrap' }}>
+                    <select aria-label={`Member ${i + 1}`} value={m.user_id}
+                      onChange={(e) => changeMember(i, { user_id: e.target.value })}>
+                      {people.filter((p) => p.id === m.user_id
+                        || !picked.some((o) => o.user_id === p.id)).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}{p.affiliation ? `, ${p.affiliation}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <select aria-label={`Rights of member ${i + 1}`} value={m.rights}
+                      onChange={(e) => changeMember(i, { rights: e.target.value })}>
+                      {MEMBER_RIGHTS.map((r) => (
+                        <option key={r.value} value={r.value}>{r.label} ({r.hint.toLowerCase()})</option>
+                      ))}
+                    </select>
+                    <button style={btn}
+                      onClick={() => setPicked(picked.filter((_, j) => j !== i))}>Remove</button>
+                  </div>
+                ))}
+                <button style={{ ...btn, margin: '0 0 14px' }} onClick={addMember}
+                  disabled={!unused.length || picked.length >= MAX_MEMBERS}>Add member</button>
+              </>
+            )}
+          </>
+        )}
 
         <div style={{ display: 'flex', gap: 8 }}>
           <button style={{ ...primaryBtn, ...(busy || !name.trim() ? { opacity: 0.5 } : {}) }}
@@ -163,7 +191,6 @@ export default function ProjectSettings({ projectId, isAdmin, onDone, onCancel }
           </button>
           <button style={btn} onClick={onCancel}>Cancel</button>
         </div>
-        {!editing && <div style={{ marginTop: 14 }}><EvidenceBankNotice /></div>}
       </Card>
 
       {editing && (

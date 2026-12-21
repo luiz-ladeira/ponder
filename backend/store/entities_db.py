@@ -160,11 +160,8 @@ _register_global_migrations()
 
 
 def _m033_project_start_mode(conn) -> None:
-    """projects.start_mode: how the project was started (aop | ker), or NULL.
-
-    Informational only, so nothing depends on it; the values are checked by the
-    API (``PROJECT_START_MODES``) because DuckDB cannot add a CHECK to a column
-    after the table exists. Owning file: users (where ``projects`` lives).
+    """projects.start_mode: retired. The column stays (no drop migration) but
+    nothing writes or reads it. Owning file: users (where ``projects`` lives).
     """
     conn.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS start_mode VARCHAR")
 
@@ -196,9 +193,6 @@ def _m034_component_visibility(conn) -> None:
 register_migration(34, "ke_evaluations and authored_entities visibility "
                    "(project console)", _m034_component_visibility,
                    dbs=("assessments",))
-
-#: The values ``projects.start_mode`` may hold. NULL means not said.
-PROJECT_START_MODES = ("aop", "ker")
 
 
 # ── reading and writing the join table ───────────────────────────────────────
