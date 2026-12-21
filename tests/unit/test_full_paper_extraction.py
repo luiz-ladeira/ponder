@@ -499,7 +499,7 @@ def test_applicability_scan_renders_whole_paragraphs_not_the_ranked_quote():
     # truncated "van der Berg" to "van".
     (["van der Berg AB", "Doe A"], "van der Berg et al., 2024"),
     (["John Smith"], "Smith, 2024"),                      # "Given Surname" form
-    ([], "PMC1, 2024"),
+    ([], "PMC1 (record not retrieved)"),
 ])
 def test_citation_surname_handling(authors, expected):
     from backend.assessment.topic_engine import _format_passages

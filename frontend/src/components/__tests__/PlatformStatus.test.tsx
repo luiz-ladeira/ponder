@@ -37,6 +37,25 @@ describe('PlatformStatus', () => {
     expect(screen.getByText(/Anna is running: reassessment, for Liver AOPs/)).toBeTruthy()
   })
 
+  it('shows where a running job is, from the percent and stage the server sends', async () => {
+    get.mockResolvedValue({ data: { jobs: [{
+      id: 'j3', kind: 'reassess', status: 'running', ker_id: '12', started_at: Date.now() / 1000 - 60,
+      percent: 42, stage: 'Reading full texts', mine: true,
+    }] } })
+    render(<PlatformStatus onOpenJob={() => {}} />)
+    fireEvent.click(await screen.findByText('Platform: 1 running'))
+    expect(screen.getByTestId('job-progress-j3').textContent).toBe('Reassessment, KER 12, Reading full texts, 42%')
+  })
+
+  it('adds no progress line while the server has sent neither stage nor percent', async () => {
+    get.mockResolvedValue({ data: { jobs: [{
+      id: 'j4', kind: 'ker', status: 'running', started_at: Date.now() / 1000, mine: true,
+    }] } })
+    render(<PlatformStatus onOpenJob={() => {}} />)
+    fireEvent.click(await screen.findByText('Platform: 1 running'))
+    expect(screen.queryByTestId('job-progress-j4')).toBeNull()
+  })
+
   it('leads to the assessed page once a run has finished', async () => {
     const job = { id: 'j2', kind: 'ker', status: 'done', evaluation_id: 'e1', mine: true,
                   project_id: 'p1', project_name: 'Liver AOPs', started_by: 'Me' }

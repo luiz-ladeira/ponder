@@ -132,7 +132,10 @@ class Methods2AopStudyType(str, Enum):
     IN_VIVO = "in vivo"
     IN_CHEMICO = "in chemico"
     IN_SILICO = "in silico"
+    EX_VIVO = "ex vivo"
     HUMAN = "human"
+    HUMAN_OBSERVATIONAL = "human observational"
+    CLINICAL = "clinical"
     ECOLOGICAL = "ecological"
     OTHER_UNCLEAR = "other/unclear"
 

@@ -11,7 +11,7 @@
  * `download` value.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 vi.mock('axios', () => {
   const instance = {
@@ -24,7 +24,8 @@ vi.mock('axios', () => {
 })
 
 import axios from 'axios'
-import { AopWikiMenuItem, ExportPanel, ReviewCard } from '../EvaluationPanel'
+import { ExportPanel, ReviewCard, kerExportItems } from '../EvaluationPanel'
+import ExportMenu from '../ExportMenu'
 import {
   explainBlockReason, reasonsToString, useAopWikiExportGate, type AopWikiExportGate,
 } from '../useAopWikiExportGate'
@@ -89,23 +90,35 @@ describe('the flag comes from the server', () => {
 })
 
 describe('the header menu affordance', () => {
+  const open = (gate: AopWikiExportGate) => {
+    render(<ExportMenu items={kerExportItems('e-1', '31', 2, gate)} />)
+    fireEvent.click(screen.getByRole('button', { name: /Export/ }))
+  }
+
   it('is refused, with the reason on it, for a partial run', () => {
-    render(<AopWikiMenuItem evalId="e-1" gate={REFUSED} onChoose={() => undefined} />)
-    const refused = screen.getByTestId('aopwiki-export-refused')
-    expect(refused.getAttribute('aria-disabled')).toBe('true')
-    expect(refused.textContent).toContain('validated by a person')
-    expect(screen.queryByTestId('aopwiki-export-link')).toBeNull()
+    open(REFUSED)
+    expect(screen.getByTestId('export-aopwiki').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByTestId('export-disabled-aopwiki').textContent).toContain('validated by a person')
   })
 
   it('is offered for a run that is not partial', () => {
-    render(<AopWikiMenuItem evalId="e-1" gate={ALLOWED} onChoose={() => undefined} />)
-    expect(screen.getByTestId('aopwiki-export-link').getAttribute('href'))
-      .toBe('/api/evaluation/e-1/aopwiki.zip')
+    open(ALLOWED)
+    expect(screen.getByTestId('export-aopwiki').getAttribute('href')).toBe('/api/evaluation/e-1/xml')
   })
 
   it('carries no literal download name (UX-11)', () => {
-    render(<AopWikiMenuItem evalId="e-1" gate={ALLOWED} onChoose={() => undefined} />)
-    expect(screen.getByTestId('aopwiki-export-link').hasAttribute('download')).toBe(false)
+    open(ALLOWED)
+    expect(screen.getByTestId('export-aopwiki').hasAttribute('download')).toBe(false)
+  })
+
+  it('offers PDF, text, log and the bundle beside it, named after the relationship', () => {
+    open(REFUSED)
+    expect(screen.getByTestId('export-pdf').getAttribute('href')).toBe('/api/evaluation/e-1/report.pdf')
+    expect(screen.getByTestId('export-pdf').getAttribute('download')).toBe('KER-31-v2.pdf')
+    expect(screen.getByTestId('export-txt').getAttribute('href')).toBe('/api/evaluation/e-1/report')
+    expect(screen.getByTestId('export-log').getAttribute('href')).toBe('/api/evaluation/e-1/session-log')
+    expect(screen.getByTestId('export-zip').getAttribute('href')).toBe('/api/evaluation/e-1/export.zip')
+    expect(screen.getByText('txt, PDF, log and README')).toBeTruthy()
   })
 })
 
@@ -119,13 +132,13 @@ describe('the export page affordance', () => {
 
   it('leaves the report exports alone, which a partial run may have', () => {
     render(<ExportPanel evalId="e-1" gate={REFUSED} />)
-    expect(screen.getByText('Plain text report (.txt)')).toBeDefined()
+    expect(screen.getByText('Text (.txt)')).toBeDefined()
     expect(screen.getByText('Session log (.txt)')).toBeDefined()
   })
 
   it('offers the export and names no file itself when the run is complete', () => {
     const { container } = render(<ExportPanel evalId="e-1" gate={ALLOWED} />)
-    const zip = container.querySelector('a[href$="/aopwiki.zip"]') as HTMLAnchorElement
+    const zip = container.querySelector('a[href$="/xml"]') as HTMLAnchorElement
     expect(zip).not.toBeNull()
     expect(zip.hasAttribute('download')).toBe(false)
   })

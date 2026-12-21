@@ -197,7 +197,7 @@ def test_block_shows_labelled_wiki_values_and_the_human_only_fields():
     assert all("not assessed by Ponder" in p and "snap-1" in p for p in labels.values())
     assert labels["Short name"].endswith("read from the source; not assessed by Ponder")
     assert up["lint"] == []                                # the wiki description is not read
-    assert up["references"] == ["PMC7, n.d. [PMC7]"]       # the link-only paper is not listed
+    assert up["references"] == ["PMC7 (record not retrieved) [PMC7]"]       # the link-only paper is not listed
     md = "\n".join(ke_block_md(blocks))
     html = ke_block_html(blocks)
     for label, _key in HUMAN_ONLY_FIELDS:

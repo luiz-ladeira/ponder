@@ -27,8 +27,9 @@ import { hashFor, legacyTab, parseHash, useHashRoute, type Route } from './useHa
 import Footer from './components/Footer'
 import Console from './components/Console'
 import ConsoleMenu from './components/ConsoleMenu'
-import ItemControls from './components/ItemControls'
-import { KePage } from './components/KeTab'
+import ItemProjectsModal from './components/ItemProjectsModal'
+import { DELETE_TEXT, type ItemKind } from './components/itemKinds'
+import { KE_SECTIONS, KePage, type KeHeader, type KeSection } from './components/KeTab'
 import ProjectConsole from './components/ProjectConsole'
 import ProjectSettings from './components/ProjectSettings'
 import RunPage from './components/RunPage'
@@ -176,6 +177,11 @@ function Screens({ session }: { session: SessionState }) {
   const [topicKeys, setTopicKeys] = useState<string[]>([])
   // Label of the open evaluation, shown at the top of the left panel.
   const [evalTitle, setEvalTitle] = useState<{ title: string; subtitle?: string; wikiUrl?: string | null } | null>(null)
+  // The KE workspace's own section and the key event it names in the left panel.
+  const [keSection, setKeSection] = useState<KeSection>('page')
+  const [keInfo, setKeInfo] = useState<KeHeader | null>(null)
+  // The Edit card of the open item: who can see it, and delete.
+  const [editing, setEditing] = useState<{ kind: ItemKind; id: string; title: string; subtitle?: string } | null>(null)
 
   // The screen follows the address: Back and Forward, a reload and a pasted link
   // land on the screen the address names, not the one last drawn.
@@ -423,29 +429,77 @@ function Screens({ session }: { session: SessionState }) {
     )
   }
 
+  // One header for the KER, KE and AOP workspaces: the brand leads back to the console.
+  const appHeader = (
+    <header className={styles.header}>
+      <h1>
+        <a href={hashFor('console', ['projects'])} aria-label={`${APP_NAME}, back to the console`}
+          onClick={(e) => { e.preventDefault(); toConsole() }}>{APP_NAME}</a>
+      </h1>
+      {consoleMenu}
+      <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button onClick={goOrigin}
+          title="Back to where you came from"
+          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
+          <BackLabel text={originLabel(backKey)} />
+        </button>
+        {session.activeProject && (
+          <a href={`#/project/${encodeURIComponent(session.activeProject.id)}`}
+            title="The project this work belongs to. Open its console."
+            style={{ textDecoration: 'none', fontSize: 12, color: '#9aa0a6', padding: '4px 10px',
+                     borderRadius: 6, border: '1px solid #3f464c' }}>
+            Project: {session.activeProject.name}
+          </a>
+        )}
+        <PlatformStatus onOpenJob={openJob} />
+        <AccountMenu session={session} onAdmin={toConsole} />
+        <button onClick={() => setShowAbout(true)}
+          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
+          About
+        </button>
+        <a href="/api/docs-page" target="_blank" rel="noreferrer"
+          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
+          Docs<span style={srOnly}> (opens in a new tab)</span>
+        </a>
+      </div>
+    </header>
+  )
+  // The Edit card, shared by the KER, KE and AOP workspaces.
+  const editCard = editing && (
+    <ItemProjectsModal kind={editing.kind} itemId={editing.id} title={editing.title}
+      subtitle={editing.subtitle}
+      onClose={() => setEditing(null)} onChanged={() => setEditing(null)}
+      onDeleted={() => { setEditing(null); setEvalId(null); toConsole() }} />
+  )
+
   // #/ke/<ke_id> is that key event's own page, as #/project/<id> is a project's.
   if (route === 'ke') {
     return (
-      <>
+      <div className={styles.layout}>
         {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
-        <div data-dark style={{ background: '#1f2328', padding: '8px 22px', display: 'flex',
-                      alignItems: 'center', gap: 8 }}>
-          <h1 style={{ color: 'white', fontSize: '1.25rem', fontWeight: 700, margin: 0 }}>{APP_NAME}</h1>
-          {consoleMenu}
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-            <PlatformStatus onOpenJob={openJob} />
-            <AccountMenu session={session} onAdmin={toConsole} />
-            <button onClick={() => setShowAbout(true)} style={menuBtn}>About</button>
-            <a href="/api/docs-page" target="_blank" rel="noreferrer"
-              style={{ ...menuBtn, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-              Docs<span style={srOnly}> (opens in a new tab)</span></a>
+        {appHeader}
+        <main className={styles.main} aria-label="KE workspace">
+          <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
+            <SideNav
+              header={keInfo}
+              onEdit={keInfo?.evalId ? () => setEditing({
+                kind: 'ke_eval', id: keInfo.evalId!, title: keInfo.title, subtitle: DELETE_TEXT.ke_eval.noun }) : undefined}
+              sections={KE_SECTIONS}
+              activeSection={keSection}
+              onSection={(k) => setKeSection(k as KeSection)}
+              toc={[]} onToc={() => undefined}
+              width={navWidth} onWidthChange={setNavWidthPersisted}
+            />
+            <div style={{ flex: 1, minWidth: 0, height: '100%', overflowY: 'auto', background: 'white' }}>
+              <div style={{ maxWidth: 900, padding: '24px 22px 60px' }}>
+                <KePage keId={routeParams[0] || ''} section={keSection} onHeader={setKeInfo} />
+              </div>
+            </div>
           </div>
-        </div>
-        <main aria-label="KE workspace" style={{ maxWidth: 900, margin: '0 auto', padding: '24px 22px 60px' }}>
-          <KePage keId={routeParams[0] || ''} onBack={goOrigin} backLabel={originLabel(backKey)} />
         </main>
         <Footer />
-      </>
+        {editCard}
+      </div>
     )
   }
 
@@ -465,6 +519,8 @@ function Screens({ session }: { session: SessionState }) {
             navigate('project', [pid])
           }}
           onOpenEvaluation={openEvaluation}
+          onNewKer={startNewKer}
+          onNewAop={() => void withKeys(() => { setView('entry'); navigate('aop') })}
           onOpenAop={(row) => {
             // The AOP's own project becomes the active one, then the address
             // names the AOP: the workspace opens that one.
@@ -481,35 +537,7 @@ function Screens({ session }: { session: SessionState }) {
   return (
     <div className={styles.layout}>
       {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
-      <header className={styles.header}>
-        <h1>{APP_NAME}</h1>
-        {consoleMenu}
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button onClick={goOrigin}
-            title="Back to where you came from"
-            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
-            <BackLabel text={originLabel(backKey)} />
-          </button>
-          {session.activeProject && (
-            <a href={`#/project/${encodeURIComponent(session.activeProject.id)}`}
-              title="The project this work belongs to. Open its console."
-              style={{ textDecoration: 'none', fontSize: 12, color: '#9aa0a6', padding: '4px 10px',
-                       borderRadius: 6, border: '1px solid #3f464c' }}>
-              Project: {session.activeProject.name}
-            </a>
-          )}
-          <PlatformStatus onOpenJob={openJob} />
-          <AccountMenu session={session} onAdmin={toConsole} />
-          <button onClick={() => setShowAbout(true)}
-            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
-            About
-          </button>
-          <a href="/api/docs-page" target="_blank" rel="noreferrer"
-            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-            Docs<span style={srOnly}> (opens in a new tab)</span>
-          </a>
-        </div>
-      </header>
+      {appHeader}
       <main className={styles.main}>
         <AnchorsProvider value={anchors}>
         <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
@@ -533,6 +561,8 @@ function Screens({ session }: { session: SessionState }) {
           <>
           <SideNav
             header={evalId && evalTitle ? evalTitle : null}
+            onEdit={evalId && evalTitle ? () => setEditing({
+              kind: 'evaluation', id: evalId, title: evalTitle.title, subtitle: evalTitle.subtitle }) : undefined}
             sections={SECTIONS}
             sectionsEnabled={!!evalId}
             activeSection={section}
@@ -544,8 +574,6 @@ function Screens({ session }: { session: SessionState }) {
                 document.getElementById(`topic-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
               })
             }}
-            onNewKer={startNewKer}
-            onOpenAop={() => navigate('aop')}
             width={navWidth}
             onWidthChange={setNavWidthPersisted}
           />
@@ -582,14 +610,10 @@ function Screens({ session }: { session: SessionState }) {
               </div>
             )}
             {view === 'evaluation' && evalId && (
-              <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-                <ItemControls kind="evaluation" id={evalId}
-                  onDeleted={() => { setEvalId(null); setView('entry'); navigate('ker') }} />
-                <div style={{ flex: 1, minHeight: 0 }}>
-                  <ErrorBoundary>
-                    <EvaluationPanel beforeStart={(go) => void withKeys(() => void guardedStart(go))} evalId={evalId} section={section} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
-                  </ErrorBoundary>
-                </div>
+              <div style={{ height: '100%' }}>
+                <ErrorBoundary>
+                  <EvaluationPanel beforeStart={(go) => void withKeys(() => void guardedStart(go))} evalId={evalId} section={section} onSection={(k) => setSection(k)} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
+                </ErrorBoundary>
               </div>
             )}
           </div>
@@ -613,6 +637,7 @@ function Screens({ session }: { session: SessionState }) {
         </AnchorsProvider>
       </main>
       <Footer />
+      {editCard}
     </div>
   )
 }

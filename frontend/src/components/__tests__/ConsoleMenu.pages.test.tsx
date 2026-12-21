@@ -28,7 +28,7 @@ vi.mock('../ProjectSettings', () => ({ default: () => <div>settings-screen</div>
 vi.mock('../PlatformStatus', () => ({ default: () => <span>platform</span> }))
 vi.mock('../AccountMenu', () => ({ default: () => <span>account</span> }))
 vi.mock('../KerEntry', () => ({ default: () => <div>ker-entry</div> }))
-vi.mock('../KeTab', () => ({ KePage: () => <div>ke-page</div> }))
+vi.mock('../KeTab', () => ({ KE_SECTIONS: [], KePage: () => <div>ke-page</div> }))
 vi.mock('../aop/AopWorkspace', () => ({
   default: () => <div>aop-workspace</div>, aopOpenKey: (id: string) => `aop-${id}`,
 }))

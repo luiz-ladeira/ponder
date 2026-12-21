@@ -72,7 +72,7 @@ describe('new project', () => {
 
   it('shows the Evidence bank notice and no Start as cards', async () => {
     render(<ProjectSettings isAdmin={false} onDone={() => undefined} onCancel={() => undefined} />)
-    expect(screen.getByRole('note').textContent).toContain('Evidence bank')
+    expect(screen.getByRole('note').textContent).toContain('added to Evidence')
     expect(screen.queryByText(/Start as/)).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     await screen.findByRole('button', { name: 'Add member' })

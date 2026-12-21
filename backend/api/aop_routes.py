@@ -520,17 +520,43 @@ def make_aop_router(get_store: Callable[[], object],
         return build_assessment_view(record, children,
                                      stale_authored=stale_authored)
 
+    def _children(record) -> dict:
+        from backend.synthesis.workspace_export import aop_children
+
+        return aop_children(record, _store())
+
     @router.get("/aop/{aop_eval_id}/report")
     async def aop_report(aop_eval_id: str, format: str = "md"):
         from backend.synthesis.aop_page import build_aop_page_html, render_aop_report
 
         record = _record(aop_eval_id)
         if format == "html":
-            return HTMLResponse(build_aop_page_html(record))
+            return HTMLResponse(build_aop_page_html(record, _children(record)))
         if format != "md":
             raise HTTPException(422, "format must be 'md' or 'html'")
-        return PlainTextResponse(render_aop_report(record),
+        return PlainTextResponse(render_aop_report(record, _children(record)),
                                  media_type="text/markdown; charset=utf-8")
+
+    @router.get("/aop/{aop_eval_id}/report.html")
+    async def aop_report_html(aop_eval_id: str):
+        from backend.synthesis.workspace_export import report_html
+
+        record = _record(aop_eval_id)
+        return HTMLResponse(report_html("aop", record, _children(record)))
+
+    @router.get("/aop/{aop_eval_id}/report.pdf")
+    async def aop_report_pdf(aop_eval_id: str):
+        from backend.synthesis.export_names import content_disposition
+        from backend.synthesis.pdf import PdfEngineUnavailable
+        from backend.synthesis.workspace_export import report_pdf
+
+        record = _record(aop_eval_id)
+        try:
+            data = report_pdf("aop", record, _children(record))
+        except PdfEngineUnavailable as exc:
+            raise HTTPException(501, str(exc)) from exc
+        return Response(content=data, media_type="application/pdf",
+                        headers=content_disposition(record, "report", "pdf"))
 
     @router.get("/aop/{aop_eval_id}/session-log")
     async def aop_session_log(aop_eval_id: str):
@@ -541,16 +567,15 @@ def make_aop_router(get_store: Callable[[], object],
             render_progress_log("AOP", f"AOP {record.aop_id}: {record.title}", record),
             media_type="text/plain; charset=utf-8")
 
-    @router.get("/aop/{aop_eval_id}/aopwiki.zip")
-    async def aop_page_zip(aop_eval_id: str):
-        from backend.synthesis.aop_page import build_aop_page_zip
+    @router.get("/aop/{aop_eval_id}/export.zip")
+    async def aop_export_zip(aop_eval_id: str):
+        from backend.synthesis.export_names import content_disposition
+        from backend.synthesis.workspace_export import workspace_zip
 
         record = _record(aop_eval_id)
-        data = build_aop_page_zip(record)
-        return Response(
-            content=data, media_type="application/zip",
-            headers={"Content-Disposition":
-                     f'attachment; filename="aop_{record.aop_id}_v{record.version}.zip"'})
+        return Response(content=workspace_zip("aop", record, children=_children(record)),
+                        media_type="application/zip",
+                        headers=content_disposition(record, "workspace", "zip"))
 
     # ── background jobs ───────────────────────────────────────────────────────
 

@@ -116,6 +116,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/settings/status"): "approved",    # reports whether keys are set
     ("GET", "/sources/status"): "approved",     # Europe PMC and NCBI PMC probes; no user data
     ("POST", "/search-strategy"): "approved",   # drafts a query, stores nothing
+    ("POST", "/evaluation/override/check-reference"): "approved",   # Europe PMC lookup, stores nothing
     # Lists, filtered to the caller's projects inside the handler.
     ("GET", "/evaluations"): "approved",
     ("GET", "/evaluations/{ker_id}"): "approved",
@@ -137,6 +138,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/evaluation/{eval_id}"): "read",
     ("GET", "/evaluation/{eval_id}/anchors"): "read",
     ("GET", "/evaluation/{eval_id}/paragraph"): "read",
+    ("GET", "/evaluation/{eval_id}/strategy"): "read",
     ("GET", "/evaluation/{eval_id}/completeness"): "export",
     # TX-03. Read-only, and classified with the other export-facing reads: it says
     # what an export would rest on, and a user who may see the completeness figure
@@ -148,8 +150,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/evaluation/{eval_id}/prompts"): "export",
     ("GET", "/evaluation/{eval_id}/report"): "export",
     ("GET", "/evaluation/{eval_id}/report.html"): "export",
-    ("GET", "/evaluation/{eval_id}/aopwiki.html"): "export",
-    ("GET", "/evaluation/{eval_id}/aopwiki.zip"): "export",
+    ("GET", "/evaluation/{eval_id}/report.pdf"): "export",
+    ("GET", "/evaluation/{eval_id}/export.zip"): "export",
     ("GET", "/evaluation/{eval_id}/session-log"): "export",
     ("GET", "/evaluation/{eval_id}/xml"): "export",
     ("GET", "/evaluation/{eval_id}/graph"): "export",
@@ -169,7 +171,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/ke-eval/{eval_id}"): "read",
     ("GET", "/ke-eval/{eval_id}/report"): "export",
     ("GET", "/ke-eval/{eval_id}/session-log"): "export",
-    ("GET", "/ke-eval/{eval_id}/proposal.zip"): "export",
+    ("GET", "/ke-eval/{eval_id}/report.html"): "export",
+    ("GET", "/ke-eval/{eval_id}/report.pdf"): "export",
+    ("GET", "/ke-eval/{eval_id}/export.zip"): "export",
     ("GET", "/ke-eval/{eval_id}/prov.jsonld"): "export",
     ("PUT", "/ke-eval/{eval_id}/field"): "assess",
 
@@ -189,6 +193,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # curator is refused: they would be able to overwrite what they review.
     ("POST", "/evaluation/{eval_id}/reassess"): "assess",
     ("POST", "/evaluation/{eval_id}/override"): "assess",
+    ("POST", "/evaluation/{eval_id}/strategy/searches"): "assess",
+    ("POST", "/evaluation/{eval_id}/strategy/references"): "assess",
     ("DELETE", "/evaluation/{eval_id}/override/{consideration_key}"): "assess",
     ("POST", "/evaluation/{eval_id}/accept-complete"): "assess",
     ("POST", "/evaluation/{eval_id}/retry-unread"): "assess",

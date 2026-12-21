@@ -209,9 +209,19 @@ SCHEMES: dict[str, Scheme] = {
             Concept("in chemico", "in chemico",
                     "Carried out on a chemical system with no cells."),
             Concept("in silico", "in silico", "Carried out computationally."),
+            # Added with the methods study-type list (2026-12-21): ex vivo and the
+            # two human terms. "human" stays for the rows and seed data that carry it;
+            # a new entry picks the sharper term.
+            Concept("ex vivo", "ex vivo",
+                    "Carried out on tissue or an organ taken from an organism."),
             Concept("human", "human",
-                    "Carried out in or on human subjects, clinical and "
+                    "Carried out in or on human subjects, without saying whether "
+                    "observational or clinical. Prefer one of the next two."),
+            Concept("human observational", "human observational (epidemiological)",
+                    "Observation of people without assigning an intervention, "
                     "epidemiological studies included."),
+            Concept("clinical", "clinical",
+                    "Carried out in patients or volunteers under a clinical protocol."),
             Concept("ecological", "ecological",
                     "Carried out on a non-human population, community or "
                     "ecosystem rather than on an individual test organism."),

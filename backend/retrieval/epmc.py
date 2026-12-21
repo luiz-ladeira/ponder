@@ -782,9 +782,14 @@ def _parse_metadata(h: dict[str, Any], source: str = "search_result") -> Article
         if first and last:
             name = f"{first} {last}"
         else:
-            name = a.get("fullName", "").strip() or f"{last} {a.get('initials', '')}".strip()
+            name = (a.get("fullName", "").strip() or a.get("collectiveName", "").strip()
+                or f"{last} {a.get('initials', '')}".strip())
         if name:
             authors.append(name)
+    if not authors:
+        # "Bourner LA, Smith J." when the structured list is absent.
+        authors = [p.strip().rstrip(".") for p in (h.get("authorString") or "").split(",")
+                   if p.strip().rstrip(".")]
     journal_info = h.get("journalInfo", {})
     journal = journal_info.get("journal", {}).get("title", "") or h.get("source", "")
     year = journal_info.get("yearOfPublication") or h.get("pubYear")
@@ -806,6 +811,30 @@ def _parse_metadata(h: dict[str, Any], source: str = "search_result") -> Article
         licence_url=_licence_url(licence_text),
         licence_source=source if licence is not Licence.UNKNOWN else None,
     )
+
+
+def lookup_reference_record(ref_type: str, value: str, timeout: int = 20) -> ArticleMetadata | None:
+    """The Europe PMC record for a DOI or PMID, or None when it holds none.
+
+    The record may be a paper outside PMC: ``pmcid`` is then empty. A network or
+    HTTP failure raises, so a caller can tell "not found" from "could not ask".
+    """
+    query = f'DOI:"{value}"' if ref_type == "doi" else f"EXT_ID:{value} AND SRC:MED"
+    with httpx.Client(timeout=timeout) as client:
+        r = client.get(_SEARCH_URL, params={
+            "query": query, "format": "json", "resultType": "core", "pageSize": 1})
+    r.raise_for_status()
+    hits = r.json().get("resultList", {}).get("result", [])
+    if not hits:
+        return None
+    has_pmcid = bool(valid_pmcid(hits[0].get("pmcid")))
+    # _parse_metadata wants a PMCID; a paper outside PMC gets a stand-in that is dropped below.
+    meta = _parse_metadata({**hits[0], "pmcid": hits[0].get("pmcid") if has_pmcid else "PMC1"})
+    if meta and not has_pmcid:
+        meta.pmcid = ""
+    if meta and not meta.pmid:
+        meta.pmid = str(hits[0].get("id") or "") if hits[0].get("source") == "MED" else ""
+    return meta
 
 
 def fetch_metadata_for_pmcids(pmcids: list[str], timeout: int = 60) -> list[ArticleMetadata]:

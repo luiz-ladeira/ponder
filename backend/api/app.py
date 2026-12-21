@@ -9,7 +9,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,8 +30,8 @@ from backend.app_info import (
     GITHUB_URL,
 )
 # NA-21: one source label, consumed by every renderer, including this one.
-from backend.synthesis.source_labels import label_text
 from backend.export.source_licence import for_source_paper, quote_for_release
+from backend.job_progress import STAGES_BY_KIND, JobProgress
 from backend.api.settings_mgr import (
     apply_saved_settings,
     reset_caps_to_recommended,
@@ -112,6 +112,8 @@ class _JobRegistry(dict):
             value = {**value, "owner_id": CURRENT_USER_ID.get() or None,
                      "session_digest": CURRENT_SESSION_DIGEST.get() or None,
                      "kind": kind, "started_at": time.time()}
+            if kind in STAGES_BY_KIND:
+                value["tracker"] = JobProgress(STAGES_BY_KIND[kind])
         super().__setitem__(key, value)
 
 
@@ -126,12 +128,20 @@ _jobs: _JobRegistry = _JobRegistry()  # job_id → {status, progress, …, owner
 _JOB_PUBLIC_FIELDS = (
     "status", "progress", "evaluation_id", "error", "cancelled",
     "aop_eval_id", "ker_id", "project_id", "kind", "started_at",
+    "percent", "stage", "eta_seconds",      # computed by _job_view from the job's tracker
 )
 
 
 def _job_view(job: dict) -> dict:
-    """A job record as the API may return it."""
-    return {k: job.get(k) for k in _JOB_PUBLIC_FIELDS if k in job}
+    """A job record as the API may return it, with its progress figures.
+
+    ``percent``, ``stage`` and ``eta_seconds`` are null where the job cannot say.
+    """
+    view = {k: job.get(k) for k in _JOB_PUBLIC_FIELDS if k in job}
+    tracker = job.get("tracker")
+    view.update(tracker.snapshot() if tracker else
+                {"percent": None, "stage": None, "eta_seconds": None})
+    return view
 
 
 def _owned_job(registry: dict, job_id: str, request) -> dict:
@@ -342,7 +352,7 @@ app.include_router(make_aop_router(lambda: _store, lambda: _snapshot, _jobs,
 # holds (NA-16). Separate routers for the reason the AOP layer is one: this
 # file carries one line per layer instead of the layer's handlers.
 app.include_router(make_authored_router(lambda: _store, lambda: _snapshot))
-app.include_router(make_project_items_router(lambda: _store, lambda r: _build_html_report(r)))
+app.include_router(make_project_items_router(lambda: _store))
 app.include_router(make_annotation_router(lambda: _store))
 
 # NA-10 / NA-14: the key-event routes. Mounted beside the AOP router and before
@@ -1291,6 +1301,10 @@ async def stream_job(job_id: str, request: Request):
                 for msg in progress:
                     yield {"data": msg}
                 _jobs[job_id]["progress"] = []
+                # A named event, so a client listening for plain messages ignores it.
+                import json as _json
+                figures = {k: _job_view(job)[k] for k in ("percent", "stage", "eta_seconds")}
+                yield {"event": "progress", "data": _json.dumps(figures)}
             if job.get("status") == "done":
                 eval_id = job.get("evaluation_id") or ""
                 yield {"data": f"[DONE] {eval_id}"}
@@ -1939,35 +1953,47 @@ async def get_report(eval_id: str):
 
 @app.get("/evaluation/{eval_id}/report.html")
 async def get_report_html(eval_id: str):
-    """Print-ready HTML report (File → Print → Save as PDF in any browser)."""
-    import re as _re
+    """The complete report as HTML, in the AOP-Wiki page order ("View full report")."""
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
-    html = _build_html_report(record)
-    return Response(content=html, media_type="text/html",
+    return Response(content=_build_html_report(record), media_type="text/html",
                     headers=_download_headers(record, "report", "html", attachment=False))
 
 
-def _gate_aopwiki_export(record):
-    """TX-03. Refuse an AOP-Wiki page export that no person has validated.
+def _pdf_response(data_fn, record):
+    """A PDF download, or 501 naming what the server is missing."""
+    from backend.synthesis.export_names import content_disposition
+    from backend.synthesis.pdf import PdfEngineUnavailable
+    try:
+        data = data_fn()
+    except PdfEngineUnavailable as exc:
+        raise HTTPException(501, str(exc)) from exc
+    return Response(content=data, media_type="application/pdf",
+                    headers=content_disposition(record, "report", "pdf"))
 
-    ``partial`` stays where it is and keeps measuring what it measures, which is
-    retrieval failure. This gate answers the separate question: is there evidence
-    adequacy behind the ratings this page would publish. It is a Ponder safety
-    check and never an approval status, and the 403 body says so rather than
-    leaving the reader to infer that a passing export was approved by someone.
-    """
-    from backend.assessment.export_fitness import compute_export_fitness, page_block
-    fitness = compute_export_fitness(record)
-    if not fitness.may_export:
-        raise HTTPException(403, detail={
-            "error": "export_refused",
-            "reasons": fitness.block_reasons,
-            "export_fitness": fitness.to_dict(),
-            "page_block": page_block(fitness),
-        })
-    return fitness
+
+@app.get("/evaluation/{eval_id}/report.pdf")
+async def get_report_pdf(eval_id: str):
+    """The complete report as a PDF made from the HTML report."""
+    from backend.synthesis.workspace_export import report_pdf
+    record = _store.get_evaluation(eval_id)
+    if not record:
+        raise HTTPException(404, "Evaluation not found")
+    return _pdf_response(lambda: report_pdf("ker", record), record)
+
+
+@app.get("/evaluation/{eval_id}/export.zip")
+async def get_workspace_zip(eval_id: str):
+    """report.txt, report.pdf, log.txt and README.txt for this relationship."""
+    from backend.synthesis.export_names import content_disposition
+    from backend.synthesis.workspace_export import workspace_zip
+    record = _store.get_evaluation(eval_id)
+    if not record:
+        raise HTTPException(404, "Evaluation not found")
+    data = workspace_zip("ker", record, statements=_store.get_statements(eval_id))
+    return Response(content=data, media_type="application/zip",
+                    headers=content_disposition(record, "workspace", "zip"))
 
 
 @app.get("/evaluation/{eval_id}/export-fitness")
@@ -1985,34 +2011,6 @@ async def get_export_fitness(eval_id: str):
         raise HTTPException(404, "Evaluation not found")
     fitness = compute_export_fitness(record)
     return {"export_fitness": fitness.to_dict(), "page_block": page_block(fitness)}
-
-
-@app.get("/evaluation/{eval_id}/aopwiki.html")
-async def get_aopwiki_page(eval_id: str):
-    """AOP-Wiki KER *page* export — print-ready HTML in the AOP-Wiki layout
-    (File → Print → Save as PDF, or paste into the wiki)."""
-    from backend.synthesis.aopwiki_page import build_aopwiki_page_html
-    record = _store.get_evaluation(eval_id)
-    if not record:
-        raise HTTPException(404, "Evaluation not found")
-    _gate_aopwiki_export(record)
-    html = build_aopwiki_page_html(record)
-    return Response(content=html, media_type="text/html",
-                    headers=_download_headers(record, "page", "html", attachment=False))
-
-
-@app.get("/evaluation/{eval_id}/aopwiki.zip")
-async def get_aopwiki_zip(eval_id: str):
-    """Submission proposal as a ZIP bundle (AOP-Wiki.htm + AOP-Wiki_files/ CSS) that
-    reproduces the page offline with this evaluation's content."""
-    from backend.synthesis.aopwiki_page import build_aopwiki_page_zip
-    record = _store.get_evaluation(eval_id)
-    if not record:
-        raise HTTPException(404, "Evaluation not found")
-    _gate_aopwiki_export(record)
-    data = build_aopwiki_page_zip(record)
-    return Response(content=data, media_type="application/zip",
-                    headers=_download_headers(record, "proposal", "zip"))
 
 
 @app.get("/docs-page")
@@ -2778,618 +2776,20 @@ Contact: <a href="mailto:{CONTACT_EMAIL}" style="color:#94a3b8">{CONTACT_EMAIL}<
 </div></body></html>"""
 
 
-def _esc(s: str) -> str:
-    """HTML-escape a string."""
-    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-
-
-def _doi_links(text: str) -> str:
-    """Wrap bare DOI URLs in anchor tags."""
-    import re as _re
-    return _re.sub(
-        r'(?<!["\'])(https://doi\.org/[^\s<>"\']+)',
-        r'<a href="\1" target="_blank">\1</a>',
-        text or "",
-    )
-
-
-def _woe_pill(woe: str) -> str:
-    woe_colors = {"High": ("#15803d", "#dcfce7"), "Moderate": ("#92400e", "#fef9c3"),
-                  "Low": ("#991b1b", "#fee2e2"), "Not Specified": ("#475569", "#e2e8f0")}
-    color, bg = woe_colors.get(woe, ("#475569", "#e2e8f0"))
-    return (f'<span style="display:inline-block;padding:4px 14px;border-radius:20px;'
-            f'font-weight:700;font-size:13px;background:{bg};color:{color}">'
-            f'{_esc(woe)}</span>')
-
-
-def _rating_pill(rating: str) -> str:
-    woe_colors = {"High": ("#15803d", "#dcfce7"), "Moderate": ("#92400e", "#fef9c3"),
-                  "Low": ("#991b1b", "#fee2e2"), "Not Specified": ("#475569", "#e2e8f0")}
-    color, bg = woe_colors.get(rating, ("#475569", "#e2e8f0"))
-    return (f'<span style="padding:2px 10px;border-radius:12px;font-size:12px;'
-            f'font-weight:600;background:{bg};color:{color}">{_esc(rating)}</span>')
-
-
-_HTML_TOPIC_ORDER = [(k, TOPIC_LABELS[k]) for k in KER_PAGE_ORDER]
-_HTML_NO_EVIDENCE = ('<p style="color:#94a3b8;font-style:italic;margin:6px 0">'
-                     'No evidence found in the retrieved Open Access literature.</p>')
-
-
-def _refs_html(refs) -> str:
-    from backend.retrieval.links import paper_url
-    parts = []
-    for r in refs or []:
-        if not isinstance(r, dict):
-            continue
-        label = _esc(r.get("label") or r.get("pmcid") or "ref")
-        url = r.get("url") or paper_url(pmcid=r.get("pmcid"), pmid=r.get("pmid"), doi=r.get("doi"))
-        parts.append(f'<a href="{_esc(url)}" target="_blank">{label}</a>' if url else label)
-    return "; ".join(parts) or "—"
-
-
-def _topics_html(record) -> str:
-    tr = record.topic_results or {}
-    if not tr:
-        return ""
-    blocks = []
-    for key, label in _HTML_TOPIC_ORDER:
-        t = tr.get(key)
-        if t is None:
-            continue
-        body = ""
-        if t.narrative:
-            body += f'<p style="font-size:14px;color:#334155;line-height:1.7;white-space:pre-wrap">{_doi_links(_esc(t.narrative))}</p>'
-        # empirical by-species concordance table
-        _extra = t.extra or {}
-        by_species = _extra.get("by_group") or _extra.get("by_species")
-        from backend.assessment.domain_scope import group_label
-        if by_species:
-            srows = "".join(
-                f'<tr><td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(group_label(s))}</td>'
-                f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(s.get("dose",""))}</td>'
-                f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(s.get("temporal",""))}</td>'
-                f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(s.get("incidence",""))}</td>'
-                f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px">{_esc(s.get("note",""))}</td></tr>'
-                for s in by_species
-            )
-            body += ('<table style="border-collapse:collapse;width:100%;font-size:13px;margin:6px 0">'
-                     '<thead><tr style="background:#f1f5f9"><th style="padding:6px 10px;text-align:left">Group</th>'
-                     '<th style="padding:6px 10px;text-align:left">Dose</th>'
-                     '<th style="padding:6px 10px;text-align:left">Temporal</th>'
-                     '<th style="padding:6px 10px;text-align:left">Incidence</th>'
-                     '<th style="padding:6px 10px;text-align:left">Note</th></tr></thead>'
-                     f'<tbody>{srows}</tbody></table>')
-        if key == "aops_referencing":
-            if t.no_evidence or not t.table_rows:
-                body += _HTML_NO_EVIDENCE
-            else:
-                # Structural columns only — NO causality ratings (Weight-of-Evidence, QU)
-                rows = "".join(
-                    f'<tr><td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">'
-                    f'<a href="{_esc(r.get("url") or _source_links.aop_url(r.get("aop_id","")))}" target="_blank">AOP {_esc(str(r.get("aop_id","")))}</a></td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("title","") or "—")}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("adjacency","—") or "—")}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("wiki_license") or r.get("author_status","—") or "—")}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("oecd_status","—") or "—")}</td></tr>'
-                    for r in t.table_rows
-                )
-                body += ('<table style="border-collapse:collapse;width:100%;font-size:13px;margin:6px 0">'
-                         '<thead><tr style="background:#f1f5f9"><th style="padding:6px 10px;text-align:left">AOP</th>'
-                         '<th style="padding:6px 10px;text-align:left">Title</th>'
-                         '<th style="padding:6px 10px;text-align:left">Adjacency</th>'
-                         '<th style="padding:6px 10px;text-align:left">Licence</th>'
-                         '<th style="padding:6px 10px;text-align:left">OECD status of the AOP-Wiki version</th></tr></thead>'
-                         f'<tbody>{rows}</tbody></table>')
-        elif key in ("taxonomic_applicability", "sex_applicability", "life_stage_applicability"):
-            if t.no_evidence or not t.table_rows:
-                body += _HTML_NO_EVIDENCE
-            elif key == "taxonomic_applicability":
-                def _ncbi_cell(r):
-                    tid = str(r.get("ncbi_id") or "").strip()
-                    url = r.get("ncbi_url")
-                    if tid and url:
-                        return f'<a href="{_esc(url)}" target="_blank" rel="noreferrer">{_esc(tid)}</a>'
-                    return _esc(tid or "—")
-                rows = "".join(
-                    f'<tr><td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("term",""))}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_ncbi_cell(r)}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_rating_pill(r.get("evidence","Not Specified"))}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px">{_refs_html(r.get("references"))}</td></tr>'
-                    for r in t.table_rows
-                )
-                body += ('<table style="border-collapse:collapse;width:100%;font-size:13px;margin:6px 0">'
-                         '<thead><tr style="background:#f1f5f9"><th style="padding:6px 10px;text-align:left">Term</th>'
-                         '<th style="padding:6px 10px;text-align:left">NCBI ID</th>'
-                         '<th style="padding:6px 10px;text-align:left">Evidence</th>'
-                         '<th style="padding:6px 10px;text-align:left">References</th></tr></thead>'
-                         f'<tbody>{rows}</tbody></table>')
-            else:
-                rows = "".join(
-                    f'<tr><td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("term",""))}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_rating_pill(r.get("evidence","Not Specified"))}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px">{_refs_html(r.get("references"))}</td></tr>'
-                    for r in t.table_rows
-                )
-                body += ('<table style="border-collapse:collapse;width:100%;font-size:13px;margin:6px 0">'
-                         '<thead><tr style="background:#f1f5f9"><th style="padding:6px 10px;text-align:left">Term</th>'
-                         '<th style="padding:6px 10px;text-align:left">Evidence</th>'
-                         '<th style="padding:6px 10px;text-align:left">References</th></tr></thead>'
-                         f'<tbody>{rows}</tbody></table>')
-        elif key == "modulating_factors":
-            if t.no_evidence or not t.table_rows:
-                body += _HTML_NO_EVIDENCE
-            else:
-                rows = "".join(
-                    f'<tr><td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("factor",""))}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("details",""))}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9">{_esc(r.get("effect_on_ker",""))}</td>'
-                    f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px">{_refs_html(r.get("references"))}</td></tr>'
-                    for r in t.table_rows
-                )
-                body += ('<table style="border-collapse:collapse;width:100%;font-size:13px;margin:6px 0">'
-                         '<thead><tr style="background:#f1f5f9"><th style="padding:6px 10px;text-align:left">Factor</th>'
-                         '<th style="padding:6px 10px;text-align:left">Details</th>'
-                         '<th style="padding:6px 10px;text-align:left">Effect on KER</th>'
-                         '<th style="padding:6px 10px;text-align:left">References</th></tr></thead>'
-                         f'<tbody>{rows}</tbody></table>')
-        if t.methods:
-            body += f'<p style="font-size:12px;color:#64748b;margin:6px 0"><strong>Methods:</strong> {_esc(t.methods)}</p>'
-        if t.uncertainties:
-            body += f'<p style="font-size:12px;color:#7c3aed;margin:6px 0"><strong>Uncertainties:</strong> {_esc(t.uncertainties)}</p>'
-        pill = _rating_pill(t.rating.value) if t.rating is not None else ""
-        blocks.append(
-            f'<div class="topic-section" style="background:white;border:1px solid #e2e8f0;border-radius:12px;padding:1.2rem 1.5rem;margin-bottom:1rem">'
-            f'<h3 style="margin:0 0 .5rem;font-size:14px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:10px">'
-            f'<span>{_esc(label)}</span>{pill}</h3>{body}</div>'
-        )
-    if not blocks:
-        return ""
-    return (
-        '<div style="margin-bottom:2.5rem"><h2 style="margin:0 0 1rem;font-size:1rem;font-weight:800;'
-        'color:#0f172a;text-transform:uppercase;letter-spacing:.05em">KER-Page Topics</h2>'
-        + "".join(blocks) + "</div>"
-    )
-
-
 def _build_html_report(record) -> str:
-    import re as _re
-    ker = record.ker_structure
-    ker_label  = ker.aop_wiki_id or record.ker_id
-    up_label   = record.upstream_ke.aop_wiki_id or record.upstream_ke.id
-    dn_label   = record.downstream_ke.aop_wiki_id or record.downstream_ke.id
-    woe        = record.tailored_bh.overall_ker_woe.value if record.tailored_bh else "Not Specified"
-    generated  = record.created_at.strftime("%Y-%m-%d %H:%M UTC")
-    stale_banner = (
-        '<div style="background:#7c2d12;color:#fed7aa;padding:8px 16px;border-radius:8px;'
-        'font-size:13px;margin-bottom:1rem">⚠ Ratings may not reflect recent evidence '
-        'changes — re-assess before relying on this verdict.</div>'
-        if record.ratings_stale else ""
-    )
-
-    # ── summary cards ──────────────────────────────────────────────────────────
-    tbh = record.tailored_bh
-    def _card(label, cr):
-        nar = _doi_links(_esc(cr.narrative)) if cr else ""
-        unc = _doi_links(_esc(cr.uncertainties)) if cr else ""
-        r   = cr.rating.value if cr else "Not Specified"
-        ec  = (str(cr.n_distinct_sources) if cr and cr.n_distinct_sources is not None else "not recorded")
-        return f"""
-        <div style="background:#1e293b;border-radius:10px;padding:1.2rem 1.5rem;margin-bottom:1rem">
-          <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap">
-            <span style="font-weight:700;color:#e2e8f0;font-size:15px">{label}</span>
-            {_rating_pill(r)}
-            <span style="font-size:12px;color:#64748b">evidence confidence: {_esc(ec)}</span>
-          </div>
-          <p style="color:#cbd5e1;font-size:14px;line-height:1.75;margin:0 0 10px">{nar or '<em style="color:#475569">No admissible supporting evidence.</em>'}</p>
-          {"" if not unc else f'<div style="border-top:1px solid #334155;padding-top:8px;margin-top:8px"><span style="font-size:12px;color:#64748b;font-weight:600">Uncertainties:</span> <span style="font-size:13px;color:#94a3b8">{unc}</span></div>'}
-        </div>"""
-
-    tbh_cards = ""
-    # When per-topic results exist, the rated axes are rendered inline in KER-page
-    # order below; render the narrative cards only on the legacy path to avoid duplication.
-    if tbh and not record.topic_results:
-        _qu = tbh.quantitative_understanding or tbh.essentiality  # legacy fallback
-        _qu_label = "Quantitative Understanding" if tbh.quantitative_understanding else "Essentiality (legacy)"
-        tbh_cards = (
-            _card("Biological Plausibility", tbh.biological_plausibility) +
-            _card("Empirical Support", tbh.empirical_support) +
-            (_card(_qu_label, _qu) if _qu else "")
-        )
-    elif tbh and record.topic_results:
-        tbh_cards = ('<p style="color:#94a3b8;font-style:italic;margin:0">'
-                     'Per-topic detail (rating, narrative, methods, uncertainties) is shown '
-                     'in the KER-Page Topics section below, in KER-page order.</p>')
-
-    # ── references — only sources cited in grounded statements ───────────────
-    from backend.retrieval.links import paper_url
-    meta_by_pmcid = {m["pmcid"]: m for m in (record.articles_metadata or [])}
-    ordered = list(dict.fromkeys(s.span.pmcid for s in record.statements if s.span))
-
-    def _pubmed_link(m, pmcid):
-        url = paper_url(pmcid=pmcid, pmid=(m or {}).get("pmid"), doi=(m or {}).get("doi"))
-        return f' <a href="{_esc(url)}" target="_blank" style="color:#3b82f6">[link]</a>' if url else ""
-
-    refs_html = ""
-    for i, pmcid in enumerate(ordered, 1):
-        m = meta_by_pmcid.get(pmcid)
-        lic = _esc(f" [{for_source_paper(pmcid, record.articles_metadata).label}]")
-        if m and m.get("apa7"):
-            apa_raw = m["apa7"]
-            # make DOI clickable
-            apa_html = _re.sub(
-                r'(https://doi\.org/[^\s]+)',
-                r'<a href="\1" target="_blank" style="color:#3b82f6">\1</a>',
-                _esc(apa_raw),
-            )
-            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569;line-height:1.6">{apa_html}{_pubmed_link(m, pmcid)}{lic}</li>\n'
-        elif m:
-            auth = "; ".join((m.get("authors") or [])[:3])
-            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569">{_esc(auth)} ({m.get("year","n.d.")}). {_esc(m.get("title",""))}. <em>{_esc(m.get("journal",""))}</em>.{_pubmed_link(m, pmcid)}{lic}</li>\n'
-        else:
-            refs_html += f'<li style="margin-bottom:8px;font-size:13px;color:#475569">{_esc(pmcid)}{lic}</li>\n'
-
-    # ── PRISMA counts (read from record.prisma_counts — single source of truth) ──
-    pc = record.prisma_counts or {}
-    n_identified = pc.get("identified", len(record.articles_metadata or []))
-    n_searched   = pc.get("after_date_oa_filter", len(record.articles_metadata or []))
-    n_fulltext   = pc.get("fulltext_retrieved", len(record.pmcids_retrieved))
-    n_statements = pc.get("total_statements", len(record.statements))
-    n_cited      = pc.get("with_statement", len(ordered))
-
-    # ── Filters applied (full transparency) ──────────────────────────────────
-    _dw = getattr(record, "date_window_years", 15)
-    _date_desc = f"last {_dw} years" if _dw else "no date limit"
-    _atypes = getattr(record, "article_types", None)
-    _type_desc = (", ".join(_atypes) + " (reviews excluded unless selected)") if _atypes else "all types"
-    _terms = "; ".join(record.search_terms_used[:3]) if record.search_terms_used else "—"
-    search_terms_html = (
-        '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;margin-top:6px;background:#f8fafc">'
-        '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px">Filters applied to this search</div>'
-        '<ul style="font-size:12px;color:#475569;line-height:1.7;margin:0;padding-left:18px">'
-        '<li><strong>Source:</strong> Europe PMC Open Access subset — OA full text only</li>'
-        f'<li><strong>Publication date:</strong> {_esc(_date_desc)} (biological plausibility is always searched without a date limit, since canonical mechanistic work is often older)</li>'
-        f'<li><strong>Publication type:</strong> {_esc(_type_desc)} (EPMC PUB_TYPE)</li>'
-        f'<li><strong>Search terms:</strong> <code style="background:#f1f5f9;padding:1px 5px;border-radius:3px">{_esc(_terms)}</code></li>'
-        '</ul></div>'
-    )
-
-    rollup = ""
-    if tbh and tbh.rollup_rationale:
-        rollup = f'<pre style="background:#0f172a;color:#94a3b8;padding:12px 16px;border-radius:8px;font-size:12px;overflow-x:auto;line-height:1.6;margin-top:10px">{_esc(tbh.rollup_rationale)}</pre>'
-
-    # ── Expert actions (overrides + rejected statements) ───────────────────────
-    active_overrides = [o for o in record.rating_overrides if not o.released]
-    rejected_stmts = [s for s in record.statements if s.status == StatementStatus.REJECTED]
-    # ── prompts behind the assessment (methods) ───────────────────────────────
-    try:
-        from backend.assessment.prompt_registry import prompts_for_record
-        _prompts = prompts_for_record(record)
-    except Exception:   # noqa: BLE001 — the report must render without the registry
-        _prompts = []
-    prompts_html = ""
-    if _prompts:
-        _rows = "".join(
-            '<tr>'
-            f'<td style="padding:5px 8px;border-bottom:1px solid #e2e8f0;white-space:nowrap">{_esc(p_["phase"])}</td>'
-            f'<td style="padding:5px 8px;border-bottom:1px solid #e2e8f0">{_esc(p_["title"])}</td>'
-            f'<td style="padding:5px 8px;border-bottom:1px solid #e2e8f0">{_esc(p_["purpose"])}</td>'
-            f'<td style="padding:5px 8px;border-bottom:1px solid #e2e8f0;white-space:nowrap">'
-            f'{"editable" if p_["editable"] else "locked rubric"}</td>'
-            '</tr>'
-            for p_ in _prompts
-        )
-        prompts_html = (
-            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;'
-            'padding:1rem 1.5rem;font-size:12.5px;color:#475569;line-height:1.65;margin-bottom:3rem">'
-            '<strong style="color:#334155">Prompts used in this assessment.</strong> '
-            'Each model call in the run is built by one of the prompts below. The phase states when '
-            'in the run it fires and what it is permitted to do, so a reader can tell which '
-            'instructions produced which part of the assessment. A prompt marked as carrying a '
-            'locked rubric reproduces its rating descriptors verbatim and cannot be edited from the '
-            'interface.'
-            '<table style="border-collapse:collapse;width:100%;margin-top:10px;font-size:12px">'
-            '<thead><tr>'
-            '<th style="text-align:left;padding:5px 8px;background:#f1f5f9">Phase</th>'
-            '<th style="text-align:left;padding:5px 8px;background:#f1f5f9">Prompt</th>'
-            '<th style="text-align:left;padding:5px 8px;background:#f1f5f9">What it asks for</th>'
-            '<th style="text-align:left;padding:5px 8px;background:#f1f5f9">Rubric</th>'
-            '</tr></thead><tbody>' + _rows + '</tbody></table></div>'
-        )
-
-    expert_actions_html = ""
-    if active_overrides or rejected_stmts:
-        rows = ""
-        for o in active_overrides:
-            ref = f' · Ref: {_esc(o.apa7)}' if o.apa7 else (
-                f' · DOI: {_esc(o.doi)}' if o.doi else (f' · PMID: {_esc(o.pmid)}' if o.pmid else "")
-            )
-            rows += (
-                f'<li style="margin-bottom:8px;font-size:13px;color:#475569;line-height:1.6">'
-                f'<strong>Override</strong> — {_esc(o.consideration_key)}: rated '
-                f'{_rating_pill(o.rating.value)} by a reviewer '
-                f'({o.timestamp:%Y-%m-%d}). Rationale: {_esc(o.rationale)}{ref}</li>'
-            )
-        for s in rejected_stmts:
-            pmcid = s.span.pmcid if s.span else "?"
-            rows += (
-                f'<li style="margin-bottom:8px;font-size:13px;color:#475569;line-height:1.6">'
-                f'<strong>Rejected statement</strong> — {_esc(s.claim[:240])} '
-                f'<span style="color:#94a3b8">[{_esc(pmcid)}]</span></li>'
-            )
-        expert_actions_html = f"""
-  <div style="margin-bottom:2.5rem">
-    <h2 style="margin:0 0 1rem;font-size:1rem;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:.05em">Expert Actions</h2>
-    <div style="background:white;border:1px solid #e2e8f0;border-radius:12px;padding:1.5rem">
-      <ul style="padding-left:1.4rem;margin:0">{rows}</ul>
-    </div>
-  </div>"""
-
-    title_str = f"KER {ker_label} v{record.version} — AOP Causality Assessment"
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{_esc(title_str)}</title>
-<style>
-  @media print {{
-    @page {{ margin: 16mm 14mm; size: A4; }}
-    .no-print {{ display: none !important; }}
-    .print-header {{ display: block !important; }}
-    html, body {{ background: white !important; }}
-    body {{ font-family: Georgia, serif !important; font-size: 10.5pt !important; }}
-    .topic-section, .card, table, tr, li, pre {{ break-inside: avoid; }}
-    h1, h2, h3 {{ break-after: avoid; }}
-    * {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
-  }}
-  .print-header {{ display: none; position: running(header); font-size: 9pt; color: #64748b; }}
-  *, *::before, *::after {{ box-sizing: border-box; }}
-  html {{ scroll-behavior: smooth; }}
-  html, body {{ overflow-x: hidden; max-width: 100%; }}
-  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-         margin: 0; background: #f8fafc; color: #1e293b; font-size: 15px; line-height: 1.6; }}
-  img, table {{ max-width: 100%; }}
-  table {{ border-collapse: collapse; }}
-  th, td {{ overflow-wrap: anywhere; word-break: break-word; }}
-  p, li {{ overflow-wrap: break-word; }}
-  pre {{ white-space: pre-wrap !important; overflow-wrap: anywhere; overflow-x: hidden !important; }}
-  a {{ color: #3b82f6; text-decoration: none; word-break: break-word; }}
-  a:hover {{ text-decoration: underline; }}
-  code {{ background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 0.85em; }}
-</style>
-</head>
-<body>
-
-<!-- ── HEADER ── -->
-<div style="background:#0f172a;color:white;padding:0">
-  <div style="max-width:960px;margin:0 auto;padding:1.5rem 2rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
-    <div>
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;margin-bottom:4px">AOP Causality Assessment Report</div>
-      <div style="font-size:1.25rem;font-weight:800;letter-spacing:-.01em">KER {_esc(ker_label)}</div>
-      <div style="font-size:13px;color:#94a3b8;margin-top:4px">
-        <a href="{_esc(event_url(record.upstream_ke.aop_wiki_id, record.upstream_ke.id))}" target="_blank" style="color:#3b82f6;text-decoration:none">KE {_esc(up_label)}: {_esc(record.upstream_ke.title)}</a>
-        &nbsp;→&nbsp;
-        <a href="{_esc(event_url(record.downstream_ke.aop_wiki_id, record.downstream_ke.id))}" target="_blank" style="color:#3b82f6;text-decoration:none">KE {_esc(dn_label)}: {_esc(record.downstream_ke.title)}</a>
-      </div>
-    </div>
-    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
-      {_woe_pill(woe)}
-      <button class="no-print" onclick="window.print()"
-        style="padding:7px 16px;background:#334155;color:white;border:none;border-radius:6px;cursor:pointer;font-size:13px">
-        ⬇ Save as PDF
-      </button>
-    </div>
-  </div>
-  <!-- meta row -->
-  <div style="background:#111827;border-top:1px solid #1e293b">
-    <div style="max-width:960px;margin:0 auto;padding:.6rem 2rem;display:flex;gap:2rem;flex-wrap:wrap">
-      <span style="font-size:12px;color:#64748b">v{record.version}</span>
-      <span style="font-size:12px;color:#64748b">{_esc(label_text(record.source_ref or record.ker_structure, field="This record"))}</span>
-      <span style="font-size:12px;color:#64748b">Generated: {generated}</span>
-    </div>
-  </div>
-</div>
-
-<!-- print-only header -->
-<div class="print-header">KER {_esc(ker_label)} · {_esc(APP_VERSIONED)} · Generated {generated}</div>
-
-<!-- ── MAIN ── -->
-<div style="max-width:960px;margin:2rem auto;padding:0 1.5rem">
-
-  <!-- DISCLAIMER -->
-  <div style="border-left:4px solid #f59e0b;background:#fffbeb;border-radius:6px;padding:1rem 1.2rem;margin-bottom:1.5rem;font-size:13px;color:#78350f;line-height:1.7">
-    <strong>Disclaimer.</strong> This assessment was generated automatically by {_esc(APP_NAME)}, an AI-assisted
-    helper tool designed to support — not replace — expert scientific judgment. The content is derived from
-    publicly available literature retrieved and interpreted by large language models and may contain errors,
-    omissions, or misinterpretations. This document must not be submitted to the AOP-Wiki or any regulatory
-    body as a validated KER assessment, and must not be treated as authoritative scientific evidence, without
-    thorough critical review and endorsement by a qualified expert in the relevant field.
-    <em>{_esc(APP_NAME)} is a research aid only.</em>
-  </div>
-
-  {stale_banner}
-
-  <!-- PRISMA / literature counts -->
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:2rem">
-    {''.join(f'<div style="background:white;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;text-align:center"><div style="font-size:1.6rem;font-weight:800;color:#0f172a">{n}</div><div style="font-size:11px;color:#64748b;margin-top:2px">{lbl}</div></div>' for n, lbl in [(n_identified, "records identified"), (n_searched, "after OA + date filter"), (n_fulltext, "full texts fetched"), (n_statements, "grounded statements"), (n_cited, "sources cited")])}
-  </div>
-
-  {search_terms_html}
-
-  <!-- OECD TAILORED BH -->
-  <div style="margin-bottom:2.5rem">
-    <div style="display:flex;align-items:center;gap:12px;margin-bottom:1rem">
-      <h2 style="margin:0;font-size:1rem;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:.05em">OECD Tailored Bradford Hill Assessment</h2>
-      {_woe_pill(woe)}
-      <span style="font-size:11px;color:#64748b" title="A Ponder convenience integrating biological plausibility and empirical support (BP\u00d7empirical matrix) \u2014 not a Handbook element; the three axis calls are the headline.">KER confidence summary indicator</span>
-    </div>
-
-    <!-- summary table -->
-    <div style="background:white;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;margin-bottom:1rem">
-      <table style="border-collapse:collapse;width:100%;font-size:13px">
-        <thead>
-          <tr style="background:#0f172a;color:white">
-            <th style="padding:10px 16px;text-align:left;font-weight:600">Consideration</th>
-            <th style="padding:10px 16px;text-align:left;font-weight:600">Rating</th>
-            <th style="padding:10px 16px;text-align:left;font-weight:600">Distinct sources</th>
-          </tr>
-        </thead>
-        <tbody>
-          {''.join(f'<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:10px 16px;color:#1e293b;font-weight:600">{lbl}</td><td style="padding:10px 16px">{_rating_pill(cr.rating.value if cr else "Not Specified")}</td><td style="padding:10px 16px;color:#475569;font-size:13px">{(cr.n_distinct_sources if cr and cr.n_distinct_sources is not None else "not recorded")}</td></tr>' for lbl, cr in [("Biological Plausibility", tbh.biological_plausibility if tbh else None), ("Empirical Support", tbh.empirical_support if tbh else None), ("Quantitative Understanding" if (tbh and tbh.quantitative_understanding) else "Essentiality (legacy)", (tbh.quantitative_understanding or tbh.essentiality) if tbh else None)] if cr is not None or not tbh)}
-        </tbody>
-      </table>
-    </div>
-
-    {rollup}
-
-    <!-- narrative cards -->
-    <div style="background:#0f172a;border-radius:12px;padding:1.5rem;margin-top:1rem">
-      {tbh_cards or '<p style="color:#475569;font-style:italic;margin:0">No assessment available — no admissible evidence.</p>'}
-    </div>
-  </div>
-
-  {_topics_html(record)}
-
-  <!-- REFERENCES -->
-  <div style="margin-bottom:2.5rem">
-    <h2 style="margin:0 0 1rem;font-size:1rem;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:.05em">References</h2>
-    <div style="background:white;border:1px solid #e2e8f0;border-radius:12px;padding:1.5rem">
-      {'<ol style="padding-left:1.4rem;margin:0">' + refs_html + '</ol>' if refs_html else '<p style="color:#94a3b8;font-style:italic;margin:0">No grounded statements were produced; no sources to cite.</p>'}
-    </div>
-  </div>
-
-  {expert_actions_html}
-
-  <!-- METHODOLOGY -->
-  <div style="background:#f1f5f9;border-radius:10px;padding:1rem 1.5rem;font-size:13px;color:#475569;line-height:1.7;margin-bottom:3rem">
-    <strong style="color:#334155">Methodology.</strong>
-    This report was produced by the OECD Bradford Hill helper, an automated agentic system implementing the
-    OECD Adverse Outcome Pathway framework (Becker et al. 2015). All claims are grounded in verbatim passages
-    from Open Access literature (Europe PMC OA subset). AOP-Wiki was used as a structural source only; its
-    causality ratings were not consulted. Ratings are qualitative (High / Moderate / Low / Not Specified) and
-    are assigned by LLM reasoning over the grounded supporting and counter-evidence, using the Becker et al.
-    (2015) Table 1 descriptors verbatim as the rubric — there is no numeric score, no weighting formula, and no
-    aggregation rule (Becker defers MCDA to future work; Collier 2003 warns against quantitative aggregation of
-    the ordinal scale). The rating itself is reasoned, never counted. Reported beside it, and setting it in no case: the distinct-source count and a characterisation of the evidence base (direct, indirect or mixed, per Annex 1 footnote 3) produced by a call separate from the rating call and carrying no grade of its own, and — on empirical support only — an advisory count anchor over studies showing a dependent change in both key events under a distinct stressor. Counter-evidence is actively searched and surfaced in each consideration's uncertainties
-    (Phillips &amp; Goodman 2004), but a rating is NOT withheld solely because no counter-evidence was found. The
-    overall WoE is BP-anchored over the three rated KER axes (biological plausibility, empirical support,
-    quantitative understanding); essentiality is a consideration at the level of the adverse outcome
-    pathway rather than of a single relationship. Ratings are stable in practice but not reproducible
-    byte for byte, and the pipeline does not run at temperature 0 — that parameter is rejected by the
-    models it uses. Measured over 20 runs (4 relationships x 5 replicates): the set of papers read was identical in every replicate (Jaccard 1.00), 73% of statements recurred from the same passage cut at slightly different boundaries, 30% recurred with a byte-identical quote, and 9 of 16 rating calls were unanimous across five replicates. Human expert validation of individual evidence
-    statements is required before use in regulatory or scientific decision-making.
-  </div>
-
-  {prompts_html}
-
-</div>
-
-<!-- ── FOOTER ── -->
-<div style="background:#0f172a;color:#64748b;font-size:12px;text-align:center;padding:1rem 2rem">
-  Generated {generated} · {_esc(APP_VERSIONED)} · <a href="{_esc(GITHUB_URL)}" target="_blank" style="color:#64748b">GitHub ↗</a>
-</div>
-
-</body></html>"""
+    """The complete HTML report of one relationship, in the AOP-Wiki page order."""
+    from backend.synthesis.workspace_export import report_html
+    return report_html("ker", record)
 
 
 @app.get("/evaluation/{eval_id}/session-log")
 async def get_session_log(eval_id: str):
     """Export a plain-text session log for the evaluation."""
-    from backend.app_info import APP_NAME, APP_VERSIONED
+    from backend.synthesis.session_log import render_ker_log
     record = _store.get_evaluation(eval_id)
     if not record:
         raise HTTPException(404, "Evaluation not found")
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    lines = [
-        f"{APP_NAME} — Session Log",
-        f"Version:      {APP_VERSIONED}",
-        f"Exported:     {now}",
-        f"Evaluation:   {eval_id}",
-        f"KER ID:       {record.ker_id}",
-        f"KER:          {record.upstream_ke.title} → {record.downstream_ke.title}",
-        "",
-        "SETTINGS",
-        f"  Date window:            {str(record.date_window_years) + ' years' if record.date_window_years else 'no limit'} (biological plausibility: no limit)",
-        f"  Publication type:       {', '.join(record.article_types) + ' (reviews excluded unless selected)' if record.article_types else 'all types'}",
-        f"  Source:                 Europe PMC Open Access (OA full text only)",
-        "",
-        "PRISMA COUNTS",
-    ]
-    pc = record.prisma_counts or {}
-    for k, v in pc.items():
-        lines.append(f"  {k}: {v}")
-    lines += ["", "PROGRESS LOG"]
-    for msg in (record.progress_log or []):
-        lines.append(f"  {msg}")
-    lines += ["", "SEARCH TERMS"]
-    for t in (record.search_terms_used or []):
-        lines.append(f"  {t}")
-    lines += ["", "TOPIC QUERIES"]
-    for k, q in (record.topic_queries or {}).items():
-        lines.append(f"  [{k}] {q}")
-    lines += ["", "RATINGS"]
-    if record.tailored_bh:
-        tbh = record.tailored_bh
-        lines += [
-            f"  Biological Plausibility:   {tbh.biological_plausibility.rating.value}",
-            f"  Empirical Support:         {tbh.empirical_support.rating.value}",
-        ]
-        if tbh.quantitative_understanding:
-            lines.append(f"  Quantitative Understanding: {tbh.quantitative_understanding.rating.value}")
-        lines.append(f"  KER confidence summary indicator: {tbh.overall_ker_woe.value}")
-    # The roll-call of papers that produced no evidence. It lives here rather
-    # than in the Review-strategy panel: the panel answers "how complete is this
-    # run", which is a number, and the paper-by-paper reason is what you consult
-    # when that number prompts a question.
-    comp = record.completeness
-    lines += ["", "PAPERS THAT PRODUCED NO EVIDENCE"]
-    if comp:
-        lines.append(
-            f"  Read {comp.indexed} of the {comp.target} full text(s) the cap allowed"
-            + (f" (MAX_FULL_TEXT={comp.full_text_cap})" if comp.full_text_cap else "")
-            + f", from {comp.queued} queued candidate(s)."
-        )
-        lines.append(
-            f"  {comp.beyond_cap} never requested (cap met) \u00b7 "
-            f"{comp.retrieval_failed} could not be retrieved \u00b7 "
-            f"{comp.unread} unread within the cap."
-        )
-    _WHY = {
-        "not_requested": "never requested \u2014 the cap was already met",
-        "upstream_error": "upstream error from Europe PMC",
-        "not_open_access": "no Open Access full text",
-        "not_open_licence": "licence not on the full-text allow list, not downloaded",
-        "licence_unknown": "licence could not be read, not downloaded",
-        "rate_limited": "rate limited",
-        "extraction_failed": "retrieved and indexed, but extraction failed",
-    }
-    for u in (record.unread_papers or []):
-        why = _WHY.get(u.kind, u.kind.replace("_", " "))
-        tries = f" after {u.attempts} attempt(s)" if u.attempts else ""
-        lines.append(
-            f"  {u.pmcid}  {why}{tries}"
-            + (f"  ({u.year})" if u.year else "")
-            + f"\n      {u.title or '(title unavailable)'}"
-            + (f"\n      {u.journal}" if u.journal else "")
-        )
-    if not (record.unread_papers or []):
-        lines.append("  None: every paper this run read produced at least one statement.")
-
-    lines += ["", "STATEMENTS"]
-    stmts = _store.get_statements(eval_id)
-    for s in stmts:
-        q = (s.span.verbatim_quote[:80] + "…") if s.span and len(s.span.verbatim_quote) > 80 else (s.span.verbatim_quote if s.span else "")
-        stype = f" [{s.study_type}]" if getattr(s, "study_type", "") else ""
-        lines.append(f"  [{s.status.value}] [{'+' if s.supports else ('-' if s.counter else '~')}] [{s.consideration_key}]{stype} {s.span.pmcid if s.span else '?'} | {q}")
-    lines += [
-        "",
-        "DISCLAIMER",
-        "This session log was generated automatically by Ponder. It must not be submitted",
-        "to AOP-Wiki or any regulatory body without thorough expert review.",
-        "",
-    ]
-    content = "\n".join(lines)
+    content = render_ker_log(record, _store.get_statements(eval_id))
     return Response(
         content=content,
         media_type="text/plain; charset=utf-8",
@@ -3916,12 +3316,27 @@ class OverrideRequest(BaseModel):
                             # tbh_empirical_support | overall
     rating: str             # High | Moderate | Low | Not Specified
     rationale: str
-    #: Free-form identifiers, one per line or comma-separated: DOI, PMID or
-    #: PMCID in any mix. An override usually rests on a literature the run did
-    #: not retrieve, and that is rarely a single paper.
-    references: list[str] = Field(default_factory=list)
-    doi: str | None = None       # legacy single-reference fields
-    pmid: str | None = None
+    #: ``{type: 'doi' | 'pmid', value}`` items, one to twenty. An override usually
+    #: rests on a literature the run did not retrieve, and that is rarely a
+    #: single paper. A bare string is still read, classified by its shape.
+    references: list[Any] = Field(default_factory=list)
+
+
+class ReferenceCheckRequest(BaseModel):
+    type: str
+    value: str
+
+
+class StrategySearchRequest(BaseModel):
+    query: str
+    database: str = "Europe PMC"
+    filters: str = ""
+    date_from: int | None = None
+    date_to: int | None = None
+
+
+class StrategyReferencesRequest(BaseModel):
+    references: list[Any] = Field(default_factory=list)
 
 
 @app.post("/evaluations/{eval_id}/review")
@@ -4031,53 +3446,35 @@ async def reassess(eval_id: str, request: Request, bg: BackgroundTasks):
     return {"job_id": job_id, "status": "queued"}
 
 
-def _classify_reference(raw: str) -> str:
-    """doi | pmid | pmcid | unknown, from the shape of the identifier.
-
-    Asking the user to pick the kind is a question they should not have to
-    answer: the three forms are unambiguous on sight.
-    """
-    s = (raw or "").strip()
-    if re.match(r"^PMC\d{4,}$", s, re.I):
-        return "pmcid"
-    if re.match(r"^\d{6,9}$", s):
-        return "pmid"
-    if "/" in s or s.lower().startswith("10."):
-        return "doi"
-    return "unknown"
+def _strategy_for(record) -> dict:
+    """The strategy payload, with reviewer ids shown as names (the caller is a project member)."""
+    from backend.synthesis.evidence_strategy import strategy_payload
+    ids = [r["who"] for r in strategy_payload(record)["added_by_reviewers"]]
+    names = {k: v["name"] for k, v in _store.display_names(ids).items()}
+    return strategy_payload(record, names)
 
 
-def _lookup_apa7(doi: str | None = None, pmid: str | None = None,
-                 pmcid: str | None = None) -> str | None:
-    """Best-effort APA-7 citation for an override reference via Europe PMC.
-
-    Returns None on any failure — the caller stores the raw doi/pmid and succeeds.
-    """
+def _clean_references_or_422(items, existing=None) -> list[dict]:
+    from backend.assessment.reviewer_refs import clean_references
     try:
-        import httpx
-        from backend.retrieval.epmc import _parse_metadata
-        if doi:
-            q = f'DOI:"{doi.strip()}"'
-        elif pmcid:
-            q = f'PMCID:{pmcid.strip().upper()}'
-        elif pmid:
-            q = f'EXT_ID:{pmid.strip()} AND SRC:MED'
-        else:
-            return None
-        with httpx.Client(timeout=15) as client:
-            r = client.get(
-                "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-                params={"query": q, "format": "json", "resultType": "core", "pageSize": 1},
-            )
-            r.raise_for_status()
-            hits = r.json().get("resultList", {}).get("result", [])
-        if not hits:
-            return None
-        meta = _parse_metadata({**hits[0], "pmcid": hits[0].get("pmcid") or hits[0].get("id", "ref")})
-        return meta.apa7_citation() if meta else None
-    except Exception as exc:  # noqa: BLE001 — reference lookup is best-effort
-        log.warning("APA-7 lookup failed (non-fatal): %s", exc)
-        return None
+        return clean_references(items, existing=existing)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/evaluation/override/check-reference")
+async def check_override_reference(req: ReferenceCheckRequest):
+    """Look one DOI or PMID up in Europe PMC: ``{status, citation}``.
+
+    ``found`` carries an APA-style citation; ``not_found`` and ``error`` carry an
+    empty one. Stores nothing.
+    """
+    from backend.assessment.reviewer_refs import check_reference, clean_reference
+    try:
+        ref = clean_reference({"type": req.type, "value": req.value})
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await asyncio.to_thread(check_reference, ref)
 
 
 @app.post("/evaluation/{eval_id}/override")
@@ -4106,40 +3503,37 @@ async def set_override(eval_id: str, req: OverrideRequest, request: Request):
         rating = ConfidenceLevel(req.rating)
     except ValueError:
         raise HTTPException(400, "rating must be High | Moderate | Low | Not Specified")
+    if not req.rationale.strip():
+        raise HTTPException(422, "A rationale is required for an override.")
+    refs = _clean_references_or_422(req.references)
+    if not refs:
+        raise HTTPException(422, "At least one reference (DOI or PMID) is required.")
     # Replace any existing (non-released) override for this key.
     record.rating_overrides = [
         o for o in record.rating_overrides if o.consideration_key != req.consideration_key
     ]
-    # Supporting references. Each is classified by shape rather than by asking
-    # the user which kind it is, and resolved to an APA-7 citation where Europe
-    # PMC knows it. An identifier that will not resolve is KEPT with apa7 null:
-    # the expert cited it, and dropping it would silently edit their rationale.
-    raw_refs = [r.strip() for r in (req.references or []) if r and r.strip()]
-    if not raw_refs:
-        raw_refs = [r for r in (req.doi, req.pmid) if r and r.strip()]
-    references: list[dict] = []
-    for raw in raw_refs:
-        kind = _classify_reference(raw)
-        apa = _lookup_apa7(
-            doi=raw if kind == "doi" else None,
-            pmid=raw if kind == "pmid" else None,
-            pmcid=raw if kind == "pmcid" else None,
-        )
-        references.append({"kind": kind, "value": raw, "apa7": apa})
-    first = references[0] if references else {}
-    apa7 = first.get("apa7")
+    # Each reference keeps who added it and when, and an APA-style citation where
+    # Europe PMC knows it. One that does not resolve is KEPT with apa7 null: the
+    # expert cited it, and dropping it would silently edit their rationale.
+    from backend.assessment.reviewer_refs import check_reference, stamp
+    references = []
+    for ref in refs:
+        found = await asyncio.to_thread(check_reference, ref)
+        references.append({**stamp(ref, reviewer), "kind": ref["type"],
+                           "apa7": found["citation"] or None})
+    first = references[0]
     record.rating_overrides.append(RatingOverride(
         consideration_key=req.consideration_key,
         rating=rating,
-        rationale=req.rationale,
+        rationale=req.rationale.strip(),
         overridden_by=reviewer,
         timestamp=datetime.now(timezone.utc),
         references=references,
         # Mirrored from the first reference so stored overrides and any older
         # client keep rendering; `references` is the field to read.
-        doi=first.get("value") if first.get("kind") == "doi" else req.doi,
-        pmid=first.get("value") if first.get("kind") == "pmid" else req.pmid,
-        apa7=apa7,
+        doi=first["value"] if first["type"] == "doi" else None,
+        pmid=first["value"] if first["type"] == "pmid" else None,
+        apa7=first["apa7"],
     ))
     # Re-derive so the override is reflected immediately (deterministic apply step).
     from backend.assessment import derive_ratings
@@ -4167,9 +3561,75 @@ async def release_override(eval_id: str, consideration_key: str):
     return {"ok": True, "stale": True}
 
 
+@app.get("/evaluation/{eval_id}/strategy")
+async def get_strategy(eval_id: str):
+    """The Evidence Collection Strategy: narrative, searches, counter-evidence and
+    reviewer additions. Derived on every read, so it follows later additions."""
+    record = _store.get_evaluation(eval_id)
+    if not record:
+        raise HTTPException(404, "Evaluation not found")
+    return _strategy_for(record)
+
+
+@app.post("/evaluation/{eval_id}/strategy/searches")
+async def add_strategy_search(eval_id: str, req: StrategySearchRequest, request: Request):
+    """Record a complementary search a reviewer ran, with the records it returned.
+
+    The count comes from Europe PMC at the time of the call; when the lookup
+    fails the search is kept with ``records_returned`` null.
+    """
+    record = _store.get_evaluation(eval_id)
+    if not record:
+        raise HTTPException(404, "Evaluation not found")
+    query = req.query.strip()
+    if not query:
+        raise HTTPException(422, "A search needs a query.")
+    if (req.date_from is None) != (req.date_to is None) or (
+            req.date_from is not None and req.date_from > req.date_to):
+        raise HTTPException(422, "Give both ends of the date window, earliest first.")
+    window = (req.date_from, req.date_to) if req.date_from is not None else None
+    try:
+        _arts, _terms, hits = await asyncio.to_thread(
+            search_articles, query, None, 1, date_range=window)
+    except Exception as exc:  # noqa: BLE001  (the search is kept, with an unknown count)
+        log.warning("complementary search count failed: %s", exc.__class__.__name__)
+        hits = None
+    now = datetime.now(timezone.utc)
+    record.complementary_searches.append({
+        "query": query, "database": req.database, "filters": req.filters,
+        "date_from": req.date_from, "date_to": req.date_to, "records_returned": hits,
+        "run_date": now.date().isoformat(),
+        "added_by": _reviewer_id(request), "added_at": now.isoformat()})
+    _store.update_evaluation(record)
+    return _strategy_for(record)
+
+
+@app.post("/evaluation/{eval_id}/strategy/references")
+async def add_strategy_references(eval_id: str, req: StrategyReferencesRequest, request: Request):
+    """Add references (DOI or PMID) to the evidence collection. They are read at the
+    next reassessment, with open full text only."""
+    from backend.assessment.reviewer_refs import stamp
+    record = _store.get_evaluation(eval_id)
+    if not record:
+        raise HTTPException(404, "Evaluation not found")
+    held = list(record.added_references) + [
+        r for o in record.rating_overrides if not o.released for r in o.references
+        if r.get("type") in ("doi", "pmid")]
+    new = _clean_references_or_422(req.references, existing=held)
+    if not new:
+        raise HTTPException(422, "Give at least one reference.")
+    record.added_references += [stamp(r, _reviewer_id(request)) for r in new]
+    record.ratings_stale = True
+    _store.update_evaluation(record)
+    return _strategy_for(record)
+
+
 def _mark(job_id: str, key: str, state: str) -> None:
     """Feed a progress step to the run's meter, when the job has one."""
-    meter = _jobs.get(job_id, {}).get("meter")
+    job = _jobs.get(job_id, {})
+    if job.get("tracker") is not None:
+        job["tracker"].step(key, state)
+    meter = job.get("meter")
     if meter is not None:
         meter.mark(key, state)
 
@@ -4209,6 +3669,30 @@ async def _run_reassess_job(job_id: str, eval_id: str,
                        evaluation_id=eval_id)
 
 
+async def _read_reviewer_references(job_id: str, record, progress) -> None:
+    """Bring the references reviewers supplied into the evidence set.
+
+    Full text comes through the same licence-gated fetch a run uses (Europe PMC,
+    then NCBI PMC). A reference with no open full text stays metadata only.
+    """
+    from backend.assessment.reviewer_refs import FULL_TEXT, read_reviewer_references
+    from backend.retrieval.fulltext import fetch_full_texts
+
+    epmc = EpmcClient(cache=_job_cache(job_id))
+
+    async def fetch(meta) -> bool:
+        res = await fetch_full_texts([meta], epmc, JatsChunker(), 1,
+                                     cancel_check=lambda: _cancelled(job_id))
+        return bool(res.fetched)
+
+    tracker = _jobs[job_id].get("tracker")
+    rows = await read_reviewer_references(
+        record, fetch, progress=progress, units=tracker.units if tracker else None)
+    if rows:
+        progress(f"Reviewer references read: "
+                 f"{sum(r['access'] == FULL_TEXT for r in rows)} of {len(rows)} with open full text.")
+
+
 async def _reassess_body(job_id: str, eval_id: str,
                          project_id: str | None = None) -> None:
     from backend.assessment import derive_ratings
@@ -4239,6 +3723,10 @@ async def _reassess_body(job_id: str, eval_id: str,
         meter = _jobs[job_id].get("meter")
         if meter is not None:
             meter.ker_id = record.ker_id
+        step("load", "done")
+        step("references")
+        await _read_reviewer_references(job_id, record, progress)
+        step("references", "done")
         # The team's notes, term annotations and overrides, as one delimited
         # block of untrusted context (annotators.context); only the project
         # that started this run is read, and only if the assessment is in it.
@@ -4249,7 +3737,6 @@ async def _reassess_body(job_id: str, eval_id: str,
         record.annotations_considered = (
             considered if (considered["n_notes"] or considered["n_terms"]
                            or considered["n_overrides"]) else None)
-        step("load", "done")
         step("ratings")
         progress("Re-deriving qualitative ratings over admissible evidence\u2026")
         api_key = _llm_api_key()
@@ -4342,6 +3829,10 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
     def progress(msg: str) -> None:
         _jobs[job_id]["progress"].append(msg)
         _progress_log.append(msg)
+
+    # The assessor reports papers read through this, for the percentage and ETA.
+    if _jobs[job_id].get("tracker") is not None:
+        progress.units = _jobs[job_id]["tracker"].units
 
     def step(key: str, state: str = "running") -> None:
         """Declare where the run is, as an event rather than a sentence.

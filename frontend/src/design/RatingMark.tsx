@@ -18,6 +18,7 @@
  */
 import type { CSSProperties, ReactElement } from 'react'
 import { RATING, type RatingMarkSpec, type RatingStateId } from './tokens'
+import { pillStyle } from './ratingTone'
 
 const PIP_R = 2.4
 const PIP_STEP = 7
@@ -109,6 +110,18 @@ export default function RatingMark({
     pill: { fontSize: 11, padding: '1px 7px', borderRadius: 999 },
     cell: { fontSize: 12, padding: '3px 10px', borderRadius: 4 },
     swatch: { fontSize: 11, padding: '1px 6px', borderRadius: 3 },
+  }
+  // A pill is the plain coloured word (ratingTone); the pips and patterns
+  // belong to the figures and cells, where there is no room for a word.
+  if (variant === 'pill') {
+    return (
+      <span title={title} data-state={state} data-rating-mark="pill"
+        aria-label={showWord ? undefined : label}
+        style={{ display: 'inline-flex', alignItems: 'center', fontSize: 11,
+                 padding: '1px 8px', ...pillStyle(t.label) }}>
+        {showWord && label}
+      </span>
+    )
   }
   const hatched = t.pattern === 'hatch' || t.pattern === 'crosshatch'
   const wordEl = (

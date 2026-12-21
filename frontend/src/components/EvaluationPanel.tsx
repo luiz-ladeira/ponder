@@ -7,11 +7,17 @@ import { hashFor } from '../useHashRoute'
 import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
 import { type NavIconName } from './NavIcon'
 import axios from 'axios'
+import { pillStyle, toneOf } from '../design/ratingTone'
 import { useAopWikiExportGate, type AopWikiExportGate, type GateReason } from './useAopWikiExportGate'
-import { openStream, detailText } from '../session'
+import { openStream, detailText, apiError } from '../session'
 import { usePersonNames } from '../personNames'
 import StatementCard from './StatementCard'
+import ConfirmAction from './ConfirmAction'
+import ExportMenu, { srOnly, standardExportItems, type ExportItem } from './ExportMenu'
 import BoundNarrative from './BoundNarrative'
+import ReferenceRows, { newRow, rowsReady, rowsToReferences, type RefRow } from './ReferenceRows'
+import { useDialog } from './useDialog'
+import OperationProgress, { useJobProgress } from './OperationProgress'
 import { useAnchorContext } from './EvidencePanel'
 import { onStatementsChanged } from './evidenceBus'
 import {
@@ -78,7 +84,7 @@ interface RatingOverride {
   timestamp: string
   released: boolean
   /** One entry per supporting identifier the expert gave. */
-  references?: { kind: string; value: string; apa7?: string | null }[] | null
+  references?: { type?: string; kind?: string; value: string; apa7?: string | null; access?: string }[] | null
   doi?: string | null     // legacy single-reference fields
   pmid?: string | null
   apa7?: string | null
@@ -188,9 +194,164 @@ interface EvalData {
   study_records?: StudyEvidenceRecord[] | null // H-03
 }
 
-const WOE_BG: Record<string, string> = {
-  High: '#d9e8cf', Moderate: '#f8eabe', Low: '#f3d0c3', 'Not Specified': '#d9dbde',
+/** One search, as the strategy payload lists it. */
+interface StrategySearch {
+  query: string
+  database?: string
+  filters?: string
+  date_window?: string
+  records_returned?: number | null
+  run_date?: string
+  /** 'ponder' for the pipeline's own search, 'user' for one a reviewer added. */
+  source?: string
 }
+
+/** A search or reference a reviewer added. `who` is the member's name, `access` is set once a reassessment has read a reference. */
+interface StrategyAddition { kind: 'search' | 'reference'; value: string; who?: string; when?: string; access?: string }
+
+interface Strategy {
+  narrative: string
+  searches: StrategySearch[]
+  counter_evidence: StrategySearch[]
+  added_by_reviewers: StrategyAddition[]
+}
+
+const NO_STRATEGY: Strategy = { narrative: '', searches: [], counter_evidence: [], added_by_reviewers: [] }
+
+/** The routes that read and change a strategy; each answers with the whole strategy. Kept together so a change of address touches one place. */
+const STRATEGY_API = {
+  get: (evalId: string) =>
+    axios.get<Strategy>(`/api/evaluation/${evalId}/strategy`).then((r) => ({ ...NO_STRATEGY, ...r.data })),
+  addSearch: (evalId: string, query: string) =>
+    axios.post<Strategy>(`/api/evaluation/${evalId}/strategy/searches`, { query }).then((r) => ({ ...NO_STRATEGY, ...r.data })),
+  addReferences: (evalId: string, references: Reference[]) =>
+    axios.post<Strategy>(`/api/evaluation/${evalId}/strategy/references`, { references }).then((r) => ({ ...NO_STRATEGY, ...r.data })),
+}
+
+const SEARCH_COLUMNS = ['Query', 'Database', 'Filters', 'Date window', 'Records returned', 'Run date', 'Source']
+const day = (iso?: string) => (iso ? iso.slice(0, 10) : 'n/a')
+
+function SearchTable({ rows }: { rows: StrategySearch[] }) {
+  const cell: React.CSSProperties = { padding: '4px 8px', borderBottom: '1px solid #f6f7f4', verticalAlign: 'top' }
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
+        <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+          {SEARCH_COLUMNS.map((c) => <th key={c} scope="col" style={{ padding: '4px 8px', textAlign: 'left' }}>{c}</th>)}
+        </tr></thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              <td style={cell}><code>{r.query}</code></td>
+              <td style={cell}>{r.database || 'n/a'}</td>
+              <td style={cell}>{r.filters || 'n/a'}</td>
+              <td style={cell}>{r.date_window || 'n/a'}</td>
+              <td style={cell}>{r.records_returned ?? 'n/a'}</td>
+              <td style={cell}>{day(r.run_date)}</td>
+              <td style={cell}>{r.source === 'user' ? 'User' : r.source === 'ponder' ? 'Ponder' : r.source || 'n/a'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+type AddForm = 'search' | 'references' | null
+
+/** What reviewers added to the strategy, and the two ways to add more. */
+function AddedByReviewers({ evalId, added, canAdd, onChanged }: {
+  evalId: string
+  added: StrategyAddition[]
+  canAdd: boolean
+  onChanged?: (strategy: Strategy) => void
+}) {
+  const [form, setForm] = useState<AddForm>(null)
+  const [query, setQuery] = useState('')
+  const [rows, setRows] = useState<RefRow[]>(() => [newRow()])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [updated, setUpdated] = useState(false)
+  const cell: React.CSSProperties = { padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }
+  const ready = form === 'search' ? query.trim() !== '' : rowsReady(rows)
+
+  function open(next: AddForm) {
+    setForm(next); setError(''); setUpdated(false); setQuery(''); setRows([newRow()])
+  }
+
+  async function submit() {
+    setBusy(true); setError('')
+    try {
+      const next = form === 'search'
+        ? await STRATEGY_API.addSearch(evalId, query.trim())
+        : await STRATEGY_API.addReferences(evalId, rowsToReferences(rows))
+      setForm(null); setUpdated(true); onChanged?.(next)
+    } catch (e) {
+      setError(apiError(e, 'The strategy was not changed.'))
+    } finally { setBusy(false) }
+  }
+
+  const button: React.CSSProperties = {
+    fontSize: 12.5, padding: '5px 12px', borderRadius: 6, border: '1px solid #c9ccc6',
+    background: 'white', color: '#3f464c', cursor: 'pointer',
+  }
+  return (
+    <div>
+      {added.length === 0
+        ? <p style={{ fontSize: 12, color: '#6b7178', margin: '0 0 8px' }}>No searches have been added by reviewers.</p>
+        : (
+          <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, marginBottom: 8 }}>
+            <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+              {['Kind', 'Value', 'Added by', 'When', 'Access'].map((c) => <th key={c} scope="col" style={{ padding: '4px 8px', textAlign: 'left' }}>{c}</th>)}
+            </tr></thead>
+            <tbody>
+              {added.map((a, i) => (
+                <tr key={i}>
+                  <td style={cell}>{a.kind === 'reference' ? 'Reference' : 'Search'}</td>
+                  <td style={cell}><code>{a.value}</code></td>
+                  <td style={cell}>{a.who || 'n/a'}</td>
+                  <td style={cell}>{day(a.when)}</td>
+                  <td style={cell}>{a.kind === 'reference' ? a.access || 'not read yet' : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      {updated && <div role="status" style={{ fontSize: 12.5, color: '#27501a', margin: '0 0 8px' }}>Strategy updated. Reassess to include the new records.</div>}
+      {canAdd && !form && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" style={button} onClick={() => open('search')}>Add a search</button>
+          <button type="button" style={button} onClick={() => open('references')}>Add references by DOI or PMID</button>
+        </div>
+      )}
+      {form && (
+        <div style={{ border: '1px solid #e4e5e0', borderRadius: 8, padding: 12, background: '#fcfcfb', maxWidth: 680 }}>
+          {form === 'search' ? (
+            <>
+              <label htmlFor="strategy-query" style={{ display: 'block', fontWeight: 700, marginBottom: 4 }}>Search query</label>
+              <input id="strategy-query" value={query} onChange={(e) => setQuery(e.target.value)}
+                style={{ width: '100%', boxSizing: 'border-box', fontSize: 12.5, padding: '5px 8px', borderRadius: 6, border: '1px solid #c9ccc6' }} />
+            </>
+          ) : (
+            <>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>References to add</div>
+              <ReferenceRows rows={rows} setRows={setRows} idPrefix="strategy" />
+            </>
+          )}
+          {error && <div role="alert" style={{ marginTop: 8, color: '#8d3621', fontSize: 12.5 }}>{error}</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button type="button" style={button} onClick={() => setForm(null)}>Cancel</button>
+            <button type="button" disabled={!ready || busy} onClick={() => void submit()}
+              style={{ ...button, background: ready && !busy ? '#1f2328' : '#c9ccc6', color: 'white', border: 'none' }}>
+              {busy ? 'Saving…' : form === 'search' ? 'Add search' : 'Add references'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Annex 1 footnote 3: designed-for-the-element evidence against inference from
  *  studies designed for other ends. */
 const CHARACTER_HELP: Record<string, string> = {
@@ -200,9 +361,6 @@ const CHARACTER_HELP: Record<string, string> = {
   none: 'There is no admissible evidence on this axis to characterise.',
 }
 
-const WOE_COLOR: Record<string, string> = {
-  High: '#35611f', Moderate: '#7d5200', Low: '#8d3621', 'Not Specified': '#3f464c',
-}
 const RATINGS = ['High', 'Moderate', 'Low', 'Not Specified']
 
 // consideration_key (override key) for each rated-axis panel entry
@@ -235,16 +393,13 @@ const OVERRIDE_KEY: Record<string, string> = {
 export const REASSESS_COST_WARNING =
   'Re-evaluating sends the evidence to the model provider (a Claude API call) '
   + 'and uses tokens, which are billed to the API key your runs are charged to. '
-  + 'It can take several minutes. Continue?'
+  + 'It can take several minutes.'
 
-/** Ask before a re-evaluation spends tokens. */
-export function confirmReassess(): boolean {
-  return window.confirm(REASSESS_COST_WARNING)
-}
-
-export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKerLoaded, rights, may, beforeStart }: {
+export default function EvaluationPanel({ evalId, section, onSection, onTopicsLoaded, onKerLoaded, rights, may, beforeStart }: {
   evalId: string
   section: Section
+  /** Switches the open section, for the links between pages. */
+  onSection?: (s: Section) => void
   /**
    * What the signed-in user may do in this project, or null when
    * authentication is switched off (then everything is permitted).
@@ -265,21 +420,6 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   const [eval_, setEval] = useState<EvalData | null>(null)
   const [statements, setStatements] = useState<Statement[]>([])
   const tab = section
-  const [exportOpen, setExportOpen] = useState(false)
-  // EFE-08: the hand-built menu ignored Escape and an outside click.
-  useEffect(() => {
-    if (!exportOpen) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setExportOpen(false) }
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target as Element | null)?.closest?.('[data-export-menu]')) setExportOpen(false)
-    }
-    document.addEventListener('keydown', onKey)
-    document.addEventListener('mousedown', onDown)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('mousedown', onDown)
-    }
-  }, [exportOpen])
   // UX-02: the server's own answer about whether this run may leave as an
   // AOP-Wiki submission export, read once per evaluation.
   const aopwikiGate = useAopWikiExportGate(evalId)
@@ -289,6 +429,10 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   // retrieval, so it gets its own shorter list rather than the full run's —
   // showing stages that never run would be worse than showing none.
   const [reassessStep, setReassessStep] = useState<Record<string, string>>({})
+  const [reassessJob, setReassessJob] = useState<{ id: string; startedAt: number } | null>(null)
+  const [stopping, setStopping] = useState(false)
+  const reassessProgress = useJobProgress(reassessJob?.id ?? null, reassessing)
+  const [strategy, setStrategy] = useState<Strategy>(NO_STRATEGY)
   const [reviewing, setReviewing] = useState(false)
   const [reviewError, setReviewError] = useState<string | null>(null)
   // Hooks must sit above the `if (!eval_) return …` guard below: a hook placed
@@ -313,6 +457,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
       })
     })
     axios.get(`/api/evaluation/${evalId}/statements`).then((r) => setStatements(r.data))
+    STRATEGY_API.get(evalId).then(setStrategy).catch(() => setStrategy(NO_STRATEGY))
   }, [evalId, onTopicsLoaded, onKerLoaded])
 
   useEffect(() => { load() }, [load])
@@ -363,7 +508,6 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
   }
 
   function handleReassess() {
-    if (!confirmReassess()) return
     (beforeStart ?? ((go) => go()))(() => void runReassess())
   }
 
@@ -373,6 +517,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
       setReassessStep({})
       const { data } = await axios.post(`/api/evaluation/${evalId}/reassess`)
       const jobId = data.job_id
+      setReassessJob({ id: jobId, startedAt: Date.now() })
       // Poll the SSE stream to completion, then reload.
       await new Promise<void>((resolve) => {
         // Awaited: the stream needs a ticket first, because EventSource
@@ -381,7 +526,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
           es.onmessage = (e) => {
             const m = /^\[STEP\] (\w+) (running|done)$/.exec(e.data.trim())
             if (m) { setReassessStep((s) => ({ ...s, [m[1]]: m[2] })); return }
-            if (e.data.startsWith('[DONE]') || e.data.startsWith('[ERROR]')) {
+            if (/^\[(DONE|ERROR|CANCELLED)\]/.test(e.data)) {
               es.close(); resolve()
             }
           }
@@ -392,14 +537,18 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
       } finally {
       setReassessing(false)
       setReassessStep({})
+      setReassessJob(null)
+      setStopping(false)
     }
   }
 
-  async function setOverride(consideration_key: string, rating: string, rationale: string, ref?: string) {
-    // One identifier per line, or comma-separated. The backend classifies each
-    // by shape (DOI / PMID / PMCID), so the user is never asked which it is.
-    const references = (ref || '')
-      .split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)
+  async function stopReassess() {
+    if (!reassessJob) return
+    setStopping(true)
+    try { await axios.post(`/api/jobs/${reassessJob.id}/cancel`) } catch { setStopping(false) }
+  }
+
+  async function setOverride(consideration_key: string, rating: string, rationale: string, references: Reference[]) {
     await axios.post(`/api/evaluation/${evalId}/override`, {
       consideration_key, rating, rationale, references,
     })
@@ -440,63 +589,10 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
             </a>
           </p>
         </div>
-        <div style={{ position: 'relative' }} data-export-menu>
-          <button
-            onClick={() => setExportOpen(o => !o)}
-            aria-haspopup="true"
-            aria-expanded={exportOpen}
-            disabled={!mayExport}
-            title={mayExport ? undefined : 'Exporting needs export rights in this project.'}
-            style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: mayExport ? '#1f2328' : '#6b7178', color: 'white', border: 'none',
-                     cursor: mayExport ? 'pointer' : 'not-allowed', whiteSpace: 'nowrap' }}
-          >
-            ⬇ Export ▾
-          </button>
-          {exportOpen && (
-            <div style={{
-              position: 'absolute', right: 0, top: '100%', marginTop: 4, zIndex: 100,
-              background: 'white', border: '1px solid #e4e5e0', borderRadius: 8,
-              boxShadow: '0 8px 24px rgba(0,0,0,0.12)', minWidth: 300, overflow: 'hidden',
-            }} onMouseLeave={() => setExportOpen(false)}>
-              {/* This dropdown is a separate consumer from ExportMenu, so it carried none of
-                  ExportMenu's statement that exports are proposals (audit 15.9). Same words. */}
-              <p style={{ margin: '8px 14px', fontSize: 11, lineHeight: 1.5, color: '#6b7178' }}>
-                Exports are proposals for a person to submit. Ponder does not write
-                to AOP-Wiki.
-              </p>
-              <a
-                href={`/api/evaluation/${evalId}/report`}
-                download={`KER-report-${evalId.slice(0,8)}.txt`}
-                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none' }}
-                onClick={() => setExportOpen(false)}
-              >
-                📄 Plain text (.txt)
-              </a>
-              <a
-                href={`/api/evaluation/${evalId}/report.html`}
-                target="_blank"
-                rel="noreferrer"
-                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none', borderTop: '1px solid #f6f7f4' }}
-                onClick={() => setExportOpen(false)}
-              >
-                🖨 Formatted report / PDF
-              </a>
-              <AopWikiMenuItem
-                evalId={evalId}
-                gate={aopwikiGate}
-                onChoose={() => setExportOpen(false)}
-              />
-              <a
-                href={`/api/evaluation/${evalId}/session-log`}
-                download={`KER-log-${evalId.slice(0, 8)}.txt`}
-                style={{ display: 'block', padding: '10px 14px', fontSize: 13, color: '#3f464c', textDecoration: 'none', borderTop: '1px solid #f6f7f4' }}
-                onClick={() => setExportOpen(false)}
-              >
-                📋 Session log (.txt)
-              </a>
-            </div>
-          )}
-        </div>
+        <ExportMenu
+          reportHref={`/api/evaluation/${evalId}/report.html`}
+          disabledReason={mayExport ? undefined : 'Exporting needs export rights in this project.'}
+          items={kerExportItems(evalId, eval_.ker_id, eval_.version, aopwikiGate)} />
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
@@ -510,18 +606,16 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
                ['Quantitative understanding', quRating]] as [string, string][]).map(([label, rating]) => (
               <span key={label} style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6,
-                background: WOE_BG[rating] || '#f6f7f4', color: WOE_COLOR[rating] || '#4b5157',
-                padding: '5px 12px', borderRadius: 20, fontWeight: 600, fontSize: 12.5,
+                ...pillStyle(rating), padding: '5px 12px', fontSize: 12.5,
               }}>
-                {label}: {rating || '—'}
+                {label}: {rating || 'n/a'}
               </span>
             ))}
           </div>
         ) : (
           <div style={{
             display: 'inline-flex', alignItems: 'center', gap: 8,
-            background: WOE_BG[overall], color: WOE_COLOR[overall],
-            padding: '6px 14px', borderRadius: 20, fontWeight: 700, fontSize: 14,
+            ...pillStyle(overall), padding: '6px 14px', fontWeight: 700, fontSize: 14,
           }}>
             KER confidence summary indicator: {overall}{' '}
             {/* FE-06 / H-06: hard-coded until the backend ships `non_handbook` on the topic
@@ -551,22 +645,31 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
               : 'Re-evaluate all rated axes and prose topics from the current admissible evidence'}
             style={{ display: 'inline-flex' }}
           >
-          <button
-            onClick={handleReassess}
-            disabled={reassessing}
-            style={{
+          <ConfirmAction
+            label={reassessing ? 'Re-evaluating…' : '↻ Re-evaluate topics'}
+            question="Re-evaluate the topics of this KER assessment?"
+            consequence={REASSESS_COST_WARNING}
+            confirmLabel="Yes, re-evaluate" block busy={reassessing}
+            triggerStyle={{
               display: 'inline-flex', alignItems: 'center', gap: 6,
               background: reassessing ? '#9aa0a6' : '#3f464c', color: 'white',
               border: 'none', borderRadius: 8, padding: '6px 14px', fontSize: 13,
               cursor: reassessing ? 'wait' : 'pointer', fontWeight: 600,
             }}
-          >
-            {reassessing ? 'Re-evaluating…' : '↻ Re-evaluate topics'}
-          </button>
-          {reassessing && <ReassessLadder state={reassessStep} />}
+            onConfirm={handleReassess} />
           </span>
         )}
       </div>
+
+      {reassessing && reassessJob && (
+        <div style={{ maxWidth: 680 }}>
+          <OperationProgress
+            label={`Reassessing KER ${eval_.ker_id}`}
+            stage={reassessProgress.stage || REASSESS_STEPS.find((st) => reassessStep[st.key] === 'running')?.label || ''}
+            percent={reassessProgress.percent} etaSeconds={reassessProgress.etaSeconds}
+            startedAt={reassessJob.startedAt} onCancel={() => void stopReassess()} cancelling={stopping} />
+        </div>
+      )}
 
       {explainerOpen && (
         <WoeExplainerCard
@@ -602,7 +705,14 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
         />
       )}
       {tab === 'topics' && (
-        <TopicsPanel topics={eval_.topic_results || {}} />
+        <TopicsPanel topics={eval_.topic_results || {}}
+          strategyNarrative={strategy.narrative}
+          ker={{ up: eval_.upstream_ke, down: eval_.downstream_ke }}
+          articles={eval_.articles_metadata || []}
+          onOpenWoe={onSection ? (key) => {
+            onSection('tailored')
+            requestAnimationFrame(() => document.getElementById(`woe-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+          } : undefined} />
       )}
       {tab === 'statements' && (
         <StatementsPanel
@@ -612,7 +722,8 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
         />
       )}
       {tab === 'review' && (
-        <ReviewPanel eval_={eval_} statements={statements} />
+        <ReviewPanel eval_={eval_} strategy={strategy} statements={statements} mayAssess={mayAssess}
+          onChanged={(next) => { setStrategy(next); load() }} />
       )}
       {tab === 'findings' && (
         <ReviewFindingsPage
@@ -623,7 +734,7 @@ export default function EvaluationPanel({ evalId, section, onTopicsLoaded, onKer
           onRun={handleReview}
         />
       )}
-      {tab === 'export' && <ExportPanel evalId={evalId} gate={aopwikiGate} />}
+      {tab === 'export' && <ExportPanel evalId={evalId} gate={aopwikiGate} kerId={eval_.ker_id} version={eval_.version} />}
     </div>
   )
 }
@@ -685,10 +796,7 @@ function RollupRationale({ text, parts }: { text: string; parts?: RollupParts | 
                   <span style={{ fontSize: 11, color: '#9aa0a6' }}> · {a.qualifier}</span>
                 )}
               </span>
-              <span style={{
-                background: WOE_BG[a.rating] || '#f6f7f4', color: WOE_COLOR[a.rating] || '#4b5157',
-                padding: '1px 9px', borderRadius: 10, fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap',
-              }}>{a.rating}</span>
+              <span style={{ ...pillStyle(a.rating), padding: '1px 9px', fontSize: 11.5 }}>{a.rating}</span>
             </div>
           ))}
           {p.indicator && mode === 'matrix' && (
@@ -703,11 +811,8 @@ function RollupRationale({ text, parts }: { text: string; parts?: RollupParts | 
                                border: '1px solid #d7d9d3', borderRadius: 4, padding: '1px 5px',
                                marginLeft: 6 }}>not a Handbook element</span>
               </span>
-              <span style={{
-                background: WOE_BG[p.indicator.rating] || '#f6f7f4',
-                color: WOE_COLOR[p.indicator.rating] || '#4b5157',
-                padding: '2px 10px', borderRadius: 10, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
-              }}>{p.indicator.rating}</span>
+              <span style={{ ...pillStyle(p.indicator.rating), padding: '2px 10px', fontSize: 12, fontWeight: 700 }}>
+                {p.indicator.rating}</span>
             </div>
           )}
         </div>
@@ -783,107 +888,37 @@ function parseRollup(text: string): RollupParts {
   }
 }
 
-/**
- * UX-02 and UX-11 — the AOP-Wiki item of the header export menu.
- *
- * Its own component so the refusal can be tested without mounting the
- * assessment panel and the twelve requests it makes.
- *
- * A partial run does not leave as this export. The control says so and the
- * server refuses the request as well; neither of the two is the other's
- * substitute, and the one that was missing was both of them.
- *
- * No `download` attribute. The server names the file after the relationship
- * and its version; the literal that used to be here overrode that header and
- * gave three different exports one indistinguishable name.
- */
-export function AopWikiMenuItem({ evalId, gate, onChoose }: {
-  evalId: string
-  gate: AopWikiExportGate
-  onChoose: () => void
-}) {
-  const base: React.CSSProperties = {
-    display: 'block', padding: '10px 14px', fontSize: 13, textDecoration: 'none',
-    borderTop: '1px solid #f6f7f4',
+/** The AOP-Wiki XML item: gated by the server's own answer, with its reason on the item. */
+function aopwikiExportItem(evalId: string, gate: AopWikiExportGate): ExportItem {
+  // No `download` name: the server names the file after the relationship and
+  // its version in Content-Disposition, and a literal here overrode that.
+  return {
+    id: 'aopwiki', href: `/api/evaluation/${evalId}/xml`,
+    title: 'AOP-Wiki XML (.xml)',
+    note: 'The relationship in AOP-Wiki\'s XML, for a person to check. Ponder never writes to AOP-Wiki.',
+    disabledReason: gate.allowed ? undefined : gate.reason || 'Not available yet.',
   }
-  if (!gate.allowed) {
-    return (
-      <span
-        data-testid="aopwiki-export-refused"
-        aria-disabled="true"
-        title={gate.reason}
-        style={{ ...base, color: '#6b7178', cursor: 'not-allowed' }}
-      >
-        🌐 Formatted webpage / HTML (.zip)
-        {/* The server's own reasons, each with what would clear it. The menu is
-            narrow, so the lead sentence and the action only; the caveat text
-            is on the Export page. */}
-        <span style={{ display: 'block', fontSize: 11.5, lineHeight: 1.5, marginTop: 3,
-                       color: '#7d5200', whiteSpace: 'normal', maxWidth: 300 }}>
-          {gate.reasons.map((r, i) => (
-            <span key={i} style={{ display: 'block', marginTop: i ? 4 : 0 }}>
-              {r.headline}
-              {r.action && <span style={{ display: 'block', color: '#4b5157' }}>{r.action}</span>}
-            </span>
-          ))}
-        </span>
-      </span>
-    )
-  }
-  return (
-    <a
-      href={`/api/evaluation/${evalId}/aopwiki.zip`}
-      data-testid="aopwiki-export-link"
-      style={{ ...base, color: '#3f464c' }}
-      onClick={onChoose}
-    >
-      🌐 Formatted webpage / HTML (.zip)
-    </a>
-  )
 }
 
-/** The export formats, as a page rather than only a header dropdown. */
-export function ExportPanel({ evalId, gate }: {
+/** The export menu's items for one KER assessment. */
+export function kerExportItems(evalId: string, kerId: string, version: number, gate: AopWikiExportGate) {
+  return standardExportItems({
+    base: `/api/evaluation/${evalId}`, stem: `KER-${kerId}-v${version}`,
+    txtHref: `/api/evaluation/${evalId}/report`,
+    logHref: `/api/evaluation/${evalId}/session-log`,
+    aopwiki: aopwikiExportItem(evalId, gate),
+  })
+}
+
+/** The export formats, as a page rather than only a header menu. */
+export function ExportPanel({ evalId, gate, kerId = evalId.slice(0, 8), version = 1 }: {
   evalId: string
   /** UX-02. Refuses the AOP-Wiki item, with the reason on it. */
   gate: AopWikiExportGate
+  kerId?: string
+  version?: number
 }) {
-  const items: {
-    href: string; download?: string; blank?: boolean; title: string; note: string
-    /** UX-02: refused, with the reason the server gives. */
-    refusedBecause?: GateReason[]
-  }[] = [
-    {
-      href: `/api/evaluation/${evalId}/report`,
-      download: `KER-report-${evalId.slice(0, 8)}.txt`,
-      title: 'Plain text report (.txt)',
-      note: 'Every topic narrative, rating and methods note in reading order, with the reference list.',
-    },
-    {
-      href: `/api/evaluation/${evalId}/report.html`,
-      blank: true,
-      title: 'Formatted report (HTML / print to PDF)',
-      note: 'The same content laid out for reading and printing; open and use the browser print dialogue for PDF.',
-    },
-    {
-      // UX-11: no `download` here, so the browser uses the filename in the
-      // response's Content-Disposition header when the server sends one. This
-      // client cannot see that header before the click, so it asserts nothing about
-      // the name; if the server omits the header the browser picks its own. Do not
-      // restore a literal `download`: it overrode the header and gave three
-      // different exports the same name.
-      href: `/api/evaluation/${evalId}/aopwiki.zip`,
-      title: 'Submission proposal (.zip)',
-      note: 'A standalone page of this assessment, laid out for a person to read, check and submit to AOP-Wiki through the wiki\'s own author interface. Ponder never writes to AOP-Wiki.',
-      refusedBecause: gate.allowed ? undefined : gate.reasons,
-    },
-    {
-      href: `/api/evaluation/${evalId}/session-log`,
-      download: `KER-log-${evalId.slice(0, 8)}.txt`,
-      title: 'Session log (.txt)',
-      note: 'The retrieval and grounding trace of the run: queries issued, papers fetched, statements accepted and rejected.',
-    },
-  ]
+  const items = kerExportItems(evalId, kerId, version, gate)
   return (
     <div style={{ maxWidth: 720 }}>
       <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Export</h3>
@@ -891,16 +926,20 @@ export function ExportPanel({ evalId, gate }: {
         Each export is generated from the stored evaluation at download time, so it always reflects
         the current accept/reject state and any human overrides in force.
       </p>
+      <p style={{ margin: '0 0 12px' }}>
+        <a href={`/api/evaluation/${evalId}/report.html`} target="_blank" rel="noreferrer"
+           style={{ fontSize: 13, color: '#3f464c' }}>
+          View full report<span style={srOnly}> (opens in a new tab)</span></a>
+      </p>
       {items.map((it) => {
         const box: React.CSSProperties = {
           display: 'block', textDecoration: 'none', border: '1px solid #e4e5e0',
           borderRadius: 8, padding: '10px 14px', marginBottom: 8, background: 'white',
         }
-        if (it.refusedBecause) {
-          const why = it.refusedBecause
+        if (it.disabledReason) {
           return (
             <div
-              key={it.href}
+              key={it.id}
               data-testid="aopwiki-export-refused-panel"
               aria-disabled="true"
               style={{ ...box, background: '#fcfcfb', cursor: 'not-allowed' }}
@@ -911,7 +950,7 @@ export function ExportPanel({ evalId, gate }: {
               </div>
               <div style={{ fontSize: 12, color: '#7d5200', marginTop: 6, lineHeight: 1.55 }}>
                 <strong>Not available yet.</strong>
-                {why.map((r, i) => (
+                {gate.reasons.map((r: GateReason, i: number) => (
                   <div key={i} style={{ marginTop: 6 }}>
                     <div>{r.headline}</div>
                     {r.detail && <div style={{ color: '#4b5157' }}>{r.detail}</div>}
@@ -926,10 +965,9 @@ export function ExportPanel({ evalId, gate }: {
         }
         return (
           <a
-            key={it.href}
+            key={it.id}
             href={it.href}
             {...(it.download ? { download: it.download } : {})}
-            {...(it.blank ? { target: '_blank', rel: 'noreferrer' } : {})}
             style={box}
           >
             <div style={{ fontSize: 13, fontWeight: 600, color: '#3f464c' }}>{it.title}</div>
@@ -951,7 +989,7 @@ export function TailoredPanel({
   studyRecords?: StudyEvidenceRecord[] | null
   metaByPmcid?: Record<string, { pmid?: string; doi?: string }>
   overrideFor: (key: string) => RatingOverride | undefined
-  onSetOverride: (key: string, rating: string, rationale: string, ref?: string) => void
+  onSetOverride: (key: string, rating: string, rationale: string, references: Reference[]) => Promise<void>
   onReleaseOverride: (key: string) => void
 }) {
   const anchorData = useAnchorContext()
@@ -979,11 +1017,11 @@ export function TailoredPanel({
         const okey = OVERRIDE_KEY[label]
         const ov = overrideFor(okey)
         return (
-          <div key={label} style={{ borderLeft: `4px solid ${WOE_COLOR[cr.rating] || '#9aa0a6'}`, paddingLeft: 12, marginBottom: 20, opacity: stale ? 0.85 : 1 }}>
+          <div key={label} id={`woe-${okey}`} style={{ borderLeft: `4px solid ${toneOf(cr.rating).fg}`, paddingLeft: 12, marginBottom: 20, opacity: stale ? 0.85 : 1 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
               <strong>{label}</strong>
-              <span style={{ background: WOE_BG[cr.rating], color: WOE_COLOR[cr.rating], padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600 }}>
-                {cr.rating}
+              <span style={{ ...pillStyle(ov ? ov.rating : cr.rating), padding: '2px 8px', fontSize: 12 }}>
+                {ov ? ov.rating : cr.rating}
               </span>
               {cr.n_distinct_sources != null ? (
                 <span style={{ fontSize: 12, color: '#9aa0a6' }}
@@ -997,7 +1035,7 @@ export function TailoredPanel({
                 </span>
               )}
               {ov && (
-                <span style={{ background: '#f8eabe', color: '#7d5200', padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 600 }}>
+                <span style={{ background: '#eceeea', color: '#3f464c', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600 }}>
                   human override
                 </span>
               )}
@@ -1109,9 +1147,10 @@ export function TailoredPanel({
               </p>
             )}
             {mayAssess && <OverrideControl
+              axisLabel={label}
               currentRating={cr.rating}
               override={ov}
-              onSet={(rating, rationale, ref) => onSetOverride(okey, rating, rationale, ref)}
+              onSet={(rating, rationale, references) => onSetOverride(okey, rating, rationale, references)}
               onRelease={() => onReleaseOverride(okey)}
             />}
           </div>
@@ -1121,19 +1160,23 @@ export function TailoredPanel({
   )
 }
 
-function OverrideControl({
-  currentRating, override, onSet, onRelease,
+type Reference = { type: 'doi' | 'pmid'; value: string }
+
+export function OverrideControl({
+  axisLabel, currentRating, override, onSet, onRelease,
 }: {
+  axisLabel: string
   currentRating: string
   override?: RatingOverride
-  onSet: (rating: string, rationale: string, ref?: string) => void
+  onSet: (rating: string, rationale: string, references: Reference[]) => Promise<void>
   onRelease: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const [rating, setRating] = useState(currentRating)
-  const [rationale, setRationale] = useState('')
-  const [reference, setReference] = useState('')
   const nameOf = usePersonNames([override?.overridden_by])
+
+  const dialog = open && (
+    <OverrideDialog axisLabel={axisLabel} currentRating={currentRating} onSet={onSet} onClose={() => setOpen(false)} />
+  )
 
   if (override) {
     const refs = (override.references && override.references.length)
@@ -1144,6 +1187,7 @@ function OverrideControl({
                apa7: override.apa7 || null }]
           : [])
     return (
+      <>
       <div style={{
         fontSize: 12, color: '#7d5200', marginTop: 6, background: '#f8eabe',
         border: '1px solid #f6e1a2', borderLeft: '4px solid #7d5200',
@@ -1158,7 +1202,8 @@ function OverrideControl({
           <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
             {refs.map((r, i) => (
               <li key={i} style={{ color: '#7d5200' }}>
-                {r.apa7 || `${(r.kind || 'ref').toUpperCase()}: ${r.value}`}
+                {r.apa7 || `${(r.type || r.kind || 'ref').toUpperCase()}: ${r.value}`}
+                {r.access && <span> ({r.access})</span>}
                 {!r.apa7 && (
                   <span title="Europe PMC could not resolve this identifier to a citation; it is kept as the expert entered it."
                         style={{ color: '#7d5200' }}> (unresolved)</span>
@@ -1167,62 +1212,129 @@ function OverrideControl({
             ))}
           </ul>
         )}{' '}
-        <button onClick={onRelease} style={{ marginLeft: 6, fontSize: 11, background: 'none', border: '1px solid #f6e1a2', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', color: '#7d5200' }}>
-          release
-        </button>
+        <ConfirmAction label="release" confirmLabel="Yes, release" block
+          question="Release this override?"
+          consequence="The rating goes back to the one the assessment reached."
+          triggerStyle={{ marginLeft: 6, fontSize: 11, background: 'none', border: '1px solid #f6e1a2', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', color: '#7d5200' }}
+          onConfirm={onRelease} />
       </div>
-    )
-  }
-
-  if (!open) {
-    return (
-      <button onClick={() => setOpen(true)} style={{ marginTop: 6, fontSize: 11, background: 'none', border: '1px solid #e4e5e0', borderRadius: 6, padding: '3px 10px', cursor: 'pointer', color: '#4b5157' }}>
-        ✎ Override rating
-      </button>
+      {dialog}
+      </>
     )
   }
 
   return (
-    <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 7,
-                  maxWidth: 680 }}>
-      <select value={rating} onChange={(e) => setRating(e.target.value)} style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, border: '1px solid #c9ccc6', alignSelf: 'flex-start' }}>
-        {RATINGS.map(r => <option key={r} value={r}>{r}</option>)}
-      </select>
-      {/* A textarea, not a one-line input. An override is an expert overruling
-          the assessment, and the rationale is the whole justification — it has
-          to be readable while being written, and it goes into the report. */}
-      <textarea
-        value={rationale}
-        onChange={(e) => setRationale(e.target.value)}
-        rows={6}
-        placeholder="Rationale (required) — why the evidence supports a different call than the assessment reached."
-        style={{ fontSize: 12.5, padding: '8px 10px', borderRadius: 6,
-                 border: '1px solid #c9ccc6', lineHeight: 1.55, width: '100%',
-                 fontFamily: 'inherit', resize: 'vertical' }}
-      />
-      <textarea
-        value={reference}
-        onChange={(e) => setReference(e.target.value)}
-        rows={3}
-        placeholder={'Supporting references (optional) — one per line.\nDOI, PMID or PMCID, in any mix.'}
-        style={{ fontSize: 12, padding: '8px 10px', borderRadius: 6,
-                 border: '1px solid #c9ccc6', lineHeight: 1.5, width: '100%',
-                 fontFamily: 'ui-monospace, monospace', resize: 'vertical' }}
-      />
-      <div style={{ display: 'flex', gap: 6 }}>
-      <button
-        disabled={!rationale.trim()}
-        onClick={() => { onSet(rating, rationale.trim(), reference.trim() || undefined); setOpen(false); setRationale(''); setReference('') }}
-        style={{ fontSize: 12, padding: '4px 12px', borderRadius: 6, border: 'none', background: rationale.trim() ? '#1f2328' : '#c9ccc6', color: 'white', cursor: rationale.trim() ? 'pointer' : 'not-allowed' }}
-      >
-        Save
-      </button>
-      <button onClick={() => setOpen(false)} style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid #e4e5e0', background: 'white', cursor: 'pointer', color: '#4b5157' }}>
-        Cancel
-      </button>
+    <>
+    <button onClick={() => setOpen(true)} style={{ marginTop: 6, fontSize: 11, background: 'none', border: '1px solid #e4e5e0', borderRadius: 6, padding: '3px 10px', cursor: 'pointer', color: '#4b5157' }}>
+      ✎ Override rating
+    </button>
+    {dialog}
+    </>
+  )
+}
+
+const SAVED_OVERRIDE = 'The override is saved. Reassessing will read these references.'
+
+/**
+ * The override form as a dialog. An override overrules the assessment, so it
+ * asks for the new rating, the reason and at least one reference the next
+ * reassessment will read.
+ */
+function OverrideDialog({ axisLabel, currentRating, onSet, onClose }: {
+  axisLabel: string
+  currentRating: string
+  onSet: (rating: string, rationale: string, references: Reference[]) => Promise<void>
+  onClose: () => void
+}) {
+  const [rating, setRating] = useState(currentRating)
+  const [rationale, setRationale] = useState('')
+  const [rationaleTouched, setRationaleTouched] = useState(false)
+  const [rows, setRows] = useState<RefRow[]>(() => [newRow()])
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  const dialog = useDialog<HTMLDivElement>({ onDismiss: onClose })
+  const canSave = rationale.trim() !== '' && rowsReady(rows) && !saving
+
+  async function save() {
+    setSaving(true); setError('')
+    try {
+      await onSet(rating, rationale.trim(), rowsToReferences(rows))
+      setSaved(true)
+    } catch (e) {
+      setError(apiError(e, 'The override was not saved.'))
+    } finally { setSaving(false) }
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(31,35,40,.45)', zIndex: 1200,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div ref={dialog.ref} onKeyDown={dialog.onKeyDown} role="dialog" aria-modal="true"
+        aria-labelledby="override-title" tabIndex={-1}
+        style={{ background: 'white', borderRadius: 10, padding: 20, width: 'min(640px, 92vw)',
+                 maxHeight: '90vh', overflowY: 'auto', fontSize: 13, color: '#2b3136' }}>
+        <h2 id="override-title" style={{ fontSize: '1.05rem', margin: '0 0 12px' }}>Override rating: {axisLabel}</h2>
+        {saved ? (
+          <>
+            <div role="status" style={{ padding: '10px 12px', background: '#dcefd0', color: '#27501a', borderRadius: 8 }}>
+              {SAVED_OVERRIDE}
+            </div>
+            <div style={{ marginTop: 14, textAlign: 'right' }}>
+              <button type="button" onClick={onClose} style={dialogButton(true)}>Close</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p style={{ margin: '0 0 12px' }}>
+              Current rating: <span style={{ ...pillStyle(currentRating), padding: '2px 10px', fontSize: 12 }}>{currentRating}</span>
+            </p>
+            <fieldset style={{ border: 'none', padding: 0, margin: '0 0 12px' }}>
+              <legend style={{ fontWeight: 700, marginBottom: 6, padding: 0 }}>New rating</legend>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {RATINGS.map((r) => (
+                  <label key={r} style={{ ...pillStyle(r), padding: '4px 12px', fontSize: 12.5, cursor: 'pointer',
+                                          display: 'inline-flex', alignItems: 'center', gap: 6,
+                                          outline: rating === r ? `2px solid ${toneOf(r).fg}` : 'none', outlineOffset: 2 }}>
+                    <input type="radio" name="override-rating" value={r} checked={rating === r}
+                      onChange={() => setRating(r)} />
+                    {r}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <label htmlFor="override-rationale" style={{ display: 'block', fontWeight: 700, marginBottom: 4 }}>Rationale</label>
+            <textarea id="override-rationale" value={rationale} rows={6}
+              onChange={(e) => setRationale(e.target.value)} onBlur={() => setRationaleTouched(true)}
+              aria-required="true" aria-describedby="override-rationale-note"
+              style={{ fontSize: 12.5, padding: '8px 10px', borderRadius: 6, border: '1px solid #c9ccc6',
+                       lineHeight: 1.55, width: '100%', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }} />
+            <div id="override-rationale-note" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, margin: '3px 0 12px' }}>
+              <span style={{ color: '#8d3621' }}>{rationaleTouched && !rationale.trim() ? 'Add the reason for the new rating' : ''}</span>
+              <span style={{ color: '#6b7178' }}>{rationale.length} {rationale.length === 1 ? 'character' : 'characters'}</span>
+            </div>
+            <div style={{ fontWeight: 700, marginBottom: 6 }}>Supporting references</div>
+            <ReferenceRows rows={rows} setRows={setRows} idPrefix="override" />
+            {error && <div role="alert" style={{ marginTop: 10, color: '#8d3621' }}>{error}</div>}
+            <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" onClick={onClose} style={dialogButton(false)}>Cancel</button>
+              <button type="button" disabled={!canSave} onClick={() => void save()} style={dialogButton(true, !canSave)}>
+                {saving ? 'Saving…' : 'Save override'}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
+}
+
+function dialogButton(primary: boolean, disabled = false): React.CSSProperties {
+  return {
+    fontSize: 12.5, padding: '6px 14px', borderRadius: 6, cursor: disabled ? 'not-allowed' : 'pointer',
+    border: primary ? 'none' : '1px solid #c9ccc6',
+    background: primary ? (disabled ? '#c9ccc6' : '#1f2328') : 'white',
+    color: primary ? 'white' : '#4b5157',
+  }
 }
 
 // Ponder's KER report order (Handbook §3 section sequence, design §7)
@@ -1235,14 +1347,13 @@ export const SECTIONS: { key: Section; label: string; icon: NavIconName }[] = [
   { key: 'review',     label: 'Review strategy', icon: 'assessment' },
   { key: 'tailored',   label: 'WoE evaluation',  icon: 'woe' },
   { key: 'topics',     label: 'KER page',        icon: 'page' },
-  // Evidence sits under the KER page: it is the supporting material a reader
-  // consults after the page makes a claim, not a step before it.
-  { key: 'statements', label: 'Evidence',        icon: 'bank' },
   // Its own page, not a band on every section: a review is a separate object with
   // its own provenance, and showing it beside the assessment invites it to be read
   // as part of the assessment.
   { key: 'findings',   label: 'Review findings', icon: 'assessment' },
   { key: 'export',     label: 'Export',          icon: 'export' },
+  // Evidence is the supporting material, so it closes the list.
+  { key: 'statements', label: 'Evidence',        icon: 'bank' },
 ]
 
 // The KER-page sub-navigation mirrors the AOP-Wiki KER page table of contents,
@@ -1294,7 +1405,7 @@ function eventUrl(aopWikiId: string | null | undefined, fallbackId: string): str
 }
 
 /**
- * The re-assessment ladder.
+ * The stages of a re-assessment, named when the server sends no stage of its own.
  *
  * Four stages, which is what a re-assessment actually has: it re-derives the
  * ratings and re-writes the prose over evidence that is already retrieved, so
@@ -1308,30 +1419,6 @@ const REASSESS_STEPS = [
   { key: 'topics', label: 'Rewrite topics' },
   { key: 'save', label: 'Save' },
 ]
-
-function ReassessLadder({ state }: { state: Record<string, string> }) {
-  return (
-    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap',
-                  marginTop: 8 }}>
-      {REASSESS_STEPS.map(({ key, label }) => {
-        const s = state[key]
-        const tone = s === 'done'
-          ? { bg: '#f0f1ee', fg: '#3f464c', bd: '#d7d9d3' }
-          : s === 'running'
-            ? { bg: '#f6f7f4', fg: '#3f464c', bd: '#e4e5e0' }
-            : { bg: '#fcfcfb', fg: '#9aa0a6', bd: '#e4e5e0' }
-        return (
-          <span key={key} style={{
-            fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 999,
-            background: tone.bg, color: tone.fg, border: `1px solid ${tone.bd}`,
-          }}>
-            {s === 'done' ? '✓ ' : s === 'running' ? '· ' : ''}{label}
-          </span>
-        )
-      })}
-    </div>
-  )
-}
 
 function RefCell({ refs }: { refs?: any[] }) {
   if (!refs || refs.length === 0) return <>—</>
@@ -1351,7 +1438,17 @@ function RefCell({ refs }: { refs?: any[] }) {
   )
 }
 
-function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
+/** The three rated axes: the KER page shows the call, and the WoE evaluation page holds the reasoning. */
+const WOE_AXES = new Set(['biological_plausibility', 'empirical_support', 'quantitative_understanding'])
+
+function TopicsPanel({ topics, strategyNarrative, ker, articles, onOpenWoe }: {
+  topics: Record<string, TopicResult>
+  /** The same narrative the Review strategy tab opens with. */
+  strategyNarrative?: string
+  ker: { up: EvalData['upstream_ke']; down: EvalData['downstream_ke'] }
+  articles: EvalData['articles_metadata']
+  onOpenWoe?: (key: string) => void
+}) {
   const anchorData = useAnchorContext()
   const anchors = anchorData?.anchors
   const aopRows = useAopRows((topics.aops_referencing?.table_rows?.length ?? 0) > 0)
@@ -1362,19 +1459,36 @@ function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
   const isApplic = (k: string) => k.endsWith('_applicability') && k !== 'domain_of_applicability'
   return (
     <div>
+      <section aria-label="Key events of this relationship" style={{ marginBottom: 20 }}>
+        <strong style={{ fontSize: 14 }}>Key events of this relationship</strong>
+        <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 13, lineHeight: 1.7 }}>
+          {([['Upstream', ker.up], ['Downstream', ker.down]] as const).map(([role, ke]) => (
+            <li key={role}>{role}: <a href={eventUrl(ke.aop_wiki_id, ke.id)} target="_blank" rel="noreferrer"
+              style={{ color: '#3f464c' }}>{ke.title}</a></li>
+          ))}
+        </ul>
+      </section>
       {present.map(([key, label]) => {
         const t = topics[key]
         return (
-          <div key={key} id={`topic-${key}`} style={{ borderLeft: `4px solid ${t.rating ? (WOE_COLOR[t.rating] || '#9aa0a6') : '#9aa0a6'}`, paddingLeft: 12, marginBottom: 20 }}>
+          <div key={key} id={`topic-${key}`} style={{ borderLeft: `4px solid ${t.rating ? toneOf(t.rating).fg : '#9aa0a6'}`, paddingLeft: 12, marginBottom: 20 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 14 }}>{label}</strong>
               {t.rating && (
-                <span style={{ background: WOE_BG[t.rating], color: WOE_COLOR[t.rating], padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600 }}>{t.rating}</span>
+                <span style={{ ...pillStyle(t.rating), padding: '2px 8px', fontSize: 12 }}>{t.rating}</span>
               )}
             </div>
-            {t.narrative && (
+            {WOE_AXES.has(key) && onOpenWoe && (
+              <p style={{ fontSize: 12.5, margin: '6px 0' }}>
+                <button type="button" onClick={() => onOpenWoe(key)}
+                  style={{ background: 'none', border: 'none', padding: 0, font: 'inherit',
+                           color: '#3f464c', textDecoration: 'underline', cursor: 'pointer' }}>
+                  Read the reasoning in the WoE evaluation</button>
+              </p>
+            )}
+            {(t.narrative || (key === 'evidence_strategy' && strategyNarrative)) && !(WOE_AXES.has(key) && onOpenWoe) && (
               <BoundNarrative
-                text={t.narrative}
+                text={key === 'evidence_strategy' && strategyNarrative ? strategyNarrative : t.narrative}
                 topicKey={key}
                 anchors={anchors}
                 cards={anchorData?.cards}
@@ -1424,10 +1538,10 @@ function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
                             <> · <a href={hashFor('aop', [aopRecordFor(aopRows, r.aop_id)!.id])} style={{ color: '#3f464c' }}>AOP workspace</a></>
                           )}
                         </td>
-                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.title || '—'}</td>
-                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.adjacency || '—'}</td>
-                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.author_status || '—'}</td>
-                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.oecd_status || '—'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.title || 'n/a'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.adjacency || 'n/a'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.author_status || 'n/a'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.oecd_status || 'n/a'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1466,7 +1580,7 @@ function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
                     {t.table_rows.map((r, i) => (
                       <tr key={i}>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.term}</td>
-                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.ncbi_id ? (r.ncbi_url ? <a href={r.ncbi_url} target="_blank" rel="noreferrer">{r.ncbi_id}</a> : r.ncbi_id) : '—'}</td>
+                        <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.ncbi_id ? (r.ncbi_url ? <a href={r.ncbi_url} target="_blank" rel="noreferrer">{r.ncbi_id}</a> : r.ncbi_id) : 'n/a'}</td>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}>{r.evidence}</td>
                         <td style={{ padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }}><RefCell refs={r.references} /></td>
                       </tr>
@@ -1504,6 +1618,26 @@ function TopicsPanel({ topics }: { topics: Record<string, TopicResult> }) {
           </div>
         )
       })}
+      <section aria-label="References" style={{ marginTop: 8 }}>
+        <strong style={{ fontSize: 14 }}>References</strong>
+        {articles.length === 0 ? (
+          <p style={{ fontSize: 12.5, color: '#6b7178', margin: '4px 0' }}>Not completed</p>
+        ) : (
+          <ol style={{ margin: '6px 0 0', paddingLeft: 22, fontSize: 12.5, lineHeight: 1.65 }}>
+            {articles.map((a) => {
+              const url = paperUrl(a.pmcid, a.pmid, a.doi)
+              const who = a.authors?.length > 3 ? `${a.authors.slice(0, 3).join(', ')} et al.` : (a.authors || []).join(', ')
+              return (
+                <li key={a.pmcid}>
+                  {who}{who ? ' ' : ''}({a.year || 'n.d.'}). {url
+                    ? <a href={url} target="_blank" rel="noreferrer" style={{ color: '#3f464c' }}>{a.title}</a>
+                    : a.title}
+                </li>
+              )
+            })}
+          </ol>
+        )}
+      </section>
     </div>
   )
 }
@@ -1618,7 +1752,19 @@ function CompletenessPanel({ eval_ }: { eval_: EvalData }) {
   )
 }
 
-function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: Statement[] }) {
+export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements, mayAssess = false, onChanged }: {
+  eval_: EvalData
+  /** The strategy the server derives for this assessment. */
+  strategy?: Strategy
+  statements: Statement[]
+  /** Whether the reader may add searches and references to the strategy. */
+  mayAssess?: boolean
+  /** Called with the new strategy after it changed on the server. */
+  onChanged?: (strategy: Strategy) => void
+}) {
+  const counterReturned = strategy.counter_evidence.length
+    ? strategy.counter_evidence.reduce((n, q) => n + (q.records_returned ?? 0), 0) : 'n/a'
+  const counterStatements = statements.filter((st) => !st.supports).length
   const pc = eval_.prisma_counts || {}
   const identified = pc.identified ?? (eval_.articles_metadata?.length ?? 0)
   const afterFilter = pc.after_date_oa_filter ?? (eval_.articles_metadata?.length ?? 0)
@@ -1665,38 +1811,58 @@ function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: State
 
   return (
     <div style={{ fontSize: 13 }}>
-      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: 4 }}>Systematic Review Protocol</h3>
-      <p style={{ fontSize: 12, color: '#6b7178', marginBottom: 12, lineHeight: 1.65, maxWidth: PROSE_MAX }}>
-        The evidence flow for this review. Two things it is not: the first count is the number of
-        records the query reaches <em>inside the open-access subset</em>, not in the literature as a
-        whole — the coverage figure below places it against PubMed; and there is no abstract
-        screening stage, since the pool is truncated by relevance rank rather than by eligibility
-        criteria applied to each record.
-      </p>
+      {strategy.narrative && (
+        <p style={{ fontSize: 13, color: '#2b3136', margin: '0 0 8px', lineHeight: 1.7, maxWidth: PROSE_MAX, whiteSpace: 'pre-wrap' }}>
+          {strategy.narrative}
+        </p>
+      )}
 
-      {/* FE-12 / R-08 — what produced this evaluation. */}
-      <div style={{ marginBottom: 16 }}>
-        <RunConfiguration fp={eval_.run_fingerprint} />
+      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, margin: '20px 0 8px', color: '#2b3136' }}>Searches run</h3>
+      {strategy.searches.length > 0
+        ? <SearchTable rows={strategy.searches} />
+        : (
+          <>
+            <p style={{ fontSize: 12, color: '#6b7178', margin: '0 0 8px' }}>No search record was stored for this assessment. The filters below are the ones it was configured with.</p>
+      {/* Filters applied — full transparency */}
+      <div style={{ border: '1px solid #e4e5e0', borderRadius: 8, padding: '10px 14px', marginBottom: 16, background: '#fcfcfb' }}>
+        <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Filters applied to this search</h4>
+        <ul style={{ fontSize: 12, color: '#4b5157', lineHeight: 1.7, margin: 0, paddingLeft: 18 }}>
+          <li><strong>Source:</strong> Europe PMC Open Access subset — OA full text only (<code>OPEN_ACCESS:Y AND IN_EPMC:Y AND HAS_FT:Y AND NOT SRC:PPR</code>)</li>
+          <li>
+            <strong>Publication date:</strong>{' '}
+            {yearFrom
+              ? <>last {dateWindow} years ({yearFrom}–{currentYear}, EPMC <code>FIRST_PDATE</code>)</>
+              : <>no date limit applied</>}
+            {' '}· Biological Plausibility always searches without a date limit
+          </li>
+          <li>
+            <strong>Publication type:</strong>{' '}
+            {eval_.article_types && eval_.article_types.length > 0
+              ? <>{eval_.article_types.join(', ')} (EPMC <code>PUB_TYPE</code>; reviews excluded unless explicitly selected)</>
+              : <>all types included</>}
+          </li>
+          <li><strong>Search terms:</strong> {eval_.search_terms_used?.join('; ') || '—'}</li>
+        </ul>
       </div>
+          </>
+        )}
 
-      {/* FE-10 / R-14 — a degraded run must be labelled as degraded, not merely logged. */}
-      <div style={{ marginBottom: 16 }}>
-        <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Run degradations</h4>
-        {eval_.degradations == null
-          ? (
-            <EmptyState
-              what="Run degradations"
-              why="This assessment was stored before the run recorded its departures from configuration, so whether there were any is unknown for it."
-            />
-          )
-          : eval_.degradations.length === 0
-            ? <p style={{ fontSize: 12, color: '#3f464c' }}>None recorded — the run completed as configured.</p>
-            : (
-              <ul style={{ fontSize: 12, color: '#2b3136', background: '#f8eabe', border: '1px solid #e0b73f',
-                           borderRadius: 6, padding: '8px 10px 8px 26px', lineHeight: 1.6 }}>
-                {eval_.degradations.map((d, i) => <li key={i}>{d}</li>)}
-              </ul>
-            )}
+      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, margin: '20px 0 8px', color: '#2b3136' }}>Records at each step</h3>
+      {/* Evidence flow, left to right */}
+      <div style={{ overflowX: 'auto', margin: '1.25rem 0' }}>
+        <div style={{ display: 'flex', alignItems: 'stretch', paddingBottom: 6 }}>
+          {stage('Records identified in the Europe PMC open-access subset', identified, '#3f464c')}
+          {stage('Eligible after open access and date filter', afterFilter, '#3f464c', '')}
+          {stage('Full texts retrieved and indexed', totalRetrieved, '#3f464c', '')}
+          {stage('Articles yielding at least one grounded statement', uniquePmcids, '#35611f', '')}
+          {stage(
+            'Grounded statements', pc.total_statements ?? statements.length, '#35611f', '',
+          )}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'stretch', paddingBottom: 6, marginTop: 8 }}>
+          {stage('Counter-evidence records returned', counterReturned, '#7d3122')}
+          {stage('Counter-evidence statements', counterStatements, '#7d3122', '')}
+        </div>
       </div>
 
       <CompletenessPanel eval_={eval_} />
@@ -1731,41 +1897,6 @@ function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: State
               why="This assessment was stored before the counts-only coverage audit ran, so it carries no coverage line."
             />
           )}
-      </div>
-
-      {/* Filters applied — full transparency */}
-      <div style={{ border: '1px solid #e4e5e0', borderRadius: 8, padding: '10px 14px', marginBottom: 16, background: '#fcfcfb' }}>
-        <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Filters applied to this search</h4>
-        <ul style={{ fontSize: 12, color: '#4b5157', lineHeight: 1.7, margin: 0, paddingLeft: 18 }}>
-          <li><strong>Source:</strong> Europe PMC Open Access subset — OA full text only (<code>OPEN_ACCESS:Y AND IN_EPMC:Y AND HAS_FT:Y AND NOT SRC:PPR</code>)</li>
-          <li>
-            <strong>Publication date:</strong>{' '}
-            {yearFrom
-              ? <>last {dateWindow} years ({yearFrom}–{currentYear}, EPMC <code>FIRST_PDATE</code>)</>
-              : <>no date limit applied</>}
-            {' '}· Biological Plausibility always searches without a date limit
-          </li>
-          <li>
-            <strong>Publication type:</strong>{' '}
-            {eval_.article_types && eval_.article_types.length > 0
-              ? <>{eval_.article_types.join(', ')} (EPMC <code>PUB_TYPE</code>; reviews excluded unless explicitly selected)</>
-              : <>all types included</>}
-          </li>
-          <li><strong>Search terms:</strong> {eval_.search_terms_used?.join('; ') || '—'}</li>
-        </ul>
-      </div>
-
-      {/* Evidence flow, left to right */}
-      <div style={{ overflowX: 'auto', margin: '1.25rem 0' }}>
-        <div style={{ display: 'flex', alignItems: 'stretch', paddingBottom: 6 }}>
-          {stage('Records identified in the Europe PMC open-access subset', identified, '#3f464c')}
-          {stage('Eligible after open access and date filter', afterFilter, '#3f464c', '')}
-          {stage('Full texts retrieved and indexed', totalRetrieved, '#3f464c', '')}
-          {stage('Articles yielding at least one grounded statement', uniquePmcids, '#35611f', '')}
-          {stage(
-            'Grounded statements', pc.total_statements ?? statements.length, '#35611f', '',
-          )}
-        </div>
       </div>
 
       {/* Grounding funnel: proposed → accepted (re-anchored) */}
@@ -1830,6 +1961,42 @@ function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: State
         )
       })()}
 
+
+      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, margin: '20px 0 8px', color: '#2b3136' }}>Counter-evidence search</h3>
+      {strategy.counter_evidence.length > 0
+        ? <SearchTable rows={strategy.counter_evidence} />
+        : <p style={{ fontSize: 12, color: '#6b7178', margin: 0 }}>No counter-evidence search was recorded for this assessment.</p>}
+
+      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, margin: '20px 0 8px', color: '#2b3136' }}>Added by reviewers</h3>
+      <AddedByReviewers evalId={eval_.id} added={strategy.added_by_reviewers} canAdd={mayAssess} onChanged={onChanged} />
+
+      <details style={{ margin: '20px 0 8px' }}>
+        <summary style={{ fontSize: '0.9rem', fontWeight: 700, cursor: 'pointer', color: '#2b3136' }}>Run configuration and degradations</summary>
+      {/* FE-12 / R-08 — what produced this evaluation. */}
+      <div style={{ marginBottom: 16 }}>
+        <RunConfiguration fp={eval_.run_fingerprint} />
+      </div>
+
+      {/* FE-10 / R-14 — a degraded run must be labelled as degraded, not merely logged. */}
+      <div style={{ marginBottom: 16 }}>
+        <h4 style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#3f464c' }}>Run degradations</h4>
+        {eval_.degradations == null
+          ? (
+            <EmptyState
+              what="Run degradations"
+              why="This assessment was stored before the run recorded its departures from configuration, so whether there were any is unknown for it."
+            />
+          )
+          : eval_.degradations.length === 0
+            ? <p style={{ fontSize: 12, color: '#3f464c' }}>None recorded — the run completed as configured.</p>
+            : (
+              <ul style={{ fontSize: 12, color: '#2b3136', background: '#f8eabe', border: '1px solid #e0b73f',
+                           borderRadius: 6, padding: '8px 10px 8px 26px', lineHeight: 1.6 }}>
+                {eval_.degradations.map((d, i) => <li key={i}>{d}</li>)}
+              </ul>
+            )}
+      </div>
+
       {/* Inclusion/exclusion criteria */}
       <h4 style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: 6, color: '#3f464c' }}>Inclusion Criteria</h4>
       <ul style={{ fontSize: 13, color: '#4b5157', lineHeight: 1.7, marginBottom: 16 }}>
@@ -1848,6 +2015,15 @@ function ReviewPanel({ eval_, statements }: { eval_: EvalData; statements: State
         <li>Articles where quote could not be verified verbatim</li>
         <li>Evidence addressing AOP-level outcomes beyond the direct KER link</li>
       </ul>
+
+      </details>
+
+      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, margin: '20px 0 8px', color: '#2b3136' }}>Limits</h3>
+      <p style={{ fontSize: 12, color: '#6b7178', margin: '0 0 12px', lineHeight: 1.65, maxWidth: PROSE_MAX }}>
+        The first count is the number of records the query reaches inside the open-access subset of Europe PMC.
+        The coverage figure above places it against PubMed. There is no abstract screening stage: the pool is
+        cut by relevance rank, and no eligibility criteria are applied to each record.
+      </p>
 
       <p style={{ fontSize: 11, color: '#9aa0a6', borderTop: '1px solid #e4e5e0', paddingTop: 12 }}>
         This automated review follows a pre-specified protocol. Human validation of individual statements is required before regulatory or scientific decision-making.

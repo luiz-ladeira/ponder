@@ -438,9 +438,11 @@ def make_project_items_router(get_store: Callable[[], object],
     async def project_export(project_id: str, request: Request):
         """Every report the project holds, in folders AOPs/, KERs/ and KEs/.
 
-        The same renderers the single-item routes call, so licence capping of
-        quotes and the other release rules apply unchanged. What cannot be
-        produced is listed in README.txt rather than left out silently.
+        Each item folder holds the files of a single-item workspace export
+        (report.txt, report.pdf, log.txt and README.txt), made by the same code,
+        so licence capping of quotes and the other release rules apply
+        unchanged. What cannot be produced is listed in the top-level README.txt
+        rather than left out silently.
         """
         import io
         import zipfile
@@ -449,11 +451,7 @@ def make_project_items_router(get_store: Callable[[], object],
 
         from backend.store.aop_db import AopStore
         from backend.store.ke_db import KeStore
-        from backend.synthesis import render_report
-        from backend.synthesis.aop_page import build_aop_page_html, render_aop_report
-        from backend.synthesis.ke_page import build_ke_page_html, render_ke_report
-        from backend.synthesis.pdf import PdfEngineUnavailable, render_pdf
-        from backend.synthesis.session_log import render_progress_log
+        from backend.synthesis.workspace_export import aop_children, item_files, readme_text
 
         store = _store()
         _exists(store, project_id)
@@ -466,13 +464,14 @@ def make_project_items_router(get_store: Callable[[], object],
             zf.writestr(f"{folder}/{name}", content)
             listed.append(f"{folder}/{name}")
 
-        def add_pdf(zf, folder: str, html: str) -> None:
-            try:
-                add(zf, folder, "report.pdf", render_pdf(html))
-            except PdfEngineUnavailable:
-                add(zf, folder, "report.html", html)   # print to PDF in a browser
-                skipped.append(f"{folder}/report.pdf: no PDF engine on this server; "
-                               "report.html is included to print to PDF.")
+        def add_item(zf, folder: str, kind: str, record, report_note: str = "", **kw) -> None:
+            files = item_files(kind, record, **kw)
+            if report_note:
+                files["report.txt"] = f"{report_note}\n\n{files['report.txt']}"
+            if "report.pdf" not in files:
+                skipped.append(f"{folder}/report.pdf: no PDF engine on this server.")
+            for name, content in files.items():
+                add(zf, folder, name, content)
 
         def summary_only(zf, folder: str, label: str, row: dict, why: str) -> None:
             """A short report from the summary row, for an item with no stored
@@ -486,6 +485,10 @@ def make_project_items_router(get_store: Callable[[], object],
                 lines.append(f"Upstream KE: {row.get('upstream_ke') or 'unknown'}")
                 lines.append(f"Downstream KE: {row.get('downstream_ke') or 'unknown'}")
             add(zf, folder, "report.txt", "\n".join(lines) + "\n")
+            add(zf, folder, "README.txt", readme_text(
+                "ke" if label == "KE" else "ker", f"{label} {row['ponder_id']}",
+                has_pdf=False, note="Only report.txt is included: this item has no stored "
+                                    f"assessment ({why})."))
             skipped.append(f"{folder}: summary only ({why}).")
 
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -495,19 +498,14 @@ def make_project_items_router(get_store: Callable[[], object],
                 if record is None:
                     skipped.append(f"{folder}: record not found.")
                     continue
-                add_pdf(zf, folder, build_aop_page_html(record))
-                add(zf, folder, "report.txt", render_aop_report(record))
-                add(zf, folder, "session-log.txt", render_progress_log(
-                    "AOP", f"AOP {record.aop_id}: {record.title}", record))
+                add_item(zf, folder, "aop", record, children=aop_children(record, store))
             for row in data["kers"]:
                 folder = f"KERs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
                 record = store.get_evaluation(row["id"])
                 if record is None:
                     summary_only(zf, folder, "KER", row, "not assessed yet")
                     continue
-                if ker_html:
-                    add_pdf(zf, folder, ker_html(record))
-                add(zf, folder, "report.txt", render_report(record))
+                add_item(zf, folder, "ker", record, statements=store.get_statements(row["id"]))
             for row in data["kes"]:
                 folder = f"KEs/{_safe(row['ponder_id'])}_{_safe(row['title'])}"
                 record = KeStore(store).get(row["id"])
@@ -515,16 +513,11 @@ def make_project_items_router(get_store: Callable[[], object],
                     summary_only(zf, folder, "KE", row,
                                  "no assessment of its own, it only appears in a KER")
                     continue
-                report = render_ke_report(record)
                 complete, why = record.is_complete()
+                note = "" if complete else f"PARTIAL RUN: the assessment is incomplete ({why})."
+                add_item(zf, folder, "ke", record, report_note=note)
                 if not complete:
-                    note = f"PARTIAL RUN: the assessment is incomplete ({why})."
-                    report = f"{note}\n\n{report}"
                     skipped.append(f"{folder}: partial run, exported as it stands ({why}).")
-                add_pdf(zf, folder, build_ke_page_html(record))
-                add(zf, folder, "report.txt", report)
-                add(zf, folder, "session-log.txt", render_progress_log(
-                    "Key event", f"KE {record.ke_id}: {record.structure.title}", record))
             readme = [f"Ponder project export: {data['project']['name']}",
                       f"{len(data['aops'])} AOP(s), {len(data['kers'])} KER(s), "
                       f"{len(data['kes'])} KE(s) in the project.", "",

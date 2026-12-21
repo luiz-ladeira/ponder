@@ -108,7 +108,8 @@ def test_override_records_the_caller(client):
     me = client.get("/auth/me", headers=admin).json()
     r = client.post(f"/evaluation/{eid}/override", headers=admin, json={
         "consideration_key": "overall", "rating": "High",
-        "rationale": "because", "user_session": "spoof"})
+        "rationale": "because", "user_session": "spoof",
+        "references": [{"type": "pmid", "value": "123456"}]})
     assert r.status_code == 200, r.text
     rec = client.store.get_evaluation(eid)
     assert [o.overridden_by for o in rec.rating_overrides] == [me["id"]]

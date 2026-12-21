@@ -12,6 +12,7 @@
 import BackLabel from './BackLabel'
 import PageHeading from './PageHeading'
 import axios from 'axios'
+import { STUDY_TYPES, studyTypeLabel } from './studyTypes'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiError } from '../session'
 import { ORIGIN_KEY, readStored } from '../origin'
@@ -207,7 +208,9 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
               <select id={id} style={style} value={filters.study_type}
                       onChange={(e) => set('study_type', e.target.value)}>
                 <option value="">Any study type</option>
-                {facets.study_types.map((v) => <option key={v} value={v}>{v}</option>)}
+                {[...STUDY_TYPES.map((t) => t.value),
+                  ...facets.study_types.filter((v) => !STUDY_TYPES.some((t) => t.value === v))]
+                  .map((v) => <option key={v} value={v}>{studyTypeLabel(v)}</option>)}
               </select>
             )}
           </Field>
@@ -271,7 +274,7 @@ function MethodLists({ onOpen, isAdmin }: { onOpen: (publicId: string) => void; 
                       {r.attribution && <AttributionLines attribution={r.attribution} />}
                       <div style={{ marginTop: 3 }}><OriginBadges method={r} /></div>
                     </td>
-                    <td style={td}>{r.study_type || '—'}</td>
+                    <td style={td}>{studyTypeLabel(r.study_type) || '—'}</td>
                     <td style={td}>{r.detection_technology || '—'}</td>
                     <td style={td}>{r.endpoint_free_text || r.endpoint || '—'}</td>
                     <td style={td}>{r.links.map((l) => `KE ${l.ke_id}`).join(', ')}</td>
@@ -361,7 +364,7 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
     : [['Limit of quantification', stated('limit_of_quantification', withUnit(m.limit_of_quantification, 'loq_unit'))],
        ['Upper limit of quantification', stated('uloq', withUnit(m.uloq, 'uloq_unit'))]]
   const facts: [string, React.ReactNode][] = [
-    ['Study type', m.study_type], ['Method type', m.method_kind],
+    ['Study type', studyTypeLabel(m.study_type)], ['Method type', m.method_kind],
     ['Detection technology', m.detection_technology], ['Instrument', m.instrument],
     ['Endpoint', m.endpoint_free_text || m.endpoint], ['Test system', m.test_system],
     ['Measurement principle', m.measurement_principle], ['Analyte', m.analyte],

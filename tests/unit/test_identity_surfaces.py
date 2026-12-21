@@ -309,7 +309,8 @@ def test_release_fails_on_seeded_personal_data(client, seed):
     eid, _sid = _seed_public(client, pid, uid, cur)
     assert client.post(f"/evaluation/{eid}/override", headers=admin, json={
         "consideration_key": "overall", "rating": "High",
-        "rationale": f"as agreed with {seed}"}).status_code == 200
+        "rationale": f"as agreed with {seed}",
+        "references": [{"type": "pmid", "value": "123456"}]}).status_code == 200
     r = _release(client, admin)
     assert r.status_code == 409 and seed not in r.text
     assert not os.path.exists(os.path.join(client.tmp, "releases")) or \
@@ -349,7 +350,8 @@ def test_an_outsider_sees_no_person_on_any_get_route(client):
     eid, sid = _seed_public(client, pid, uid, cur, rationale="because I said so")
     assert client.post("/authored/ke", headers=cur, json=_ke_body()).status_code in (200, 201, 403)
     client.post(f"/evaluation/{eid}/override", headers=admin, json={
-        "consideration_key": "overall", "rating": "High", "rationale": "ok"})
+        "consideration_key": "overall", "rating": "High", "rationale": "ok",
+        "references": [{"type": "pmid", "value": "123456"}]})
     _oid, outsider = _make_user(client, admin, "out@x.org", "Outside Person")
     subs = {"eval_id": eid, "evaluation_id": eid, "project_id": pid,
             "statement_id": sid, "user_id": uid}

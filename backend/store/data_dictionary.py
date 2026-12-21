@@ -179,7 +179,7 @@ SUPPLEMENT: dict[str, dict[str, str]] = {
         "source_doi": "DOI of the paper or dataset the method was read from.",
         "source_pmcid": "Europe PMC id of the paper the method was read from.",
         "source_pmid": "PubMed id of that paper, when it has one.",
-        "study_type": "Methods2AOP study type: in vitro, in vivo, in chemico or in silico.",
+        "study_type": "Study type of the method: in vitro, in vivo, ex vivo, in silico, in chemico, human observational, clinical, human, ecological or other/unclear. Empty means not stated.",
         "test_guideline": "Study Test Guideline (Methods2AOP name): the published test guideline the method follows, when any.",
         "title": "The method's name, as a reader would say it.",
     },

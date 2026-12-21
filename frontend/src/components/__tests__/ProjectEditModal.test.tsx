@@ -86,7 +86,7 @@ describe('the project Edit button', () => {
     renderAs(user('owner', 'user'))
     await u.click(await screen.findByRole('button', { name: 'Edit the project Liver' }))
     expect(await screen.findByRole('radio', { name: 'Private' })).toBeTruthy()
-    expect(screen.getByRole('note').textContent).toContain('Evidence bank')
+    expect(screen.getByRole('note').textContent).toContain('added to Evidence')
     expect(screen.queryByText(/Started as/)).toBeNull()
   })
 

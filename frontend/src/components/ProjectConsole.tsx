@@ -12,12 +12,12 @@ import axios from 'axios'
 import { Fragment, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { apiError, type SessionState } from '../session'
 import { navigate } from '../useHashRoute'
-import { aopReportHref, aopWikiZipHref } from '../aop/api'
+import { aopReportHref } from '../aop/api'
 import RatingMark from '../design/RatingMark'
 import { ratingState } from '../design/ratingState'
 import AopEditPanel, { type AuthoredEntity } from './aop/AopEditPanel'
 import { Card, Empty, Heading, MUTED, btn, cell, primaryBtn, th } from './Console'
-import ExportMenu from './ExportMenu'
+import ExportMenu, { standardExportItems } from './ExportMenu'
 import ProjectExportButton from './ProjectExportButton'
 import ProjectMethods from './ProjectMethods'
 import { VisibilityBadge, VisibilityControl, type ProjectVisibility } from './ProjectAopControls'
@@ -220,16 +220,15 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
     const why = reason('export', kind, row)
     const ev = evalOf(kind, row)
     const items = kind === 'aop'
-      ? [{ id: 'md', href: aopReportHref(row.id, 'md'), download: `AOP-${row.ponder_id}-report.md`,
-           title: 'Report (Markdown)', note: 'Every block in reading order.' },
-         { id: 'html', href: aopReportHref(row.id, 'html'), blank: true,
-           title: 'Report (HTML, print to PDF)', note: 'Laid out for reading and printing.' },
-         { id: 'zip', href: aopWikiZipHref(row.id), download: `ponder-aop-${row.ponder_id}.zip`,
-           title: 'Submission proposal (.zip)', note: 'Page, AOP-Wiki XML and provenance.' }]
-      : ev ? [{ id: 'md', href: `/api/evaluation/${encodeURIComponent(ev)}/report`,
-                download: `${row.ponder_id}-report.md`, title: 'Report (Markdown)', note: 'The assessment as text.' },
-              { id: 'html', href: `/api/evaluation/${encodeURIComponent(ev)}/report.html`, blank: true,
-                title: 'Report (HTML, print to PDF)', note: 'Laid out for reading and printing.' }]
+      ? standardExportItems({
+          base: `/api/aop/${encodeURIComponent(row.id)}`, stem: `AOP-${row.ponder_id}`,
+          txtHref: aopReportHref(row.id, 'md'),
+          logHref: `/api/aop/${encodeURIComponent(row.id)}/session-log` })
+      : ev ? standardExportItems({
+          base: `/api/evaluation/${encodeURIComponent(ev)}`,
+          stem: `${kind.toUpperCase()}-${row.ponder_id}`,
+          txtHref: `/api/evaluation/${encodeURIComponent(ev)}/report`,
+          logHref: `/api/evaluation/${encodeURIComponent(ev)}/session-log` })
       : []
     if (why || items.length === 0) {
       const text = why || 'Nothing to export yet.'
@@ -240,7 +239,8 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
         <span id={whyId} style={srOnly}>{text}</span>
       </>
     }
-    return <ExportMenu items={items} />
+    return <ExportMenu items={items}
+      reportHref={`/api/${kind === 'aop' ? 'aop' : 'evaluation'}/${encodeURIComponent(kind === 'aop' ? row.id : ev!)}/report.html`} />
   }
 
   const section = (title: string, kind: Kind, rows: SummaryRow[], emptyHint: string) => (
@@ -339,7 +339,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
                 <button disabled={!may('assess')} title={assessTip} onClick={onNewKer}
                   style={look(primaryBtn, !may('assess'))}>New KER assessment</button>
                 <button disabled={!may('assess')} title={assessTip} onClick={onAssembleAop}
-                  style={look(btn, !may('assess'))}>Assemble an AOP</button>
+                  style={look(btn, !may('assess'))}>New AOP assessment</button>
                 <ProjectExportButton projectId={project.id} name={project.name} style={btn}
                   disabledReason={may('export') ? undefined : 'Needs export rights in this project.'} />
               </>
@@ -358,7 +358,7 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
         </Card>
       )}
 
-      {section('AOPs', 'aop', data.aops, 'Use Assemble an AOP above.')}
+      {section('AOPs', 'aop', data.aops, 'Use New AOP assessment above.')}
       {section('KERs', 'ker', data.kers, 'Use New KER assessment above.')}
       {section('KEs', 'ke', data.kes, 'Key events appear once a KER assessment or an AOP uses them.')}
       <Card><ProjectMethods projectId={project.id} onOpenMethod={onOpenMethod} /></Card>

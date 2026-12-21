@@ -10,6 +10,7 @@ import axios from 'axios'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { usingFallback, type SourceState, type SourceStatus } from '../sources'
 import { useSourceStatus } from '../useSourceStatus'
+import { formatDuration } from './formatDuration'
 
 export interface PlatformJob {
   id: string
@@ -24,6 +25,11 @@ export interface PlatformJob {
   project_name?: string
   started_by?: string
   mine?: boolean
+  /** 0 to 100, or null while the server has no estimate. */
+  percent?: number | null
+  /** The stage the run is in, in words, e.g. "Reading full texts". */
+  stage?: string | null
+  eta_seconds?: number | null
 }
 
 const POLL_MS = 5000
@@ -51,11 +57,14 @@ function elapsed(startedAt?: number): string {
   return formatDuration(Math.max(0, Date.now() / 1000 - startedAt))
 }
 
-export function formatDuration(seconds: number): string {
-  const mins = Math.round(seconds / 60)
-  if (mins < 1) return 'under a minute'
-  if (mins < 60) return `${mins} min`
-  return `${Math.floor(mins / 60)} h ${mins % 60} min`
+export { formatDuration }
+
+/** "Reassessment, KER 12, Reading full texts, 42%": where a running job is, in the server's words. */
+export function progressLine(j: PlatformJob): string {
+  if (!j.stage && j.percent == null) return ''
+  const what = j.kind === 'reassess' ? 'Reassessment' : j.kind === 'aop_derive' ? 'AOP-level assessment' : 'Assessment'
+  return [what, j.ker_id ? `KER ${j.ker_id}` : '', j.stage ?? '', j.percent != null ? `${Math.round(j.percent)}%` : '']
+    .filter(Boolean).join(', ')
 }
 
 function loadIds(key: string): string[] {
@@ -243,7 +252,8 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
               {ACTIVE.includes(j.status) && (
                 <div style={{ color: '#8a6d1d' }}>
                   {runningSentence(j)} Running for {elapsed(j.started_at)}.
-                  {j.mine && ' It keeps going while you browse.'}{' '}
+                  {j.mine && ' It keeps going while you browse.'}
+                  {progressLine(j) && <div data-testid={`job-progress-${j.id}`}>{progressLine(j)}</div>}{' '}
                   <button style={{ ...BTN, color: '#2b3136', border: '1px solid #c9ccc6' }}
                           aria-label={`Open ${jobLabel(j)}`}
                           onClick={() => { setOpen(false); onOpenJob(j) }}>

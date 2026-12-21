@@ -97,8 +97,8 @@ EXPORT_KINDS = frozenset({
     "handbook-assessment",  # the Handbook §4A–4G account
     "summary-rollup",       # the KER confidence summary, outside the Handbook
     "report",               # the Markdown or plain-text assessment
-    "page",                 # the styled, printable HTML page
-    "proposal",             # the submission bundle (a ZIP)
+    "page",                 # the styled HTML page
+    "workspace",            # the workspace ZIP: report, PDF, log and README
     "aopwiki-xml",          # the AOP-Wiki XML rendition
     "origins",              # origins.csv on its own
     "provenance",           # PROVENANCE.txt on its own
@@ -112,10 +112,10 @@ EXPORT_KINDS = frozenset({
 #: Deliberately not "all of them": a payload that advertises a name for a file
 #: no route serves is a promise the API does not keep.
 _KINDS_BY_SUBJECT = {
-    "AOP": ("report", "page", "proposal", "aopwiki-xml",
+    "AOP": ("report", "page", "workspace", "aopwiki-xml",
             "handbook-assessment", "summary-rollup"),
-    "KER": ("report", "page", "proposal", "aopwiki-xml", "session-log", "prov"),
-    "KE": ("report", "page", "proposal", "aopwiki-xml", "prov"),
+    "KER": ("report", "page", "workspace", "aopwiki-xml", "session-log", "prov"),
+    "KE": ("report", "page", "workspace", "aopwiki-xml", "prov"),
 }
 
 #: Extension per kind, so a caller does not have to remember that ``proposal``
@@ -125,7 +125,7 @@ _EXT_BY_KIND = {
     "summary-rollup": "md",
     "report": "md",
     "page": "html",
-    "proposal": "zip",
+    "workspace": "zip",
     "aopwiki-xml": "xml",
     "origins": "csv",
     "provenance": "txt",

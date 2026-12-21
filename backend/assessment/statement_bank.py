@@ -190,7 +190,8 @@ def _merge_source_metadata(store, record, seeds: list[GroundedStatement]) -> Non
             continue
         for m in src.articles_metadata or []:
             pmcid = m.get("pmcid")
-            if pmcid in needed_pmcids and pmcid not in have:
+            # An empty source row would copy the gap; the backfill looks it up instead.
+            if pmcid in needed_pmcids and pmcid not in have and m.get("authors"):
                 record.articles_metadata.append(m)
                 have.add(pmcid)
                 needed_pmcids.discard(pmcid)

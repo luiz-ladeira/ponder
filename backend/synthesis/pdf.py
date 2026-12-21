@@ -143,6 +143,22 @@ def render_pdf(html: str) -> bytes:
 
 # ── the printed checksum ──────────────────────────────────────────────────────
 
+_SHA256 = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def _record_label(record) -> str:
+    """"KER 1685 v1", "KE 77" or "AOP 42": the item and, where it has one, its version."""
+    ker = getattr(record, "ker_structure", None)
+    if ker is not None:
+        label = f"KER {ker.aop_wiki_id or record.ker_id}"
+    elif getattr(record, "ke_id", None):
+        label = f"KE {record.ke_id}"
+    else:
+        label = f"AOP {getattr(record, 'aop_id', '')}"
+    version = getattr(record, "version", None)
+    return f"{label} v{version}" if version else label
+
+
 def print_footer_css(record) -> str:
     """A running footer carrying the source checksum, on every printed page.
 
@@ -153,15 +169,16 @@ def print_footer_css(record) -> str:
 
     facts = provenance_facts(record)
     checksum = facts["checksum"]
-    release = facts["release"]
-    footer = (f"Ponder proposal · AOP-Wiki release {release} · "
-              f"snapshot sha256 {checksum} · not an AOP-Wiki record")
+    # The full checksum stays in the Provenance section; the footer carries 12.
+    short = f" · sha256 {checksum[:12]}" if _SHA256.fullmatch(checksum) else ""
+    footer = f"Ponder draft, not an AOP-Wiki record · {_record_label(record)}{short}"
     safe = footer.replace("\\", "\\\\").replace('"', '\\"')
+    box = "font-size:7.5pt;color:#555;vertical-align:top;padding-top:3mm;"
     return (
-        "@media print{@page{size:A4;margin:16mm 14mm 20mm 14mm;"
-        '@bottom-left{content:"' + safe + '";font-size:7.5pt;color:#444;}'
+        "@media print{@page{"
+        '@bottom-left{content:"' + safe + '";' + box + "text-align:left;width:75%;}"
         '@bottom-right{content:"page " counter(page) " of " counter(pages);'
-        "font-size:7.5pt;color:#444;}}"
+        + box + "text-align:right;white-space:nowrap;}}"
         ".ponder-print-footer{display:none}"
         "}"
         "@media screen{.ponder-print-footer{font-size:.75rem;color:#555;"

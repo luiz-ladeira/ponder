@@ -284,4 +284,22 @@ describe('drawing a relationship', () => {
     const saved = await screen.findByTestId('wiki-ineligible-notice')
     expect(saved.textContent).toMatch(/1 of 1 relationship cannot round-trip/)
   })
+  it('asks before removing a key event, and saves only once it is confirmed', async () => {
+    const user = userEvent.setup()
+    renderAuthor()
+    await createAop(user)
+    await twoKeyEvents(user)
+    put.mockClear()
+
+    await user.click(screen.getAllByRole('button', { name: /^Remove / })[0])
+    expect(screen.getByRole('alertdialog').textContent).toMatch(/Remove key event/)
+    expect(put).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(put).not.toHaveBeenCalled()
+
+    await user.click(screen.getAllByRole('button', { name: /^Remove / })[0])
+    await user.click(screen.getByRole('button', { name: 'Yes, remove' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1].key_events).toHaveLength(1)
+  })
 })

@@ -150,32 +150,6 @@ def test_zero_accepted_on_any_rated_axis_refuses_the_export():
     assert any("validated by a person" in r for r in fitness.block_reasons)
 
 
-def test_aopwiki_page_route_returns_403_naming_the_reason(client, monkeypatch):
-    app_module, api = client
-    record = _record(accepted=0)
-    _serve(app_module, record)
-    response = api.get(f"/evaluation/{record.id}/aopwiki.html")
-    assert response.status_code == 403
-    detail = response.json()["detail"]
-    assert detail["error"] == "export_refused"
-    assert any("validated by a person" in r for r in detail["reasons"])
-    assert detail["export_fitness"]["read_to_identified"]["identified"] == 16749
-
-
-def test_aopwiki_zip_route_is_gated_on_the_same_condition(client, monkeypatch):
-    app_module, api = client
-    record = _record(accepted=0)
-    _serve(app_module, record)
-    assert api.get(f"/evaluation/{record.id}/aopwiki.zip").status_code == 403
-
-
-def test_a_validated_record_exports(client, monkeypatch):
-    app_module, api = client
-    record = _record(accepted=3)
-    _serve(app_module, record)
-    assert api.get(f"/evaluation/{record.id}/aopwiki.html").status_code == 200
-
-
 # ── the page block ───────────────────────────────────────────────────────────
 
 def test_zero_in_domain_study_records_renders_an_explicit_zero():

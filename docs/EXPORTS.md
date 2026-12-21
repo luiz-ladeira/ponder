@@ -83,7 +83,7 @@ be added without adding a kind here and a row to the table in §2.
 |---|---|---|
 | `report` | `.md` | The assessment as Markdown (also served as plain text) |
 | `page` | `.html` | The same assessment as a styled, printable page |
-| `proposal` | `.zip` | The submission bundle — page, XML, provenance, README |
+| `workspace` | `.zip` | The workspace ZIP: `report.txt`, `report.pdf`, `log.txt`, `README.txt` |
 | `aopwiki-xml` | `.xml` | The AOP-Wiki XML rendition |
 | `handbook-assessment` | `.md` | The Handbook §4A–4G account with its Annex 1 tables |
 | `summary-rollup` | `.md` | The KER confidence summary — a Ponder indicator, outside the Handbook |
@@ -167,9 +167,9 @@ and does not build them.
 | Route | Kind | Media type | Contains |
 |---|---|---|---|
 | `GET /evaluation/{id}/report` | `report` | `text/plain` | The full assessment as Markdown: the three Handbook calls (§3G-i biological plausibility, §3G-ii empirical support, §3I quantitative understanding) with their narratives and uncertainties, the KER confidence summary, the evidence table, the grounded statements with their spans, the study records, the PRISMA counts, the run's provenance block |
-| `GET /evaluation/{id}/report.html` | `report` | `text/html` | The same content as a printable page (served `inline`) |
-| `GET /evaluation/{id}/aopwiki.html` | `page` | `text/html` | The AOP-Wiki KER page layout, section by section, with a per-block origin label on every section (served `inline`) |
-| `GET /evaluation/{id}/aopwiki.zip` | `proposal` | `application/zip` | The submission bundle — see §4 |
+| `GET /evaluation/{id}/report.html` | `report` | `text/html` | The complete report in the AOP-Wiki page layout, with Ponder's own material in a trailing "About this Ponder draft" section (served `inline`) |
+| `GET /evaluation/{id}/report.pdf` | `report` | `application/pdf` | The same report as a PDF. 501 when the server has no PDF engine |
+| `GET /evaluation/{id}/export.zip` | `workspace` | `application/zip` | `report.txt`, `report.pdf`, `log.txt` and `README.txt` |
 | `GET /evaluation/{id}/xml` | `aopwiki-xml` | `application/xml` | The AOP-Wiki XML rendition, framed `status="proposal"`, with an origin entry per field |
 | `GET /evaluation/{id}/session-log` | `session-log` | `text/plain` | Every step the run took, in order, with timings |
 | `GET /evaluation/{id}/graph` | — | `application/json` | A graph payload, read by the UI; not a download |
@@ -180,7 +180,9 @@ and does not build them.
 |---|---|---|---|
 | `GET /aop/{id}/report?format=md` | `report` | `text/markdown` | The AOP assessment: the key-event table, the relationship table, essentiality (one call for the whole AOP, §4B), the weight-of-evidence account, provenance |
 | `GET /aop/{id}/report?format=html` | `page` | `text/html` | The same as a printable page (served `inline`) |
-| `GET /aop/{id}/aopwiki.zip` | `proposal` | `application/zip` | The submission bundle — see §4 |
+| `GET /aop/{id}/report.html` | `report` | `text/html` | The complete report in the AOP page layout |
+| `GET /aop/{id}/report.pdf` | `report` | `application/pdf` | The same report as a PDF. 501 when the server has no PDF engine |
+| `GET /aop/{id}/export.zip` | `workspace` | `application/zip` | `report.txt`, `report.pdf`, `log.txt` and `README.txt` |
 
 ### Key event (KE)
 
@@ -190,7 +192,9 @@ and does not build them.
 | `GET /ke-eval/{id}/report?format=html` | `page` | `text/html` | The same as a printable page |
 | `GET /ke-eval/{id}/report?format=xml` | `aopwiki-xml` | `application/xml` | The key event as an AOP-Wiki `<data>` document with a machine-readable field-policy block |
 | `GET /ke-eval/{id}/report?format=pdf` | `page` | `application/pdf` | The page, rendered by WeasyPrint. Returns 503 naming the missing library when the engine is not installed |
-| `GET /ke-eval/{id}/proposal.zip` | `proposal` | `application/zip` | The submission bundle — see §4 |
+| `GET /ke-eval/{id}/report.html` | `report` | `text/html` | The complete report in the key event page layout |
+| `GET /ke-eval/{id}/report.pdf` | `report` | `application/pdf` | The same report as a PDF. 501 when the server has no PDF engine |
+| `GET /ke-eval/{id}/export.zip` | `workspace` | `application/zip` | `report.txt`, `report.pdf`, `log.txt` and `README.txt` |
 | `GET /ke-eval/{id}/prov.jsonld` | `prov` | `application/ld+json` | The PROV-O provenance graph on its own |
 
 ### Produced in the browser
@@ -211,38 +215,21 @@ subject, a version or a stamp from. It is named
 
 ---
 
-## 4. What a proposal bundle contains
+## 4. What a workspace ZIP contains
 
-Every bundle (`aopwiki.zip`, `proposal.zip`) carries the same four provenance
-files, attached by one function — `export_bundle.attach_bundle_files` — so
-"every ZIP contains the README" cannot be true of one export and false of
-another.
+The submission-proposal bundle is retired. A workspace ZIP (`export.zip` on a
+relationship, key event or AOP) holds four files, and each item folder of a
+project ZIP holds the same four:
 
-| Entry | Grammar? | What it holds |
-|---|---|---|
-| `proposal.htm` | **fixed** | The assessment, laid out for reading and printing |
-| `AOP-Wiki.htm` | **fixed** | The same page under its previous file name, kept for one more MINOR release |
-| `README.md` | **fixed** | What the bundle is, how to submit it, and what it is not |
-| `PROVENANCE.txt` | **fixed** | Source, release, checksum, retrieval time, run fingerprint |
-| `origins.csv` | **fixed** | One row per field: where its value came from |
-| `prov.jsonld` | **fixed** | The same provenance as a W3C PROV-O graph |
-| `fields.csv` (KE only) | **fixed** | One row per field: its policy, its author, its spans |
-| `AOP-Wiki_files/…` | **fixed** | The CSS and logo the page needs offline |
-| `ponder_<subject>_aopwiki-xml_v<n>_<stamp>.xml` | yes | The AOP-Wiki XML rendition |
-| `ponder_<subject>_report_v<n>_<stamp>.md` | yes | The same assessment as Markdown |
-| `XML_NOT_EXPORTED.txt` | **fixed** | Present only when the XML builder refused the record, and it says why |
+| Entry | What it holds |
+|---|---|
+| `report.txt` | The complete report as text, in the AOP-Wiki page order, with Ponder's own material in a trailing "About this Ponder draft" section |
+| `report.pdf` | The same report as a PDF, rendered from the HTML report. Left out, and said so in the README, when the server has no PDF engine |
+| `log.txt` | The session log |
+| `README.txt` | What each file is |
 
-**Why the split.** The grammar governs names that *leave* Ponder — what lands in
-a downloads folder, where collisions and sort order are the user's problem.
-Inside a ZIP, an entry path is a contract with whatever script reads the bundle,
-so the entries a script is likeliest to have hardcoded keep their names
-permanently. The two that moved to the grammar are the two that already carried
-an ad-hoc, version-dependent stem (`ker_31_v1.xml`, `ke_100_v1_report.md`) — no
-script can have hardcoded those, because they already changed with every
-version.
-
-The bundle's own README states this split too, so a submitter reading the ZIP
-does not have to come here.
+These are fixed entry names: a script that reads them out of a ZIP keeps
+working. The ZIP itself follows the grammar, as `ponder_<subject>_workspace_v<n>_<stamp>.zip`.
 
 ---
 

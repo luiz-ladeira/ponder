@@ -70,6 +70,8 @@ def build(conn, record, project_ids: list[str]) -> tuple[str, dict]:
     for o in overrides:
         lines.append(f"- expert override of {o.consideration_key}: "
                      f"{o.rating.value}; rationale: {_flat(o.rationale, 400)}")
+    from backend.assessment.reviewer_refs import prompt_lines
+    lines += [f"- {_flat(t, 1200)}" for t in prompt_lines(record)]
     for n in used_notes:
         lines.append(f"- note {n['id'][:8]} on {n['item_kind']} {n['item_id']}: "
                      f"{_flat(n['text'], MAX_NOTE_CHARS)}")

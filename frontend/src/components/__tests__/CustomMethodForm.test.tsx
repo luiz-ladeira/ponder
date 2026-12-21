@@ -150,6 +150,21 @@ describe('Add a method', () => {
     expect(post).toHaveBeenCalledTimes(1)
   })
 
+  it('offers the study types and sends the one chosen as study_type', async () => {
+    const form = await openForm()
+    const select = within(form).getByLabelText('Study type') as HTMLSelectElement
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'in vitro', 'in vivo', 'ex vivo',
+      'in silico', 'in chemico', 'human observational', 'clinical', 'ecological', 'other/unclear'])
+    await userEvent.selectOptions(select, 'in chemico')
+    await userEvent.type(within(form).getByLabelText('Name of the method'), 'DPRA')
+    await userEvent.type(within(form).getByLabelText('Measurement principle'), 'peptide depletion')
+    await userEvent.selectOptions(within(form).getByLabelText('Source kind'), 'none')
+    await userEvent.click(await within(form).findByLabelText(/KE 398/))
+    await userEvent.click(within(form).getByRole('button', { name: 'Add method' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ study_type: 'in chemico' })
+  })
+
   it('needs the consent line for all users, and sends it', async () => {
     const form = await openForm()
     await userEvent.type(within(form).getByLabelText('Name of the method'), 'My ELISA')

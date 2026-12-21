@@ -15,6 +15,7 @@
  * then the explicit way out, which keeps the no-stray-loss rule above.
  */
 import { useState } from 'react'
+import { ConfirmPanel } from './ConfirmAction'
 import { useDialog } from './useDialog'
 
 const INK = '#1f2328'
@@ -101,31 +102,22 @@ export default function AdminEditModal({
                 {removeLabel || 'Exclude'}
               </button>
             ) : (
-              <div style={{
-                background: '#f3d0c3', border: '1px solid #f3cdbd', borderRadius: 9,
-                padding: '11px 13px',
-              }}>
-                <div style={{ fontSize: 12.5, color: '#8d3621', lineHeight: 1.55,
-                              marginBottom: 10, whiteSpace: 'pre-line' }}>
-                  {removeConsequence || 'This cannot be undone.'}
-                </div>
+              <div>
                 {removeAck && (
                   <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start',
-                                  fontSize: 12.5, color: '#8d3621', marginBottom: 10 }}>
+                                  fontSize: 12.5, color: '#8d3621', marginBottom: 8 }}>
                     <input type="checkbox" checked={acked}
                            onChange={(e) => setAcked(e.target.checked)} />
                     <span>{removeAck}</span>
                   </label>
                 )}
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button style={btn} disabled={saving}
-                          onClick={() => { setArmed(false); setAcked(false) }}>Keep it</button>
-                  <button style={{ ...btn, background: '#8d3621', color: 'white',
-                                   borderColor: '#8d3621', fontWeight: 600 }}
-                          disabled={saving || (!!removeAck && !acked)} onClick={onRemove}>
-                    Yes, remove permanently
-                  </button>
-                </div>
+                <ConfirmPanel block
+                  question={`${removeLabel || 'Remove this item'}?`}
+                  consequence={removeConsequence || 'This cannot be undone.'}
+                  cancelLabel="Keep it" confirmLabel="Yes, remove permanently"
+                  busy={saving} confirmDisabled={!!removeAck && !acked}
+                  onCancel={() => { setArmed(false); setAcked(false) }}
+                  onConfirm={() => onRemove()} />
               </div>
             )}
           </div>

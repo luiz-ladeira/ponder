@@ -1,7 +1,7 @@
 """
-NA-13, NA-22 and NH-25: what travels beside the content of an export.
+NA-13, NA-22 and NH-25: the provenance that travels with an export.
 
-Four artefacts, built from the same facts so they cannot disagree:
+Three artefacts, built from the same facts so they cannot disagree:
 
 ``PROVENANCE.txt``
     NA-13. Where every value in the bundle came from: the AOP-Wiki source, its
@@ -9,12 +9,6 @@ Four artefacts, built from the same facts so they cannot disagree:
     that wrote the file, and the run that produced the drafted text. The same
     fields are rendered into the Markdown report and the HTML page, so a reader
     of any one surface sees them.
-
-``README.md``
-    NA-22. What the bundle is, what it is not, and the steps to submit it. The
-    Phase 4 lane drafted the text as ``docs/exports/PROPOSAL_README_TEMPLATE.md``
-    and wired it to nothing; this module is the wiring, and the text here is
-    that draft with the placeholders filled from the record.
 
 ``origins.csv``
     NA-22. One row per field: field, origin, detail, AOP-Wiki release, retrieval
@@ -33,10 +27,8 @@ Nothing here contacts AOP-Wiki, and nothing calls a model.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import logging
-import zipfile
 from datetime import UTC, datetime
 from typing import Any
 
@@ -195,7 +187,6 @@ def provenance_text(record, *, title: str = "") -> str:
     return (
         f"PROVENANCE — {head}\n"
         f"{'=' * (13 + len(head))}\n\n"
-        f"{_policy_text('EXPORT_IS_A_PROPOSAL')}\n\n"
         f"{_policy_text('INDEPENDENCE_STATEMENT')}\n\n"
         f"{body}\n\n"
         "Every field of this export carries an origin. Read origins.csv, or the\n"
@@ -207,7 +198,6 @@ def provenance_text(record, *, title: str = "") -> str:
 def provenance_md(record) -> str:
     rows = "\n".join(f"| {k} | {v} |" for k, v in provenance_lines(record))
     return ("\n## Provenance\n\n"
-            f"{_policy_text('EXPORT_IS_A_PROPOSAL')}\n\n"
             "| Field | Value |\n|---|---|\n" + rows + "\n")
 
 
@@ -216,7 +206,6 @@ def provenance_html(record) -> str:
     rows = "".join(f"<tr><th scope=\"row\">{escape(k)}</th><td>{escape(v)}</td></tr>"
                    for k, v in provenance_lines(record))
     return ('<div class="ponder-note ponder-provenance"><strong>Provenance.</strong> '
-            f"{escape(_policy_text('EXPORT_IS_A_PROPOSAL'))}"
             '<table class="table table-bordered thead-light ponder-runconfig">'
             f"<tbody>{rows}</tbody></table></div>")
 
@@ -250,9 +239,6 @@ _FALLBACK_POLICY = {
         "Ponder is an independent third-party tool, not part of AOP-Wiki or the "
         "AOP-KB. AI-generated or AI-assisted content here has no authoritative "
         "status unless it goes through expert review in the AOP-KB process."),
-    "EXPORT_IS_A_PROPOSAL": (
-        "This export is a proposal for a human to submit through AOP-Wiki's own "
-        "author interface. Ponder does not write to AOP-Wiki."),
 }
 
 
@@ -264,88 +250,6 @@ def _title_of(record) -> str:
     if getattr(record, "ke_id", None):
         return f"Key event {record.ke_id}"
     return "Ponder export"
-
-
-# ── NA-22: the README inside every ZIP ────────────────────────────────────────
-
-def proposal_readme(record, *, contents: dict[str, str] | None = None) -> str:
-    """``README.md`` (NA-22), with the bundle's own file list filled in."""
-    f = provenance_facts(record)
-    rows = "\n".join(f"| `{path}` | {what} |"
-                     for path, what in (contents or {}).items())
-    return f"""# Submission proposal — {_title_of(record)}
-
-**This is a proposal for a person to review and submit. It is not a submission,
-and it is not an AOP-Wiki page.** Ponder has no write access to AOP-Wiki and
-never contacts it to deposit anything.
-
-{_policy_text('INDEPENDENCE_STATEMENT')}
-
-## What is in the bundle
-
-| Path | What it holds |
-|---|---|
-{rows}
-
-## How these files are named
-
-The ZIP you downloaded, and the renditions inside it whose names carry a
-version and a date, follow one grammar:
-
-    ponder_<subject>_<kind>_v<version>_<stamp>.<ext>
-
-`<stamp>` is when the assessment last changed, not when you downloaded it, so
-downloading this bundle again without re-assessing gives you a file with the
-same name, and re-assessing gives you a different one. The fixed names —
-`proposal.htm`, `AOP-Wiki.htm`, `README.md`, `PROVENANCE.txt`, `origins.csv`,
-`prov.jsonld`, `fields.csv` and the `AOP-Wiki_files/` assets — do **not** follow
-the grammar and will not change: a script that reads one of them out of the ZIP
-keeps working. The convention in full is in `docs/EXPORTS.md`.
-
-## Where each value came from
-
-| Field | Value |
-|---|---|
-| Source | {f['source']} |
-| AOP-Wiki release | {f['release']} |
-| Snapshot checksum | {f['checksum']} |
-| Retrieved at | {f['retrieved_at']} |
-| Ponder version | {f['platform_version']} |
-| AOP-Wiki status | {f['wiki_status']} |
-| Ponder status | {f['ponder_status']} |
-
-Every field carries an origin. A field read from AOP-Wiki names the snapshot
-release it was read from and keeps its CC BY-SA 4.0 licence and its attribution.
-A field drafted by the language model names the run. A field edited by a person
-names that person. Read `origins.csv` before relying on any value.
-
-Three fields are deliberately empty, because inventing them would misattribute
-the work: `authors`, `point-of-contact` and `wiki-license`. Complete them
-yourself before submitting.
-
-## Submitting this proposal
-
-1. Read the whole proposal and check every statement against the source it
-   cites. The assessment was drafted by a language model and can be wrong.
-2. Complete `authors`, `point-of-contact` and `wiki-license`.
-3. Sign in to AOP-Wiki and create or edit the entry through the wiki's own
-   author interface, at https://aopwiki.org.
-4. Transfer the content yourself. There is no import path from this bundle into
-   AOP-Wiki, and this bundle is not a file AOP-Wiki accepts.
-5. Follow AOP-Wiki's own guidance on authorship, status and review. Ponder's
-   internal states, such as "checked in Ponder", carry no meaning there.
-
-## Licence
-
-Content derived from AOP-Wiki stays under CC BY-SA 4.0, is attributed to
-AOP-Wiki, carries a link to the licence (https://creativecommons.org/licenses/by-sa/4.0/)
-and carries the list of changes in `origins.csv`. Exports of Key Events and Key
-Event Relationships are CC BY-SA 4.0. The licence of user-authored content is
-stated in the file itself.
-
-Ponder, the software, is all rights reserved and is not distributed with this
-bundle.
-"""
 
 
 # ── NH-25: the PROV-O sidecar ─────────────────────────────────────────────────
@@ -454,58 +358,11 @@ def prov_dangling_references(doc: dict) -> list[str]:
     return sorted(bad)
 
 
-# ── the bundle ────────────────────────────────────────────────────────────────
-
-def attach_bundle_files(bundle: dict[str, Any], record, *,
-                        origins_csv: str = "", xml_name: str = "",
-                        descriptions: dict[str, str] | None = None) -> dict[str, Any]:
-    """Add README.md, PROVENANCE.txt, origins.csv and prov.jsonld to a bundle.
-
-    One function, called by both ZIP builders, so NA-22's "every ZIP contains
-    the README" cannot be true of one export and false of the other.
-
-    UX-11: the four names this function adds are fixed and stay fixed. They are
-    the entries a script is likeliest to have hardcoded, and the export naming
-    grammar in :mod:`backend.synthesis.export_names` deliberately governs only
-    the names that leave Ponder and the renditions that already carried a
-    version-dependent stem. ``docs/EXPORTS.md`` says which is which, so the next
-    person does not have to infer it from this docstring.
-    """
-    contents = dict(descriptions or {})
-    for path in bundle:
-        contents.setdefault(path, "Part of the rendered proposal.")
-    if origins_csv:
-        bundle["origins.csv"] = origins_csv
-        contents["origins.csv"] = ("One row per field: where its value came from, "
-                                   "the AOP-Wiki release and the retrieval time.")
-    if xml_name:
-        contents.setdefault(xml_name, "The same content in AOP-Wiki XML.")
-    contents["PROVENANCE.txt"] = "Source, release, checksum, retrieval time, run."
-    contents["prov.jsonld"] = "The same provenance as a W3C PROV-O graph."
-    contents["README.md"] = "This file: what the bundle is and how to submit it."
-
-    bundle["PROVENANCE.txt"] = provenance_text(record)
-    bundle["README.md"] = proposal_readme(record, contents=contents)
-    bundle["prov.jsonld"] = json.dumps(
-        build_prov_jsonld(record, artefacts={
-            k: v for k, v in bundle.items() if k != "prov.jsonld"}),
-        indent=2)
-    return bundle
-
-
-def zip_bytes(bundle: dict[str, Any]) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, content in bundle.items():
-            z.writestr(path, content)
-    return buf.getvalue()
-
-
 __all__ = [
     "LEGACY_CHECKSUM_NOTE", "NOT_RECORDED", "PROVENANCE_FIELDS", "PROV_CONTEXT",
-    "attach_bundle_files", "build_prov_jsonld", "proposal_readme",
+    "build_prov_jsonld",
     "prov_dangling_references", "provenance_facts", "provenance_html",
     "provenance_element", "provenance_lines", "provenance_md",
     "provenance_text", "run_facts",
-    "run_fingerprint_id", "snapshot_entity_id", "zip_bytes",
+    "run_fingerprint_id", "snapshot_entity_id",
 ]

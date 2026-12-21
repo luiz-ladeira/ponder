@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useStoredState } from '../useStoredState'
 import axios from 'axios'
 import PageHeading from './PageHeading'
+import { pillStyle } from '../design/ratingTone'
 import AdminEditModal, { ProjectChecklist } from './AdminEditModal'
+import ItemProjectsModal from './ItemProjectsModal'
 import ItemActions from './ItemActions'
 
 /**
@@ -49,12 +51,6 @@ interface EvalSummary {
   n_statements: number
 }
 
-const WOE_BG: Record<string, string> = {
-  High: '#d9e8cf', Moderate: '#f8eabe', Low: '#f3d0c3', 'Not Specified': '#d9dbde',
-}
-const WOE_COLOR: Record<string, string> = {
-  High: '#35611f', Moderate: '#7d5200', Low: '#8d3621', 'Not Specified': '#3f464c',
-}
 
 const WOE_RANK: Record<string, number> = { High: 3, Moderate: 2, Low: 1, 'Not Specified': 0 }
 
@@ -69,7 +65,7 @@ function kerSortValue(kerId: string): number {
 }
 
 type SortKey =
-  | 'public_id' | 'ker' | 'relationship' | 'version' | 'overall_woe' | 'n_statements' | 'created_at'
+  | 'public_id' | 'ker' | 'relationship' | 'version' | 'overall_woe' | 'created_at'
 
 const SORT_COLUMNS: { key: SortKey; label: string; hint: string }[] = [
   { key: 'public_id',    label: 'Code',          hint: 'Sort by evaluation code' },
@@ -77,7 +73,6 @@ const SORT_COLUMNS: { key: SortKey; label: string; hint: string }[] = [
   { key: 'relationship', label: 'Key events',    hint: 'Sort by upstream key-event title' },
   { key: 'version',      label: 'Version',       hint: 'Sort by version number' },
   { key: 'overall_woe',  label: 'Weight of evidence', hint: 'Sort by overall weight of evidence' },
-  { key: 'n_statements', label: 'Statements',    hint: 'Sort by number of grounded statements' },
   { key: 'created_at',   label: 'Run',           hint: 'Sort by when the evaluation was run' },
 ]
 
@@ -92,7 +87,6 @@ function sortValue(e: EvalSummary, key: SortKey): string {
     // By strength, not by spelling: alphabetically "Low" sorted between "High"
     // and "Moderate" (CK-04). Unknown values sort with Not Specified.
     case 'overall_woe':  return String(WOE_RANK[e.overall_woe] ?? 0)
-    case 'n_statements': return String(e.n_statements).padStart(8, '0')
     case 'created_at':   return e.created_at || ''
   }
 }
@@ -239,7 +233,7 @@ export default function DatabasePanel({
     <ItemActions
       onEdit={admin ? () => setEditing(e) : undefined}
       open={{ title: 'Open this KER in its KER workspace', onClick: () => onOpen(e.id) }}
-      pdf={`/api/evaluation/${e.id}/report.html`}
+      pdf={`/api/evaluation/${e.id}/report.pdf`}
       txt={{ href: `/api/evaluation/${e.id}/report`, name: `KER-${kerId}-v${e.version}.txt` }}
       log={{ href: `/api/evaluation/${e.id}/session-log`,
              name: `KER-${kerId}-v${e.version}-session-log.txt` }}
@@ -258,8 +252,12 @@ export default function DatabasePanel({
       />
     )}
     {editing && (
-      <AssessmentEditModal
-        row={editing}
+      <ItemProjectsModal
+        kind="evaluation" itemId={editing.id}
+        title={`KER ${editing.ker_aop_wiki_id || editing.ker_id} · version ${editing.version}`}
+        subtitle={`${editing.upstream_title} → ${editing.downstream_title}`}
+        current={(editing as EvalSummary & { project_ids?: string[]; project_id?: string }).project_ids
+          || [(editing as EvalSummary & { project_id?: string }).project_id || ''].filter(Boolean)}
         projects={projects}
         onClose={() => setEditing(null)}
         onChanged={async () => { setEditing(null); await reload() }}
@@ -403,11 +401,7 @@ export default function DatabasePanel({
                 <span style={{ fontSize: 12, color: '#6b7178', marginLeft: 'auto' }}>
                   {versions.length} version{versions.length !== 1 ? 's' : ''}
                 </span>
-                <span style={{
-                  background: WOE_BG[latest.overall_woe] || '#f6f7f4',
-                  color: WOE_COLOR[latest.overall_woe] || '#4b5157',
-                  padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600,
-                }}>
+                <span style={{ ...pillStyle(latest.overall_woe), padding: '2px 8px', fontSize: 12 }}>
                   latest: {latest.overall_woe}
                 </span>
               </button>
@@ -434,11 +428,7 @@ export default function DatabasePanel({
                   >
                     {e.public_id || '—'}
                   </span>
-                  <span style={{
-                    background: WOE_BG[e.overall_woe] || '#f6f7f4',
-                    color: WOE_COLOR[e.overall_woe] || '#4b5157',
-                    padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600,
-                  }}>
+                  <span style={{ ...pillStyle(e.overall_woe), padding: '2px 8px', fontSize: 12 }}>
                     {e.overall_woe}
                   </span>
                   {e.ratings_stale && (
@@ -447,9 +437,6 @@ export default function DatabasePanel({
                       ⚠ stale
                     </span>
                   )}
-                  <span style={{ fontSize: 12, color: '#6b7178' }}>
-                    {e.n_statements === 0 ? '0 statements' : `${e.n_statements} statements`}
-                  </span>
                   <span style={{ fontSize: 12, color: '#6b7178', marginLeft: 'auto' }}>
                     {new Date(e.created_at).toLocaleString()}
                   </span>
@@ -522,15 +509,10 @@ export default function DatabasePanel({
                         )}
                       </td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                        <span style={{
-                          background: WOE_BG[e.overall_woe] || '#f6f7f4',
-                          color: WOE_COLOR[e.overall_woe] || '#4b5157',
-                          padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600,
-                        }}>
+                        <span style={{ ...pillStyle(e.overall_woe), padding: '2px 8px', fontSize: 12 }}>
                           {e.overall_woe}
                         </span>
                       </td>
-                      <td style={{ ...td, whiteSpace: 'nowrap' }}>{e.n_statements}</td>
                       <td style={{ ...td, whiteSpace: 'nowrap', color: '#6b7178' }}>
                         {new Date(e.created_at).toLocaleString()}
                       </td>
@@ -553,74 +535,6 @@ export default function DatabasePanel({
 }
 
 
-
-/** Reassign or remove one stored assessment. */
-function AssessmentEditModal({ row, projects, onClose, onChanged }: {
-  row: EvalSummary
-  projects: { id: string; name: string }[]
-  onClose: () => void
-  onChanged: () => void
-}) {
-  const [chosen, setChosen] = useState<string[]>(
-    (row as EvalSummary & { project_ids?: string[]; project_id?: string }).project_ids
-    || [(row as EvalSummary & { project_id?: string }).project_id || ''].filter(Boolean))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const original = JSON.stringify(
-    [...((row as EvalSummary & { project_ids?: string[]; project_id?: string }).project_ids
-      || [(row as EvalSummary & { project_id?: string }).project_id || ''].filter(Boolean))].sort())
-
-  async function run(fn: () => Promise<unknown>) {
-    setSaving(true); setError('')
-    try { await fn(); onChanged() }
-    catch (e) {
-      const d = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setError(d || 'The change was refused.')
-      setSaving(false)
-    }
-  }
-
-  return (
-    <AdminEditModal
-      title={`KER ${row.ker_aop_wiki_id || row.ker_id} · version ${row.version}`}
-      subtitle={`${row.upstream_title} → ${row.downstream_title}`}
-      error={error}
-      saving={saving}
-      dirty={JSON.stringify([...chosen].sort()) !== original}
-      onCancel={onClose}
-      onSave={() => {
-        if (chosen.length === 0) {
-          setError('An assessment must stay available in at least one project. '
-                   + 'To remove it entirely, use Remove below.')
-          return
-        }
-        run(() => axios.patch(`/api/admin/evaluations/${row.id}/project`,
-                              { project_ids: chosen }))
-      }}
-      removeLabel="Remove this assessment"
-      removeConsequence={
-        'The assessment and its narrative are deleted and cannot be '
-        + 'recovered. Its statements are NOT deleted: they stay in the '
-        + 'statement bank, available to other assessments, and the accept '
-        + 'and reject decisions recorded against them are kept.'}
-      onRemove={() => run(() => axios.delete(`/api/admin/evaluations/${row.id}`))}
-    >
-      <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7178',
-                    letterSpacing: '0.05em', textTransform: 'uppercase',
-                    marginBottom: 7 }}>
-        Available in these projects
-      </div>
-      <ProjectChecklist
-        options={projects.map((p) => ({ id: p.id, label: p.name }))}
-        value={chosen}
-        onToggle={(id) => setChosen((c) =>
-          c.includes(id) ? c.filter((x) => x !== id) : [...c, id])}
-        note={'Tick as many as apply. It stays ONE assessment seen from each '
-            + 'project — the same statements and the same review history, not a copy.'}
-      />
-    </AdminEditModal>
-  )
-}
 
 /** Act on every version of one relationship at once. */
 function KerEditModal({ kerId, versions, projects, onClose, onChanged }: {

@@ -8,6 +8,7 @@
  */
 import axios from 'axios'
 import { useEffect, useId, useState } from 'react'
+import { STUDY_TYPES, studyTypeLabel } from './studyTypes'
 import { apiError } from '../session'
 import {
   CONTRIBUTION_LICENCE, DETAIL_FIELDS, DOMAIN_MATCH_OPTIONS, PERFORMANCE_BASIS_OPTIONS,
@@ -39,6 +40,7 @@ const HELP = {
   analyte: 'The thing that is measured. Example: "17-beta-estradiol".',
   matrix: 'What the sample is made of. Example: "Cell culture medium", "Rat serum".',
   system: 'The species, cell line or tissue tested. Example: "MCF-7 cells", "Zebrafish embryo, 96 hpf".',
+  studyType: 'The kind of study the method is used in. Example: "In vitro" for a cell-based assay, "In vivo" for a test in a living animal. Leave empty when it is not stated.',
   lod: 'The lowest amount the method can reliably detect, as a number. Pick its unit beside it. Example: 0.5, with ng/mL as the unit.',
   loq: 'The lowest amount the method can measure with acceptable accuracy, as a number. Pick its unit beside it. Example: 1.5, with ng/mL as the unit.',
   uloq: 'The highest amount the method measures with acceptable accuracy. Above it the signal saturates. Example: 80, with ng/mL as the unit.',
@@ -235,6 +237,7 @@ export default function CustomMethodForm({ existing, sopText, ownKeIds, onSaved,
     measurement_principle: existing?.measurement_principle ?? '',
     analyte: existing?.analyte ?? '', sample_matrix: existing?.sample_matrix ?? '',
     test_system: existing?.test_system ?? '',
+    study_type: existing?.study_type ?? '',
     limit_of_detection: existing?.limit_of_detection ?? '',
     limit_of_quantification: existing?.limit_of_quantification ?? '',
     uloq: existing?.uloq ?? '', dynamic_range: existing?.dynamic_range ?? '',
@@ -393,6 +396,19 @@ export default function CustomMethodForm({ existing, sopText, ownKeIds, onSaved,
         <Labelled label="Test system" help={HELP.system} hint="Species, cell line or tissue.">
           {(id) => <input id={id} style={control} value={f.test_system}
                           onChange={(e) => set('test_system', e.target.value)} />}
+        </Labelled>
+        <Labelled label="Study type" help={HELP.studyType}>
+          {(id) => (
+            <select id={id} style={control} value={f.study_type}
+                    onChange={(e) => set('study_type', e.target.value)}>
+              <option value="">Not stated</option>
+              {STUDY_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+              {/* The legacy `human` is offered only to a row that already carries it. */}
+              {f.study_type && !STUDY_TYPES.some((t) => t.value === f.study_type) && (
+                <option value={f.study_type}>{studyTypeLabel(f.study_type)}</option>
+              )}
+            </select>
+          )}
         </Labelled>
         <Labelled label="Limit of detection" help={HELP.lod}>
           {(id) => <input id={id} style={control} value={f.limit_of_detection}

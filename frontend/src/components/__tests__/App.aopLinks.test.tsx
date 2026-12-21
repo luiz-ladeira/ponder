@@ -36,7 +36,6 @@ vi.mock('../../session', () => ({
 }))
 vi.mock('../PlatformStatus', () => ({ default: () => <span>platform</span> }))
 vi.mock('../AccountMenu', () => ({ default: () => <span>account</span> }))
-vi.mock('../ItemControls', () => ({ default: () => null }))
 vi.mock('../EvaluationPanel', async (orig) => ({
   ...(await orig<typeof import('../EvaluationPanel')>()),
   default: ({ evalId }: { evalId: string }) => <div>ker-workspace-{evalId}</div>,
@@ -52,8 +51,8 @@ vi.mock('../aop/AopPathway', () => ({
 vi.mock('../aop/AopAssessment', () => ({ default: () => <div>assessment-screen</div> }))
 vi.mock('../KeTab', () => ({
   default: () => null,
-  KePage: ({ keId, onBack, backLabel }: { keId: string; onBack: () => void; backLabel: string }) => (
-    <div>ke-workspace-{keId}<button onClick={onBack}>{backLabel}</button></div>),
+  KE_SECTIONS: [],
+  KePage: ({ keId }: { keId: string }) => <div>ke-workspace-{keId}</div>,
 }))
 
 import App from '../../App'
@@ -119,7 +118,7 @@ describe('AOP workspace to KE workspace and back', () => {
     window.location.hash = '#/aop/aop-1/ker/7'
     render(<App />)
     fireEvent.click(await screen.findByTitle(/KE workspace for Event one/))
-    fireEvent.click(await screen.findByRole('button', { name: '← AOP workspace' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'AOP workspace' }))
     expect(await screen.findByText('ker-workspace-e7')).toBeTruthy()
     expect(window.location.hash).toBe('#/aop/aop-1/ker/7')
   })
@@ -129,7 +128,8 @@ describe('AOP workspace to KE workspace and back', () => {
     render(<App />)
     await waitFor(() => expect(sessionStorage.getItem('ponder.from')).toBe('#/console/ke'))
     window.location.hash = '#/ke/1'
-    fireEvent.click(await screen.findByRole('button', { name: '← KEs' }))
+    await screen.findByText('ke-workspace-1')   // the console, with its own KEs tab, has gone
+    fireEvent.click(await screen.findByRole('button', { name: 'KEs' }))
     await waitFor(() => expect(window.location.hash).toBe('#/console/ke'))
   })
 

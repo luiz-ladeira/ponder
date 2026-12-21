@@ -42,16 +42,13 @@ def test_every_renderer_imports_the_constant(module):
 
 
 def test_every_rendered_ker_surface_carries_the_statement(wiki_ker_record):
-    from backend.synthesis.aopwiki_page import (
-        build_aopwiki_page_bundle, build_aopwiki_page_html,
-    )
+    from backend.synthesis.aopwiki_page import build_aopwiki_page_html
     from backend.synthesis.report import render_report
     from backend.synthesis.xml_builder import build_ker_xml
 
     outputs = {
         "markdown report": render_report(wiki_ker_record),
         "HTML page": build_aopwiki_page_html(wiki_ker_record),
-        "ZIP bundle": build_aopwiki_page_bundle(wiki_ker_record)["AOP-Wiki.htm"],
         "XML": etree.tostring(build_ker_xml(wiki_ker_record), encoding="unicode"),
     }
     for name, out in outputs.items():

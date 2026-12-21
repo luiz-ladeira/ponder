@@ -1,7 +1,7 @@
 /**
  * The project-level visibility choice, shared by the new-project form and the
  * project edit dialog so both say the same thing. Two radios, each with its
- * meaning written out, and the Evidence bank notice beneath them. `public` is
+ * meaning written out, and the Evidence notice beneath them. `public` is
  * an administrator's setting and is shown as `platform` here.
  */
 import EvidenceBankNotice from './EvidenceBankNotice'

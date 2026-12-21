@@ -1,0 +1,83 @@
+/* Shared print rules for every exported page: the HTML report and the PDF made from it.
+   Bootstrap's own print block sets body{min-width:992px}, which made every page wider
+   than the sheet, so it is undone here before anything else. */
+@media print {
+  @page { size: A4; margin: 20mm 18mm 22mm 18mm; }
+  html, body { background: #fff; }
+  body, body.body-nav {
+    min-width: 0 !important; width: auto; margin: 0; padding: 0;
+    font-family: "Liberation Serif", "DejaVu Serif", Georgia, serif;
+    font-size: 10.5pt; line-height: 1.45; color: #1f2933;
+  }
+  .container, .container-fluid { min-width: 0 !important; }
+  .navbar, .page-nav { display: none !important; }
+  main, .wrapper, .doc-wrapper, .doc-container, article {
+    display: block; width: auto; min-width: 0; max-width: none; margin: 0; padding: 0;
+    float: none; box-shadow: none; overflow: visible;
+  }
+  p, li { orphans: 3; widows: 3; }
+  p { margin: 0 0 .55em; }
+  ul, ol { margin: 0 0 .6em; padding-left: 1.3em; }
+  li { margin-bottom: .15em; }
+
+  /* Headings: a clear hierarchy, and a heading never ends a page. */
+  h1, h2, h3, h4, h5, h6 {
+    font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif;
+    break-after: avoid; break-inside: avoid; margin: 0 0 .4em; line-height: 1.25;
+  }
+  .section-h1, .section-h2, .section-h3, .section-h4, .section-h5, .section-title,
+  .section-title h1, .section-title h2, .section-title h3, .section-title h4,
+  .section-title h5, .section-title h6 {
+    display: block; width: auto; break-after: avoid; break-inside: avoid;
+  }
+  .section-content { padding-top: .25em; }
+  .section-content > :first-child { break-before: avoid; }
+  article section { padding-top: .9em; }
+  h1.title, .section-content h1.title { font-size: 17pt; color: #1f3a5f; }
+  .section-h2 h2, .section-h1 h1 { font-size: 14pt; border-bottom: .5pt solid #c9ced6; padding-bottom: .15em; }
+  .section-h3 h3 { font-size: 12.5pt; }
+  .section-h4 h4, .section-content h4 { font-size: 11.5pt; }
+  .section-h5 h5, .section-content h5 { font-size: 11pt; }
+  h6 { font-size: 8.5pt; text-transform: uppercase; letter-spacing: .04em; color: #5a6270; }
+
+  /* Provenance: the first label stays as one small light line; the repeats go.
+     The full facts are in the Provenance section and the running footer. */
+  article section ~ section .ponder-source-label,
+  .section-content section .ponder-source-label { display: none; }
+  .ponder-source-label {
+    background: none; border: 0; padding: 0; margin: 0 0 .5em;
+    font-size: 7.5pt; line-height: 1.35; color: #7a828d;
+  }
+
+  /* Boxes and notes. */
+  .ponder-note { min-height: 0; margin: .5em 0 .8em; padding: .45em .65em; font-size: 9.5pt;
+    break-inside: avoid; }
+
+  /* Tables: natural column widths, small type, header repeated, rows kept whole. */
+  .table-responsive { display: block; overflow: visible; width: 100%; }
+  table, .section-content table, .section-content table.table-fullwidth,
+  .section-content table:not(.table) {
+    width: 100% !important; table-layout: auto; border-collapse: collapse;
+    font-size: 8.5pt; line-height: 1.35; margin-bottom: .8em;
+  }
+  th, td { padding: .25em .4em !important; vertical-align: top; overflow-wrap: break-word;
+    word-break: normal; }
+  thead { display: table-header-group; }
+  tr, figure, img, svg { break-inside: avoid; }
+  .ponder-runconfig th { width: 28%; }
+
+  /* Rating pills: palette fill, never an outline. */
+  .badge { border: 0 !important; box-shadow: none; display: inline-block; break-inside: avoid; }
+  abbr[title]::after { content: none; }
+  a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+  a[href]::after { content: none !important; }
+
+  /* The PRISMA figure scales to the text width and keeps its caption. */
+  figure { margin: .8em 0 !important; width: 100%; }
+  figure svg { width: 100%; height: auto; }
+  svg, img { max-width: 100%; height: auto; }
+  figcaption { break-before: avoid; }
+  pre, code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8.5pt; }
+
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

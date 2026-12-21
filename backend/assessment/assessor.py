@@ -784,21 +784,25 @@ class KERAssessor:
                 stall = 0
             prev_total = len(statements)
 
-    def _fill_missing_article_metadata(self, record, progress_cb=None) -> None:
-        """Look up author/year for cited PMCIDs the run holds no record for.
+    def _fill_missing_article_metadata(self, record, progress_cb=None, extra_pmcids=()) -> None:
+        """Look up author/year for cited PMCIDs the run holds no usable record for.
+
+        A record counts as held only when it carries an author and a year; a
+        present-but-empty row is looked up again and replaced. Covers the papers
+        of the statements, the study records and ``extra_pmcids`` (the papers a
+        dossier is about to read).
 
         Best-effort and non-fatal: a citation label is presentation, and no
         assessment should end because a bibliographic lookup timed out. What it
         must never do is invent one — a PMCID that cannot be resolved keeps
         being cited as a PMCID.
         """
-        from backend.assessment.citations import citation_index
-
-        known = set(citation_index(record))
-        cited = {
-            s.span.pmcid for s in record.statements
-            if s.span and s.span.pmcid and s.span.pmcid not in known
-        }
+        known = {m["pmcid"] for m in (record.articles_metadata or [])
+                 if m.get("pmcid") and m.get("authors") and m.get("year")}
+        cited = {s.span.pmcid for s in record.statements if s.span and s.span.pmcid}
+        cited |= {r.pmcid for r in record.study_records if r.pmcid}
+        cited |= set(extra_pmcids)
+        cited = {p for p in cited if p and p not in known}
         if not cited:
             return
         try:
@@ -808,13 +812,22 @@ class KERAssessor:
             log.warning("citation metadata lookup skipped: %s", exc)
             return
         for a in found:
-            record.articles_metadata.append({
+            row = {
                 "pmcid": a.pmcid, "pmid": a.pmid, "title": a.title,
                 "authors": a.authors, "journal": a.journal, "year": a.year,
                 "doi": a.doi, "apa7": a.apa7_citation(),
                 "pub_types": a.pub_types,
                 "licence": a.licence.value, "licence_url": a.licence_url,
-            })
+            }
+            held = next((m for m in record.articles_metadata
+                         if m.get("pmcid") == a.pmcid), None)
+            if held is None:
+                record.articles_metadata.append(row)
+            elif a.authors and a.year:
+                # Fill the empty row in place; its licence fields stay as they were.
+                held.update({k: row[k] for k in ("authors", "year", "apa7")})
+                for k in ("pmid", "title", "journal", "doi"):
+                    held[k] = held.get(k) or row[k]
         if progress_cb and found:
             progress_cb(
                 f"  Resolved author/year for {len(found)} of {len(cited)} cited "
@@ -1053,11 +1066,16 @@ class KERAssessor:
         up, dn = record.upstream_ke.title, record.downstream_ke.title
         # Author/year per paper, so the extraction can label its references
         # instead of hunting for a name in the body text and reporting failure.
-        from backend.assessment.citations import citation_index, short_citation
+        # Looked up first: a dossier built on an empty record cites the paper
+        # by its accession for the rest of the run.
+        self._fill_missing_article_metadata(
+            record, progress_cb, extra_pmcids=[pm for pm, _ in papers])
+        from backend.assessment.citations import (
+            citation_index, scrub_payload, short_citation)
         _meta_by_pmcid = citation_index(record)
         _citations = {
-            pm: short_citation(m, pm, parenthetical=True)
-            for pm, m in _meta_by_pmcid.items() if m.get("authors")
+            pm: short_citation(_meta_by_pmcid.get(pm), pm, parenthetical=True)
+            for pm, _ in papers
         }
         verify_lock = _threading.Lock()
         totals = {"accepted": 0, "proposed": 0, "papers_with_evidence": 0, "failed": 0}
@@ -1099,7 +1117,7 @@ class KERAssessor:
                 _res = _salvage.parse_json_payload(
                     response.text, list_key="statements",
                     finish_reason=_salvage.finish_reason_of(response))
-                _dossier = _res.payload or {}
+                _dossier = scrub_payload(_res.payload or {}, pmcid)
                 items = _dossier.get("statements") or []
                 if _res.kind != "clean":
                     # A salvaged reply is recorded, never silently accepted: a
@@ -1234,8 +1252,18 @@ class KERAssessor:
                     )
                 return None
 
+        report_units = getattr(progress_cb, "units", None)   # the job's progress meter
+        read = iter(range(1, len(papers) + 1))      # next() is atomic across the workers
+
+        def _counted(pair):
+            try:
+                return _one_paper_guarded(pair)
+            finally:
+                if report_units:
+                    report_units(next(read), len(papers))
+
         with _cf.ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(_one_paper_guarded, papers))
+            list(pool.map(_counted, papers))
 
         record.prisma_counts["full_paper_statements"] = totals["accepted"]
         if progress_cb:

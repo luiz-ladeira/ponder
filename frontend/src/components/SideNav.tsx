@@ -17,17 +17,18 @@ export type TocEntry = { group: string } | { key: string; label: string; indent?
 /**
  * The application's left panel.
  *
- * The KER workspace's own panel: the assessment sections of the open evaluation,
- * with the KER page expanding into the AOP-Wiki table of contents, and the two
- * ways to start work. The console's tabs (KERs, Evidence, Settings and the rest)
- * are reached from the Menu button, not from here.
+ * The assessment sections of the open item, with the KER page expanding into
+ * the AOP-Wiki table of contents. The console's tabs are reached from the Menu
+ * button; this panel is about the one item.
  */
 export default function SideNav({
-  header, sections, sectionsEnabled = true, activeSection, onSection, toc, onToc,
-  onNewKer, onOpenAop, width, onWidthChange,
+  header, onEdit, sections, sectionsEnabled = true, activeSection, onSection, toc, onToc,
+  width, onWidthChange,
 }: {
   /** The open evaluation, named at the top of the panel. */
   header?: { title: string; subtitle?: string; wikiUrl?: string | null } | null
+  /** Opens the item's Edit card (who can see it, delete); the button is offered when set. */
+  onEdit?: () => void
   sections: NavSection[]
   /** False before a run exists: the sections are listed but not yet reachable. */
   sectionsEnabled?: boolean
@@ -35,10 +36,6 @@ export default function SideNav({
   onSection: (key: string) => void
   toc: TocEntry[]
   onToc: (key: string) => void
-  /** Start a fresh relationship. */
-  onNewKer: () => void
-  /** Open the AOP workspace: the same relationships, in their pathway. */
-  onOpenAop?: () => void
   /** Panel width in px (caller-owned so it can be persisted). */
   width: number
   onWidthChange: (px: number) => void
@@ -57,7 +54,7 @@ export default function SideNav({
   })
 
   return (
-    <nav style={{
+    <nav aria-label="Sections" style={{
       width, flexShrink: 0, borderRight: '1px solid #e4e5e0', background: '#fcfcfb',
       height: '100%', display: 'flex', flexDirection: 'column',
       padding: '1rem 0.75rem', position: 'relative',
@@ -75,6 +72,15 @@ export default function SideNav({
               overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box',
               WebkitLineClamp: 3, WebkitBoxOrient: 'vertical',
             }} title={header.subtitle}>{header.subtitle}</div>
+          )}
+          {onEdit && (
+            <button type="button" onClick={onEdit}
+              title="Who can see this, and delete it"
+              style={{
+                display: 'inline-block', marginTop: 6, marginRight: 6, fontSize: 11, color: '#3f464c',
+                border: '1px solid #c9ccc6', borderRadius: 6, padding: '2px 8px',
+                background: 'white', cursor: 'pointer',
+              }}>Edit</button>
           )}
           {/* Only for a relationship that exists in AOP-Wiki — a custom one has
               no page to open, so no link is offered. */}
@@ -145,36 +151,6 @@ export default function SideNav({
             )}
           </div>
         ))}
-      </div>
-
-      <div style={{ borderTop: '1px solid #e4e5e0', paddingTop: 8, marginTop: 8, flexShrink: 0 }}>
-        <button
-          onClick={onNewKer}
-          style={{
-            width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 9,
-            fontSize: 13, fontWeight: 600, padding: '7px 10px', borderRadius: 7,
-            marginBottom: 6, cursor: 'pointer', boxSizing: 'border-box',
-            background: '#eceee9', border: '1px solid #d7d9d3', color: '#3f464c',
-          }}
-        >
-          <span style={{ fontSize: 14, lineHeight: 1 }}>＋</span>
-          New KER assessment
-        </button>
-        {onOpenAop && (
-          <button
-            onClick={onOpenAop}
-            title="Put assessed relationships into their pathway, place them on biological levels, and derive the AOP-level account"
-            style={{
-              width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 9,
-              fontSize: 13, fontWeight: 600, padding: '7px 10px', borderRadius: 7,
-              marginBottom: 6, cursor: 'pointer', boxSizing: 'border-box',
-              background: 'transparent', border: '1px solid #d7d9d3', color: '#3f464c',
-            }}
-          >
-            <span style={{ fontSize: 14, lineHeight: 1 }}>⛓</span>
-            Assemble an AOP
-          </button>
-        )}
       </div>
 
       <ResizeHandle width={width} min={MIN_NAV_WIDTH} max={MAX_NAV_WIDTH} initial={DEFAULT_NAV_WIDTH}

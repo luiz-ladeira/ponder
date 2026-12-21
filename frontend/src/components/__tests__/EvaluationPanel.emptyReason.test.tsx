@@ -34,7 +34,7 @@ function renderPanel(empty_reason: string | null) {
   return render(
     <TailoredPanel
       tbh={tbh} stale={false} overrideFor={() => undefined}
-      onSetOverride={() => {}} onReleaseOverride={() => {}}
+      onSetOverride={async () => {}} onReleaseOverride={() => {}}
     />,
   )
 }

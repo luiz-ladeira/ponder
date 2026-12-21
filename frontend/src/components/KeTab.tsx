@@ -22,11 +22,12 @@ import { apiError } from '../session'
 import { aopWikiKeUrl } from '../links'
 import { hashFor, navigate } from '../useHashRoute'
 import { AopRefs } from '../aopLinks'
-import BackLabel from './BackLabel'
 import ItemList, { type ListGroup } from './ItemList'
-import { BTN_LINK } from './ItemActions'
+import { studyTypeLabel } from './studyTypes'
 import ItemProjectsModal from './ItemProjectsModal'
-import ItemControls from './ItemControls'
+import ExportMenu, { standardExportItems } from './ExportMenu'
+import { toneOf } from '../design/ratingTone'
+import type { NavSection } from './SideNav'
 
 const INK = '#1f2328'
 const MUTED = '#6b7178'
@@ -41,7 +42,7 @@ export interface KeRow {
   title?: string
   short_name?: string
   level?: string
-  n_statements?: number
+  public_id?: string
   ratings?: Record<string, string>
   failed_topics?: string[]
   projects?: { id: string; name: string }[]
@@ -62,10 +63,6 @@ interface KeDetail {
 
 interface KeMethod { id: string; public_id: string; title: string; study_type?: string }
 
-const plainBtn: React.CSSProperties = {
-  fontSize: 12.5, padding: '5px 11px', borderRadius: 7, border: '1px solid #c9ccc6',
-  background: 'white', color: '#3f464c', cursor: 'pointer',
-}
 const card: React.CSSProperties = {
   background: 'white', border: '1px solid #e4e5e0', borderRadius: 12,
   padding: '16px 18px', marginBottom: 14,
@@ -147,16 +144,16 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
           {part !== '-' && <span style={{ fontSize: 12, color: MUTED }}>{part}</span>}
         </>),
         versions: [{
-          key: r.id || r.ke_id, version: r.id ? `v${r.version}` : '-', code: '',
+          key: r.id || r.ke_id, version: r.id ? `v${r.version}` : '-', code: r.public_id ?? '',
           chips: <Chip text={assessmentLabel(r)} />,
           statusText: assessmentLabel(r),
-          detail: r.id ? `${r.n_statements ?? 0} statements, ${ratingSummary(r.ratings)}` : '',
+          detail: '',
           date: r.created_at ?? '',
           actions: {
             onEdit: r.id && ((isAdmin && projects.length) || r.can_manage) ? () => setEditing(r) : undefined,
             open: { ariaLabel: `Open KE ${r.ke_id} in its KE workspace`, onClick: () => navigate('ke', [r.ke_id]),
                     title: 'Open this KE in its KE workspace' },
-            pdf: r.id ? `/api/ke-eval/${r.id}/report?format=html` : undefined,
+            pdf: r.id ? `/api/ke-eval/${r.id}/report.pdf` : undefined,
             txt: r.id ? { href: `/api/ke-eval/${r.id}/report?format=md`, name: `${stem}.txt` } : undefined,
             log: r.id ? { href: `/api/ke-eval/${r.id}/session-log`, name: `${stem}-session-log.txt` } : undefined,
             why,
@@ -191,9 +188,25 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
   )
 }
 
+/** The left panel's sections of the KE workspace. Evidence closes the list, as in the KER workspace. */
+export const KE_SECTIONS: NavSection[] = [
+  { key: 'page', label: 'Key event page', icon: 'page' },
+  { key: 'assessment', label: 'Ponder assessment', icon: 'woe' },
+  { key: 'methods', label: 'Methods', icon: 'assessment' },
+  { key: 'export', label: 'Export', icon: 'export' },
+  { key: 'statements', label: 'Evidence', icon: 'bank' },
+]
+export type KeSection = 'page' | 'assessment' | 'methods' | 'export' | 'statements'
+
+/** What the left panel names: the key event, and the assessment its Edit card opens. */
+export interface KeHeader { title: string; subtitle?: string; wikiUrl?: string | null; evalId?: string }
+
 /** The key event's own page, `#/ke/<ke_id>`: looks the row up, then shows it. */
-export function KePage({ keId, onBack, backLabel = '← All key events' }: {
-  keId: string; onBack: () => void; backLabel?: string
+export function KePage({ keId, section = 'page', onHeader }: {
+  keId: string
+  section?: KeSection
+  /** Reports the open key event so the left panel can name it. */
+  onHeader?: (h: KeHeader | null) => void
 }) {
   const [row, setRow] = useState<KeRow | null>(null)
   const [error, setError] = useState('')
@@ -209,19 +222,47 @@ export function KePage({ keId, onBack, backLabel = '← All key events' }: {
       .catch((e) => { if (live) setError(apiError(e, 'The key event could not be loaded.')) })
     return () => { live = false }
   }, [keId])
-  if (row) return <KeDetailView row={row} onBack={onBack} backLabel={backLabel} />
+  useEffect(() => {
+    if (!row) { onHeader?.(null); return }
+    onHeader?.({
+      title: `KE ${row.ke_id}${row.id ? ` · v${row.version}` : ''}`,
+      subtitle: row.title || undefined,
+      wikiUrl: aopWikiKeUrl(row.ke_id) || null,
+      evalId: row.id || undefined,
+    })
+  }, [row])  // eslint-disable-line react-hooks/exhaustive-deps
+  if (row) return <KeDetailView row={row} section={section} />
   return (
-    <div>
-      <button type="button" style={plainBtn} onClick={onBack}><BackLabel text={backLabel} /></button>
-      <p role={error ? 'alert' : undefined} style={{ fontSize: 13, color: error ? '#8a2b2b' : MUTED }}>
-        {error || 'Loading…'}
-      </p>
-    </div>
+    <p role={error ? 'alert' : undefined} style={{ fontSize: 13, color: error ? '#8a2b2b' : MUTED }}>
+      {error || 'Loading…'}
+    </p>
   )
 }
 
-function KeDetailView({ row, onBack, backLabel }: { row: KeRow; onBack: () => void; backLabel: string }) {
-  const [detail, setDetail] = useState<KeDetail | null>(null)
+/** The structure Ponder holds for a key event, when the server sends it. */
+interface KeStructure {
+  components?: { process?: string; object?: string; action?: string }[]
+  stressors?: string[]
+  organ_term?: string
+  cell_term?: string
+  aops?: { aop_id: string; role: string; title?: string; status?: string }[]
+}
+
+const NOT_COMPLETED = 'Not completed'
+
+function Block({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section style={card} aria-label={label}>
+      <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>{label}</h3>
+      {children ?? <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>{NOT_COMPLETED}</p>}
+    </section>
+  )
+}
+
+const Empty = () => <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>{NOT_COMPLETED}</p>
+
+function KeDetailView({ row, section }: { row: KeRow; section: KeSection }) {
+  const [detail, setDetail] = useState<(KeDetail & { structure?: KeStructure }) | null>(null)
   const [topics, setTopics] = useState<Record<string, string>>({})
   const [methods, setMethods] = useState<KeMethod[] | null>(null)
   const [error, setError] = useState('')
@@ -245,35 +286,50 @@ function KeDetailView({ row, onBack, backLabel }: { row: KeRow; onBack: () => vo
   }, [row.id, row.ke_id])
 
   const label = (k: string) => topics[k] || k.replace(/_/g, ' ')
-  // Ponder's own text only. The how-it-is-measured field is drafted prose; the
-  // catalogue links below carry that content, so it is not repeated here.
-  const written = Object.entries(detail?.fields ?? {})
-    .filter(([k, v]) => v.text && v.policy !== 'structured_lookup' && v.policy !== 'system'
-      && k !== 'how_it_is_measured')
-  const facts: [string, ReactNode][] = [
-    ['Identifier', `KE ${row.ke_id}`],
-    ['Title', row.title || ''],
-    ['Short name', row.short_name || ''],
-    ['Level of biological organisation', row.level || ''],
-    ['Part of', partOf(row) === '-' ? '' : (
-      <>
-        <AopRefs aops={row.aops ?? []} />
-        {(row.aops?.length && row.kers?.length) ? ', ' : ''}
-        {(row.kers ?? []).map((k) => `KER ${k}`).join(', ')}
-      </>
-    )],
-  ]
+  const text = (k: string) => detail?.fields?.[k]?.text?.trim() || ''
+  const prose = (k: string): ReactNode => {
+    const f = detail?.fields?.[k]
+    return f?.text?.trim()
+      ? <><p style={{ fontSize: 13.5, lineHeight: 1.6, margin: '3px 0' }}>{f.text}</p>
+          <div style={{ fontSize: 12, color: MUTED }}>{f.label}</div></>
+      : <Empty />
+  }
+  const st = detail?.structure
   const ratings = Object.entries(row.ratings ?? {})
   const wikiUrl = aopWikiKeUrl(row.ke_id)
+  const stem = `KE-${row.ke_id}-v${row.version}`
+  const base = `/api/ke-eval/${encodeURIComponent(row.id)}`
+  const exportItems = standardExportItems({
+    base, stem, txtHref: `${base}/report?format=md`, logHref: `${base}/session-log`,
+    aopwiki: { id: 'aopwiki', href: `${base}/report?format=xml`, title: 'AOP-Wiki XML (.xml)',
+               note: 'The key event in AOP-Wiki\'s XML, for a person to check. Ponder never writes to AOP-Wiki.',
+               disabledReason: row.complete ? undefined : 'A partial run is not exported. Finish or re-run its topics.' },
+  })
+  const list = (items: string[]) => items.length
+    ? <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.7 }}>
+        {items.map((t) => <li key={t}>{t}</li>)}</ul>
+    : <Empty />
+  const roles = new Set((st?.aops ?? []).map((a) => a.role))
+  const components = (st?.components ?? [])
+    .map((c) => ['process', 'object', 'action'].filter((k) => c[k as 'process']).map((k) => `${k}: ${c[k as 'process']}`).join('; '))
+    .filter(Boolean)
 
   return (
     <div>
-      <button type="button" style={plainBtn} onClick={onBack}><BackLabel text={backLabel} /></button>
-      {row.id && <ItemControls kind="ke_eval" id={row.id} onDeleted={onBack} />}
-      <div style={{ fontSize: 12, color: MUTED, margin: '14px 0 0' }}>KE workspace</div>
-      <h2 style={{ fontSize: 21, margin: '2px 0 4px', color: INK, letterSpacing: '-0.015em' }}>
-        {row.title || `KE ${row.ke_id}`}
-      </h2>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div>
+          <div style={{ fontSize: 12, color: MUTED }}>KE workspace</div>
+          <h2 style={{ fontSize: 21, margin: '2px 0 4px', color: INK, letterSpacing: '-0.015em' }}>
+            {row.title || `KE ${row.ke_id}`}
+          </h2>
+        </div>
+        {row.id ? (
+          <ExportMenu reportHref={`${base}/report.html`}
+            items={exportItems} />
+        ) : (
+          <span style={{ fontSize: 12, color: MUTED }}>No assessment of its own, so nothing to export.</span>
+        )}
+      </div>
       <p style={{ fontSize: 13, color: MUTED, margin: '0 0 16px', lineHeight: 1.6 }}>
         {wikiUrl ? (
           <a href={wikiUrl} target="_blank" rel="noopener noreferrer">KE {row.ke_id} on AOP-Wiki</a>
@@ -283,101 +339,128 @@ function KeDetailView({ row, onBack, backLabel }: { row: KeRow; onBack: () => vo
       </p>
       {error && <p role="alert" style={{ color: '#8a2b2b', fontSize: 13 }}>{error}</p>}
 
-      <div style={{ display: 'flex', gap: 6, margin: '0 0 14px' }} aria-label="Key event actions">
-        {([['PDF', `/api/ke-eval/${row.id}/report?format=html`, undefined],
-           ['TXT', `/api/ke-eval/${row.id}/report?format=md`, `KE-${row.ke_id}-v${row.version}.txt`],
-           ['Log', `/api/ke-eval/${row.id}/session-log`, `KE-${row.ke_id}-v${row.version}-session-log.txt`],
-        ] as const).map(([label, href, name]) => row.id ? (
-          <a key={label} href={href} style={BTN_LINK} {...(name ? { download: name } : { target: '_blank', rel: 'noreferrer' })}>{label}</a>
-        ) : (
-          <span key={label} aria-disabled="true" title="This key event has no assessment of its own."
-                style={{ ...BTN_LINK, opacity: 0.5, cursor: 'not-allowed' }}>{label}</span>
-        ))}
-      </div>
+      {section === 'page' && (
+        <>
+          <Block label="Title and short name">
+            {row.title || row.short_name ? (
+              <p style={{ fontSize: 13.5, margin: 0 }}>{row.title}{row.short_name ? ` (${row.short_name})` : ''}</p>
+            ) : <Empty />}
+          </Block>
+          <Block label="Key event components (process, object, action)">{list(components)}</Block>
+          <Block label="AOPs including this key event">
+            {(st?.aops?.length ?? 0) > 0
+              ? list(st!.aops!.map((a) => `AOP ${a.aop_id} (${a.role}${a.status ? `, ${a.status}` : ''})${a.title ? `: ${a.title}` : ''}`))
+              : (row.aops?.length ?? 0) > 0
+                ? <p style={{ fontSize: 13.5, margin: 0 }}><AopRefs aops={row.aops ?? []} /></p>
+                : <Empty />}
+          </Block>
+          <Block label="Stressors">
+            {list((st?.stressors ?? []).filter(Boolean))}</Block>
+          <Block label="Biological context">
+            {row.level || st?.organ_term || st?.cell_term ? (
+              <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 14px', fontSize: 13, margin: 0 }}>
+                {([['Level of biological organisation', row.level],
+                   ['Organ term', st?.organ_term], ['Cell term', st?.cell_term]] as const)
+                  .filter(([, v]) => v).map(([k, v]) => (
+                    <div key={k} style={{ display: 'contents' }}>
+                      <dt style={{ color: MUTED }}>{k}</dt><dd style={{ margin: 0 }}>{v}</dd>
+                    </div>))}
+              </dl>
+            ) : <Empty />}
+          </Block>
+          <Block label="Taxonomic, life stage and sex applicability">
+            {['taxonomic_applicability', 'life_stage_applicability', 'sex_applicability'].some(text)
+              ? ['taxonomic_applicability', 'life_stage_applicability', 'sex_applicability'].filter(text).map((k) => (
+                <div key={k}><strong style={{ fontSize: 12.5 }}>{label(k)}</strong>{prose(k)}</div>))
+              : <Empty />}
+          </Block>
+          <Block label="Description">{prose('description')}</Block>
+          <Block label="How it is measured or detected">
+            {prose('how_it_is_measured')}
+            <p style={{ fontSize: 12.5, color: MUTED, margin: '6px 0 0' }}>Methods are listed under Methods.</p>
+          </Block>
+          <Block label="Domain of applicability">{prose('applicability_evidence_call')}</Block>
+          {roles.has('MIE') && <Block label="Evidence for chemical initiation">{prose('chemical_initiation')}</Block>}
+          {(roles.has('AO') || text('regulatory_significance')) && (
+            <Block label="Regulatory significance of the adverse outcome">{prose('regulatory_significance')}</Block>
+          )}
+          <Block label="References">{prose('references')}</Block>
+        </>
+      )}
 
-      <section style={card} aria-label="Key event identity">
-        <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 14px',
-                     fontSize: 13, margin: 0 }}>
-          {facts.filter(([, v]) => v).map(([k, v]) => (
-            <div key={k} style={{ display: 'contents' }}>
-              <dt style={{ color: MUTED }}>{k}</dt><dd style={{ margin: 0 }}>{v}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      {!row.id && (
-        <section style={card} aria-label="Ponder assessment">
-          <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>Ponder assessment</h3>
+      {section === 'assessment' && (row.id ? (
+        <Block label="Ponder assessment">
+          <p style={{ fontSize: 13, color: '#3f464c', margin: '0 0 8px' }}>
+            Version {row.version}, <Chip text={assessmentLabel(row)} />
+            {(row.projects ?? []).length > 0 && <> · in {row.projects!.map((p) => p.name).join(', ')}</>}
+          </p>
+          {detail && !detail.complete && detail.incomplete_reason && (
+            <p style={{ fontSize: 12.5, color: MUTED }}>Not complete: {detail.incomplete_reason}</p>
+          )}
+          {ratings.length === 0 ? (
+            <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>No topic has been rated yet.</p>
+          ) : (
+            <table style={{ borderCollapse: 'collapse', fontSize: 13 }}>
+              <tbody>
+                {ratings.map(([k, v]) => (
+                  <tr key={k}>
+                    <td style={{ padding: '3px 18px 3px 0', color: MUTED }}>{label(k)}</td>
+                    <td style={{ padding: '3px 0' }}>
+                      <span style={{ background: toneOf(v).bg, color: toneOf(v).fg, border: `1px solid ${toneOf(v).fg}`,
+                                     borderRadius: 999, padding: '1px 8px', fontSize: 12, fontWeight: 600 }}>{v}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Block>
+      ) : (
+        <Block label="Ponder assessment">
           <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
             This key event has not been assessed on its own. It is listed because a KER or AOP
             in {(row.projects ?? []).map((p) => p.name).join(', ') || 'a project'} contains it.
           </p>
-        </section>
-      )}
+        </Block>
+      ))}
 
-      {row.id && (
-      <section style={card} aria-label="Ponder assessment">
-        <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>Ponder assessment</h3>
-        <p style={{ fontSize: 13, color: '#3f464c', margin: '0 0 8px' }}>
-          Version {row.version}, <Chip text={assessmentLabel(row)} />
-          {' '}{row.n_statements ?? 0} statement{row.n_statements === 1 ? '' : 's'}
-          {(row.projects ?? []).length > 0 && <> · in {row.projects!.map((p) => p.name).join(', ')}</>}
-        </p>
-        {detail && !detail.complete && detail.incomplete_reason && (
-          <p style={{ fontSize: 12.5, color: MUTED }}>Not complete: {detail.incomplete_reason}</p>
-        )}
-        {ratings.length === 0 ? (
-          <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>No topic has been rated yet.</p>
-        ) : (
-          <table style={{ borderCollapse: 'collapse', fontSize: 13 }}>
-            <tbody>
-              {ratings.map(([k, v]) => (
-                <tr key={k}>
-                  <td style={{ padding: '3px 18px 3px 0', color: MUTED }}>{label(k)}</td>
-                  <td style={{ padding: '3px 0', fontWeight: 600 }}>{v}</td>
-                </tr>
+      {section === 'methods' && (
+        <Block label="Methods">
+          {methods === null ? (
+            <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>Loading…</p>
+          ) : methods.length === 0 ? (
+            <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>No methods recorded for this key event yet.</p>
+          ) : (
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.7 }}>
+              {methods.map((m) => (
+                <li key={m.id}>
+                  <a href={hashFor('console', ['methods', m.public_id])}>{m.title}</a>
+                  {' '}<code style={{ fontSize: 12 }}>{m.public_id}</code>
+                  {m.study_type ? <span style={{ color: MUTED }}> · {studyTypeLabel(m.study_type)}</span> : null}
+                </li>
               ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+            </ul>
+          )}
+        </Block>
       )}
 
-      {written.length > 0 && (
-        <section style={card} aria-label="Fields written by Ponder">
-          <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>Written by Ponder</h3>
-          {written.map(([k, v]) => (
-            <div key={k} style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: MUTED, textTransform: 'uppercase',
-                            letterSpacing: '0.05em' }}>{label(k)}</div>
-              <p style={{ fontSize: 13.5, lineHeight: 1.6, margin: '3px 0' }}>{v.text}</p>
-              <div style={{ fontSize: 12, color: MUTED }}>{v.label}</div>
-            </div>
-          ))}
-        </section>
+      {section === 'export' && (
+        <Block label="Export">
+          {row.id ? (
+            <ExportMenu align="left" reportHref={`${base}/report.html`}
+              items={exportItems} />
+          ) : <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>This key event has no assessment of its own.</p>}
+        </Block>
       )}
 
-      <section style={card} aria-label="How the key event is measured">
-        <h3 style={{ fontSize: 15, margin: '0 0 8px', color: INK }}>Methods</h3>
-        {methods === null ? (
-          <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>Loading…</p>
-        ) : methods.length === 0 ? (
-          <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
-            No methods recorded for this key event yet.
+      {section === 'statements' && (
+        <Block label="Evidence">
+          <p style={{ fontSize: 13, color: '#3f464c', margin: 0 }}>
+            The statements behind this key event are in the{' '}
+            <a href={hashFor('console', ['statements'])}>Evidence</a>.
           </p>
-        ) : (
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.7 }}>
-            {methods.map((m) => (
-              <li key={m.id}>
-                <a href={hashFor('console', ['methods', m.public_id])}>{m.title}</a>
-                {' '}<code style={{ fontSize: 12 }}>{m.public_id}</code>
-                {m.study_type ? <span style={{ color: MUTED }}> · {m.study_type}</span> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        </Block>
+      )}
     </div>
   )
 }

@@ -80,8 +80,8 @@ def test_the_name_is_exactly_the_documented_grammar(aop):
 
 
 def test_the_same_record_twice_gives_the_same_name(aop):
-    assert export_filename(aop, "proposal", "zip") == \
-        export_filename(aop, "proposal", "zip")
+    assert export_filename(aop, "workspace", "zip") == \
+        export_filename(aop, "workspace", "zip")
 
 
 def test_the_stamp_comes_from_the_record_and_not_from_the_clock():
@@ -226,9 +226,9 @@ def test_a_record_with_no_identifier_says_so_rather_than_inventing_one():
 # ── the header and the payload ────────────────────────────────────────────────
 
 def test_the_header_is_attachment_unless_the_page_is_meant_to_be_viewed(aop):
-    assert content_disposition(aop, "proposal") == {
+    assert content_disposition(aop, "workspace") == {
         "Content-Disposition":
-            'attachment; filename="ponder_AOP-37_proposal_v3_20261214T1042Z.zip"'}
+            'attachment; filename="ponder_AOP-37_workspace_v3_20261214T1042Z.zip"'}
     assert content_disposition(aop, "page", inline=True)["Content-Disposition"] \
         .startswith("inline; ")
 

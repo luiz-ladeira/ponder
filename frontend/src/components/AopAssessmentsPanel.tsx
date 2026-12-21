@@ -169,7 +169,7 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, pro
               open: { href, ariaLabel: `Open the AOP ${r.title || r.aop_id}`,
                       title: 'Open this AOP in its project workspace',
                       onClick: () => { if (onOpen) onOpen(r); else window.location.hash = href } },
-              pdf: `/api/aop/${r.id}/report?format=html`,
+              pdf: `/api/aop/${r.id}/report.pdf`,
               txt: { href: `/api/aop/${r.id}/report`, name: `AOP-${aopId}-v${r.version}.txt` },
               log: { href: `/api/aop/${r.id}/session-log`,
                      name: `AOP-${aopId}-v${r.version}-session-log.txt` },
@@ -190,7 +190,7 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, pro
         groups={groups} loading={groups === null} error={error}
         filterLabel="Filter AOPs" placeholder="Search AOP number, title, project or status"
         storeKey="aop" countTestId="aop-row-count" rowTestId="aop-row"
-        emptyText={'No AOP has been assembled in a project you can open. Use \u201CAssemble an AOP\u201D inside a project; it will appear here with its progress and export readiness.'} />
+        emptyText={'No AOP assessment exists in a project you can open. Use \u201CNew AOP assessment\u201D inside a project; it will appear here with its progress and export readiness.'} />
       {editing && (
         <ItemProjectsModal kind="aop_eval" itemId={editing.id}
           title={`AOP ${editing.aop_id} \u00B7 version ${editing.version}`}

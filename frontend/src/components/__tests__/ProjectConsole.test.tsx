@@ -139,7 +139,7 @@ describe('loading, error and empty', () => {
     await screen.findByRole('heading', { name: 'Liver study' })
     expect(screen.queryAllByTestId('row-ker')).toHaveLength(0)
     expect(screen.getByText(/None in this project yet\. Use New KER assessment above\./)).toBeTruthy()
-    expect(screen.getByText(/None in this project yet\. Use Assemble an AOP above\./)).toBeTruthy()
+    expect(screen.getByText(/None in this project yet\. Use New AOP assessment above\./)).toBeTruthy()
   })
 })
 
@@ -240,7 +240,7 @@ describe('the project console page', () => {
     await userEvent.click(within(screen.getAllByTestId('row-ker')[0]).getByRole('button', { name: /^Open / }))
     expect(cb.onOpenEvaluation).toHaveBeenCalledWith('ev1')
     await userEvent.click(screen.getByRole('button', { name: 'New KER assessment' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Assemble an AOP' }))
+    await userEvent.click(screen.getByRole('button', { name: 'New AOP assessment' }))
     await userEvent.click(screen.getByRole('button', { name: 'Project settings' }))
     expect(cb.onNewKer).toHaveBeenCalled()
     expect(cb.onAssembleAop).toHaveBeenCalled()

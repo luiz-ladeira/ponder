@@ -34,10 +34,15 @@ def surname(name: str) -> str:
     return parts[-1]
 
 
-def short_citation(meta: dict | None, pmcid: str = "", *, parenthetical: bool = False) -> str:
-    """``Bourner et al., 2022`` — or the PMCID when the metadata is not held.
+def no_record_label(pmcid: str) -> str:
+    """The one wording for a paper whose bibliographic record is not held."""
+    return f"{pmcid} (record not retrieved)"
 
-    The PMCID fallback is deliberate and must stay visible: a paper whose
+
+def short_citation(meta: dict | None, pmcid: str = "", *, parenthetical: bool = False) -> str:
+    """``Bourner et al., 2022``, or ``PMC123 (record not retrieved)`` without metadata.
+
+    The fallback is deliberate and must stay visible: a paper whose
     bibliographic record was never retrieved is cited by the only identity the
     run actually has, never by a guess.
     """
@@ -45,7 +50,7 @@ def short_citation(meta: dict | None, pmcid: str = "", *, parenthetical: bool = 
     authors = m.get("authors") or []
     year = m.get("year") or "n.d."
     if not authors:
-        return f"{pmcid or m.get('pmcid', '')}, {year}".strip(", ")
+        return no_record_label(pmcid or m.get("pmcid", ""))
     first = surname(authors[0])
     label = f"{first} et al., {year}" if len(authors) > 1 else f"{first}, {year}"
     if parenthetical:
@@ -205,6 +210,35 @@ def reference_entry(meta: dict | None, pmcid: str) -> tuple[str, bool]:
     return (f"Bibliographic record not retrieved for {pmcid}{detail}. "
             f"The full text was read and quoted; the author and year were not "
             f"returned by the source."), False
+
+
+_NOT_SUPPLIED = re.compile(
+    r"\((?:authors?|year)(?: and (?:year|authors?))? "
+    r"(?:not (?:supplied|provided|given|stated|available|known)|unavailable|unknown)\)",
+    re.I)
+_UNATTRIBUTED = re.compile(
+    r"\bUnattributed\s+(?:review|study|paper|article|record)(?:\s*\([^)]*\))?", re.I)
+
+
+def scrub_missing_record_phrases(text: str, pmcid: str) -> str:
+    """Rewrite "(author and year not supplied)" and "Unattributed review" in model output.
+
+    The model is told the label to use; this catches the occasions it writes its
+    own excuse instead. Both forms become the one fixed wording.
+    """
+    text = _UNATTRIBUTED.sub(no_record_label(pmcid), text)
+    return _NOT_SUPPLIED.sub("(record not retrieved)", text)
+
+
+def scrub_payload(node, pmcid: str):
+    """``scrub_missing_record_phrases`` over every string in a parsed JSON payload."""
+    if isinstance(node, str):
+        return scrub_missing_record_phrases(node, pmcid)
+    if isinstance(node, list):
+        return [scrub_payload(v, pmcid) for v in node]
+    if isinstance(node, dict):
+        return {k: scrub_payload(v, pmcid) for k, v in node.items()}
+    return node
 
 
 def is_wellformed_reference(text: str) -> bool:

@@ -13,7 +13,7 @@ from backend.models import EvaluationRecord
 from backend.app_info import APP_NAME, APP_VERSIONED, GITHUB_URL
 from backend.version import APP_VERSION as APP_VERSION_FALLBACK
 from backend.assessment.ker_page_order import KER_PAGE_ORDER, TOPIC_LABELS, event_url, aop_url
-from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
+from backend.synthesis.policy_text import INDEPENDENCE_STATEMENT
 from backend.synthesis.source_labels import block_label_md, label_md
 
 # Use the report topic order from the ker_page_order module
@@ -90,126 +90,205 @@ def _ponder_drafted_ref(record: EvaluationRecord, topic) -> object:
     )
 
 
+#: The three axes whose full evaluation sits in the "Ponder WoE evaluation"
+#: appendix. The page shows their rating, a short summary and a link.
+WOE_KEYS = ("biological_plausibility", "empirical_support", "quantitative_understanding")
+WOE_ANCHOR = "#ponder-woe-evaluation"
+
+
+def short_summary(text: str, limit: int = 320) -> str:
+    """The opening of a narrative, cut at a sentence end where one falls in range."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind("; "))
+    return (cut[:end + 1] if end > limit // 3 else cut.rstrip() + "...")
+
+
+def _topic_body_md(record: EvaluationRecord, key: str, t) -> list[str]:
+    """Everything a topic shows under its heading, in the report's order."""
+    lines: list[str] = [block_label_md(
+        [record.ker_structure, _ponder_drafted_ref(record, t)],
+        fields=("Structure in this block",
+                f"{_TOPIC_LABELS.get(key, key)} narrative and tables")), ""]
+    if key == "evidence_strategy":
+        from backend.synthesis.evidence_strategy import added_lines, narrative as strategy_narrative
+        if strategy_narrative(record):
+            lines += [strategy_narrative(record), ""]
+    if t.narrative:
+        lines += [t.narrative, ""]
+    if key == "evidence_strategy" and added_lines(record):
+        lines += ["**Added by reviewers**", "", *[f"- {x}" for x in added_lines(record)], ""]
+    _extra = t.extra or {}
+    by_species = _extra.get("by_group") or _extra.get("by_species")
+    if by_species:
+        from backend.assessment.domain_scope import group_label
+        lines += ["| Group | Dose | Temporal | Incidence | Note |",
+                  "|---|---|---|---|---|"]
+        for s in by_species:
+            lines.append(
+                f"| {group_label(s)} | {s.get('dose','')} | {s.get('temporal','')} | "
+                f"{s.get('incidence','')} | {s.get('note','')} |"
+            )
+        lines.append("")
+    # AOP-Wiki causality ratings are deliberately excluded: only structural fields.
+    if key == "aops_referencing":
+        if t.no_evidence or not t.table_rows:
+            lines += [_NO_EVIDENCE_NOTE, ""]
+        else:
+            # "Licence", not "Author Status": the value comes from the XML
+            # <wiki-license> element.
+            _has_poc = any((r.get("point_of_contact") or "—") != "—" for r in t.table_rows)
+            if _has_poc:
+                lines += ["| AOP | Title | Adjacency | Point of Contact | Licence | OECD status (AOP-Wiki version) |",
+                          "|---|---|---|---|---|---|"]
+            else:
+                lines += ["| AOP | Title | Adjacency | Licence | OECD status (AOP-Wiki version) |",
+                          "|---|---|---|---|---|"]
+            for row in t.table_rows:
+                aid = row.get("aop_id", "")
+                url = row.get("url") or _source_links.aop_url(aid)
+                adjacency = row.get("adjacency", "—") or "—"
+                licence = row.get("wiki_license") or row.get("author_status", "—") or "—"
+                oecd_status = row.get("oecd_status", "—") or "—"
+                _poc = row.get("point_of_contact", "—") or "—"
+                _mid = f"{adjacency} | {_poc} | " if _has_poc else f"{adjacency} | "
+                lines.append(
+                    f"| [AOP {aid}]({url}) | {row.get('title','') or '—'} | "
+                    f"{_mid}{licence} | {oecd_status} |"
+                )
+            lines.append("")
+    elif key in ("taxonomic_applicability", "sex_applicability", "life_stage_applicability"):
+        # Show what the KER AUTHORS declared alongside Ponder's derived rows.
+        lines += _authored_applicability_lines(record, key)
+        if t.no_evidence or not t.table_rows:
+            lines += [_NO_EVIDENCE_NOTE, ""]
+        else:
+            if key == "taxonomic_applicability":
+                lines += ["| Term | NCBI ID | Evidence | References |", "|---|---|---|---|"]
+                for row in t.table_rows:
+                    _tid = str(row.get("ncbi_id") or "").strip()
+                    _turl = row.get("ncbi_url")
+                    _idcell = (f"[{_tid}]({_turl})" if _tid and _turl else (_tid or "—"))
+                    lines.append(
+                        f"| {row.get('term','')} | {_idcell} | "
+                        f"{row.get('evidence','')} | {_refs_cell(row.get('references'))} |"
+                    )
+            else:
+                lines += ["| Term | Evidence | References |", "|---|---|---|"]
+                for row in t.table_rows:
+                    lines.append(
+                        f"| {row.get('term','')} | "
+                        f"{row.get('evidence','')} | {_refs_cell(row.get('references'))} |"
+                    )
+            lines.append("")
+    elif key == "modulating_factors":
+        if t.no_evidence or not t.table_rows:
+            lines += [_NO_EVIDENCE_NOTE, ""]
+        else:
+            lines += ["| Factor | Details | Effect on KER | References |", "|---|---|---|---|"]
+            for row in t.table_rows:
+                lines.append(
+                    f"| {row.get('factor','')} | {row.get('details','')} | "
+                    f"{row.get('effect_on_ker','')} | {_refs_cell(row.get('references'))} |"
+                )
+            lines.append("")
+    if t.methods:
+        lines += [f"**Methods:** {t.methods}", ""]
+    if getattr(t, "measurability_constraints", ""):
+        # Kept distinct from Uncertainties: a measurability constraint says the
+        # observation cannot currently be made, not that the biology is unsettled.
+        lines += [f"**Measurability constraints:** {t.measurability_constraints}", ""]
+    if t.uncertainties and key not in (
+        "uncertainties_inconsistencies", "response_response_relationship",
+        "time_scale", "feedback_loops",
+    ):
+        lines += [f"**Uncertainties:** {t.uncertainties}", ""]
+    return lines
+
+
+def _topic_heading_md(key: str, t, *, sub: bool | None = None) -> str:
+    sub = key in ("response_response_relationship", "time_scale", "feedback_loops") if sub is None else sub
+    heading = f"{'####' if sub else '###'} {_TOPIC_LABELS.get(key, key)}"
+    if t.rating is not None:
+        heading += f" — **{t.rating.value}**"
+    return heading
+
+
 def _render_topics_md(record: EvaluationRecord) -> list[str]:
-    """Render every selected topic in KER-page order (design §7): heading → rating
-    pill (rated) → narrative → table → Methods → Uncertainties."""
+    """Every selected topic in KER-page order. The three weight-of-evidence axes
+    show their rating, a short summary and a link to the appendix; their full
+    evaluation is in :func:`_woe_appendix_md`."""
     tr = record.topic_results or {}
     if not tr:
         return []
-    lines: list[str] = ["---", "", "## KER-Page Topics", ""]
-    emitted = False
+    lines: list[str] = []
     for key in _KER_PAGE_ORDER:
         t = tr.get(key)
         if t is None:
             continue
-        emitted = True
-        _sub = key in ("response_response_relationship", "time_scale", "feedback_loops")
-        heading = f"{'####' if _sub else '###'} {_TOPIC_LABELS.get(key, key)}"
-        if t.rating is not None:
-            heading += f" — **{t.rating.value}**"
-        lines += [heading, ""]
-        lines += [block_label_md(
-            [record.ker_structure, _ponder_drafted_ref(record, t)],
-            fields=("Structure in this block",
-                    f"{_TOPIC_LABELS.get(key, key)} narrative and tables")), ""]
-        if t.narrative:
-            lines += [t.narrative, ""]
-        # empirical by-species concordance summary, if present
-        _extra = t.extra or {}
-        by_species = _extra.get("by_group") or _extra.get("by_species")
-        if by_species:
-            from backend.assessment.domain_scope import group_label
-            lines += ["| Group | Dose | Temporal | Incidence | Note |",
-                      "|---|---|---|---|---|"]
-            for s in by_species:
-                lines.append(
-                    f"| {group_label(s)} | {s.get('dose','')} | {s.get('temporal','')} | "
-                    f"{s.get('incidence','')} | {s.get('note','')} |"
-                )
-            lines.append("")
-        # Structural AOPs-referencing table (id + title + structural metadata)
-        # NOTE: AOP-Wiki causality ratings (Weight-of-Evidence, Quantitative Understanding)
-        # are deliberately excluded — we only render structural/metadata fields.
-        if key == "aops_referencing":
-            if t.no_evidence or not t.table_rows:
-                lines += [_NO_EVIDENCE_NOTE, ""]
-            else:
-                # "Licence", not "Author Status": the value comes from the XML
-                # <wiki-license> element. The AOP-Wiki page's Author Status column
-                # is not present in the export (see aopwiki.aops_referencing_ker).
-                _has_poc = any((r.get("point_of_contact") or "—") != "—" for r in t.table_rows)
-                if _has_poc:
-                    lines += ["| AOP | Title | Adjacency | Point of Contact | Licence | OECD status (AOP-Wiki version) |",
-                              "|---|---|---|---|---|---|"]
-                else:
-                    lines += ["| AOP | Title | Adjacency | Licence | OECD status (AOP-Wiki version) |",
-                              "|---|---|---|---|---|"]
-                for row in t.table_rows:
-                    aid = row.get("aop_id", "")
-                    url = row.get("url") or _source_links.aop_url(aid)
-                    adjacency = row.get("adjacency", "—") or "—"
-                    licence = row.get("wiki_license") or row.get("author_status", "—") or "—"
-                    oecd_status = row.get("oecd_status", "—") or "—"
-                    _poc = row.get("point_of_contact", "—") or "—"
-                    _mid = f"{adjacency} | {_poc} | " if _has_poc else f"{adjacency} | "
-                    lines.append(
-                        f"| [AOP {aid}]({url}) | {row.get('title','') or '—'} | "
-                        f"{_mid}{licence} | {oecd_status} |"
-                    )
-                lines.append("")
-        # Applicability / modulating-factor tables with reference column.
-        elif key in ("taxonomic_applicability", "sex_applicability", "life_stage_applicability"):
-            # Show what the KER AUTHORS declared alongside Ponder's derived rows.
-            # Ponder searches the mechanism KER-wide by design, so the derived rows
-            # routinely differ from the authored domain; printing only the derived
-            # rows presents that difference as if it were the authored scope.
-            lines += _authored_applicability_lines(record, key)
-            if t.no_evidence or not t.table_rows:
-                lines += [_NO_EVIDENCE_NOTE, ""]
-            else:
-                # Only taxonomic applicability carries an NCBI Taxonomy ID; sex and
-                # life-stage rows have no taxon id, so they use the plain table.
-                if key == "taxonomic_applicability":
-                    lines += ["| Term | NCBI ID | Evidence | References |", "|---|---|---|---|"]
-                    for row in t.table_rows:
-                        _tid = str(row.get("ncbi_id") or "").strip()
-                        _turl = row.get("ncbi_url")
-                        _idcell = (f"[{_tid}]({_turl})" if _tid and _turl else (_tid or "—"))
-                        lines.append(
-                            f"| {row.get('term','')} | {_idcell} | "
-                            f"{row.get('evidence','')} | {_refs_cell(row.get('references'))} |"
-                        )
-                else:
-                    lines += ["| Term | Evidence | References |", "|---|---|---|"]
-                    for row in t.table_rows:
-                        lines.append(
-                            f"| {row.get('term','')} | "
-                            f"{row.get('evidence','')} | {_refs_cell(row.get('references'))} |"
-                        )
-                lines.append("")
-        elif key == "modulating_factors":
-            if t.no_evidence or not t.table_rows:
-                lines += [_NO_EVIDENCE_NOTE, ""]
-            else:
-                lines += ["| Factor | Details | Effect on KER | References |", "|---|---|---|---|"]
-                for row in t.table_rows:
-                    lines.append(
-                        f"| {row.get('factor','')} | {row.get('details','')} | "
-                        f"{row.get('effect_on_ker','')} | {_refs_cell(row.get('references'))} |"
-                    )
-                lines.append("")
-        if t.methods:
-            lines += [f"**Methods:** {t.methods}", ""]
-        if getattr(t, "measurability_constraints", ""):
-            # Kept distinct from Uncertainties: a measurability constraint says the
-            # observation cannot currently be made, not that the biology is unsettled.
-            lines += [f"**Measurability constraints:** {t.measurability_constraints}", ""]
-        if t.uncertainties and key not in (
-            "uncertainties_inconsistencies", "response_response_relationship",
-            "time_scale", "feedback_loops",
-        ):
-            lines += [f"**Uncertainties:** {t.uncertainties}", ""]
-    return lines if emitted else []
+        lines += [_topic_heading_md(key, t), ""]
+        if key in WOE_KEYS:
+            summary = short_summary(t.narrative)
+            lines += [summary or "*Not completed.*", "",
+                      f"[Full evaluation in the Ponder WoE evaluation]({WOE_ANCHOR})", ""]
+        else:
+            lines += _topic_body_md(record, key, t)
+    return lines
+
+
+def _woe_appendix_md(record: EvaluationRecord) -> list[str]:
+    """The Ponder WoE evaluation: the four values, the roll-up and each axis in full."""
+    tbh = record.tailored_bh
+    tr = record.topic_results or {}
+    if not tbh and not any(k in tr for k in WOE_KEYS):
+        return []
+    lines: list[str] = ["### Ponder WoE evaluation", ""]
+    if tbh:
+        qu_axis = tbh.quantitative_understanding or tbh.essentiality  # legacy fallback
+        stale_note = "  ⚠ *Ratings may not reflect recent evidence changes. Re-assess.*" if record.ratings_stale else ""
+        lines += [
+            f"> **KER confidence summary indicator: {tbh.overall_ker_woe.value}**{stale_note}",
+            ">",
+            "> _A Ponder convenience integrating biological plausibility and empirical "
+            "support (BP×empirical matrix), **not** a Handbook element. The Handbook "
+            "reports the three axis calls below separately; those are the headline result._",
+            "",
+            "| Axis | Rating | Distinct sources | Evidence base |",
+            "|---|---|---|---|",
+            f"| Biological Plausibility | **{tbh.biological_plausibility.rating.value}** | "
+            f"{_sources_cell(tbh.biological_plausibility)} | "
+            f"{_character_cell(tbh.biological_plausibility)} |",
+            f"| Empirical Support | **{tbh.empirical_support.rating.value}** | "
+            f"{_sources_cell(tbh.empirical_support)} | "
+            f"{_character_cell(tbh.empirical_support)} |",
+        ]
+        if qu_axis is not None:
+            qu_label = "Quantitative Understanding" if tbh.quantitative_understanding else "Essentiality (legacy)"
+            lines.append(f"| {qu_label} | **{qu_axis.rating.value}** | "
+                         f"{_sources_cell(qu_axis)} | {_character_cell(qu_axis)} |")
+        lines += ["", "#### Roll-up rationale", "", f"{tbh.rollup_rationale}", ""]
+    for key in WOE_KEYS:
+        t = tr.get(key)
+        if t is None:
+            continue
+        lines += [_topic_heading_md(key, t).replace("###", "####", 1), ""]
+        lines += _topic_body_md(record, key, t)
+    if not tr and tbh:
+        # Legacy records carry the narratives on the axes themselves.
+        axes = [("Biological Plausibility", tbh.biological_plausibility),
+                ("Empirical Support", tbh.empirical_support)]
+        qu_axis = tbh.quantitative_understanding or tbh.essentiality
+        if qu_axis is not None:
+            axes.append(("Quantitative Understanding" if tbh.quantitative_understanding
+                         else "Essentiality (legacy)", qu_axis))
+        for label, cr in axes:
+            lines += [f"#### {label}", "",
+                      f"**Rating:** {cr.rating.value}  **Distinct sources:** {_sources_cell(cr)}", "",
+                      cr.narrative, "",
+                      f"**Uncertainties and inconsistencies:** {cr.uncertainties}", ""]
+    return lines
 
 
 # ``_after_filter_label`` used to live here. It returned
@@ -300,7 +379,7 @@ def _run_configuration_lines(record: EvaluationRecord) -> list[str]:
     ))
     out = [
         "",
-        "## Run configuration",
+        "### Run configuration",
         "",
         (
             "What produced this assessment, as recorded at run start. A rating is not "
@@ -359,7 +438,7 @@ def _completeness_lines(record: EvaluationRecord) -> list[str]:
     if comp is None and not unread:
         return []
 
-    out = ["", "## Run completeness", ""]
+    out = ["", "### Run completeness", ""]
     if comp is not None:
         out.append(completeness_sentence(record))
         out.append("")
@@ -367,8 +446,8 @@ def _completeness_lines(record: EvaluationRecord) -> list[str]:
             out.append(
                 "**This assessment is PARTIAL.** More than "
                 f"{comp.threshold_fraction:.0%} of the papers it queued were not read, so it "
-                "is reported here but is not eligible for export as a submission proposal. The "
-                "ratings below were derived from the statements that were grounded; they are "
+                "is reported here with its unread papers listed. The "
+                "ratings in this report were derived from the statements that were grounded; they are "
                 "not a judgement about the papers listed as unread."
             )
             out.append("")
@@ -379,7 +458,7 @@ def _completeness_lines(record: EvaluationRecord) -> list[str]:
         out.append("")
     if unread:
         out += [
-            f"### Papers not read ({len(unread)})", "",
+            f"#### Papers not read ({len(unread)})", "",
             "Listed rather than counted so their relevance can be judged by hand. "
             "A paper that was read and yielded no statement is NOT listed here \u2014 that "
             "is a finding about the paper, not a gap in the run.", "",
@@ -396,6 +475,81 @@ def _completeness_lines(record: EvaluationRecord) -> list[str]:
     return out
 
 
+DISCLAIMER = (
+    "This assessment was generated automatically by an AI-assisted helper tool "
+    "designed to support, not replace, expert scientific judgment. The content is "
+    "derived from publicly available literature retrieved and interpreted by large "
+    "language models and may contain errors, omissions or misinterpretations. It must "
+    "not be submitted to the AOP-Wiki or any regulatory body as an authoritative KER "
+    "assessment, and must not be treated as authoritative scientific evidence, without "
+    "thorough critical review and endorsement by a qualified expert in the relevant "
+    "field. This tool is a research aid only."
+)
+
+PROMPTS_INTRO = (
+    "Each model call in the run is built by one of the prompts below. The phase states "
+    "when in the run it fires and what it is permitted to do, so a reader can tell which "
+    "instructions produced which part of the assessment. Prompts marked as carrying a "
+    "locked rubric reproduce their rating descriptors verbatim and are not editable from "
+    "the interface."
+)
+
+
+def prompts_for(record) -> list[dict]:
+    """The prompts behind the run, or [] when the registry cannot say."""
+    try:
+        from backend.assessment.prompt_registry import prompts_for_record
+        return prompts_for_record(record)
+    except Exception:   # noqa: BLE001 — the report must render without the registry
+        return []
+
+
+def methodology_paragraphs(record: EvaluationRecord) -> list[str]:
+    """The methodology note as plain paragraphs, shared by the Markdown and HTML reports."""
+    return [
+        "This assessment was produced by the OECD Bradford Hill helper, an automated agentic "
+        "system using the OECD Adverse Outcome Pathway framework (Becker et al. 2015). All "
+        "claims are grounded in verbatim passages from Open Access literature (Europe PMC). "
+        "AOP-Wiki was used as a structure source only (identity, adjacency, titles): its "
+        "descriptions, evidence text and ratings were not consulted.",
+        "**Scope of Evidence:** This assessment covers the Open Access full-text literature "
+        "available via Europe PMC, bounded by the configured retrieval caps (MAX_FULL_TEXT articles, "
+        "MAX_ARTICLES total search hits) and the 15-year publication window. The resulting evidence "
+        "base is **representative of the OA literature within these constraints, NOT an exhaustive "
+        "search** of all published evidence. Large, paywalled, or non-indexed studies are not included.",
+        "Ratings are qualitative (High / Moderate / Low / Not Specified) and are assigned "
+        "by LLM reasoning over the grounded supporting and counter-evidence, using the "
+        "Becker et al. (2015) Table 1 descriptors verbatim as the rubric. There is no "
+        "numeric score, no weighting formula, and no aggregation rule (Becker defers MCDA "
+        "to future work; Collier 2003 warns against quantitative aggregation of the ordinal "
+        "scale). The rating itself is reasoned, never counted. Two things are reported "
+        "beside it and set neither of them: the number of distinct sources behind the "
+        "supporting statements, and a characterisation of the evidence base as resting on "
+        "experiments designed to address the element or on inference from studies designed "
+        "for other ends, written by a call separate from the rating call and carrying no "
+        "grade of its own. An advisory count anchor applies to empirical support only, over "
+        "studies showing a dependent change in both key events under a distinct stressor. "
+        "Counter-evidence is actively searched and surfaced in the uncertainties "
+        "field (Phillips & Goodman 2004), but a rating is NOT withheld solely because no "
+        "counter-evidence was found. The overall WoE is BP-anchored (biological "
+        "plausibility is the most influential consideration; Becker et al. 2015), "
+        "and a Low plausibility call caps it at Low; an abstaining empirical axis makes it "
+        "abstain in turn. The indicator never stands above its own "
+        "anchor, and strong observed concordance beneath one is reported unmodified as the "
+        "empirical axis. Quantitative understanding is the third reported KER axis and is not "
+        "an input to the indicator; essentiality is reported at "
+        "the level of the adverse outcome pathway rather than on the relationship page.",
+        "Ratings are stable in practice but not reproducible byte for byte. The pipeline does "
+        "not run at temperature 0: that parameter is rejected by the models it uses, so no call "
+        "is sampled deterministically. " + _MEASURED_REPRODUCIBILITY,
+        f"Search terms used: {', '.join(record.search_terms_used)}",
+        _filters_applied_line(record),
+        _retrieval_limits_line(record),
+        "Human validation of individual evidence statements is required before use in "
+        "regulatory or scientific decision-making.",
+    ]
+
+
 def render_report(
     record: EvaluationRecord,
     article_metadata: dict | None = None,  # pmcid → ArticleMetadata
@@ -408,30 +562,21 @@ def render_report(
     up_label  = record.upstream_ke.aop_wiki_id or record.upstream_ke.id
     dn_label  = record.downstream_ke.aop_wiki_id or record.downstream_ke.id
 
+    # The page follows the AOP-Wiki KER page order. Everything that is Ponder's
+    # own (the WoE evaluation, run configuration, provenance, how the report was
+    # produced) sits after the references, under "About this Ponder draft".
     lines += [
         f"# Causality Assessment: KER {ker_label}",
         "",
-        f"**Upstream KE [KE {up_label}]:** {record.upstream_ke.title}  ",
-        f"**Downstream KE [KE {dn_label}]:** {record.downstream_ke.title}  ",
+        f"**Upstream KE [KE {up_label}]:** [{record.upstream_ke.title}]({event_url(record.upstream_ke.aop_wiki_id, record.upstream_ke.id)})  ",
+        f"{label_md(record.upstream_ke, field='Upstream event')}  ",
+        f"**Downstream KE [KE {dn_label}]:** [{record.downstream_ke.title}]({event_url(record.downstream_ke.aop_wiki_id, record.downstream_ke.id)})  ",
+        f"{label_md(record.downstream_ke, field='Downstream event')}  ",
         f"**AOP-Wiki Snapshot:** {_snapshot_label(record.aop_wiki_snapshot_version)}  ",
         f"{label_md(record.source_ref or record.ker_structure, field='This record')}  ",
         f"**Evaluation ID:** {record.id}  ",
         f"**Version:** {record.version}  ",
         f"**Generated:** {record.created_at.strftime('%Y-%m-%d %H:%M UTC')}  ",
-        "",
-        "---",
-        "",
-        f"> **Independence.** {INDEPENDENCE_STATEMENT}",
-        "",
-        f"> {EXPORT_IS_A_PROPOSAL}",
-        "",
-        "> **Disclaimer.** This assessment was generated automatically by an AI-assisted helper tool",
-        "> designed to support — not replace — expert scientific judgment. The content is derived from",
-        "> publicly available literature retrieved and interpreted by large language models and may",
-        "> contain errors, omissions, or misinterpretations. This document must not be submitted to",
-        "> the AOP-Wiki or any regulatory body as an authoritative KER assessment, and must not be treated",
-        "> as authoritative scientific evidence, without thorough critical review and endorsement by a",
-        "> qualified expert in the relevant field. **This tool is a research aid only.**",
         "",
         "---",
         "",
@@ -442,81 +587,6 @@ def render_report(
         record, _snapshot_label(record.aop_wiki_snapshot_version)))
     lines += ["---", ""]
 
-    # Rated KER axes summary table (qualitative — no numbers)
-    if record.tailored_bh:
-        tbh = record.tailored_bh
-        qu_axis = tbh.quantitative_understanding or tbh.essentiality  # legacy fallback
-        stale_note = "  ⚠ *Ratings may not reflect recent evidence changes — re-assess.*" if record.ratings_stale else ""
-        lines += [
-            "## OECD Handbook KER Weight of Evidence",
-            "",
-            f"> **KER confidence summary indicator: {tbh.overall_ker_woe.value}**{stale_note}",
-            ">",
-            "> _A Ponder convenience integrating biological plausibility and empirical "
-            "support (BP×empirical matrix) — **not** a Handbook element. The Handbook "
-            "reports the three axis calls below separately; those are the headline result._",
-            "",
-            "| Axis | Rating | Distinct sources | Evidence base |",
-            "|---|---|---|---|",
-            f"| Biological Plausibility | **{tbh.biological_plausibility.rating.value}** | "
-            f"{_sources_cell(tbh.biological_plausibility)} | "
-            f"{_character_cell(tbh.biological_plausibility)} |",
-            f"| Empirical Support | **{tbh.empirical_support.rating.value}** | "
-            f"{_sources_cell(tbh.empirical_support)} | "
-            f"{_character_cell(tbh.empirical_support)} |",
-        ]
-        if qu_axis is not None:
-            qu_label = "Quantitative Understanding" if tbh.quantitative_understanding else "Essentiality (legacy)"
-            lines += [
-                f"| {qu_label} | **{qu_axis.rating.value}** | "
-                f"{_sources_cell(qu_axis)} | {_character_cell(qu_axis)} |",
-            ]
-        lines += [
-            "",
-            "### Roll-up Rationale",
-            "",
-            f"{tbh.rollup_rationale}",
-            "",
-        ]
-
-        # Per-axis narratives: only on the legacy path. When topic_results are
-        # present the rated axes are rendered inline, in KER-page order, below.
-        if not record.topic_results:
-            axes = [
-                ("biological_plausibility", "Biological Plausibility", tbh.biological_plausibility),
-                ("empirical_support", "Empirical Support", tbh.empirical_support),
-            ]
-            if qu_axis is not None:
-                axes.append((
-                    "quantitative_understanding" if tbh.quantitative_understanding else "essentiality",
-                    "Quantitative Understanding" if tbh.quantitative_understanding else "Essentiality (legacy)",
-                    qu_axis,
-                ))
-            for key, label, cr in axes:
-                lines += [
-                    f"### {label}",
-                    "",
-                    f"**Rating:** {cr.rating.value}  "
-                    f"**Distinct sources:** {_sources_cell(cr)}",
-                    "",
-                    cr.narrative,
-                    "",
-                    f"**Uncertainties and inconsistencies:** {cr.uncertainties}",
-                    "",
-                ]
-
-    # KER structure section (Upstream/Downstream events per AOP-Wiki order)
-    lines += [
-        "---",
-        "",
-        "## KER Relationship Structure",
-        "",
-        f"**Upstream Event:** [{record.upstream_ke.title}]({event_url(record.upstream_ke.aop_wiki_id, record.upstream_ke.id)})",
-        f"{label_md(record.upstream_ke, field='Upstream event')}",
-        f"**Downstream Event:** [{record.downstream_ke.title}]({event_url(record.downstream_ke.aop_wiki_id, record.downstream_ke.id)})",
-        f"{label_md(record.downstream_ke, field='Downstream event')}",
-        "",
-    ]
     # Every selected topic in KER-page order (rated inline + prose/applicability).
     lines += _render_topics_md(record)
 
@@ -550,39 +620,44 @@ def render_report(
         if m and m.get("apa7"):
             apa = _re.sub(r'(https://doi\.org/\S+)', r'[\1](\1)', m["apa7"])
             lines.append(f"- {apa}{_pubmed_suffix(m, pmcid)}{lic}")
-        elif m:
-            authors = "; ".join(m.get("authors", [])[:3])
-            year = m.get("year", "n.d.")
-            title = m.get("title", "")
-            journal = m.get("journal", "")
-            lines.append(f"- {authors} ({year}). {title}. *{journal}*.{_pubmed_suffix(m, pmcid)}{lic}")
         else:
-            lines.append(f"- {pmcid}{lic}")
+            from backend.assessment.citations import reference_entry
+            entry, _complete = reference_entry(m, pmcid)
+            lines.append(f"- {entry}{_pubmed_suffix(m, pmcid)}{lic}")
 
-    # Study selection, rendered from the one flow model (backend/synthesis/
-    # prisma_figure.py) that also draws the SVG figure, so the Markdown report
-    # and the HTML/PDF report cannot disagree about a number or about a phrase.
-    #
-    # What this replaced: an eight-row "Systematic Review (PRISMA) Flow" table
-    # with no exclusion arm, followed by a bullet list keyed by the raw dict
-    # names (``by_date_oa_filter``, ``not_screened_for_fulltext``). Two things
-    # were wrong with it beyond the keys. The heading claimed a systematic
-    # review, which this is not. And the largest exclusion was labelled with
-    # criteria the query had already applied — see the note on
-    # ``_after_filter_label`` above and the reason string in
-    # backend/synthesis/prisma.py.
+    # Everything that is Ponder's own comes last, in a fixed order: the WoE
+    # evaluation, run configuration, provenance, how the report was produced,
+    # expert actions and methodology.
+    lines += ["", "---", "", "## About this Ponder draft", ""]
+    lines += _woe_appendix_md(record)
+
+    # The configuration behind every number above (R-08). The report is what
+    # leaves the application, so it names the models and the code version.
+    lines += _run_configuration_lines(record)
+
+    from backend.synthesis.export_bundle import provenance_md
+    lines.append(provenance_md(record).replace("\n## Provenance", "\n### Provenance", 1))
+
+    lines += ["", "### How this report was produced", "",
+              f"> **Independence.** {INDEPENDENCE_STATEMENT}", "",
+              f"> **Disclaimer.** {DISCLAIMER}", ""]
+
+    # What the run read, and which papers it did not. A partial run may be
+    # exported, so the unread set appears here as well as in the interface.
+    lines += _completeness_lines(record)
+
+    # Study selection, rendered from the one flow model (prisma_figure.py) that
+    # also draws the SVG figure, so the Markdown report and the HTML/PDF report
+    # cannot disagree about a number or a phrase.
     pc = record.prisma_counts or {}
     if pc:
         from backend.synthesis.prisma_figure import render_table_md
         flow_lines = render_table_md(record)
         if flow_lines:
-            lines += ["", "---", ""] + flow_lines
+            lines += [""] + [("#" + ln if ln.startswith("## ") else ln) for ln in flow_lines]
 
-        # Statement-level counts are NOT part of study selection — they
-        # describe what was extracted from the reports that survived it — so
-        # they are reported beside the flow rather than inside it, where they
-        # would be read as further stages of a funnel over papers when they
-        # count statements.
+        # Statement-level counts describe what was extracted from the reports
+        # that survived selection, so they sit beside the flow, not inside it.
         extraction_rows = [
             ("Candidate statements proposed", pc.get("candidate_statements")),
             ("Of which re-anchored to verbatim source", pc.get("statements_reanchored")),
@@ -599,11 +674,8 @@ def render_report(
             lines += [f"| {k} | {v} |" for k, v in extraction_rows]
             lines.append("")
 
-        # Any exclusion reason the pipeline recorded that no arm of the flow
-        # carries — ``no_abstract_screening`` is the standing example, and it
-        # is a statement about what did NOT happen. Printed rather than dropped,
-        # because a reason with no box is still something the reader is entitled
-        # to know.
+        # An exclusion reason the pipeline recorded that no arm of the flow
+        # carries is printed rather than dropped.
         from backend.store.prisma_compat import canonical_excluded as _canon_excl
         _armed = set(_canon_excl(record.prisma_excluded).keys())
         orphan_reasons = [
@@ -615,12 +687,31 @@ def render_report(
             lines += [f"- {r}" for _k, r in orphan_reasons]
             lines.append("")
 
+    # Prompts behind the assessment: which instruction produced which part.
+    _prompts = prompts_for(record)
+    if _prompts:
+        lines += [
+            "#### Prompts used in this assessment",
+            "",
+            PROMPTS_INTRO,
+            "",
+            "| Phase | Prompt | What it asks for | Rubric |",
+            "|---|---|---|---|",
+        ]
+        for p_ in _prompts:
+            purpose = p_["purpose"].replace("|", "/")
+            lines.append(
+                f"| {p_['phase']} | {p_['title']} | {purpose} | "
+                f"{'editable' if p_['editable'] else 'locked'} |"
+            )
+        lines.append("")
+
     # Expert actions: active overrides + rejected statements
     from backend.models import StatementStatus as _SS
     active_overrides = [o for o in record.rating_overrides if not o.released]
     rejected_stmts = [s for s in record.statements if s.status == _SS.REJECTED]
     if active_overrides or rejected_stmts:
-        lines += ["", "---", "", "## Expert Actions", ""]
+        lines += ["", "### Expert actions", ""]
         for o in active_overrides:
             ref = ""
             if o.apa7:
@@ -637,110 +728,11 @@ def render_report(
             pmcid = s.span.pmcid if s.span else "?"
             lines.append(f"- **Rejected statement** — {s.claim[:240]} [{pmcid}]")
 
-    # Methodology note
-    lines += [
-        "",
-        "---",
-        "",
-        "## Methodology Note",
-        "",
-        "This assessment was produced by the OECD Bradford Hill helper, an automated agentic "
-        "system using the OECD Adverse Outcome Pathway framework (Becker et al. 2015). All "
-        "claims are grounded in verbatim passages from Open Access literature (Europe PMC). "
-        "AOP-Wiki was used as a structure source only (identity, adjacency, titles): its "
-        "descriptions, evidence text and ratings were not consulted.",
-        "",
-        "**Scope of Evidence:** This assessment covers the Open Access full-text literature "
-        "available via Europe PMC, bounded by the configured retrieval caps (MAX_FULL_TEXT articles, "
-        "MAX_ARTICLES total search hits) and the 15-year publication window. The resulting evidence "
-        "base is **representative of the OA literature within these constraints, NOT an exhaustive "
-        "search** of all published evidence. Large, paywalled, or non-indexed studies are not included.",
-        "",
-        "Ratings are qualitative (High / Moderate / Low / Not Specified) and are assigned "
-        "by LLM reasoning over the grounded supporting and counter-evidence, using the "
-        "Becker et al. (2015) Table 1 descriptors verbatim as the rubric — there is no "
-        "numeric score, no weighting formula, and no aggregation rule (Becker defers MCDA "
-        "to future work; Collier 2003 warns against quantitative aggregation of the ordinal "
-        "scale). The rating itself is reasoned, never counted. Two things are reported "
-        "beside it and set neither of them: the number of distinct sources behind the "
-        "supporting statements, and a characterisation of the evidence base as resting on "
-        "experiments designed to address the element or on inference from studies designed "
-        "for other ends, written by a call separate from the rating call and carrying no "
-        "grade of its own. An "
-        "advisory count anchor applies "
-        "to empirical support only, over studies showing a dependent change in both key "
-        "events under a distinct stressor. "
-        "Counter-evidence is actively searched and surfaced in the uncertainties "
-        "field (Phillips & Goodman 2004), but a rating is NOT withheld solely because no "
-        "counter-evidence was found. The overall WoE is BP-anchored (biological "
-        "plausibility is the most influential consideration; Becker et al. 2015), "
-        "and a Low plausibility call caps it at Low; an abstaining empirical axis makes it "
-        "abstain in turn. The indicator never stands above its own "
-        "anchor, and strong observed concordance beneath one is reported unmodified as the "
-        "empirical axis. Quantitative understanding is the third reported KER axis and is not "
-        "an input to the indicator; essentiality is reported at "
-        "the level of the adverse outcome pathway rather than on the relationship page.",
-        "",
-        "Ratings are stable in practice but not reproducible byte for byte. The pipeline does "
-        "not run at temperature 0: that parameter is rejected by the models it uses, so no call "
-        "is sampled deterministically. " + _MEASURED_REPRODUCIBILITY,
-        "",
-        f"Search terms used: {', '.join(record.search_terms_used)}",
-        "",
-        _filters_applied_line(record),
-        "",
-        _retrieval_limits_line(record),
-        "",
-        "Human validation of individual evidence statements is required before use in "
-        "regulatory or scientific decision-making.",
-    ]
-
-    # What the run read, and which papers it did not. A partial run may be exported
-    # as a report, so the unread set has to appear HERE as well as in the UI —
-    # otherwise the report asserts an incompleteness it does not substantiate, and
-    # the reader cannot judge whether the gap matters.
-    lines += _completeness_lines(record)
-
-    # The configuration behind every number above (R-08). Printed in the report
-    # because the report is what leaves the application: the interface showed the
-    # fingerprint, the export did not mention it, and an exported assessment with
-    # no model id in it cannot be compared with another.
-    lines += _run_configuration_lines(record)
-
-    # Prompts behind the assessment — which instruction produced which part.
-    try:
-        from backend.assessment.prompt_registry import prompts_for_record
-        _prompts = prompts_for_record(record)
-    except Exception:   # noqa: BLE001 — the report must render without the registry
-        _prompts = []
-    if _prompts:
-        lines += [
-            "",
-            "### Prompts used in this assessment",
-            "",
-            "Each model call in the run is built by one of the prompts below. The phase states "
-            "when in the run it fires and what it is permitted to do, so a reader can tell which "
-            "instructions produced which part of the assessment. Prompts marked as carrying a "
-            "locked rubric reproduce their rating descriptors verbatim and are not editable from "
-            "the interface.",
-            "",
-            "| Phase | Prompt | What it asks for | Rubric |",
-            "|---|---|---|---|",
-        ]
-        for p_ in _prompts:
-            purpose = p_["purpose"].replace("|", "/")
-            lines.append(
-                f"| {p_['phase']} | {p_['title']} | {purpose} | "
-                f"{'editable' if p_['editable'] else 'locked'} |"
-            )
-        lines.append("")
-
-    # NA-13: the provenance block, on every surface and in the same order.
-    from backend.synthesis.export_bundle import provenance_md
-    lines.append(provenance_md(record))
+    lines += ["", "### Methodology note", ""]
+    for para in methodology_paragraphs(record):
+        lines += [para, ""]
 
     lines += [
-        "",
         "---",
         "",
         f"*Generated by {APP_VERSIONED} · {GITHUB_URL}*",

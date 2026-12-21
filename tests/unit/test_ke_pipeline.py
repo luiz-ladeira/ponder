@@ -276,7 +276,8 @@ def test_the_export_routes_refuse_a_partial_run_with_409(tmp_path, monkeypatch):
 
         for url in (f"/ke-eval/{rec.id}/report?format=md",
                     f"/ke-eval/{rec.id}/report?format=xml",
-                    f"/ke-eval/{rec.id}/proposal.zip"):
+                    f"/ke-eval/{rec.id}/export.zip",
+                    f"/ke-eval/{rec.id}/report.pdf"):
             resp = client.get(url)
             assert resp.status_code == 409, url
             detail = resp.json()["detail"]
@@ -290,28 +291,25 @@ def test_the_export_routes_refuse_a_partial_run_with_409(tmp_path, monkeypatch):
                                       "statement_ids": [sid]}])
         KeStore(store).save(rec)
         assert client.get(f"/ke-eval/{rec.id}/report?format=md").status_code == 200
-        zip_resp = client.get(f"/ke-eval/{rec.id}/proposal.zip")
+        zip_resp = client.get(f"/ke-eval/{rec.id}/export.zip")
         assert zip_resp.status_code == 200
         assert len(zip_resp.content) > 500
     finally:
         store.close()
 
 
-def test_the_ke_proposal_bundle_carries_the_readme_and_the_xml(record):
+def test_the_ke_workspace_zip_holds_report_log_and_readme(record):
     import io
     import zipfile
 
-    from backend.synthesis.ke_page import build_ke_proposal_zip
+    from backend.synthesis.workspace_export import workspace_zip
 
     sid = _admit(record, "Inhibition of the enzyme reduced androgen output")
     ko.draft_grounded_field(record, "description",
                             [{"text": "A grounded sentence.", "statement_ids": [sid]}])
-    names = set(zipfile.ZipFile(io.BytesIO(build_ke_proposal_zip(record))).namelist())
-    assert "README.md" in names
-    assert "PROVENANCE.txt" in names
-    assert "origins.csv" in names
-    assert "fields.csv" in names
-    assert any(n.endswith(".xml") for n in names)
+    names = set(zipfile.ZipFile(io.BytesIO(workspace_zip("ke", record))).namelist())
+    assert {"report.txt", "log.txt", "README.txt"} <= names
+    assert names <= {"report.txt", "report.pdf", "log.txt", "README.txt"}
 
 
 def test_the_ke_xml_validates_and_carries_the_field_policy(record):
@@ -399,5 +397,36 @@ def test_a_snapshot_says_it_is_not_an_aop_kb_snapshot(tmp_path, monkeypatch):
         assert payload["rubric_edition"] == RUBRIC_EDITION
         assert payload["pinned_versions"] == {rec.ke_id: rec.version}
         assert payload["aopwiki_release"]
+    finally:
+        store.close()
+
+
+def test_ke_eval_detail_carries_the_structure(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("PONDER_DATA_DIR", str(tmp_path))
+    from backend.store import CausalityStore
+    from backend.store.ke_db import KeStore
+
+    store = CausalityStore(str(tmp_path / "t.duckdb"))
+    try:
+        snap = AopWikiSnapshot(FIXTURES / "two_ker_aop.xml")
+        rec = ko.build_ke_record("100", snapshot=snap)
+        rec.structure.components = [{"process": "inhibition", "object": "CYP17", "action": "decreased"}]
+        rec.structure.stressors = [{"name": "ketoconazole"}]
+        KeStore(store).save(rec)
+        monkeypatch.setattr("backend.synthesis.ke_block._aops_containing", lambda s: [
+            {"aop_id": "7", "title": "T", "url": "u", "role": "MIE", "status": "Under Development"}])
+
+        from backend.api.ke_routes import make_ke_router
+        app = FastAPI()
+        app.include_router(make_ke_router(lambda: store))
+        body = TestClient(app).get(f"/ke-eval/{rec.id}").json()
+        s = body["structure"]
+        assert s["components"] == [{"process": "inhibition", "object": "CYP17", "action": "decreased"}]
+        assert s["stressors"] == ["ketoconazole"]
+        assert s["aops"] == [{"aop_id": "7", "title": "T", "role": "MIE", "status": "Under Development"}]
+        assert set(s) == {"components", "stressors", "organ_term", "cell_term", "aops"}
     finally:
         store.close()

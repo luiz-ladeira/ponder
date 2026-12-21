@@ -30,10 +30,13 @@ def test_zip_has_the_three_folders_and_a_readme_listing_skips(world):
     r, z = _zip(world)
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     names = z.namelist()
-    assert any(n.startswith("AOPs/42_Liver_fibrosis/report.") for n in names)
-    assert "AOPs/42_Liver_fibrosis/report.txt" in names
-    assert "AOPs/42_Liver_fibrosis/session-log.txt" in names
-    assert any(n.startswith("KERs/1688_") and n.endswith("report.txt") for n in names)
+    # Each item folder holds the single-item workspace files.
+    for name in ("report.txt", "report.pdf", "log.txt", "README.txt"):
+        assert f"AOPs/42_Liver_fibrosis/{name}" in names, name
+    ker_folder = next(n for n in names if n.startswith("KERs/1688_")).rsplit("/", 1)[0]
+    assert {f"{ker_folder}/{n}" for n in ("report.txt", "report.pdf", "log.txt", "README.txt")} <= set(names)
+    assert z.read("AOPs/42_Liver_fibrosis/report.pdf")[:5] == b"%PDF-"
+    assert "Submission proposal" not in z.read("AOPs/42_Liver_fibrosis/report.txt").decode()
     readme = z.read("README.txt").decode()
     # The two KEs only appear as ends of the KER: each gets a summary report
     # and the README says so.

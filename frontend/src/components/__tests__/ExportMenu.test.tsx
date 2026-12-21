@@ -7,14 +7,14 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import ExportMenu from '../ExportMenu'
+import ExportMenu, { standardExportItems } from '../ExportMenu'
 import { pathwayFilename, pathwaySvg } from '../pathwayExport'
 
 const items = [
   { id: 'report-md', href: '/api/aop/1/report?format=md',
     download: 'AOP-42-v1-report.md', title: 'AOP report (Markdown)', note: 'A note.' },
-  { id: 'proposal-zip', href: '/api/aop/1/aopwiki.zip',
-    download: 'ponder-aop-42-v1-proposal.zip', title: 'Submission proposal (.zip)',
+  { id: 'bundle-zip', href: '/api/aop/1/export.zip',
+    download: 'ponder-aop-42-v1-bundle.zip', title: 'Workspace bundle (.zip)',
     note: 'Another note.' },
 ]
 
@@ -66,10 +66,37 @@ describe('ExportMenu', () => {
     expect(onSelect).toHaveBeenCalled()
   })
 
-  it('says what an export is, inside the menu', () => {
+  it('carries no "proposals" paragraph and no item that opens a print page', () => {
     render(<ExportMenu items={items} />)
     fireEvent.click(screen.getByRole('button', { name: /Export/ }))
-    expect(screen.getByRole('menu').textContent).toContain('does not write to AOP-Wiki')
+    expect(screen.getByRole('menu').textContent).not.toMatch(/Exports are proposals/)
+    expect(screen.getByRole('menu').querySelector('[target]')).toBeNull()
+  })
+
+  it('puts View full report beside Export, in a new tab', () => {
+    render(<ExportMenu reportHref="/api/evaluation/e-1/report.html" items={items} />)
+    const link = screen.getByRole('link', { name: /View full report/ })
+    expect(link.getAttribute('href')).toBe('/api/evaluation/e-1/report.html')
+    expect(link.getAttribute('target')).toBe('_blank')
+  })
+})
+
+describe('standardExportItems', () => {
+  const std = standardExportItems({ base: '/api/ke-eval/k1', stem: 'KE-398-v2',
+    txtHref: '/api/ke-eval/k1/report?format=md', logHref: '/api/ke-eval/k1/session-log' })
+
+  it('lists PDF, text, session log and the bundle, each with a named file', () => {
+    expect(std.map((i) => i.id)).toEqual(['pdf', 'txt', 'log', 'zip'])
+    expect(std.map((i) => i.download)).toEqual(
+      ['KE-398-v2.pdf', 'KE-398-v2.txt', 'KE-398-v2-session-log.txt', 'KE-398-v2-bundle.zip'])
+    expect(std[0].href).toBe('/api/ke-eval/k1/report.pdf')
+    expect(std[3].href).toBe('/api/ke-eval/k1/export.zip')
+    expect(std[3].note).toBe('txt, PDF, log and README')
+  })
+
+  it('leaves the log out for an item that keeps none', () => {
+    const noLog = standardExportItems({ base: '/api/aop/a1', stem: 'AOP-42', txtHref: '/x' })
+    expect(noLog.map((i) => i.id)).toEqual(['pdf', 'txt', 'zip'])
   })
 })
 

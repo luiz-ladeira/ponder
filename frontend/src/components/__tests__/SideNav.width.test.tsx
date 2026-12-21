@@ -6,7 +6,7 @@ import SideNav, { DEFAULT_NAV_WIDTH, MAX_NAV_WIDTH, MIN_NAV_WIDTH } from '../Sid
 function mount(width = DEFAULT_NAV_WIDTH) {
   const onWidthChange = vi.fn()
   render(<SideNav sections={[]} activeSection="" onSection={() => undefined} toc={[]} onToc={() => undefined}
-    onNewKer={() => undefined} width={width} onWidthChange={onWidthChange} />)
+    width={width} onWidthChange={onWidthChange} />)
   return { onWidthChange, handle: screen.getByRole('separator', { name: 'Resize the workspace menu' }) }
 }
 

@@ -21,12 +21,12 @@
  */
 import { useState } from 'react'
 import { apiError } from '../../session'
-import { aopReportHref, aopWikiZipHref, assessAop } from '../../aop/api'
+import { aopReportHref, assessAop } from '../../aop/api'
 import {
   AOP_TOPICS, type AopEvaluationRecord, type AopTopicResult,
 } from '../../aop/types'
 import { ConfidencePill, KindTag, StatusPill } from './pills'
-import ExportMenu from '../ExportMenu'
+import ExportMenu, { standardExportItems } from '../ExportMenu'
 import {
   download, pathwayFilename, pathwayPng, pathwaySvg,
 } from '../pathwayExport'
@@ -119,28 +119,14 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
           >{recomputing ? 'Re-deriving…' : '↻ Recompute AOP'}</button>
           <ExportMenu
             disabledReason={canExport ? undefined : 'Exporting needs export rights in this project.'}
+            reportHref={`/api/aop/${encodeURIComponent(record.id)}/report.html`}
             items={[
-              {
-                id: 'report-md',
-                href: aopReportHref(record.id, 'md'),
-                download: `AOP-${record.aop_id}-v${record.version}-report.md`,
-                title: 'AOP report (Markdown)',
-                note: 'Every block above in reading order, with its kind, Handbook section and provenance.',
-              },
-              {
-                id: 'report-html',
-                href: aopReportHref(record.id, 'html'),
-                blank: true,
-                title: 'AOP report (HTML, print to PDF)',
-                note: 'The same content laid out for reading and printing. The printed footer carries the snapshot checksum.',
-              },
-              {
-                id: 'proposal-zip',
-                href: aopWikiZipHref(record.id),
-                download: `ponder-aop-${record.aop_id}-v${record.version}-proposal.zip`,
-                title: 'Submission proposal (.zip)',
-                note: 'The page, the AOP-Wiki XML, origins.csv, PROVENANCE.txt and a README with the submission steps.',
-              },
+              ...standardExportItems({
+                base: `/api/aop/${encodeURIComponent(record.id)}`,
+                stem: `AOP-${record.aop_id}-v${record.version}`,
+                txtHref: aopReportHref(record.id, 'md'),
+                logHref: `/api/aop/${encodeURIComponent(record.id)}/session-log`,
+              }),
               {
                 id: 'pathway-svg',
                 title: 'Pathway diagram (.svg)',

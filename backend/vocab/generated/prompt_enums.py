@@ -19,7 +19,7 @@ PROMPT_ENUMS = {
     "observation_polarity": "\"supports\" | \"null\" | \"contradicts\"",
     "method_relevance": "\"direct\" | \"indirect\" | \"unrated\"",
     "catalogue_status": "\"proposed\" | \"confirmed\" | \"rejected\"",
-    "m2a_study_type": "\"in vitro\" | \"in vivo\" | \"in chemico\" | \"in silico\" | \"human\" | \"ecological\" | \"other/unclear\"",
+    "m2a_study_type": "\"in vitro\" | \"in vivo\" | \"in chemico\" | \"in silico\" | \"ex vivo\" | \"human\" | \"human observational\" | \"clinical\" | \"ecological\" | \"other/unclear\"",
     "prov_activity": "\"extraction\" | \"seed\" | \"curation\" | \"import\" | \"edit\"",
     "record_type": "\"PRI\" | \"SYS\" | \"MAN\" | \"NAR\" | \"GDL\" | \"OTH\"",
     "paper_system": "\"HUM\" | \"ANI\" | \"EXV\" | \"VIT\" | \"CHM\" | \"SIL\" | \"FLD\" | \"UNC\"",

@@ -35,7 +35,7 @@ vi.mock('../../explorer/engine', () => ({
 vi.mock('../PlatformStatus', () => ({ default: () => <span>platform</span> }))
 vi.mock('../AccountMenu', () => ({ default: () => <span>account-menu</span> }))
 vi.mock('../aop/AopWorkspace', () => ({ default: ({ params }: { params: string[] }) => <div>aop-{params[0]}</div> }))
-vi.mock('../KeTab', () => ({ default: () => null, KePage: ({ keId }: { keId: string }) => <div>ke-page-{keId}</div> }))
+vi.mock('../KeTab', () => ({ default: () => null, KE_SECTIONS: [], KePage: ({ keId }: { keId: string }) => <div>ke-page-{keId}</div> }))
 
 import App from '../../App'
 

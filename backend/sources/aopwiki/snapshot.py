@@ -423,6 +423,7 @@ class AopWikiSnapshot:
                 "title": _text(aop, "title") or "",
                 "url": f"https://aopwiki.org/aops/{aop_num or aop.get('id') or ''}",
                 "role": role,
+                "status": _text(aop.find("a:status", _NS), "oecd-status") or "",
             })
         rows.sort(key=lambda r: (not str(r["aop_id"]).isdigit(),
                                  int(r["aop_id"]) if str(r["aop_id"]).isdigit() else 0))

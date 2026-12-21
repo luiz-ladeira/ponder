@@ -39,6 +39,7 @@ from backend.catalogue import units
 from backend.catalogue import user_methods
 from backend.catalogue import visibility as vis
 from backend.run_usage import metered_run
+from backend.vocab.terms import notations
 
 #: The authority floor every read route applies unless the caller asks for a
 #: weaker one AND is allowed to.
@@ -395,20 +396,24 @@ def make_catalogue_router(get_store: Callable[[], object],
 
     @router.get("/methods")
     def list_methods(request: Request, authority_floor: str = DEFAULT_FLOOR,
-                     limit: int = 100, offset: int = 0):
+                     limit: int = 100, offset: int = 0, study_type: str = ""):
         conn = _conn()
         if limit > 500:
             raise HTTPException(400, "limit is capped at 500 rows per page.")
+        if study_type and study_type not in notations("m2a_study_type"):
+            raise HTTPException(400, "study_type must be one of: "
+                                + ", ".join(notations("m2a_study_type")))
         visible = list(_visible_kes(conn, request))
         viewer = _viewer(request, get_store())
         seen, seen_params = vis.clause(viewer)
         marks = ",".join("?" for _ in visible)
         in_scope = (f"m.id IN (SELECT method_id FROM method_ke_link WHERE ke_id IN ({marks})) OR "
                     if visible else "")
+        by_type = "AND m.study_type = ? " if study_type else ""
         ids = conn.execute(
             f"SELECT m.id FROM catalogue_method m WHERE ({in_scope}m.origin = 'user_entered') "
-            f"AND {seen} ORDER BY m.public_id LIMIT ? OFFSET ?",
-            [*visible, *seen_params, limit, offset]).fetchall()
+            f"AND {seen} {by_type}ORDER BY m.public_id LIMIT ? OFFSET ?",
+            [*visible, *seen_params, *([study_type] if study_type else []), limit, offset]).fetchall()
         rows = [m.read_method(conn, i[0]) for i in ids]
         # An extracted row is listed for a key event in the caller's own projects (D1 C,
         # narrowed 2026-12-17), so the stored quote is theirs to read. A user-entered

@@ -62,8 +62,8 @@ export type CatalogueStatus = "proposed" | "confirmed" | "rejected";
 export const CatalogueStatusValues: readonly CatalogueStatus[] = ["proposed", "confirmed", "rejected"] as const;
 
 // Methods2AOP study type — source: Methods2AOP, doi:10.5281/zenodo.18400991
-export type Methods2AopStudyType = "in vitro" | "in vivo" | "in chemico" | "in silico" | "human" | "ecological" | "other/unclear";
-export const Methods2AopStudyTypeValues: readonly Methods2AopStudyType[] = ["in vitro", "in vivo", "in chemico", "in silico", "human", "ecological", "other/unclear"] as const;
+export type Methods2AopStudyType = "in vitro" | "in vivo" | "in chemico" | "in silico" | "ex vivo" | "human" | "human observational" | "clinical" | "ecological" | "other/unclear";
+export const Methods2AopStudyTypeValues: readonly Methods2AopStudyType[] = ["in vitro", "in vivo", "in chemico", "in silico", "ex vivo", "human", "human observational", "clinical", "ecological", "other/unclear"] as const;
 
 // Catalogue provenance activity — source: Ponder, this module
 export type CatalogueActivity = "extraction" | "seed" | "curation" | "import" | "edit";

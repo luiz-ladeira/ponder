@@ -205,6 +205,40 @@ def test_a_curator_may_read_the_reports_too(app_and_client):
         assert c.get(path, headers=tok[acc.CURATOR]).status_code != 403, path
 
 
+NEW_EXPORT_ROUTES = [
+    ("GET", "/evaluation/{eval_id}/report.pdf"),
+    ("GET", "/evaluation/{eval_id}/export.zip"),
+    ("GET", "/ke-eval/{eval_id}/report.html"),
+    ("GET", "/ke-eval/{eval_id}/report.pdf"),
+    ("GET", "/ke-eval/{eval_id}/export.zip"),
+    ("GET", "/aop/{aop_eval_id}/report.html"),
+    ("GET", "/aop/{aop_eval_id}/report.pdf"),
+    ("GET", "/aop/{aop_eval_id}/export.zip"),
+]
+
+
+def test_the_workspace_export_routes_need_the_export_right(app_and_client):
+    """Report, PDF and ZIP carry the whole report, so they sit with the other
+    export routes, and the retired submission-proposal routes are gone."""
+    app, _ = app_and_client
+    served = set(iter_api_routes(app))
+    for route in NEW_EXPORT_ROUTES:
+        assert route in served, route
+        assert policy_for(*route) == "export", route
+    assert ("GET", "/evaluation/{eval_id}/report.html") in served
+    for gone in ("/evaluation/{eval_id}/aopwiki.html", "/evaluation/{eval_id}/aopwiki.zip",
+                 "/ke-eval/{eval_id}/proposal.zip", "/aop/{aop_eval_id}/aopwiki.zip"):
+        assert ("GET", gone) not in served, gone
+
+
+def test_a_read_only_user_may_download_the_workspace_zip_and_a_stranger_may_not(app_and_client):
+    app, c = app_and_client
+    _, tok = _seed(app, c)
+    for path in ("/evaluation/e1/export.zip", "/evaluation/e1/report.pdf"):
+        assert c.get(path, headers=tok[acc.READ_ONLY]).status_code in (200, 501), path
+        assert c.get(path, headers=tok["outsider"]).status_code == 404, path
+
+
 def test_a_read_only_user_may_look_and_export_but_not_touch(app_and_client):
     app, c = app_and_client
     _, tok = _seed(app, c)

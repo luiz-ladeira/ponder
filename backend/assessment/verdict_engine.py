@@ -69,6 +69,7 @@ from backend.models import (
     TopicResult,
 )
 from . import prompts
+from .citations import short_citation
 
 log = logging.getLogger(__name__)
 
@@ -338,13 +339,7 @@ def build_evidence_context(record: EvaluationRecord) -> dict:
     meta_by_pmcid = {m["pmcid"]: m for m in (record.articles_metadata or [])}
 
     def _cite(pmcid: str) -> str:
-        m = meta_by_pmcid.get(pmcid, {})
-        authors = m.get("authors", [])
-        year = m.get("year", "n.d.")
-        if authors:
-            last = authors[0].split()[-1] if authors[0].split() else authors[0]
-            return f"{last} et al., {year}" if len(authors) > 1 else f"{last}, {year}"
-        return f"{pmcid}, {year}"
+        return short_citation(meta_by_pmcid.get(pmcid), pmcid)
 
     cite_map: dict[str, str] = {s.span.pmcid: _cite(s.span.pmcid) for s in admissible}
 

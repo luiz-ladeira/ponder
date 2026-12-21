@@ -1128,6 +1128,15 @@ class EvaluationRecord(BaseModel):
     # Per-topic Europe PMC queries actually issued (design §2). Absent on legacy rows.
     topic_queries: dict[str, str] = Field(default_factory=dict)
     rating_overrides: list[RatingOverride] = Field(default_factory=list)
+    #: Reviewer-added evidence collection, kept as plain rows so the strategy
+    #: narrative can be derived on every read. ``added_references`` are
+    #: {type, value, added_by, added_at}; ``complementary_searches`` are the
+    #: searches a reviewer ran in addition to Ponder's; ``reviewer_references``
+    #: are the outcome of reading both at the last reassessment (citation, PMCID
+    #: and whether open full text or only metadata was available).
+    added_references: list[dict] = Field(default_factory=list)
+    complementary_searches: list[dict] = Field(default_factory=list)
+    reviewer_references: list[dict] = Field(default_factory=list)
     ratings_stale: bool = False
     #: What the last reassessment read from the team's annotations: counts and
     #: ids of notes, term annotations and overrides, never their text. ``None``

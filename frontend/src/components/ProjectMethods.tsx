@@ -8,6 +8,7 @@
  * reject); a member with full access can propose methods from an assessment's
  * papers. The export cuts quotes to each paper's licence.
  */
+import { studyTypeLabel } from './studyTypes'
 import axios from 'axios'
 import { useCallback, useEffect, useState } from 'react'
 import { apiError } from '../session'
@@ -84,6 +85,7 @@ export default function ProjectMethods({ projectId, onOpenMethod }: {
                                      cursor: 'pointer', fontSize: 13 }}>{m.title}</button>
                   ) : m.title}
                   {' '}<code style={{ fontSize: 12 }}>{m.public_id}</code>{' '}
+                  {m.study_type && <span style={{ color: MUTED }}>{studyTypeLabel(m.study_type)} </span>}
                   <AuthorityBadge authority={m.authority} />{' '}<OriginBadges method={m} />
                   {m.attribution && <AttributionLines attribution={m.attribution} />}
                 </li>

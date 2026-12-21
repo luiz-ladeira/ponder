@@ -20,11 +20,9 @@ import pytest
 from lxml import etree
 
 from backend.synthesis.aop_page import (
-    build_aop_page_bundle, build_aop_page_html, build_aop_xml, render_aop_report,
+    build_aop_page_html, build_aop_xml, render_aop_report,
 )
-from backend.synthesis.aopwiki_page import (
-    build_aopwiki_page_bundle, build_aopwiki_page_html,
-)
+from backend.synthesis.aopwiki_page import build_aopwiki_page_html
 from backend.synthesis.report import render_report
 from backend.synthesis.source_labels import (
     LABEL_CLASS, MIXED_BLOCK_NOTE, STRUCTURE_NOTE, block_label, label_attrs, label_text,
@@ -34,24 +32,18 @@ from tests.unit.conftest import FIXTURE_RELEASE
 
 
 def _ker_renderers(record) -> dict[str, str]:
-    bundle = build_aopwiki_page_bundle(record)
     return {
         "markdown report": render_report(record),
         "HTML KER page": build_aopwiki_page_html(record),
-        "KER ZIP bundle": bundle["AOP-Wiki.htm"],
         "KER XML": etree.tostring(build_ker_xml(record), encoding="unicode"),
     }
 
 
 def _aop_renderers(record) -> dict[str, str]:
-    bundle = build_aop_page_bundle(record)
     return {
         "HTML AOP page": build_aop_page_html(record),
         "markdown AOP report": render_aop_report(record),
         "AOP XML": etree.tostring(build_aop_xml(record), encoding="unicode"),
-        "AOP ZIP bundle": bundle["AOP-Wiki.htm"],
-        "AOP ZIP report": bundle[f"aop_{record.aop_id}_v{record.version}_report.md"],
-        "AOP ZIP xml": bundle[f"aop_{record.aop_id}_v{record.version}.xml"],
     }
 
 

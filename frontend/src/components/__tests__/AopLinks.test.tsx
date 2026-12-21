@@ -43,8 +43,8 @@ describe('AOP links', () => {
   })
 
   it('the KE workspace shows its AOPs as links', async () => {
-    const { container } = render(<KePage keId="1700" onBack={() => undefined} />)
+    const { container } = render(<KePage keId="1700" />)
     expect((await screen.findByRole('link', { name: 'AOP 42' })).getAttribute('href')).toBe('#/aop/mine')
-    expect(container.textContent).toContain('AOP 42, AOP 99, KER 5')
+    expect(container.textContent).toContain('AOP 42, AOP 99')
   })
 })

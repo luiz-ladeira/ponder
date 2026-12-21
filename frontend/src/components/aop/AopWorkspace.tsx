@@ -24,7 +24,7 @@ import AopEntry from './AopEntry'
 import AopPathway from './AopPathway'
 import AopAssessment from './AopAssessment'
 import AopRail, { type AopScreen } from './AopRail'
-import ItemControls from '../ItemControls'
+import ItemProjectsModal from '../ItemProjectsModal'
 
 const SCREENS: AopScreen[] = ['overview', 'pathway', 'assessment']
 
@@ -52,6 +52,7 @@ export default function AopWorkspace({ params, rights, may, onLeave, leaveLabel,
   const [kerSection, setKerSection] = useState<Section>('tailored')
   const [jobId, setJobId] = useState<string | null>(null)
   const [showGraph, setShowGraph] = useState(false)
+  const [editing, setEditing] = useState(false)
 
   const canAssess = may('assess')
   const canExport = may('export')
@@ -132,7 +133,15 @@ export default function AopWorkspace({ params, rights, may, onLeave, leaveLabel,
         onLeave={onLeave}
         leaveLabel={leaveLabel}
         onNewAop={newAop}
+        onEdit={record ? () => setEditing(true) : undefined}
       />
+      {editing && record && (
+        <ItemProjectsModal kind="aop_eval" itemId={record.id || aopEvalId!}
+          title={`AOP ${record.aop_id} \u00B7 version ${record.version}`}
+          subtitle={record.short_name || record.title}
+          onClose={() => setEditing(false)} onChanged={() => setEditing(false)}
+          onDeleted={() => { setEditing(false); navigate('console', ['aop']) }} />
+      )}
 
       <div style={{
         flex: 1, minWidth: 0, height: '100%', overflow: 'hidden', background: 'white',
@@ -160,9 +169,6 @@ export default function AopWorkspace({ params, rights, may, onLeave, leaveLabel,
             </>
           )}
         </nav>
-        {record && aopEvalId && (
-          <ItemControls kind="aop_eval" id={record.id || aopEvalId} onDeleted={newAop} />
-        )}
 
         {loadError && record && (
           <div role="alert" style={{
@@ -299,6 +305,11 @@ function AopOverview({ record }: { record: AopEvaluationRecord }) {
       {record.background && (
         <Block label="Background" text={record.background} />
       )}
+      <Block label="Development strategy" text={record.development_strategy} />
+      <Block label="Point of contact" text={record.point_of_contact} />
+      <Block label="Contributors" text={record.contributors} />
+      <Block label="Coaches" text={record.coaches} />
+      <Block label="References" text={record.references} />
       {/* Through the one link helper, and not inlined: a user-authored AOP has
           no /aops/{id} page, and the header was pointing at one. */}
       <div style={{
@@ -316,11 +327,17 @@ function AopOverview({ record }: { record: AopEvaluationRecord }) {
   )
 }
 
-function Block({ label, text }: { label: string; text: string }) {
+/** One field of the AOP page; an empty one says "Not completed" rather than vanishing. */
+function Block({ label, text }: { label: string; text?: string | string[] | null }) {
+  const lines = (Array.isArray(text) ? text : [text ?? '']).map((t) => t.trim()).filter(Boolean)
   return (
     <div style={{ marginBottom: 14 }}>
       <div style={{ fontSize: 11, color: '#6b7178', fontWeight: 600, marginBottom: 2 }}>{label}</div>
-      <p style={{ fontSize: 12.5, color: '#2b3136', lineHeight: 1.75, margin: 0 }}>{text}</p>
+      {lines.length === 0 ? (
+        <p style={{ fontSize: 12.5, color: '#6b7178', margin: 0 }}>Not completed</p>
+      ) : lines.map((t) => (
+        <p key={t} style={{ fontSize: 12.5, color: '#2b3136', lineHeight: 1.75, margin: 0 }}>{t}</p>
+      ))}
     </div>
   )
 }

@@ -6,6 +6,7 @@
  * re-assess button missing should be able to see why in one glance instead of
  * concluding the app is broken.
  */
+import SignOutButton from './SignOutButton'
 import axios from 'axios'
 import { useId, useState } from 'react'
 import { apiError, type SessionState } from '../session'
@@ -181,10 +182,8 @@ export default function AccountMenu({ session, onAdmin }: {
             )}
 
             <div style={{ borderTop: '1px solid #f6f7f4', margin: '11px 0 9px' }} />
-            <button style={{ ...smallBtn, color: '#8d3621', borderColor: '#f3cdbd' }}
-                    onClick={() => { setOpen(false); void session.signOut() }}>
-              Sign out
-            </button>
+            <SignOutButton signOut={session.signOut}
+              style={{ ...smallBtn, color: '#8d3621', borderColor: '#f3cdbd' }} />
           </div>
         </>
       )}

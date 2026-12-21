@@ -36,7 +36,7 @@ describe('P-14 progress announcements', () => {
 
   it('has a polite status region that names each step transition', async () => {
     await mount()
-    const region = screen.getByTestId('job-live-region')
+    const region = screen.getByTestId('progress-live-region')
     expect(region.getAttribute('role')).toBe('status')
     expect(region.getAttribute('aria-live')).toBe('polite')
     send('[STEP] query running')
@@ -49,7 +49,7 @@ describe('P-14 progress announcements', () => {
     await mount()
     send('[STEP] search running')
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
-    expect(screen.getByTestId('job-live-region').textContent)
+    expect(screen.getByTestId('progress-live-region').textContent)
       .toMatch(/Still running — step 3 of 5, Search PMC\. 2 minutes elapsed\./)
   })
 

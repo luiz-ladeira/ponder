@@ -211,6 +211,12 @@ export interface AopEvaluationRecord {
   background?: string | null
   status?: AopStatus | null
   oecd_project?: string | null
+  /** AOP-Wiki's author fields. Absent until the server sends them; the workspace then says "Not completed". */
+  point_of_contact?: string | null
+  contributors?: string[] | string | null
+  coaches?: string[] | string | null
+  development_strategy?: string | null
+  references?: string[] | string | null
   /** 'user' for an AOP built here; its `aop_id` then begins `user:`. */
   origin?: EntityOrigin
   key_events: AopKeyEvent[]
@@ -266,6 +272,9 @@ export interface AopTopicMeta {
 export const AOP_TOPICS: AopTopicMeta[] = [
   { key: 'aop_overview', label: 'AOP overview',
     kind: 'STRUCTURAL', rated: false, handbook_section: '' },
+  // Stressors sit with the summary, as on the AOP-Wiki page.
+  { key: 'aop_stressors', label: 'Stressors',
+    kind: 'STRUCTURAL', rated: false, handbook_section: '' },
   { key: 'aop_overall_description', label: 'Overall description',
     kind: 'SYNTHESIS', rated: false, handbook_section: '4' },
   { key: 'aop_domain_of_applicability', label: 'Domain of applicability',
@@ -280,8 +289,6 @@ export const AOP_TOPICS: AopTopicMeta[] = [
     kind: 'SYNTHESIS', rated: false, handbook_section: '4E' },
   { key: 'potential_applications', label: 'Potential applications',
     kind: 'PROSE', rated: false, handbook_section: '4F' },
-  { key: 'aop_stressors', label: 'Stressors',
-    kind: 'STRUCTURAL', rated: false, handbook_section: '' },
 ]
 
 /** topic key -> registry entry, for rendering a result the backend sent. */

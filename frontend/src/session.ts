@@ -259,6 +259,15 @@ if (w && !w.__ponderExportLinks) {
 }
 
 /** The message a failed call should show, preferring the server's own words. */
+/** How many assessments the caller has queued or running; 0 when that cannot be read. */
+export async function runningJobCount(): Promise<number> {
+  try {
+    const r = await axios.get('/api/jobs', { timeout: 4000 })
+    return (r.data?.jobs ?? []).filter((j: { mine?: boolean, status: string }) =>
+      j.mine && (j.status === 'queued' || j.status === 'running')).length
+  } catch { return 0 }   // the check is a courtesy; sign-out must still work
+}
+
 export function apiError(e: unknown, fallback = 'Something went wrong.'): string {
   const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
   if (typeof detail === 'string' && detail.trim()) return detail
@@ -362,16 +371,8 @@ export function useSession(): SessionState {
     setActiveProject(id); setActiveId(id)
   }, [])
 
+  // The confirmation lives in SignOutButton, which asks runningJobCount first.
   const signOut = useCallback(async () => {
-    // Signing out ends the user's own running assessments, so ask first.
-    try {
-      const r = await axios.get('/api/jobs', { timeout: 4000 })
-      const running = (r.data?.jobs ?? []).filter((j: { mine?: boolean, status: string }) =>
-        j.mine && (j.status === 'queued' || j.status === 'running'))
-      if (running.length && !window.confirm(
-        `You have ${running.length === 1 ? 'an assessment' : running.length + ' assessments'} running. ` +
-        'Signing out will abort it. Sign out anyway?')) return
-    } catch { /* the check is a courtesy; sign-out must still work */ }
     try { await axios.post('/api/auth/logout') } catch { /* already gone */ }
     clearToken()
     settled.current = false

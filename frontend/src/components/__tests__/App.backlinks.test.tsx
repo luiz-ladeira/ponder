@@ -38,7 +38,6 @@ vi.mock('../../session', () => ({
 }))
 vi.mock('../PlatformStatus', () => ({ default: () => <span>platform</span> }))
 vi.mock('../AccountMenu', () => ({ default: () => <span>account</span> }))
-vi.mock('../ItemControls', () => ({ default: () => null }))
 vi.mock('../EvaluationPanel', async (orig) => ({
   ...(await orig<typeof import('../EvaluationPanel')>()),
   default: ({ evalId }: { evalId: string }) => <div>ker-workspace-{evalId}</div>,

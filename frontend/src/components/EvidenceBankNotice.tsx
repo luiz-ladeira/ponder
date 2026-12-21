@@ -22,7 +22,7 @@ export const EVIDENCE_BANK_NOTICE_TESTID = 'evidence-bank-notice'
 /** The sentences, exported so a test can assert the notice is this text and not a paraphrase. */
 export const EVIDENCE_BANK_NOTICE = {
   heading: 'What stays shared with either choice',
-  shared: 'Statements extracted and validated in this project are added to the Evidence bank. '
+  shared: 'Statements extracted and validated in this project are added to Evidence. '
     + 'Every approved user can read them.',
   consequence: 'The bank shows each statement with its verbatim quote and the identifier of '
     + 'its paper. A private project therefore still discloses which papers it read and which '

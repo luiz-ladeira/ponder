@@ -51,7 +51,9 @@ AOP_ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/aop/{aop_eval_id}/assessment"): "read",     # QL-1: member of a project holding it
     ("GET", "/aop/{aop_eval_id}"): "read",
     ("GET", "/aop/{aop_eval_id}/report"): "export",
-    ("GET", "/aop/{aop_eval_id}/aopwiki.zip"): "export",
+    ("GET", "/aop/{aop_eval_id}/report.html"): "export",
+    ("GET", "/aop/{aop_eval_id}/report.pdf"): "export",
+    ("GET", "/aop/{aop_eval_id}/export.zip"): "export",
     ("GET", "/aop/{aop_eval_id}/session-log"): "export",
 
     # ── project-scoped authoring ─────────────────────────────────────────

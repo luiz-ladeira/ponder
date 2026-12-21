@@ -270,7 +270,8 @@ def test_override_is_project_scoped_attributed_and_listed(world):
     assert "override" in acts["owner"]
     assert "override" not in acts["curator"] | acts["reader"]
     body = {"consideration_key": "overall", "rating": "Low",
-            "rationale": "r", "user_session": "mallory"}
+            "rationale": "r", "user_session": "mallory",
+            "references": [{"type": "pmid", "value": "123456"}]}
     assert c.post("/evaluation/EV-1/override", headers=world["outsider"],
                   json=body).status_code == 404
     assert c.post("/evaluation/EV-1/override", headers=world["curator"],
@@ -296,7 +297,8 @@ def test_the_reassessment_block_is_untrusted_capped_and_recorded_by_id(world):
     c.post(b + "/terms", headers=world["owner"],
            json={"ontology": "GO", "curie": "GO:0006915"})
     c.post("/evaluation/EV-1/override", headers=world["owner"],
-           json={"consideration_key": "overall", "rating": "Low", "rationale": "why"})
+           json={"consideration_key": "overall", "rating": "Low", "rationale": "why",
+                 "references": [{"type": "pmid", "value": "123456"}]})
     rec = world["store"].get_evaluation("EV-1")
     block, considered = actx.build(world["store"].conn, rec, [world["pid"]])
 

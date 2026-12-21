@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import { openStream, apiError } from '../session'
 import styles from '../app.module.css'
+import OperationProgress, { useJobProgress } from './OperationProgress'
 
 // The ladder is driven by `[STEP] <key> <running|done>` events the backend emits
 // at each transition (app.py `_run_evaluation_job.step`). It used to be inferred by
@@ -38,9 +39,8 @@ export function isAuthFailure(message: string): boolean {
 }
 
 // The steps that do work; 'done' is the terminal marker, not a stage, so it is
-// not counted in "step N of M". No time estimate is ever announced: the
-// stages vary from seconds to many minutes with the number of papers, and a
-// guess would be a claim the code cannot back.
+// not counted in "step N of M". Percent and remaining time come from the server
+// only (see useJobProgress); the page never works one out for itself.
 const WORK_STEPS = STEPS.filter((s) => s.key !== 'done')
 const HEARTBEAT_MS = 60_000
 const NO_RETRY = 'This run was reopened, or the page was reloaded, so its settings are not known. Start it again with New KER assessment.'
@@ -77,6 +77,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
   const [announcement, setAnnouncement] = useState('Assessment started.')
   const currentStepRef = useRef<string | null>(null)
   const startedAtRef = useRef(Date.now())
+  const serverProgress = useJobProgress(jobId, !done)
 
   // The step the run was on when it failed, so the ladder shows WHERE it broke
   // instead of freezing mid-spinner.
@@ -288,46 +289,17 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
 
   return (
     <div style={{ padding: '2rem', maxWidth: 680, margin: '0 auto' }}>
-      {/* The one live region for the run. Failures are not announced here:
-          the failure card below is role="alert" and carries the server's text. */}
-      <div role="status" aria-live="polite" data-testid="job-live-region"
-        style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>
-        {error ? '' : announcement}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: 12 }}>
-          {!done && <span className={styles.spinner} style={{ width: 22, height: 22, borderWidth: 2 }} />}
-          {done && !error && !cancelled && <span style={{ color: '#3f464c', fontSize: 20 }}>✓</span>}
-          {done && cancelled && <span style={{ color: '#d7d9d3', fontSize: 20 }}>⛔</span>}
-          {error && <span style={{ color: '#8d3621', fontSize: 20 }}>✗</span>}
-          <span className={!done ? styles.pulse : undefined}>
-            {cancelled ? 'Assessment cancelled' : done && !error ? 'Assessment complete' : error ? 'Assessment failed' : 'Assessment in progress…'}
-          </span>
-        </h2>
-        {/* The title sits on the wrapper: a disabled button receives no pointer
-            events, so its own tooltip would never appear. */}
-        {!done && (
-          <span
-            title={cancelling ? 'Stopping — the stage in flight finishes, no new call starts' : 'Stop this assessment run'}
-            style={{ display: 'inline-flex' }}
-          >
-          <button
-            onClick={handleCancel}
-            disabled={cancelling}
-            style={{
-              padding: '6px 14px', fontSize: 12, borderRadius: 6,
-              background: cancelling ? '#3b4147' : '#7d3122',
-              color: cancelling ? '#a7adb3' : '#e8b89a',
-              border: '1px solid #8d3621', cursor: cancelling ? 'not-allowed' : 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {cancelling ? 'Cancelling…' : '⛔ Kill session'}
-          </button>
-          </span>
-        )}
-      </div>
-
+      {/* Failures are not announced by the panel: the failure card below is
+          role="alert" and carries the server's text. */}
+      <OperationProgress
+        label={cancelled ? 'Assessment cancelled' : done && !error ? 'Assessment complete' : error ? 'Assessment failed' : 'Assessment in progress…'}
+        outcome={cancelled ? 'cancelled' : error ? 'failed' : done ? 'done' : 'running'}
+        stage={serverProgress.stage || STEPS.find((s) => stepStatus[s.key] === 'active')?.label || ''}
+        percent={serverProgress.percent}
+        etaSeconds={serverProgress.etaSeconds}
+        startedAt={startedAtRef.current}
+        onCancel={handleCancel} cancelling={cancelling}
+        announcement={error ? '' : announcement}>
       {/* Step tracker */}
       <div style={{ display: 'flex', gap: 0, marginBottom: 20, background: '#2b3136', borderRadius: 8, overflow: 'hidden' }}>
         {STEPS.map((step, i) => (
@@ -343,6 +315,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
           </div>
         ))}
       </div>
+      </OperationProgress>
 
       {cancelError && (
         <div role="alert" style={{ marginBottom: 12, padding: '8px 12px', background: '#f3d0c3', border: '1px solid #e8b89a', borderRadius: 8, color: '#8d3621', fontSize: 12.5 }}>

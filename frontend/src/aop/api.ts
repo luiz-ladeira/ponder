@@ -210,9 +210,6 @@ export async function putLevels(
 export const aopReportHref = (aopEvalId: string, format: 'md' | 'html') =>
   `/api/aop/${encodeURIComponent(aopEvalId)}/report?format=${format}`
 
-export const aopWikiZipHref = (aopEvalId: string) =>
-  `/api/aop/${encodeURIComponent(aopEvalId)}/aopwiki.zip`
-
 /* ───────────────────────── authoring an AOP ───────────────────────────────
  *
  * The second way into the workspace. `POST /aop/author` creates the record —

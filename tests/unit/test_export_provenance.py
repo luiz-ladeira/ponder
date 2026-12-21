@@ -33,13 +33,11 @@ from backend.models.evaluation import (
 )
 from backend.models.xsd_types import ConfidenceLevel
 from backend.synthesis.aop_page import (
-    build_aop_page_bundle,
     build_aop_page_html,
-    build_aop_page_zip,
     build_aop_xml,
     render_aop_report,
 )
-from backend.synthesis.aopwiki_page import build_aopwiki_page_bundle, build_aopwiki_page_html
+from backend.synthesis.aopwiki_page import build_aopwiki_page_html
 from backend.synthesis.export_bundle import (
     PROVENANCE_FIELDS,
     build_prov_jsonld,
@@ -122,62 +120,6 @@ def test_the_aop_surfaces_carry_the_provenance_block_too(aop_record, surface):
         assert label in text, f"{label} missing from the AOP {surface}"
 
 
-def test_the_aop_zip_contains_provenance_and_readme(aop_record):
-    data = build_aop_page_zip(aop_record)
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        names = set(z.namelist())
-        assert "PROVENANCE.txt" in names
-        assert "README.md" in names
-        assert "origins.csv" in names
-        assert "prov.jsonld" in names
-        body = z.read("PROVENANCE.txt").decode()
-    assert "does not write to AOP-Wiki" in body
-
-
-def test_the_ker_zip_contains_provenance_and_readme(ker_record):
-    bundle = build_aopwiki_page_bundle(ker_record)
-    for name in ("PROVENANCE.txt", "README.md", "origins.csv", "prov.jsonld"):
-        assert name in bundle, name
-
-
-# ── NA-22: the README, and what the README promises is in the ZIP ────────────
-
-@pytest.mark.parametrize("which", ["aop", "ker"])
-def test_the_readme_lists_files_that_are_actually_in_the_bundle(
-        aop_record, ker_record, which):
-    bundle = (build_aop_page_bundle(aop_record) if which == "aop"
-              else build_aopwiki_page_bundle(ker_record))
-    readme = bundle["README.md"]
-    for path in bundle:
-        assert f"`{path}`" in readme, f"{path} is in the bundle but not in the README"
-
-
-@pytest.mark.parametrize("which", ["aop", "ker"])
-def test_the_readme_says_what_the_export_is_not(aop_record, ker_record, which):
-    bundle = (build_aop_page_bundle(aop_record) if which == "aop"
-              else build_aopwiki_page_bundle(ker_record))
-    readme = bundle["README.md"]
-    assert "not a submission" in readme
-    assert "not an AOP-Wiki page" in readme
-    assert "aopwiki.org" in readme
-    for field in ("`authors`", "`point-of-contact`", "`wiki-license`"):
-        assert field in readme
-
-
-def test_origins_csv_has_one_header_and_one_row_per_field(aop_record):
-    import csv
-
-    bundle = build_aop_page_bundle(aop_record)
-    rows = list(csv.reader(io.StringIO(bundle["origins.csv"])))
-    assert rows[0] == ["field", "origin", "detail", "aop_wiki_release", "retrieved_at"]
-    assert len(rows) > 10
-    from backend.synthesis.aopwiki_xml import document_origins
-    xml = etree.fromstring(bundle[
-        f"aop_{aop_record.aop_id}_v{aop_record.version}.xml"].encode())
-    in_xml = set(document_origins(xml))
-    assert {r[0] for r in rows[1:]} == in_xml
-
-
 def test_the_ker_xml_is_framed_as_a_proposal_with_an_origin_map(ker_record):
     root = build_ker_xml(ker_record)
     block = root.find(".//ponder-export")
@@ -195,15 +137,14 @@ def test_the_prov_graph_has_no_dangling_reference(ker_record):
 
 def test_every_artefact_is_derived_from_the_snapshot_and_generated_by_the_run(
         aop_record):
-    bundle = build_aop_page_bundle(aop_record)
-    doc = json.loads(bundle["prov.jsonld"])
+    doc = build_prov_jsonld(aop_record, artefacts={"report.txt": "text"})
     nodes = {n["@id"]: n for n in doc["@graph"]}
     activities = [n for n in doc["@graph"] if "prov:Activity" in _types(n)]
     assert len(activities) == 1
     assert activities[0]["@id"] == run_fingerprint_id(aop_record)
     artefacts = [n for n in doc["@graph"]
-                 if n.get("title") in bundle and n.get("wasGeneratedBy")]
-    assert artefacts, "no bundle file appears in the graph"
+                 if n.get("title") == "report.txt" and n.get("wasGeneratedBy")]
+    assert artefacts, "the artefact does not appear in the graph"
     for node in artefacts:
         assert node["wasGeneratedBy"] == activities[0]["@id"]
         assert node["wasDerivedFrom"] in nodes

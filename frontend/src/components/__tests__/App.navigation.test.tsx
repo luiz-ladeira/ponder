@@ -52,7 +52,6 @@ vi.mock('../EvaluationPanel', async (orig) => ({
   ...(await orig<typeof import('../EvaluationPanel')>()),
   default: ({ evalId }: { evalId: string }) => <div>ker-workspace-{evalId}</div>,
 }))
-vi.mock('../ItemControls', () => ({ default: () => null }))
 
 import App from '../../App'
 

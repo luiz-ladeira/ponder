@@ -1,18 +1,14 @@
-"""AOP-Wiki KER page export tests (faithful markup + offline ZIP bundle)."""
+"""AOP-Wiki KER page export tests (faithful markup, section order, appendix links)."""
 
 from __future__ import annotations
 
-import io
 import uuid
-import zipfile
 
 from backend.models import (
     EvaluationRecord, KERStructure, KeyEventStructure, KERDetailLevel,
     TopicResult, GroundedStatement, PassageSpan, StatementStatus, ConfidenceLevel,
 )
-from backend.synthesis.aopwiki_page import (
-    build_aopwiki_page_html, build_aopwiki_page_bundle, build_aopwiki_page_zip,
-)
+from backend.synthesis.aopwiki_page import build_aopwiki_page_html
 
 
 def _ke(i, t, wid):
@@ -115,38 +111,46 @@ def test_aopwiki_page_renders_badges_and_tables():
     assert "Smith J (2019)" in html                           # APA reference
 
 
-#: NA-22 and NA-13 added four files to every bundle, and renamed the page to
-#: ``proposal.htm`` while keeping ``AOP-Wiki.htm`` as an alias for one release.
-BUNDLE_CONTENTS = {
-    "proposal.htm", "AOP-Wiki.htm",
-    "AOP-Wiki_files/bootstrap.min.css", "AOP-Wiki_files/application.css",
-    "AOP-Wiki_files/logo.png",
-    "README.md", "PROVENANCE.txt", "origins.csv", "prov.jsonld",
-}
+def test_the_page_follows_the_aopwiki_order_and_ponder_material_comes_last():
+    html = build_aopwiki_page_html(_record())
+    order = ["rel_title", "rel_key_events", "rel_overview", "aops_referencing",
+             "taxon_terms", "how_does_rel_work", "evidence_collection_strategy",
+             "evidence", "bio_plausibility", "link_support", "uncertainties",
+             "modulating_factors", "understand_link", "response_relationship",
+             "time_scale", "known_loops", "tax_evidence", "references",
+             "about_ponder", "woe_eval", "about_produced"]
+    at = [html.index(f'id="{hid}"') for hid in order]
+    assert at == sorted(at), dict(zip(order, at))
+    # Nothing of Ponder's own sits above the title.
+    assert html.index('id="rel_title"') < html.index('class="ponder-note')
+    assert "Submission proposal" not in html
+    assert "proposal for a human to submit" not in html
 
 
-def test_aopwiki_bundle_has_html_and_css_assets():
-    bundle = build_aopwiki_page_bundle(_record())
-    xml = {n for n in bundle if n.endswith(".xml")}
-    assert len(xml) == 1
-    assert set(bundle) == BUNDLE_CONTENTS | xml
-    htm = bundle["AOP-Wiki.htm"]
-    assert './AOP-Wiki_files/bootstrap.min.css' in htm   # links the local assets
-    assert './AOP-Wiki_files/application.css' in htm
-    assert './AOP-Wiki_files/logo.png' in htm
-    assert len(bundle["AOP-Wiki_files/bootstrap.min.css"]) > 1000
-    assert ".section-h2" in bundle["AOP-Wiki_files/application.css"]
-    assert bundle["AOP-Wiki_files/logo.png"][:8] == b"\x89PNG\r\n\x1a\n"
+def test_woe_sections_show_a_summary_and_link_to_the_appendix():
+    html = build_aopwiki_page_html(_record())
+    body = html.split('id="evidence"')[1].split('id="about_ponder"')[0]
+    assert "badge-success" in body                          # the rating stays on the page
+    for anchor in ("woe_bio_plausibility", "woe_empirical", "woe_quantitative"):
+        assert f'href="#{anchor}"' in html
+        assert f'id="{anchor}"' in html
+    # The full narrative and the concordance table live in the appendix only.
+    appendix = html.split('id="woe_eval"')[1]
+    assert ">Rat<" in appendix
+    assert ">Rat<" not in body
 
 
-def test_aopwiki_zip_is_valid_and_complete():
-    data = build_aopwiki_page_zip(_record())
-    z = zipfile.ZipFile(io.BytesIO(data))
-    names = set(z.namelist())
-    assert names == BUNDLE_CONTENTS | {n for n in names if n.endswith(".xml")}
-    assert "README.md" in names          # NA-22: every ZIP carries it
-    assert "PROVENANCE.txt" in names     # NA-13
-    assert z.testzip() is None
+def test_markdown_report_orders_the_sections_like_the_page():
+    from backend.synthesis.report import render_report
+    md = render_report(_record())
+    order = ["## Key events of this relationship", "### KER Description",
+             "### Biological Plausibility", "### Domain of Applicability", "## References",
+             "## About this Ponder draft", "### Ponder WoE evaluation", "### Provenance",
+             "### How this report was produced", "### Methodology note"]
+    at = [md.index(h) for h in order]
+    assert at == sorted(at), dict(zip(order, at))
+    assert "Submission proposal" not in md
+    assert "(#ponder-woe-evaluation)" in md
 
 
 # ── R-08: the run configuration reaches BOTH exported renderers ─────────────

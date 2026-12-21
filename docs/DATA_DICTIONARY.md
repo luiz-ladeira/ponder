@@ -94,7 +94,7 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `curated_by` | VARCHAR | the user id that decided |
 | `curated_at` | TIMESTAMP WITH TIME ZONE | When a curator decided the row's share state. |
 | `curation_note` | VARCHAR | What the curator wrote when deciding. |
-| `study_type` | VARCHAR | Methods2AOP study type: in vitro, in vivo, in chemico or in silico. |
+| `study_type` | VARCHAR | Study type of the method: in vitro, in vivo, ex vivo, in silico, in chemico, human observational, clinical, human, ecological or other/unclear. Empty means not stated. |
 | `detection_technology` | VARCHAR | How the readout is detected; EMOD Assay.detection_technology. |
 | `instrument` | VARCHAR | The measuring device, as the source names it. |
 | `classification` | VARCHAR | EMOD Assay.classification: how the method is grouped. |

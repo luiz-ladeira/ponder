@@ -41,7 +41,7 @@ const KE_ROWS: KeRow[] = [
   { id: '', ke_id: '1700', version: 0, complete: false, title: 'Increase, Liver injury',
     level: 'Organ', aops: ['277'], kers: ['2002'], projects: [{ id: 'p1', name: 'Legacy' }] },
   { id: 'k-new', ke_id: '398', version: 2, complete: true, created_at: '2026-12-01',
-    title: 'Cell activation', short_name: 'Activation', level: 'Cellular', n_statements: 14,
+    title: 'Cell activation', short_name: 'Activation', level: 'Cellular', public_id: 'KE-398-2',
     ratings: { description: 'High', sex_applicability: 'Low', life_stage_applicability: 'High' },
     projects: [{ id: 'p1', name: 'Skin project' }] },
   { id: 'k-3', ke_id: '1496', version: 1, complete: false, created_at: '2026-12-02',
@@ -227,37 +227,97 @@ describe('the KE tab', () => {
   })
 })
 
-describe('the key event page', () => {
-  it('shows a key event with no assessment of its own, no methods, and a way back', async () => {
+describe('the key event card', () => {
+  it('shows version, id, date and time, and the same buttons as a KER card, with no statement count', async () => {
     const user = userEvent.setup()
-    const back = vi.fn()
-    get.mockImplementation((url: string) => Promise.resolve({
-      data: url === '/api/kes' ? KE_ROWS
-        : url.startsWith('/api/catalogue/key-events/') ? { methods: [] } : {} }))
-    render(<KePage keId="1700" onBack={back} />)
-    expect(await screen.findByText(/has not been assessed on its own/)).toBeTruthy()
-    expect(await screen.findByText('No methods recorded for this key event yet.')).toBeTruthy()
-    expect(get.mock.calls.some(([u]) => String(u).startsWith('/api/ke-eval/'))).toBe(false)
-    expect(screen.getByText('PDF').getAttribute('aria-disabled')).toBe('true')
-    await user.click(screen.getByRole('button', { name: 'All key events' }))
-    expect(back).toHaveBeenCalled()
+    render(<KeTab rows={KE_ROWS} isAdmin projects={[{ id: 'p1', name: 'Skin project' }]} />)
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    const assessed = screen.getAllByTestId('ke-row')[1]
+    expect(within(assessed).getByText('v2')).toBeTruthy()
+    expect(within(assessed).getByText('KE-398-2')).toBeTruthy()
+    expect(within(assessed).getByText(new Date('2026-12-01').toLocaleString())).toBeTruthy()
+    expect(within(assessed).getByText('Edit')).toBeTruthy()
+    expect(within(assessed).getByText('Open')).toBeTruthy()
+    expect(assessed.textContent).not.toMatch(/statement/i)
+    expect(assessed.textContent).not.toMatch(/high|low/i)
+  })
+})
+
+describe('the key event workspace', () => {
+  const mockKes = (extra: Record<string, unknown> = {}) => get.mockImplementation((url: string) => Promise.resolve({
+    data: url === '/api/kes' ? KE_ROWS
+      : url.startsWith('/api/catalogue/key-events/') ? { methods: [{ id: 'm1', public_id: 'PM00001A', title: 'hCLAT assay', study_type: 'in vitro' }] }
+      : url.startsWith('/api/ke-eval/') ? { id: 'k-new', ke_id: '398', version: 2, complete: true,
+          fields: { description: { text: 'Ponder wrote this.', policy: 'llm', label: 'Drafted by Ponder.', author_kind: 'llm' } }, ...extra }
+      : {} }))
+
+  it('shows every AOP-Wiki section, and says Not completed where there is no data', async () => {
+    mockKes()
+    render(<KePage keId="398" />)
+    expect(await screen.findByText('Drafted by Ponder.')).toBeTruthy()
+    for (const heading of ['Title and short name', 'Key event components (process, object, action)',
+      'AOPs including this key event', 'Stressors', 'Biological context',
+      'Taxonomic, life stage and sex applicability', 'Description', 'How it is measured or detected',
+      'Domain of applicability', 'References']) {
+      expect(screen.getByRole('heading', { name: heading })).toBeTruthy()
+    }
+    expect(screen.getAllByText('Not completed').length).toBeGreaterThan(3)
+    // MIE and AO sections only where the role applies.
+    expect(screen.queryByRole('heading', { name: 'Evidence for chemical initiation' })).toBeNull()
+    expect(screen.getByText('Cellular')).toBeTruthy()
   })
 
-  it('shows structure, Ponder text, ratings, actions, and methods as links only', async () => {
-    render(<KePage keId="398" onBack={() => undefined} />)
-    expect(await screen.findByText('Drafted by Ponder.')).toBeTruthy()
-    expect(screen.getByText('Level of biological organisation')).toBeTruthy()
-    expect(screen.getByText('Cellular')).toBeTruthy()
-    expect(screen.getByText('PDF').getAttribute('href')).toBe('/api/ke-eval/k-new/report?format=html')
-    // Not repeated as text: the measurement prose, and any structured AOP-Wiki term.
-    expect(screen.queryByText(/must not be repeated/)).toBeNull()
-    expect(screen.queryByText('AOP-Wiki term')).toBeNull()
+  it('offers the initiation section to an MIE and the regulatory one to an AO', async () => {
+    mockKes({ structure: {
+      components: [{ process: 'increase', object: 'cytokine', action: '' }], stressors: ['amiodarone'],
+      organ_term: 'lung', cell_term: '',
+      aops: [{ aop_id: '1', title: 'Fibrosis', role: 'MIE', status: 'Under development' }, { aop_id: '2', role: 'AO', status: '' }] } })
+    render(<KePage keId="398" />)
+    expect(await screen.findByRole('heading', { name: 'Evidence for chemical initiation' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Regulatory significance of the adverse outcome' })).toBeTruthy()
+    expect(screen.getByText('AOP 1 (MIE, Under development): Fibrosis')).toBeTruthy()
+    expect(screen.getByText('amiodarone')).toBeTruthy()
+    expect(screen.getByText('process: increase; object: cytokine')).toBeTruthy()
+    expect(screen.getByText('lung')).toBeTruthy()
+  })
+
+  it('lists methods as links, with their study type, on the Methods section', async () => {
+    mockKes()
+    render(<KePage keId="398" section="methods" />)
     const link = await screen.findByRole('link', { name: 'hCLAT assay' })
     expect(link.getAttribute('href')).toBe('#/console/methods/PM00001A')
+    expect(screen.getByText(/In vitro/)).toBeTruthy()
+  })
+
+  it('exports through the one menu, with the report beside it', async () => {
+    const user = userEvent.setup()
+    mockKes()
+    render(<KePage keId="398" />)
+    expect((await screen.findByRole('link', { name: /View full report/ })).getAttribute('href'))
+      .toBe('/api/ke-eval/k-new/report.html')
+    await user.click(screen.getByRole('button', { name: /Export/ }))
+    expect(screen.getByTestId('export-pdf').getAttribute('href')).toBe('/api/ke-eval/k-new/report.pdf')
+    expect(screen.getByTestId('export-zip').getAttribute('href')).toBe('/api/ke-eval/k-new/export.zip')
+    expect(screen.getByTestId('export-log').getAttribute('href')).toBe('/api/ke-eval/k-new/session-log')
+  })
+
+  it('has no export for a key event without an assessment of its own', async () => {
+    mockKes()
+    render(<KePage keId="1700" />)
+    expect(await screen.findByText(/nothing to export/)).toBeTruthy()
+    expect(get.mock.calls.some(([u]) => String(u).startsWith('/api/ke-eval/'))).toBe(false)
+  })
+
+  it('reports itself to the left panel, with the assessment its Edit card opens', async () => {
+    mockKes()
+    const onHeader = vi.fn()
+    render(<KePage keId="398" onHeader={onHeader} />)
+    await screen.findByText('Drafted by Ponder.')
+    expect(onHeader).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'KE 398 · v2', evalId: 'k-new' }))
   })
 
   it('says so when the key event is not in the caller\'s projects', async () => {
-    render(<KePage keId="nope" onBack={() => undefined} />)
+    render(<KePage keId="nope" />)
     expect(await screen.findByRole('alert')).toBeTruthy()
   })
 })
@@ -282,6 +342,21 @@ describe('the Prompt manager tab', () => {
       expect(screen.queryByRole('textbox')).toBeNull()
       expect(screen.queryByRole('button', { name: /edit|save|change|delete|reset/i })).toBeNull()
     })
+})
+
+describe('the New buttons on the KER and AOP tabs', () => {
+  it('start an assessment of the matching kind', async () => {
+    const user = userEvent.setup()
+    const newKer = vi.fn(); const newAop = vi.fn()
+    render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
+                    onOpenEvaluation={() => undefined} onNewKer={newKer} onNewAop={newAop} />)
+    await user.click(screen.getByRole('button', { name: 'KERs' }))
+    await user.click(screen.getByRole('button', { name: 'New KER assessment' }))
+    expect(newKer).toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'AOPs' }))
+    await user.click(screen.getByRole('button', { name: 'New AOP assessment' }))
+    expect(newAop).toHaveBeenCalled()
+  })
 })
 
 describe('the Settings tab', () => {

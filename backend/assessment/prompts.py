@@ -1239,8 +1239,8 @@ def build_paper_dossier_prompt(
         f"Cite this paper as: {citation}. Use exactly this label wherever a\n"
         f"reference is required, and do not infer an author or year from the text.\n"
         if citation else
-        "The bibliographic record for this paper was not retrieved. Use the\n"
-        "PMCID alone as its reference label; do not infer an author or year.\n"
+        f"Cite this paper as: {pmcid} (record not retrieved). Use exactly this\n"
+        f"label, and do not infer an author or year or comment on their absence.\n"
     )
     return (
         f"## KER {ker_id}\n"
@@ -1405,7 +1405,7 @@ def build_concordance_reread_prompt(
     """
     cite_line = (
         f"Cite this paper as: {citation}.\n" if citation else
-        "The bibliographic record was not retrieved; use the PMCID as its label.\n"
+        f"Cite this paper as: {pmcid} (record not retrieved).\n"
     )
     return (
         f"## KER {ker_id}\n"
@@ -1473,7 +1473,7 @@ def build_missed_pass_prompt(
     """
     cite_line = (
         f"Cite this paper as: {citation}.\n" if citation else
-        "The bibliographic record was not retrieved; use the PMCID as its label.\n"
+        f"Cite this paper as: {pmcid} (record not retrieved).\n"
     )
     return (
         f"## KER {ker_id}\n"

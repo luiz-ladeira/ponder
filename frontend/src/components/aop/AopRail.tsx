@@ -26,7 +26,7 @@ const AOP_SCREENS: { key: AopScreen; label: string; icon: 'assessment' | 'woe' |
 
 export default function AopRail({
   record, screen, onScreen, selectedKerId, onSelectKer,
-  kerSections, kerSection, onKerSection, width, onLeave, leaveLabel = '← Back', onNewAop,
+  kerSections, kerSection, onKerSection, width, onLeave, leaveLabel = '← Back', onNewAop, onEdit,
 }: {
   record: AopEvaluationRecord | null
   screen: AopScreen
@@ -42,6 +42,8 @@ export default function AopRail({
   onLeave: () => void
   leaveLabel?: string
   onNewAop: () => void
+  /** Opens the AOP's Edit card (who can see it, delete). */
+  onEdit?: () => void
 }) {
   const item = (active: boolean): React.CSSProperties => ({
     width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 9,
@@ -93,6 +95,11 @@ export default function AopRail({
           <div style={{ fontSize: 11, color: '#6b7178', marginTop: 3 }}>
             {nDone}/{links.length} relationships assessed
           </div>
+          {onEdit && (
+            <button type="button" onClick={onEdit} title="Who can see this, and delete it"
+              style={{ marginTop: 6, fontSize: 11, color: '#3f464c', border: '1px solid #c9ccc6',
+                       borderRadius: 6, padding: '2px 8px', background: 'white', cursor: 'pointer' }}>Edit</button>
+          )}
         </div>
       )}
 

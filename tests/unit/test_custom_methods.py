@@ -589,3 +589,43 @@ def test_the_required_list_names_what_is_missing():
                                 "source_kind": "other"}, 1) == ["source"]
     assert um.missing_required({"title": "x", "measurement_principle": "p",
                                 "source_kind": "none"}, 1) == []
+
+
+# ── study type: the closed list ──────────────────────────────────────────────
+
+STUDY_TYPES = ["in vitro", "in vivo", "ex vivo", "in silico", "in chemico",
+               "human observational", "clinical", "other/unclear"]
+
+
+@pytest.mark.parametrize("value", STUDY_TYPES)
+def test_every_study_type_on_the_list_is_accepted(world, value):
+    assert _create(world, study_type=value)["study_type"] == value
+
+
+def test_a_study_type_off_the_list_is_refused_on_create_and_update(world):
+    bad = world.post("/catalogue/custom-methods", json=_body(study_type="in cellulo"),
+                     headers=world.AUTHOR)
+    assert bad.status_code == 400
+    made = _create(world)
+    assert made["study_type"] == ""                     # not stated until somebody says
+    edit = world.patch(f"/catalogue/custom-methods/{made['id']}",
+                       json={"study_type": "clinical"}, headers=world.AUTHOR)
+    assert edit.status_code == 200 and edit.json()["method"]["study_type"] == "clinical"
+    bad = world.patch(f"/catalogue/custom-methods/{made['id']}",
+                      json={"study_type": "wet lab"}, headers=world.AUTHOR)
+    assert bad.status_code == 400
+
+
+def test_the_list_route_filters_by_study_type(world):
+    _create(world, title="A", study_type="ex vivo")
+    _create(world, title="B", study_type="in vivo")
+    got = world.get("/catalogue/methods?study_type=ex vivo", headers=world.AUTHOR)
+    assert [r["title"] for r in got.json()["methods"]] == ["A"]
+    assert world.get("/catalogue/methods?study_type=bogus", headers=world.AUTHOR).status_code == 400
+
+
+def test_the_extraction_prompt_offers_the_same_list():
+    from backend.catalogue import prompt
+    from backend.vocab.terms import notations
+    line = next(l for l in prompt.INSTRUCTION.splitlines() if l.strip().startswith("study_type"))
+    assert all(v in line for v in notations("m2a_study_type") if v != "human")

@@ -36,7 +36,7 @@ export default function ProjectExportButton({ projectId, name, disabledReason, s
       <button type="button" style={style} disabled={busy || !!disabledReason}
               title={disabledReason || 'Download every report in this project as one zip, in folders AOPs, KERs and KEs'}
               onClick={() => void run()}>
-        {busy ? 'Preparing the zip…' : 'Export'}
+        {busy ? 'Preparing the zip…' : 'Export project (.zip)'}
       </button>
       {error && <span role="alert" style={{ color: '#8d3621', fontSize: 12.5 }}>{error}</span>}
     </>

@@ -11,11 +11,11 @@ taxon_terms, …, references; section > .section-h2 > .section-title > h2 +
 .section-content; h1.title; table.table.table-bordered.thead-light). Presentation
 only — reads record.topic_results, computes nothing.
 
-Outputs:
-  * build_aopwiki_page_html(record)   — one standalone HTML (CSS + logo inlined).
-  * build_aopwiki_page_bundle(record) — {path: str|bytes} for a ZIP: AOP-Wiki.htm +
-    AOP-Wiki_files/{bootstrap.min.css, application.css, logo.png}.
-  * build_aopwiki_page_zip(record)    — the ZIP as bytes.
+Output: ``build_aopwiki_page_html(record)``, one standalone HTML (CSS and logo
+inlined). The page follows the AOP-Wiki section order. Everything that is
+Ponder's own (the WoE evaluation, run configuration, provenance, how the page
+was produced, expert actions and methodology) sits in a trailing "About this
+Ponder draft" section. The same HTML feeds the PDF.
 """
 
 from __future__ import annotations
@@ -24,15 +24,13 @@ from backend.sources.aopwiki import links as _source_links
 
 import base64
 import html as _html
-import io
 import re as _re
-import zipfile
 from pathlib import Path
 from typing import Any
 
 from backend.assessment.ker_page_order import event_url, aop_url
 from backend.synthesis.ke_block import ke_block_data, ke_block_html
-from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
+from backend.synthesis.policy_text import INDEPENDENCE_STATEMENT
 from backend.synthesis.source_labels import block_label_html, label_html
 
 _ASSETS = Path(__file__).parent / "aopwiki_assets"
@@ -64,6 +62,8 @@ _TOC = [
     (2, "known_loops", "Known Feedforward/Feedback loops influencing this KER"),
     (1, "tax_evidence", "Domain of Applicability"),
     (1, "references", "References"),
+    (1, "about_ponder", "About this Ponder draft"),
+    (2, "woe_eval", "Ponder WoE evaluation"),
 ]
 
 # The source's own navigation, reproduced on the styled export page. Owned by
@@ -75,10 +75,18 @@ _NAV_LINKS = list(_source_links.NAV_LINKS)
 _EXTRA_CSS = """
 .page-nav{display:block !important}
 .doc-nav{display:none !important}
-td,th{overflow-wrap:anywhere;word-break:break-word}
+td,th,h1,h2,h3,h4,h5,h6,p,li{overflow-wrap:break-word}
+a,code,.ponder-source-label,.ponder-provenance td{overflow-wrap:anywhere}
+.table-responsive{max-width:100%}
+figure svg{max-width:100%;height:auto}
 .ponder-note{min-height:3rem;margin-bottom:1.25rem;padding:.6rem .75rem;background-color:#fffbe6;
   border:1px solid #e6d9a8;border-radius:.25rem;font-size:.875rem;color:#6b5900}
-.badge{font-size:85%;font-weight:600}
+/* Rating pills: the shared green, yellow, red and grey palette, no outline. */
+.badge{font-size:85%;font-weight:600;border:0;border-radius:999px;padding:.2em .6em}
+.badge-success{background-color:#dcefd0;color:#27501a}
+.badge-warning{background-color:#fbe9a6;color:#654200}
+.badge-danger{background-color:#f6cfc6;color:#7f2a18}
+.badge-secondary{background-color:#d9dbde;color:#3f464c}
 /* Where this block came from. Per block, never once per page (NA-21). */
 .ponder-source-label{font-size:.78125rem;color:#5a5a5a;background-color:#f7f7f9;
   border-left:3px solid #c9c9d1;padding:.25rem .5rem;margin:.35rem 0 .6rem}
@@ -100,13 +108,6 @@ td,th{overflow-wrap:anywhere;word-break:break-word}
   border:1px solid #e6d9a8;border-radius:.2rem;padding:0 .3rem;white-space:nowrap}
 /* What the applicability call rests on, under the three conservation answers. */
 .row-basis{font-size:85%;color:#555;margin-top:.15rem}
-@media print{
-  @page{size:A4;margin:14mm}
-  .navbar,.page-nav{display:none !important}
-  .doc-wrapper{display:block}
-  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  table,tr,.badge{break-inside:avoid}
-}
 """
 
 
@@ -121,15 +122,52 @@ def _badge(rating: str | None) -> str:
     return f' <span class="badge {cls}">{esc(rating)}</span>'
 
 
+_INLINE_TAG = _re.compile(r"</?(?:i|b|em|strong|sub|sup|u|span|p)\b[^>]*>", _re.I)
+_BULLET = _re.compile(r"^\s*[-\u00b7\u2022]\s+(.*)$")
+
+
+def clean_text(s: Any) -> str:
+    """Source text with entities decoded and stray inline tags dropped.
+
+    Titles from the literature arrive as ``&lt;i&gt;Mus&lt;/i&gt;``; escaping that
+    again would print the markup literally.
+    """
+    return _INLINE_TAG.sub("", _html.unescape("" if s is None else str(s)))
+
+
+def _linked(text: str) -> str:
+    return _re.sub(r"(https?://[^\s<]+)",
+                   r'<a href="\1" target="_blank" rel="noopener">\1</a>', esc(text))
+
+
 def _paras(text: str) -> str:
+    """Paragraphs; lines that start with "- " or a middle dot become a real list."""
     if not text:
         return ""
     out = []
-    for block in _re.split(r"\n{2,}", str(text).strip()):
-        block = esc(block).replace("\n", "<br>")
-        block = _re.sub(r"(https?://[^\s<]+)",
-                        r'<a href="\1" target="_blank" rel="noopener">\1</a>', block)
-        out.append(f"<p>{block}</p>")
+    for block in _re.split(r"\n{2,}", clean_text(text).strip()):
+        prose: list[str] = []
+        items: list[str] = []
+
+        def flush():
+            if prose:
+                out.append("<p>" + "<br>".join(_linked(x) for x in prose) + "</p>")
+                prose.clear()
+            if items:
+                out.append("<ul>" + "".join(f"<li>{_linked(x)}</li>" for x in items) + "</ul>")
+                items.clear()
+
+        for line in block.split("\n"):
+            m = _BULLET.match(line)
+            if m:
+                if prose:
+                    flush()
+                items.append(m.group(1))
+            else:
+                if items:
+                    flush()
+                prose.append(line)
+        flush()
     return "\n".join(out)
 
 
@@ -312,6 +350,12 @@ def _prose(record, key) -> str:
     if t is None:
         return ""
     body = _paras(t.narrative)
+    if key == "evidence_strategy":
+        from backend.synthesis.evidence_strategy import added_lines, narrative as strategy_narrative
+        body = _paras(strategy_narrative(record)) + body
+        if added_lines(record):
+            body += ("<p><strong>Added by reviewers</strong></p><ul>"
+                     + "".join(f"<li>{esc(x)}</li>" for x in added_lines(record)) + "</ul>")
     if getattr(t, "methods", "") and key == "evidence_strategy":
         body += f'<p class="text-muted"><small><strong>Methods:</strong> {esc(t.methods)}</small></p>'
     body += _uncert(t)
@@ -459,6 +503,7 @@ def _references_inner(record) -> str:
         # cannot tell from it whose work is being cited.
         from backend.assessment.citations import reference_entry
         entry, complete = reference_entry(m, pmcid)
+        entry = clean_text(entry)
         if m and m.get("apa7"):
             txt = _re.sub(r'(https://doi\.org/[^\s]+)',
                           r'<a href="\1" target="_blank" rel="noopener">\1</a>',
@@ -536,6 +581,209 @@ def _run_configuration_html(record) -> str:
     )
 
 
+
+
+# ── weight of evidence: summary in the page, full evaluation in the appendix ──
+
+#: (anchor in the appendix, label, topic key). The page shows each axis as its
+#: rating, a short summary and a link to the anchor.
+_WOE_AXES = (
+    ("woe_bio_plausibility", "Biological Plausibility", "biological_plausibility"),
+    ("woe_empirical", "Empirical Evidence", "empirical_support"),
+    ("woe_quantitative", "Quantitative Understanding", "quantitative_understanding"),
+)
+_WOE_ANCHOR = {key: hid for hid, _label, key in _WOE_AXES}
+
+
+def _axis(record, key: str) -> tuple[str | None, str, str]:
+    """(rating, narrative, uncertainties) of one axis.
+
+    ``topic_results`` is authoritative when present. ``tailored_bh`` is the older
+    single-shot shape and the fallback for a record assessed before the axis
+    passes existed.
+    """
+    t = (record.topic_results or {}).get(key)
+    if t is not None:
+        return (t.rating.value if t.rating else None), t.narrative or "", t.uncertainties or ""
+    tbh = getattr(record, "tailored_bh", None)
+    if tbh is None:
+        return None, "", ""
+    cr = {"biological_plausibility": tbh.biological_plausibility,
+          "empirical_support": tbh.empirical_support,
+          "quantitative_understanding": tbh.quantitative_understanding or tbh.essentiality}[key]
+    if cr is None:
+        return None, "", ""
+    return cr.rating.value, cr.narrative or "", cr.uncertainties or ""
+
+
+def _woe_summary(record, key: str) -> str:
+    """A short summary and a link to the appendix, never the full narrative."""
+    from backend.synthesis.report import short_summary
+
+    rating, narrative, _unc = _axis(record, key)
+    summary = short_summary(narrative)
+    if not summary and rating is None:
+        return ""
+    return ((_paras(summary) or '<p class="text-muted">Not completed.</p>')
+            + f'<p><a href="#{_WOE_ANCHOR[key]}">Full evaluation in the Ponder WoE '
+              'evaluation</a></p>')
+
+
+def _overall_woe_line(record) -> str:
+    tbh = getattr(record, "tailored_bh", None)
+    if tbh is None:
+        return ""
+    return ("<p><strong>KER confidence summary (Ponder, outside the Handbook):</strong>"
+            f"{_badge(tbh.overall_ker_woe.value)} "
+            '<a href="#woe_overall">Full evaluation in the Ponder WoE evaluation</a></p>')
+
+
+def _woe_full(record, key: str) -> str:
+    t = (record.topic_results or {}).get(key)
+    if t is None:
+        _rating, narrative, unc = _axis(record, key)
+        return _paras(narrative) + (
+            f"<p><strong>Uncertainties:</strong> {esc(unc)}</p>" if unc else "")
+    body = _empirical_inner(record) if key == "empirical_support" else _paras(t.narrative) + _uncert(t)
+    if getattr(t, "methods", ""):
+        body += f'<p class="text-muted"><small><strong>Methods:</strong> {esc(t.methods)}</small></p>'
+    return body
+
+
+def _woe_appendix_html(record) -> str:
+    """The Ponder WoE evaluation: the four values, then each axis in full."""
+    out = [_section("All four values", _ponder_ratings_html(record), level=4,
+                    hid="woe_overall")] if getattr(record, "tailored_bh", None) else []
+    for hid, label, key in _WOE_AXES:
+        rating, narrative, _unc = _axis(record, key)
+        if rating is None and not narrative:
+            continue
+        out.append(_section(label, _woe_full(record, key), level=4, hid=hid, badge=rating,
+                            source=_ponder_ref(record, key)))
+    return "".join(out)
+
+
+# ── the trailing "About this Ponder draft" section ────────────────────────────
+
+def _inline_md(text: str) -> str:
+    """Escape, then turn ``**bold**`` into <strong>. For the shared prose paragraphs."""
+    return _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", esc(text))
+
+
+def _completeness_html(record) -> str:
+    try:
+        from backend.assessment.failure_ledger import completeness_sentence, failure_counts
+    except Exception:   # noqa: BLE001 — the page must render without the ledger
+        return ""
+    comp = getattr(record, "completeness", None)
+    unread = list(getattr(record, "unread_papers", None) or [])
+    if comp is None and not unread:
+        return ""
+    out = []
+    if comp is not None:
+        out.append(f"<p>{esc(completeness_sentence(record))}</p>")
+        if comp.partial:
+            out.append(
+                '<p class="ponder-note"><strong>This assessment is PARTIAL.</strong> More '
+                f"than {comp.threshold_fraction:.0%} of the papers it queued were not read, "
+                "so it is reported with its unread papers listed. The ratings were derived "
+                "from the statements that were grounded; they are not a judgement about "
+                "the papers listed as unread.</p>")
+    counts = failure_counts(record)
+    if counts:
+        out.append("<p>Recorded failures by cause:</p><ul>" + "".join(
+            f"<li>{n} x {esc(k.replace('_', ' '))}</li>" for k, n in sorted(counts.items()))
+            + "</ul>")
+    if unread:
+        rows = "".join(
+            f'<tr><td><a href="{esc(u.url)}" target="_blank" rel="noopener">{esc(u.pmcid)}</a></td>'
+            f"<td>{esc((u.title or '(title unavailable)')[:110])}</td>"
+            f"<td>{esc((u.journal or '')[:40])}</td><td>{esc(u.year)}</td>"
+            f"<td>{esc(u.kind.replace('_', ' '))}</td><td>{esc(u.attempts or '-')}</td></tr>"
+            for u in unread)
+        out.append(f"<h5>Papers not read ({len(unread)})</h5>"
+                   "<p>Listed rather than counted so their relevance can be judged by hand. "
+                   "A paper that was read and yielded no statement is not listed here.</p>"
+                   + _table(["PMCID", "Title", "Journal", "Year", "Why", "Attempts"], rows))
+    return "".join(out)
+
+
+def _produced_html(record) -> str:
+    """How the page was produced: the draft note, filters, study selection, prompts."""
+    from backend.synthesis.report import (
+        DISCLAIMER, PROMPTS_INTRO, _filters_applied_line, _retrieval_limits_line, prompts_for,
+    )
+
+    gen = record.created_at.strftime("%Y-%m-%d %H:%M UTC") if getattr(record, "created_at", None) else ""
+    stale = ('<p class="ponder-note"><strong>Ratings may not reflect recent evidence changes.'
+             "</strong> Re-assess before relying on this verdict.</p>"
+             if getattr(record, "ratings_stale", False) else "")
+    out = [
+        '<div class="ponder-note"><strong>Ponder draft, for expert adjudication.</strong> '
+        "Provisional Weight-of-Evidence draft assembled over an Open Access literature "
+        "subset; the human author is the accountable rater. Ratings are qualitative "
+        "(High / Moderate / Low) and follow OECD AOP Developers\u2019 Handbook descriptors. "
+        f"AOP-Wiki snapshot: {esc(_snapshot_label(record.aop_wiki_snapshot_version))}. "
+        f"Evaluation {esc(record.id)} (v{esc(record.version)}), generated {esc(gen)}."
+        f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)}</div></div>'
+        + label_html(record.source_ref or record.ker_structure, field="This record"),
+        f'<p class="ponder-note"><strong>Disclaimer.</strong> {esc(DISCLAIMER)}</p>',
+        stale,
+        _completeness_html(record),
+    ]
+    if record.prisma_counts:
+        from backend.synthesis.prisma_figure import render_figure_html
+        out.append(render_figure_html(record))
+    out.append(f"<p>{esc(_filters_applied_line(record))}</p><p>{esc(_retrieval_limits_line(record))}</p>")
+    prompts = prompts_for(record)
+    if prompts:
+        rows = "".join(
+            f"<tr><td>{esc(p['phase'])}</td><td>{esc(p['title'])}</td><td>{esc(p['purpose'])}</td>"
+            f"<td>{'editable' if p['editable'] else 'locked rubric'}</td></tr>" for p in prompts)
+        out.append("<h5>Prompts used in this assessment</h5>" f"<p>{esc(PROMPTS_INTRO)}</p>"
+                   + _table(["Phase", "Prompt", "What it asks for", "Rubric"], rows))
+    return "".join(out)
+
+
+def _expert_methodology_html(record) -> str:
+    from backend.models import StatementStatus
+    from backend.synthesis.report import methodology_paragraphs
+
+    items = []
+    for o in (o for o in record.rating_overrides if not o.released):
+        ref = (f" Ref: {esc(o.apa7)}" if o.apa7 else f" DOI: {esc(o.doi)}" if o.doi
+               else f" PMID: {esc(o.pmid)}" if o.pmid else "")
+        items.append(f"<li><strong>Override</strong>: {esc(o.consideration_key)} rated "
+                     f"{_badge(o.rating.value).strip()} by a reviewer ({o.timestamp:%Y-%m-%d}). "
+                     f"Rationale: {esc(o.rationale)}.{ref}</li>")
+    for s in (s for s in record.statements if s.status == StatementStatus.REJECTED):
+        items.append(f"<li><strong>Rejected statement</strong>: {esc(s.claim[:240])} "
+                     f"[{esc(s.span.pmcid if s.span else '?')}]</li>")
+    actions = (_section("Expert actions", "<ul>" + "".join(items) + "</ul>", level=3,
+                        hid="about_expert") if items else "")
+    method = "".join(f"<p>{_inline_md(p)}</p>" for p in methodology_paragraphs(record))
+    return actions + _section("Methodology", method, level=3, hid="about_methodology")
+
+
+def _about_html(record) -> str:
+    ponder = _ponder_ref(record)
+    run_cfg = _run_configuration_html(record)
+    from backend.synthesis.export_bundle import provenance_html
+    inner = (
+        _section("Ponder WoE evaluation", _woe_appendix_html(record), level=3,
+                 hid="woe_eval", source=ponder)
+        + (_section("Run configuration", run_cfg, level=3, hid="about_run_config")
+           if run_cfg else "")
+        + _section("Provenance", provenance_html(record), level=3, hid="about_provenance")
+        + _section("How this page was produced", _produced_html(record), level=3,
+                   hid="about_produced", source=ponder)
+        + _expert_methodology_html(record)
+    )
+    return _section("About this Ponder draft", inner, hid="about_ponder")
+
+
+# ── the page ──────────────────────────────────────────────────────────────────
+
 def _article_html(record) -> str:
     up = record.upstream_ke.title
     dn = record.downstream_ke.title
@@ -545,50 +793,30 @@ def _article_html(record) -> str:
     tr = record.topic_results or {}
 
     def rb(key):
-        t = tr.get(key)
-        return t.rating.value if (t and t.rating) else None
-
-    gen = record.created_at.strftime("%Y-%m-%d %H:%M UTC") if getattr(record, "created_at", None) else ""
-    note = (
-        '<div class="ponder-note"><strong>Ponder draft — for expert adjudication.</strong> '
-        'Provisional Weight-of-Evidence draft assembled over an Open-Access literature subset; '
-        'the human author is the accountable rater. Ratings are qualitative (High / Moderate / Low) '
-        'and follow OECD AOP Developers\u2019 Handbook descriptors. '
-        f'AOP-Wiki snapshot: {esc(_snapshot_label(record.aop_wiki_snapshot_version))}. '
-        f'Evaluation {esc(record.id)} (v{esc(record.version)}), generated {esc(gen)}.'
-        f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)} '
-        f'{esc(EXPORT_IS_A_PROPOSAL)}</div>'
-        '</div>'
-        + label_html(record.source_ref or record.ker_structure, field="This record")
-    )
+        return _axis(record, key)[0]
 
     evidence_inner = (
-        _section("Biological Plausibility", _prose(record, "biological_plausibility"),
-                 level=5, hid="bio_plausibility", badge=rb("biological_plausibility"),
-                 source=_ponder_ref(record, "biological_plausibility"))
-        + _section("Empirical Evidence", _empirical_inner(record), level=5, hid="link_support",
-                   badge=rb("empirical_support"),
+        _overall_woe_line(record)
+        + _section("Biological Plausibility", _woe_summary(record, "biological_plausibility"),
+                   level=5, hid="bio_plausibility", badge=rb("biological_plausibility"),
+                   source=_ponder_ref(record, "biological_plausibility"))
+        + _section("Empirical Evidence", _woe_summary(record, "empirical_support"),
+                   level=5, hid="link_support", badge=rb("empirical_support"),
                    source=_ponder_ref(record, "empirical_support"))
         + _section("Uncertainties and Inconsistencies", _prose(record, "uncertainties_inconsistencies"),
                    level=5, hid="uncertainties",
                    source=_ponder_ref(record, "uncertainties_inconsistencies"))
     )
     qu_inner = (
-        _paras((tr.get("quantitative_understanding").narrative if tr.get("quantitative_understanding") else "") or "")
+        _woe_summary(record, "quantitative_understanding")
         + _section("Response-response Relationship", _prose(record, "response_response_relationship"), level=5, hid="response_relationship")
         + _section("Time-scale", _prose(record, "time_scale"), level=5, hid="time_scale")
         + _section("Known Feedforward/Feedback loops influencing this KER",
                    _prose(record, "feedback_loops"), level=5, hid="known_loops")
-        + (_uncert(tr.get("quantitative_understanding")) if tr.get("quantitative_understanding") else "")
     )
 
-    from backend.synthesis.export_bundle import provenance_html
     body = (
-        note
-        + provenance_html(record)
-        + _run_configuration_html(record)
-        + _ponder_ratings_html(record)
-        + f"<h6>Relationship: {esc(ker_id)}</h6>"
+        f"<h6>Relationship: {esc(ker_id)}</h6>"
         + _section("Title", f'<h1 class="title">{esc(up)} leads to {esc(dn)}</h1>', hid="rel_title",
                    source=record.ker_structure)
         + _section("Upstream event", _event_link(up, up_url), level=5, hid="rel_upstream",
@@ -616,6 +844,7 @@ def _article_html(record) -> str:
                    hid="tax_evidence", source=[record.ker_structure, _ponder_ref(record)])
         + _section("References", _references_inner(record), hid="references",
                    source=_ponder_ref(record))
+        + _about_html(record)
         + _print_footer(record)
     )
     return f'<div class="doc-container"><article>{body}</article></div>'
@@ -634,6 +863,15 @@ def _read_asset(name: str) -> str:
 def _logo_data_uri() -> str:
     data = (_ASSETS / "logo.png").read_bytes()
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+
+def page_css(record) -> str:
+    """The stylesheet every exported page carries: AOP-Wiki's own, Ponder's
+    additions, the shared print rules and the running footer."""
+    from backend.synthesis.pdf import print_footer_css
+
+    return "\n".join((_read_asset("bootstrap.min.css"), _read_asset("application.css"),
+                      _EXTRA_CSS, _read_asset("print.css"), print_footer_css(record)))
 
 
 def _doc(record, head: str, logo_src: str) -> str:
@@ -655,68 +893,4 @@ def _doc(record, head: str, logo_src: str) -> str:
 
 
 def build_aopwiki_page_html(record) -> str:
-    # NA-15: the printed page carries the source checksum in a running footer.
-    from backend.synthesis.pdf import print_footer_css
-
-    css = (_read_asset("bootstrap.min.css") + "\n" + _read_asset("application.css")
-           + "\n" + _EXTRA_CSS + "\n" + print_footer_css(record))
-    return _doc(record, f"<style>{css}</style>", _logo_data_uri())
-
-
-def build_aopwiki_page_bundle(record) -> dict[str, Any]:
-    """The proposal bundle for one relationship.
-
-    NA-13 and NA-22: ``README.md``, ``PROVENANCE.txt``, ``origins.csv`` and the
-    PROV-O sidecar travel with every bundle, and the XML goes in beside the
-    page so the bundle carries the machine-readable form too.
-    """
-    from lxml import etree as _etree
-
-    from backend.synthesis import export_names
-    from backend.synthesis.export_bundle import attach_bundle_files
-    from backend.synthesis.xml_builder import build_ker_xml, ker_origin_map
-
-    head = (
-        '<link rel="stylesheet" href="./AOP-Wiki_files/bootstrap.min.css">'
-        '<link rel="stylesheet" href="./AOP-Wiki_files/application.css">'
-        f'<style>{_EXTRA_CSS}</style>'
-    )
-    # UX-11: the entry names come from the one naming module, not from here.
-    # This line used to build its own ``ker_<id>_v<n>`` stem, which was one of
-    # six grammars Ponder downloaded under and the reason a seventh was always
-    # one f-string away. The grammar is documented in docs/EXPORTS.md; the
-    # fixed entries below (proposal.htm, AOP-Wiki.htm, the asset folder) keep
-    # their names deliberately, because a ZIP entry path is a contract with any
-    # script that reads the bundle.
-    xml_name = export_names.export_filename(record, "aopwiki-xml", "xml")
-    origins = ker_origin_map(record)
-    bundle: dict[str, Any] = {
-        "proposal.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
-        "AOP-Wiki_files/bootstrap.min.css": _read_asset("bootstrap.min.css"),
-        "AOP-Wiki_files/application.css": _read_asset("application.css"),
-        "AOP-Wiki_files/logo.png": (_ASSETS / "logo.png").read_bytes(),
-    }
-    try:
-        bundle[xml_name] = _etree.tostring(
-            build_ker_xml(record), encoding="unicode", pretty_print=True)
-    except Exception as exc:  # noqa: BLE001
-        # A record the XML builder refuses (a stub, under NA-20) still gets a
-        # bundle, and the refusal is stated instead of producing a silent gap.
-        bundle["XML_NOT_EXPORTED.txt"] = (
-            f"The AOP-Wiki XML was not written for this record: {exc}\n")
-    bundle["AOP-Wiki.htm"] = bundle["proposal.htm"]
-    return attach_bundle_files(
-        bundle, record, origins_csv=origins.csv(),
-        xml_name=xml_name,
-        descriptions={
-            "proposal.htm": "The assessment, laid out for reading and printing.",
-            "AOP-Wiki.htm": "The same page under its previous file name.",
-        })
-
-
-def build_aopwiki_page_zip(record) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, content in build_aopwiki_page_bundle(record).items():
-            z.writestr(path, content)
-    return buf.getvalue()
+    return _doc(record, f"<style>{page_css(record)}</style>", _logo_data_uri())

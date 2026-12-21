@@ -120,13 +120,13 @@ def test_the_group_label_omits_what_was_never_reported():
 
 
 def test_every_renderer_reads_by_group_and_falls_back_to_stored_rows():
-    """Three renderers publish this table. A stored record written before the
-    change carries by_species and must keep rendering."""
+    """Two renderers publish this table (the HTML report builder in app.py was
+    replaced by the AOP-Wiki page). A stored record written before the change
+    carries by_species and must keep rendering."""
     import inspect
 
-    from backend.api import app
     from backend.synthesis import aopwiki_page, report
-    for mod in (aopwiki_page, report, app):
+    for mod in (aopwiki_page, report):
         src = inspect.getsource(mod)
         assert '.get("by_group") or' in src, mod.__name__
         assert "group_label" in src, mod.__name__

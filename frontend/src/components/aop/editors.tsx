@@ -20,6 +20,7 @@ import {
   type KeSearchCandidate,
 } from '../../aop/types'
 import { aopWikiKeUrl } from '../../links'
+import ConfirmAction from '../ConfirmAction'
 import { OriginMark, WikiLink, srOnly } from './pills'
 
 export const ROLES: { value: KeRole; label: string; explain: string }[] = [
@@ -138,14 +139,17 @@ export function KeyEventSection({ keyEvents, onAdd, onRemove }: {
               </div>
             )}
           </div>
-          <button
-            onClick={() => onRemove(ke.id)}
-            style={{
+          <ConfirmAction
+            label="Remove" ariaLabel={`Remove ${ke.title}`}
+            question={`Remove key event "${ke.title}" from this AOP?`}
+            consequence="Relationships that use it are removed with it. The key event stays in AOP-Wiki and in other AOPs."
+            confirmLabel="Yes, remove"
+            triggerStyle={{
               flexShrink: 0, fontSize: 11.5, padding: '2px 8px', borderRadius: 5,
               background: 'white', border: '1px solid #d7d9d3', color: '#8d3621',
               cursor: 'pointer',
             }}
-          >Remove</button>
+            onConfirm={() => onRemove(ke.id)} />
         </div>
       ))}
       <KeyEventEditor existing={keyEvents} onAdd={onAdd} />
@@ -490,14 +494,17 @@ export function RelationshipSection({ keyEvents, kerLinks, onAdd, onRemove }: {
               )}
             </div>
           </div>
-          <button
-            onClick={() => onRemove(i)}
-            style={{
+          <ConfirmAction
+            label="Remove" ariaLabel={`Remove the relationship ${byId.get(l.upstream_ke_id)?.title || l.upstream_ke_id} to ${byId.get(l.downstream_ke_id)?.title || l.downstream_ke_id}`}
+            question="Remove this relationship from the AOP?"
+            consequence="The two key events stay."
+            confirmLabel="Yes, remove"
+            triggerStyle={{
               flexShrink: 0, fontSize: 11.5, padding: '2px 8px', borderRadius: 5,
               background: 'white', border: '1px solid #d7d9d3', color: '#8d3621',
               cursor: 'pointer',
             }}
-          >Remove</button>
+            onConfirm={() => onRemove(i)} />
         </div>
       ))}
 

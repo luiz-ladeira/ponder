@@ -36,6 +36,7 @@ vi.mock('../ProjectSettings', () => ({
 }))
 vi.mock('../KeTab', () => ({
   default: () => null,
+  KE_SECTIONS: [],
   KePage: () => <div>ke-workspace-page</div>,
 }))
 

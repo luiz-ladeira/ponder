@@ -387,8 +387,7 @@ def _text_of(bundle: dict) -> str:
 
 
 def test_ker_exports_carry_no_wiki_free_text(wiki_ker_record):
-    from backend.synthesis.aopwiki_page import (
-        build_aopwiki_page_bundle, build_aopwiki_page_html)
+    from backend.synthesis.aopwiki_page import build_aopwiki_page_html
     from backend.synthesis.report import render_report
     from backend.synthesis.xml_builder import build_ker_xml
 
@@ -396,7 +395,6 @@ def test_ker_exports_carry_no_wiki_free_text(wiki_ker_record):
         "report": render_report(wiki_ker_record),
         "KER page": build_aopwiki_page_html(wiki_ker_record),
         "KER XML": etree.tostring(build_ker_xml(wiki_ker_record), encoding="unicode"),
-        "KER bundle": _text_of(build_aopwiki_page_bundle(wiki_ker_record)),
     }
     for name, text in outputs.items():
         _assert_clean(text, name)
@@ -404,35 +402,27 @@ def test_ker_exports_carry_no_wiki_free_text(wiki_ker_record):
 
 def test_aop_exports_carry_no_wiki_free_text(wiki_aop_record):
     from backend.synthesis.aop_page import (
-        build_aop_page_bundle, build_aop_page_html, build_aop_xml, render_aop_report)
-    from backend.synthesis.export_bundle import zip_bytes
+        build_aop_page_html, build_aop_xml, render_aop_report)
 
-    bundle = build_aop_page_bundle(wiki_aop_record)
     outputs = {
         "AOP page": build_aop_page_html(wiki_aop_record),
         "AOP report": render_aop_report(wiki_aop_record),
         "AOP XML": etree.tostring(build_aop_xml(wiki_aop_record), encoding="unicode"),
-        "AOP bundle": _text_of(bundle),
     }
     for name, text in outputs.items():
         _assert_clean(text, name)
-    archive = zipfile.ZipFile(io.BytesIO(zip_bytes(bundle)))
-    for member in archive.namelist():
-        _assert_clean(archive.read(member).decode("utf8", "ignore"), f"zip member {member}")
 
 
 def test_ke_page_exports_carry_no_wiki_free_text(pinned_snapshot):
     from backend.agent.ke_orchestrator import build_ke_record
     from backend.synthesis.ke_page import (
-        build_ke_page_html, build_ke_proposal_bundle, build_ke_xml_document,
-        render_ke_report)
+        build_ke_page_html, build_ke_xml_document, render_ke_report)
 
     rec = build_ke_record("100", snapshot=pinned_snapshot)
     for name, text in {
         "KE report": render_ke_report(rec),
         "KE page": build_ke_page_html(rec),
         "KE XML": etree.tostring(build_ke_xml_document(rec), encoding="unicode"),
-        "KE bundle": _text_of(build_ke_proposal_bundle(rec)),
     }.items():
         _assert_clean(text, name)
 

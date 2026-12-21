@@ -59,7 +59,7 @@ For every method, return an object with these fields:
 
   title          a short name for the method, as the paper uses it
   method_kind    one of: assay, imaging, sequencing, other
-  study_type     one of: in vitro, in vivo, in chemico, in silico, human, ecological, other, or "" when unclear
+  study_type     one of: in vitro, in vivo, ex vivo, in silico, in chemico, human observational, clinical, ecological, other/unclear, or "" when the paper does not say
   endpoint       what the method reads out, in the paper's own terms
   test_system    the species, tissue, cell line or preparation it was run in
   detection_technology  how the readout is detected, or ""

@@ -36,25 +36,13 @@ from backend.models.evaluation import (
     TailoredBHAssessment,
 )
 from backend.models.xsd_types import ConfidenceLevel
-from backend.synthesis.aopwiki_page import build_aopwiki_page_bundle
 from backend.synthesis.export_names import EXPORT_KINDS, export_filename, subject_of
-from backend.synthesis.ke_page import build_ke_proposal_bundle
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "aop"
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 
 GRAMMAR = re.compile(
     r"^ponder_[A-Za-z0-9-]+_[a-z-]+_v\d+_(\d{8}T\d{4}Z|undated)\.[a-z0-9]+$")
-
-#: Entry paths inside a proposal ZIP that deliberately do NOT follow the
-#: grammar. A ZIP entry path is a contract with whatever script reads the
-#: bundle, and these are the entries a script is likeliest to have hardcoded,
-#: so they keep their names. ``docs/EXPORTS.md`` states the same split.
-FIXED_ENTRIES = {
-    "proposal.htm", "AOP-Wiki.htm", "README.md", "PROVENANCE.txt",
-    "origins.csv", "prov.jsonld", "fields.csv", "XML_NOT_EXPORTED.txt",
-}
-
 
 @pytest.fixture()
 def snapshot():
@@ -99,66 +87,6 @@ def ker_record(aop_record, snapshot):
 @pytest.fixture()
 def ke_record(snapshot):
     return ko.build_ke_record("100", snapshot=snapshot)
-
-
-# ── the bundles ───────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("which", ["ker", "ke"])
-def test_every_stemmed_entry_in_a_bundle_follows_the_grammar(
-        which, ker_record, ke_record):
-    """The entries that used to carry an ad-hoc ``<kind>_<id>_v<n>`` stem.
-
-    Three builders each invented their own: ``ker_31_v1.xml``, ``ke_100_v1.xml``,
-    ``aop_42_v1_report.md``. Same artefact, three spellings, and the name told a
-    reader nothing about when the assessment was made.
-    """
-    bundle = (build_aopwiki_page_bundle(ker_record) if which == "ker"
-              else build_ke_proposal_bundle(ke_record))
-    stemmed = [p for p in bundle
-               if p not in FIXED_ENTRIES and not p.startswith("AOP-Wiki_files/")]
-    assert stemmed, "the bundle carries no stemmed entry at all"
-    for path in stemmed:
-        assert GRAMMAR.match(path), f"{which} bundle entry {path!r} is off-grammar"
-
-
-@pytest.mark.parametrize("which", ["ker", "ke"])
-def test_the_fixed_entries_keep_their_names(which, ker_record, ke_record):
-    """The other half of the promise: a script reading the ZIP keeps working."""
-    bundle = (build_aopwiki_page_bundle(ker_record) if which == "ker"
-              else build_ke_proposal_bundle(ke_record))
-    for path in ("proposal.htm", "README.md", "PROVENANCE.txt", "origins.csv",
-                 "prov.jsonld"):
-        assert path in bundle, path
-
-
-@pytest.mark.parametrize("which", ["ker", "ke"])
-def test_the_xml_entry_is_the_one_the_readme_and_the_builder_agree_on(
-        which, ker_record, ke_record):
-    record = ker_record if which == "ker" else ke_record
-    bundle = (build_aopwiki_page_bundle(ker_record) if which == "ker"
-              else build_ke_proposal_bundle(ke_record))
-    expected = export_filename(record, "aopwiki-xml", "xml")
-    assert expected in bundle
-    assert f"`{expected}`" in bundle["README.md"]
-
-
-def test_a_bundles_entries_all_carry_the_same_subject_version_and_stamp(ker_record):
-    """One artefact, several renditions: only the kind differs between them."""
-    bundle = build_aopwiki_page_bundle(ker_record)
-    stemmed = [p for p in bundle
-               if p not in FIXED_ENTRIES and not p.startswith("AOP-Wiki_files/")]
-    heads = {p.split("_")[1] for p in stemmed}
-    tails = {p.rsplit("_", 2)[-2] + "_" + p.rsplit("_", 1)[-1].split(".")[0]
-             for p in stemmed}
-    assert heads == {subject_of(ker_record)}
-    assert len(tails) == 1, tails
-
-
-def test_the_readme_says_how_the_files_are_named(ker_record):
-    """The undocumented convention is exactly how fifteen f-strings happened."""
-    readme = build_aopwiki_page_bundle(ker_record)["README.md"]
-    assert "ponder_<subject>_<kind>_v<version>_<stamp>.<ext>" in readme
-    assert "docs/EXPORTS.md" in readme
 
 
 # ── VZ-02: what the exports CONTAIN ───────────────────────────────────────────

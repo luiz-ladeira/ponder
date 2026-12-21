@@ -46,6 +46,21 @@ class KeFieldWrite(BaseModel):
     sentences: list[dict] = Field(default_factory=list)
 
 
+def _structure_payload(s) -> dict:
+    """The key event's structure as the workspace shows it (no AOP-Wiki free text)."""
+    from backend.synthesis.ke_block import _aops_containing
+    return {
+        "components": [{k: c.get(k, "") for k in ("process", "object", "action")}
+                       for c in s.components],
+        "stressors": [st.get("name") or st.get("id", "") for st in s.stressors
+                      if st.get("name") or st.get("id")],
+        "organ_term": s.organ_term.name if s.organ_term else "",
+        "cell_term": s.cell_term.name if s.cell_term else "",
+        "aops": [{"aop_id": a["aop_id"], "title": a["title"], "role": a["role"],
+                  "status": a.get("status", "")} for a in _aops_containing(s)],
+    }
+
+
 def make_ke_router(get_store: Callable[[], object],
                    current_user: Callable[[Request], str] | None = None) -> APIRouter:
     """The key-event router. ``get_store`` returns the ``CausalityStore``."""
@@ -150,6 +165,7 @@ def make_ke_router(get_store: Callable[[], object],
             ev = latest.get(ke_id, {})
             out.append({
                 "ke_id": ke_id, "id": ev.get("id", ""), "version": ev.get("version", 0),
+                "public_id": ev.get("public_id", ""),
                 "complete": ev.get("complete", False), "created_at": ev.get("created_at"),
                 "title": ev.get("title") or d["title"],
                 "short_name": ev.get("short_name") or d["short_name"],
@@ -177,6 +193,7 @@ def make_ke_router(get_store: Callable[[], object],
         results = payload.get("topic_results") or {}
         return dict(
             row, projects=projects,
+            public_id=f"KE-{row['ke_id']}-v{row['version']}",
             title=structure.get("title") or "",
             short_name=structure.get("short_name") or "",
             level=structure.get("biological_organization_level") or "",
@@ -198,6 +215,7 @@ def make_ke_router(get_store: Callable[[], object],
                            "statement_ids": v.statement_ids()}
                        for k, v in record.fields.items()},
             "n_statements": len(record.statements),
+            "structure": _structure_payload(record.structure),
         }
 
     # ── writing ───────────────────────────────────────────────────────────────
@@ -263,16 +281,38 @@ def make_ke_router(get_store: Callable[[], object],
             render_progress_log("Key event", f"KE {record.ke_id}: {record.structure.title}", record),
             media_type="text/plain; charset=utf-8")
 
-    @router.get("/ke-eval/{eval_id}/proposal.zip")
-    async def ke_proposal_zip(eval_id: str):
-        from backend.synthesis.ke_page import build_ke_proposal_zip
+    @router.get("/ke-eval/{eval_id}/report.html")
+    async def ke_report_html(eval_id: str):
+        from backend.synthesis.workspace_export import report_html
 
         record = _record(eval_id)
         _require_complete(record)
-        data = build_ke_proposal_zip(record)
-        name = f"ke_{record.ke_id}_v{record.version}_proposal.zip"
-        return Response(content=data, media_type="application/zip",
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        return HTMLResponse(report_html("ke", record))
+
+    @router.get("/ke-eval/{eval_id}/report.pdf")
+    async def ke_report_pdf(eval_id: str):
+        from backend.synthesis.export_names import content_disposition
+        from backend.synthesis.pdf import PdfEngineUnavailable
+        from backend.synthesis.workspace_export import report_pdf
+
+        record = _record(eval_id)
+        _require_complete(record)
+        try:
+            data = report_pdf("ke", record)
+        except PdfEngineUnavailable as exc:
+            raise HTTPException(501, str(exc)) from exc
+        return Response(content=data, media_type="application/pdf",
+                        headers=content_disposition(record, "report", "pdf"))
+
+    @router.get("/ke-eval/{eval_id}/export.zip")
+    async def ke_export_zip(eval_id: str):
+        from backend.synthesis.export_names import content_disposition
+        from backend.synthesis.workspace_export import workspace_zip
+
+        record = _record(eval_id)
+        _require_complete(record)
+        return Response(content=workspace_zip("ke", record), media_type="application/zip",
+                        headers=content_disposition(record, "workspace", "zip"))
 
     @router.get("/ke-eval/{eval_id}/prov.jsonld")
     async def ke_prov(eval_id: str):

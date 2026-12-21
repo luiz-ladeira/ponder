@@ -45,9 +45,6 @@ PROSE_EXCEPTIONS: dict[str, str] = {
     "synthesis/aopwiki_xml.py":
         "the export is an AOP-Wiki-format document and names the format's own "
         "namespace and the source it proposes a revision to; it builds no URL",
-    "synthesis/export_bundle.py":
-        "the attribution block beside an export has to name the source it "
-        "credits, which is what NF-08 requires it to say",
 }
 
 #: An AOP-Wiki URL being CONSTRUCTED: an f-string, a format template or a

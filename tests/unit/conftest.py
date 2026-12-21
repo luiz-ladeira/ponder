@@ -24,6 +24,13 @@ FIXTURE_RETRIEVED = "2026-10-26T08:00:00+00:00"
 FIXTURE_URL = "https://aopwiki.org/downloads/aop-wiki-xml-2026-10-01.gz"
 
 
+@pytest.fixture(autouse=True)
+def no_live_reference_lookup(monkeypatch):
+    """Reviewer references are looked up in Europe PMC; a test never asks the network."""
+    from backend.assessment import reviewer_refs
+    monkeypatch.setattr(reviewer_refs, "lookup", lambda ref: None)
+
+
 @pytest.fixture()
 def pinned_snapshot(tmp_path):
     """A loaded snapshot whose quarterly release and retrieval time are known."""

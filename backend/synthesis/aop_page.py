@@ -27,10 +27,8 @@ from __future__ import annotations
 
 from backend.sources.aopwiki import links as _source_links
 
-import io
 import logging
 import uuid
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -42,14 +40,14 @@ from lxml import etree
 from backend.synthesis.policy_text import EXPORT_IS_A_PROPOSAL, INDEPENDENCE_STATEMENT
 from backend.synthesis.source_labels import block_label_md, label_attrs, label_md
 from backend.synthesis.aopwiki_page import (
-    _EXTRA_CSS,
+    page_css,
     _badge,
     _logo_data_uri,
     _navbar,
     _paras,
-    _read_asset,
     _section,
     _table,
+    clean_text,
     esc,
 )
 from backend.synthesis.aopwiki_page import _ponder_ref, _source_label_html
@@ -67,20 +65,29 @@ _GUID_NS = uuid.uuid5(uuid.NAMESPACE_URL, _source_links.GUID_NAMESPACE_URL)
 NOT_SPECIFIED = "Not Specified"
 
 _TOC = [
-    (1, "aop_title", "AOP Title"),
-    (1, "aop_overview", "Graphical Representation / Overview"),
-    (2, "aop_events", "Events: Key Events and Key Event Relationships"),
-    (2, "aop_stressors", "Stressors"),
+    (1, "aop_title", "Title and Short Name"),
+    (1, "aop_graphic", "Graphical Representation"),
+    (1, "aop_people", "Point of Contact, Contributors and Coaches"),
+    (1, "aop_status", "OECD Information and Status"),
     (1, "aop_abstract", "Abstract"),
     (1, "aop_background", "Background"),
+    (1, "aop_strategy", "Development Strategy"),
+    (1, "aop_summary", "Summary"),
+    (2, "aop_events", "Events: Key Events and Key Event Relationships"),
+    (2, "aop_network", "Network"),
+    (2, "aop_stressors", "Prototypical Stressors"),
+    (2, "aop_applicability", "Life Stage, Taxonomic and Sex Applicability"),
     (1, "aop_overall", "Overall Assessment of the AOP"),
     (2, "aop_doa", "Domain of Applicability"),
     (2, "aop_essentiality", "Essentiality of the Key Events"),
-    (2, "aop_woe", "Weight of Evidence Summary"),
+    (2, "aop_woe", "Evidence Assessment"),
     (2, "aop_modulating", "Known Modulating Factors"),
-    (2, "aop_quantitative", "Quantitative Considerations"),
+    (2, "aop_quantitative", "Quantitative Understanding"),
     (1, "aop_applications", "Considerations for Potential Applications"),
-    (1, "aop_methods", "How this page was produced"),
+    (1, "aop_references", "References"),
+    (1, "aop_app1", "Appendix 1: Key Events"),
+    (1, "aop_app2", "Appendix 2: Key Event Relationships"),
+    (1, "aop_about", "About this Ponder draft"),
 ]
 
 
@@ -717,23 +724,139 @@ def _toc_html() -> str:
             f'<ul class="toc-headings">{lis}</ul></nav>')
 
 
-def _article_html(record) -> str:
+_NOT_COMPLETED = '<p class="text-muted">Not completed.</p>'
+
+
+def _or_not_completed(inner: str) -> str:
+    return inner if inner.strip() else _NOT_COMPLETED
+
+
+def _status_inner(record) -> str:
+    rows = [("OECD project", record.oecd_project)] + [
+        (k.replace("_", " ").capitalize(), v) for k, v in (record.status or {}).items()]
+    return "".join(
+        f'<tr><th scope="row">{esc(k)}</th><td>{esc(v)}</td></tr>' for k, v in rows if v)
+
+
+def _stressors_inner(record) -> str:
+    names = [st.name or st.id for st in record.stressors if st.name or st.id]
+    return ("<ul>" + "".join(f"<li>{esc(n)}</li>" for n in names) + "</ul>" if names else "") \
+        + _paras(_topic_text(record, "aop_stressors"))
+
+
+def _applicability_terms(record) -> dict[str, list[str]]:
+    """Life stages, taxa and sexes the key events declare, each once."""
+    from backend.assessment.domain_scope import authored_domain
+
+    out: dict[str, list[str]] = {"Life stage": [], "Taxonomic": [], "Sex": []}
+    for ke in record.key_events:
+        d = authored_domain(ke.structure.applicability)
+        for label, values in (("Life stage", d.life_stages), ("Taxonomic", d.taxa),
+                              ("Sex", sorted(d.sexes))):
+            out[label] += [v for v in values if v not in out[label]]
+    return out
+
+
+def _applicability_inner(record) -> str:
+    out = ""
+    for label, terms in _applicability_terms(record).items():
+        table = (_table([f"{label} applicability"], "".join(f"<tr><td>{esc(t)}</td></tr>" for t in terms))
+                 if terms else _NOT_COMPLETED)
+        out += f"<h5>{esc(label)} applicability</h5>{table}"
+    return out
+
+
+def _children_references(children: dict | None) -> list[tuple[str, str]]:
+    """The papers cited by the assessed relationships, once each, as (entry, url)."""
+    from backend.assessment.citations import reference_entry
+    from backend.retrieval.links import paper_url
+
+    seen: dict[str, tuple[str, str]] = {}
+    for child in (children or {}).values():
+        meta = {m["pmcid"]: m for m in (child.articles_metadata or [])}
+        for st in child.statements:
+            pmcid = st.span.pmcid if st.span else None
+            if pmcid and pmcid not in seen:
+                m = meta.get(pmcid)
+                seen[pmcid] = (reference_entry(m, pmcid)[0],
+                               paper_url(pmcid=pmcid, pmid=(m or {}).get("pmid"),
+                                         doi=(m or {}).get("doi")) or "")
+    return list(seen.values())
+
+
+def _references_inner(children: dict | None) -> str:
+    refs = _children_references(children)
+    return "<ol>" + "".join(
+        f"<li>{esc(clean_text(text))}" + (f' <a href="{esc(url)}" target="_blank" rel="noopener">[link]</a>' if url else "")
+        + "</li>" for text, url in refs) + "</ol>" if refs else ""
+
+
+def _ke_components(ke) -> str:
+    return "; ".join(
+        ", ".join(p for p in (c.get("action"), c.get("process"), c.get("object")) if p)
+        for c in ke.structure.components)
+
+
+def _appendix_events_inner(record) -> str:
+    rows = "".join(
+        f"<tr><td>{esc(ke.role.value)}</td>"
+        f'<td><a href="{esc(_source_links.event_url(ke.aopwiki_ke_id, ke.id))}" target="_blank" '
+        f'rel="noopener">{esc(ke.title)}</a></td>'
+        f"<td>{esc(ke.structure.short_name)}</td><td>{esc(ke.level or '-')}</td>"
+        f"<td>{esc(ke.structure.organ_term.name if ke.structure.organ_term else '-')}</td>"
+        f"<td>{esc(ke.structure.cell_term.name if ke.structure.cell_term else '-')}</td>"
+        f"<td>{esc(_ke_components(ke) or '-')}</td><td>{esc(_ke_source_label(ke))}</td></tr>"
+        for ke in record.key_events)
+    return _table(["Type", "Key event", "Short name", "Biological level", "Organ term",
+                   "Cell term", "Components (action, process, object)", "Source"], rows)
+
+
+def _appendix_kers_inner(record) -> str:
+    def end(ke):
+        return esc(ke.title) if ke is not None else "-"
+
+    rows = ""
+    for link in record.ker_links:
+        up, down = record.link_endpoints(link)
+        rows += (
+            f'<tr><td><a href="{esc(_source_links.relationship_url(link.ker_id))}" target="_blank" '
+            f'rel="noopener">{esc(link.ker_id)}</a></td><td>{end(up)}</td><td>{end(down)}</td>'
+            f"<td>{esc(link.adjacency.value)}</td>"
+            f"<td>{_badge(_rating_for_export(link, 'quantitative_understanding')).strip()}</td>"
+            f"<td>{_badge(_rating_for_export(link, 'ker_confidence_summary')).strip()}</td>"
+            f"<td>{esc(link.status_note())}</td></tr>")
+    return _table(["KER", "Upstream event", "Downstream event", "Adjacency",
+                   "Quantitative understanding", "KER confidence summary",
+                   "Assessment status"], rows)
+
+
+def _about_inner(record) -> str:
+    from backend.synthesis.export_bundle import provenance_html
+
     gen = record.last_recomputed_at.strftime("%Y-%m-%d %H:%M UTC")
     note = (
-        '<div class="ponder-note"><strong>Ponder draft — for expert adjudication.</strong> '
+        '<div class="ponder-note"><strong>Ponder draft, for expert adjudication.</strong> '
         'A provisional Adverse Outcome Pathway assessment assembled from the '
-        'independently assessed Key Event Relationships below; the human author is '
+        'independently assessed Key Event Relationships in this page; the human author is '
         'the accountable assessor. '
         f'AOP-Wiki snapshot: {esc(record.snapshot_version or "unknown")}. '
         f'AOP evaluation {esc(record.id)} (v{esc(record.version)}), '
         f'last recomputed {esc(gen)}.'
-        f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)} '
-        f'{esc(EXPORT_IS_A_PROPOSAL)}</div></div>'
+        f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)}</div></div>'
         + (f'<div class="ponder-note licence-attention"><strong>'
            f'{esc(attention_text(record))}</strong></div>'
            if attention_text(record) else "")
         + _source_label_html(record.source_ref or record))
+    return (_section("Provenance", provenance_html(record), level=2, hid="aop_provenance")
+            + _section("How this page was produced", note + _methods_inner(record), level=2,
+                       hid="aop_methods", source=_ponder_ref(record)))
 
+
+def _article_html(record, children: dict | None = None) -> str:
+    from backend.synthesis.pdf import print_footer_html
+
+    people = "".join(f"<h5>{esc(label)}</h5>{_NOT_COMPLETED}" for label in
+                     ("Point of contact", "Contributors", "Coaches"))
     overall_inner = (
         _topic_section(record, "aop_overall_description",
                        "Overall Assessment of the AOP", "aop_overall_inner", level=5)
@@ -744,42 +867,63 @@ def _article_html(record) -> str:
                    badge=record.essentiality.confidence.value,
                    source=[record, _ponder_ref(record)])
         + _topic_section(record, "aop_weight_of_evidence",
-                         "Weight of Evidence Summary", "aop_woe", level=5)
+                         "Evidence Assessment", "aop_woe", level=5)
         + _topic_section(record, "aop_known_modulating_factors",
                          "Known Modulating Factors", "aop_modulating", level=5)
         + _topic_section(record, "aop_quantitative_considerations",
-                         "Quantitative Considerations", "aop_quantitative", level=5)
+                         "Quantitative Understanding", "aop_quantitative", level=5)
     )
-
-    from backend.synthesis.export_bundle import provenance_html
+    summary_inner = (
+        _section("Events", _events_table(record), level=4, hid="aop_events", source=record)
+        + _section("Network", _NOT_COMPLETED, level=4, hid="aop_network")
+        + _section("Prototypical Stressors", _or_not_completed(_stressors_inner(record)),
+                   level=4, hid="aop_stressors", source=[record, _ponder_ref(record)])
+        + _section("Life Stage, Taxonomic and Sex Applicability", _applicability_inner(record),
+                   level=4, hid="aop_applicability", source=record)
+    )
+    status = _status_inner(record)
     body = (
-        note
-        + provenance_html(record)
-        + f"<h6>AOP: {esc(record.aop_id)}</h6>"
-        + _section("Title", f'<h1 class="title">{esc(record.title)}</h1>', hid="aop_title",
-                   source=record)
-        + _section("Overview", _events_table(record), hid="aop_overview", source=record)
-        + _section("Stressors",
-                   _paras(_topic_text(record, "aop_stressors")), hid="aop_stressors",
-                   source=[record, _ponder_ref(record)])
-        + _section("Abstract", _paras(record.abstract), hid="aop_abstract", source=_ponder_ref(record))
-        + _section("Background", _paras(record.background), hid="aop_background", source=_ponder_ref(record))
+        f"<h6>AOP: {esc(record.aop_id)}</h6>"
+        + _section("Title and Short Name",
+                   f'<h1 class="title">{esc(record.title)}</h1>'
+                   f"<p>Short name: {esc(record.short_name or '-')}</p>",
+                   hid="aop_title", source=record)
+        + _section("Graphical Representation",
+                   '<p class="text-muted">Not completed. Ponder does not draw the pathway; '
+                   "the events and relationships are tabulated in the Summary.</p>",
+                   hid="aop_graphic")
+        + _section("Point of Contact, Contributors and Coaches", people, hid="aop_people")
+        + _section("OECD Information and Status",
+                   (f'<table class="table table-bordered thead-light ponder-runconfig"><tbody>'
+                    f"{status}</tbody></table>") if status else _NOT_COMPLETED,
+                   hid="aop_status", source=record)
+        + _section("Abstract", _or_not_completed(_paras(record.abstract)), hid="aop_abstract",
+                   source=_ponder_ref(record))
+        + _section("Background", _or_not_completed(_paras(record.background)), hid="aop_background",
+                   source=_ponder_ref(record))
+        + _section("Development Strategy", _NOT_COMPLETED, hid="aop_strategy")
+        + _section("Summary", summary_inner, hid="aop_summary", source=record)
         + _section("Overall Assessment of the AOP", overall_inner, hid="aop_overall",
                    source=[record, _ponder_ref(record)])
         + _topic_section(record, "potential_applications",
                          "Considerations for Potential Applications",
                          "aop_applications", level=2)
-        + _section("How this page was produced", _methods_inner(record), hid="aop_methods",
-                   source=_ponder_ref(record))
-        + __import__("backend.synthesis.pdf", fromlist=["x"]).print_footer_html(record)
+        + _section("References", _or_not_completed(_references_inner(children)),
+                   hid="aop_references", source=_ponder_ref(record))
+        + _section("Appendix 1: Key Events", _appendix_events_inner(record), hid="aop_app1",
+                   source=record)
+        + _section("Appendix 2: Key Event Relationships", _appendix_kers_inner(record),
+                   hid="aop_app2", source=[record, _ponder_ref(record)])
+        + _section("About this Ponder draft", _about_inner(record), hid="aop_about")
+        + print_footer_html(record)
     )
     return f'<div class="doc-container"><article>{body}</article></div>'
 
 
-def _doc(record, head: str, logo_src: str) -> str:
+def _doc(record, head: str, logo_src: str, children: dict | None = None) -> str:
     page = (f'{_navbar(logo_src)}'
             '<main><div class="wrapper"><div class="doc-wrapper">'
-            f'{_toc_html()}{_article_html(record)}'
+            f'{_toc_html()}{_article_html(record, children)}'
             '</div></div></main>')
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -787,111 +931,77 @@ def _doc(record, head: str, logo_src: str) -> str:
             f'{head}</head><body class="body-nav">{page}</body></html>')
 
 
-def build_aop_page_html(record) -> str:
-    from backend.synthesis.pdf import print_footer_css
-
-    css = (_read_asset("bootstrap.min.css") + "\n" + _read_asset("application.css")
-           + "\n" + _EXTRA_CSS + "\n" + print_footer_css(record))
-    return _doc(record, f"<style>{css}</style>", _logo_data_uri())
-
-
-def build_aop_page_bundle(record, children: dict | None = None) -> dict[str, Any]:
-    """The proposal bundle for one AOP.
-
-    NA-13 and NA-22: every bundle carries ``README.md``, ``PROVENANCE.txt``,
-    ``origins.csv`` and the PROV-O sidecar beside the rendered content. The
-    origin map is the one the XML was built with, so the CSV and the XML's
-    ``field-origins`` block are the same object rendered twice.
-    """
-    from backend.synthesis.aopwiki_page import _ASSETS
-    from backend.synthesis.aopwiki_xml import OriginMap
-    from backend.synthesis.export_bundle import attach_bundle_files
-
-    head = ('<link rel="stylesheet" href="./AOP-Wiki_files/bootstrap.min.css">'
-            '<link rel="stylesheet" href="./AOP-Wiki_files/application.css">'
-            f'<style>{_EXTRA_CSS}</style>')
-    origins = OriginMap()
-    xml = etree.tostring(build_aop_xml(record, children, origins=origins),
-                         encoding="unicode", pretty_print=True)
-    stem = f"aop_{record.aop_id}_v{record.version}"
-    bundle: dict[str, Any] = {
-        "proposal.htm": _doc(record, head, "./AOP-Wiki_files/logo.png"),
-        "AOP-Wiki_files/bootstrap.min.css": _read_asset("bootstrap.min.css"),
-        "AOP-Wiki_files/application.css": _read_asset("application.css"),
-        "AOP-Wiki_files/logo.png": (_ASSETS / "logo.png").read_bytes(),
-        f"{stem}.xml": xml,
-        f"{stem}_report.md": render_aop_report(record),
-    }
-    # The old entry name, kept for one MINOR release beside the new one, so a
-    # script that reads AOP-Wiki.htm out of the ZIP keeps working.
-    bundle["AOP-Wiki.htm"] = bundle["proposal.htm"]
-    return attach_bundle_files(
-        bundle, record, origins_csv=origins.csv(), xml_name=f"{stem}.xml",
-        descriptions={
-            "proposal.htm": "The assessment, laid out for reading and printing.",
-            "AOP-Wiki.htm": "The same page under its previous file name.",
-            f"{stem}_report.md": "The same assessment as Markdown.",
-        })
-
-
-def build_aop_page_zip(record, children: dict | None = None) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, content in build_aop_page_bundle(record, children).items():
-            z.writestr(path, content)
-    return buf.getvalue()
+def build_aop_page_html(record, children: dict | None = None) -> str:
+    """The page. ``children`` maps ``ker_id`` to the stored relationship
+    assessment; with it the page can list the papers those assessments cite."""
+    return _doc(record, f"<style>{page_css(record)}</style>", _logo_data_uri(), children)
 
 
 # ── Markdown report ───────────────────────────────────────────────────────────
 
-def render_aop_report(record) -> str:
-    """The AOP report. Same content as the page, in Markdown."""
+def render_aop_report(record, children: dict | None = None) -> str:
+    """The AOP report. Same content as the page, in Markdown and in the same order."""
     from backend.assessment.aop_topics import AOP_TOPIC_REGISTRY
     from backend.assessment.essentiality import (
         ESSENTIALITY_RUBRIC_ATTRIBUTION,
         ESSENTIALITY_RUBRIC_PROVENANCE,
     )
 
+    def topic_md(key: str, level: str = "###") -> list[str]:
+        spec = AOP_TOPIC_REGISTRY[key]
+        tr = _topic(record, key)
+        lines = [f"{level} {spec.label} (Handbook §{spec.handbook_section})", "",
+                 (tr.narrative if tr and tr.narrative else "*Not completed.*"), ""]
+        if tr and tr.uncertainties:
+            lines += [f"**Uncertainties.** {tr.uncertainties}", ""]
+        if tr and tr.ungrounded_citations:
+            lines += ["**Untraceable citations.** " + ", ".join(tr.ungrounded_citations)
+                      + ". Recorded rather than removed: a claim that cannot be traced "
+                        "to this AOP's assessed material is a finding.", ""]
+        return lines
+
     out: list[str] = [
         f"# AOP {record.aop_id}: {record.title}",
         "",
-        (f"*Ponder draft — for expert adjudication. AOP evaluation `{record.id}` "
-        f"v{record.version}, last recomputed "
-        f"{record.last_recomputed_at.strftime('%Y-%m-%d %H:%M UTC')}. "
-        f"AOP-Wiki snapshot `{record.snapshot_version or 'unknown'}`.*"),
+        f"**Short name:** {record.short_name or '-'}",
         "",
-        provenance_note(record),
-        "",
-        *([f"> **{attention_text(record)}**", ""] if attention_text(record) else []),
-        label_md(record.source_ref or record, field="This AOP record"),
-        "",
-        f"> **Independence.** {INDEPENDENCE_STATEMENT}",
-        "",
-        f"> {EXPORT_IS_A_PROPOSAL}",
-        "",
-        "## Key events",
-        "",
-        label_md(record.source_ref or record, field="Key events read from AOP-Wiki"),
-        "",
-        "| Type | Event | Source | Biological level | Where the level came from |",
-        "|---|---|---|---|---|",
+        "## Graphical representation", "",
+        "*Not completed.* Ponder does not draw the pathway; the events and "
+        "relationships are tabulated in the Summary.", "",
+        "## Point of contact, contributors and coaches", "",
+        "- Point of contact: *Not completed.*",
+        "- Contributors: *Not completed.*",
+        "- Coaches: *Not completed.*", "",
+        "## OECD information and status", "",
     ]
+    status = [("OECD project", record.oecd_project)] + [
+        (k.replace("_", " ").capitalize(), v) for k, v in (record.status or {}).items()]
+    status = [(k, v) for k, v in status if v]
+    out += [f"- **{k}:** {v}" for k, v in status] or ["*Not completed.*"]
+    out += ["", "## Abstract", "", record.abstract or "*Not completed.*", "",
+            "## Background", "", record.background or "*Not completed.*", "",
+            "## Development strategy", "", "*Not completed.*", "",
+            "## Summary", "",
+            "### Events", "",
+            label_md(record.source_ref or record, field="Key events read from AOP-Wiki"),
+            "",
+            "| Type | Event | Source | Biological level | Where the level came from |",
+            "|---|---|---|---|---|"]
     for ke in record.key_events:
         out.append(f"| {ke.role.value} | {ke.title} | {_ke_source_label(ke)} | "
-                   f"{ke.level or '—'} | {_origin_label(ke)} |")
+                   f"{ke.level or '-'} | {_origin_label(ke)} |")
     for ke in record.key_events:
         for offer in ke.match_offered:
-            out += ["", f"**{ke.title} — AOP-Wiki reconciliation declined.** "
+            out += ["", f"**{ke.title} - AOP-Wiki reconciliation declined.** "
                     f"{offer.summary()}"]
-    out += ["", "## Key event relationships", "",
-            block_label_md([record, _ponder_ref(record)],
-                           fields=("Relationship structure",
-                                   "KER confidence summary column")), "",
+    out += ["", block_label_md([record, _ponder_ref(record)],
+                               fields=("Relationship structure",
+                                       "KER confidence summary column")), "",
             ("| KER | Relationship | Source | Adjacency | Crosses levels | "
-            "KER confidence summary | Status |"), "|---|---|---|---|---|---|---|"]
+             "KER confidence summary | Status |"), "|---|---|---|---|---|---|---|"]
     for link in record.ker_links:
         crossing = (f"yes, {link.level_span} level(s)" if link.crosses_levels else "no")
-        out.append(f"| {link.ker_id} | {link.title or '—'} | "
+        out.append(f"| {link.ker_id} | {link.title or '-'} | "
                    f"{_link_source_label(link)} | {link.adjacency.value} | "
                    f"{crossing} | "
                    f"{link.ratings.get('ker_confidence_summary') or NOT_SPECIFIED} | "
@@ -912,61 +1022,108 @@ def render_aop_report(record) -> str:
                   "found weak*."]
     for link in record.non_adjacent_links():
         if link.caveat:
-            out += ["", f"**KER {link.ker_id} — non-adjacent.** {link.caveat}"]
+            out += ["", f"**KER {link.ker_id} - non-adjacent.** {link.caveat}"]
 
-    out += ["", "## Overall Assessment of the AOP", "",
+    stressors = [st.name or st.id for st in record.stressors if st.name or st.id]
+    out += ["", "### Network", "", "*Not completed.*", "",
+            "### Prototypical stressors", ""]
+    out += [f"- {n}" for n in stressors]
+    stressor_text = _topic_text(record, "aop_stressors")
+    out += ([stressor_text] if stressor_text else []) or ([] if stressors else ["*Not completed.*"])
+    out += ["", "### Life stage, taxonomic and sex applicability", ""]
+    for label, terms in _applicability_terms(record).items():
+        out += [f"**{label} applicability:** " + ("; ".join(terms) if terms else "*Not completed.*"), ""]
+
+    out += ["## Overall assessment of the AOP", "",
             block_label_md([record, _ponder_ref(record)],
                            fields=("AOP structure (ids, titles, adjacency)",
                                    "every narrative and rating below")), ""]
-    for key in ("aop_overall_description", "aop_domain_of_applicability"):
-        spec = AOP_TOPIC_REGISTRY[key]
-        tr = _topic(record, key)
-        out += [f"### {spec.label} (Handbook §{spec.handbook_section})", "",
-                (tr.narrative if tr and tr.narrative else "_Not derived yet._"), ""]
-        if tr and tr.uncertainties:
-            out += [f"**Uncertainties.** {tr.uncertainties}", ""]
+    out += topic_md("aop_overall_description") + topic_md("aop_domain_of_applicability")
 
     ess = record.essentiality
     out += [(f"### Essentiality of the Key Events (Handbook "
-            f"{ESSENTIALITY_RUBRIC_ATTRIBUTION})"), "",
+             f"{ESSENTIALITY_RUBRIC_ATTRIBUTION})"), "",
             (f"**Confidence in the supporting data on essentiality, for the entire "
-            f"AOP: {ess.confidence.value}.** One confidence level and one rationale "
-            f"for the whole pathway; the table below carries evidence only and has "
-            f"no confidence column, because the Handbook defines no per-key-event "
-            f"rating."), "",
-            ess.rationale or "_Not derived yet._", "",
+             f"AOP: {ess.confidence.value}.** One confidence level and one rationale "
+             f"for the whole pathway; the table below carries evidence only and has "
+             f"no confidence column, because the Handbook defines no per-key-event "
+             f"rating."), "",
+            ess.rationale or "*Not completed.*", "",
             ("| Key event | Study type | What was manipulated | Observed impact | "
-            "Grounded statements |"), "|---|---|---|---|---|"]
+             "Grounded statements |"), "|---|---|---|---|---|"]
     for row in ess.evidence:
         impact = (row.observed_impact if not row.has_no_data
                   else "No essentiality evidence was retrieved for this key event.")
-        out.append(f"| {row.ke_title or row.ke_id} | {row.study_type or '—'} | "
-                   f"{row.what_was_manipulated or '—'} | {impact} | "
-                   f"{', '.join(row.statement_ids) or '—'} |")
+        out.append(f"| {row.ke_title or row.ke_id} | {row.study_type or '-'} | "
+                   f"{row.what_was_manipulated or '-'} | {impact} | "
+                   f"{', '.join(row.statement_ids) or '-'} |")
     if ess.uncertainties:
         out += ["", f"**Uncertainties.** {ess.uncertainties}"]
-
+    out.append("")
     for key in ("aop_weight_of_evidence", "aop_known_modulating_factors",
-                "aop_quantitative_considerations", "potential_applications"):
-        spec = AOP_TOPIC_REGISTRY[key]
-        tr = _topic(record, key)
-        out += ["", f"### {spec.label} (Handbook §{spec.handbook_section})", "",
-                (tr.narrative if tr and tr.narrative else "_Not derived yet._")]
-        if tr and tr.uncertainties:
-            out += ["", f"**Uncertainties.** {tr.uncertainties}"]
-        if tr and tr.ungrounded_citations:
-            out += ["", "**Untraceable citations.** "
-                    + ", ".join(tr.ungrounded_citations)
-                    + ". Recorded rather than removed: a claim that cannot be traced "
-                      "to this AOP's assessed material is a finding."]
+                "aop_quantitative_considerations"):
+        out += topic_md(key)
+    out += topic_md("potential_applications", "##")
+
+    out += ["## References", ""]
+    refs = _children_references(children)
+    out += [f"{i}. {text}" + (f" [link]({url})" if url else "")
+            for i, (text, url) in enumerate(refs, 1)] or ["*Not completed.*"]
+
+    out += ["", "## Appendix 1: Key events", "",
+            "| Type | Key event | Short name | Biological level | Organ term | Cell term | "
+            "Components (action, process, object) | Source |",
+            "|---|---|---|---|---|---|---|---|"]
+    for ke in record.key_events:
+        organ = ke.structure.organ_term.name if ke.structure.organ_term else "-"
+        cell = ke.structure.cell_term.name if ke.structure.cell_term else "-"
+        out.append(f"| {ke.role.value} | [{ke.title}]({_source_links.event_url(ke.aopwiki_ke_id, ke.id)}) | "
+                   f"{ke.structure.short_name} | {ke.level or '-'} | {organ} | {cell} | "
+                   f"{_ke_components(ke) or '-'} | {_ke_source_label(ke)} |")
+    out += ["", "## Appendix 2: Key event relationships", "",
+            "| KER | Upstream event | Downstream event | Adjacency | "
+            "Quantitative understanding | KER confidence summary | Status |",
+            "|---|---|---|---|---|---|---|"]
+    for link in record.ker_links:
+        up, down = record.link_endpoints(link)
+        out.append(
+            f"| [{link.ker_id}]({_source_links.relationship_url(link.ker_id)}) | "
+            f"{up.title if up else '-'} | {down.title if down else '-'} | {link.adjacency.value} | "
+            f"{_rating_for_export(link, 'quantitative_understanding')} | "
+            f"{_rating_for_export(link, 'ker_confidence_summary')} | {link.status_note()} |")
+
+    out += ["", "## About this Ponder draft", "",
+            (f"*Ponder draft, for expert adjudication. AOP evaluation `{record.id}` "
+             f"v{record.version}, last recomputed "
+             f"{record.last_recomputed_at.strftime('%Y-%m-%d %H:%M UTC')}. "
+             f"AOP-Wiki snapshot `{record.snapshot_version or 'unknown'}`.*"),
+            "", provenance_note(record), "",
+            *([f"> **{attention_text(record)}**", ""] if attention_text(record) else []),
+            label_md(record.source_ref or record, field="This AOP record"), ""]
 
     from backend.benchmark.eligibility import (
         benchmark_eligibility_report,
         lossy_field_manifest,
     )
+    from backend.synthesis.export_bundle import provenance_md
+    out += [provenance_md(record).replace("\n## Provenance", "\n### Provenance", 1)]
+
+    out += ["### How this report was produced", "",
+            f"> **Independence.** {INDEPENDENCE_STATEMENT}", "",
+            ("Each relationship was assessed on its own against the Handbook §3 "
+             "rubrics; the sections above integrate those stored assessments and "
+             "retrieved nothing and re-rated nothing. No aggregate High/Moderate/Low "
+             "is produced for the AOP: §4 integrates the component assessments "
+             "rather than reproducing them."), "",
+            f"Essentiality rubric provenance: {ESSENTIALITY_RUBRIC_PROVENANCE}", "",
+            label_md(_ponder_ref(record), field="This report"), ""]
+    if record.degradations:
+        out += ["What this derivation had to do differently:", ""]
+        out += [f"- {d}" for d in record.degradations]
+        out.append("")
     manifest = lossy_field_manifest(record)
     if manifest:
-        out += ["", "## What this export cannot carry back", "",
+        out += ["### What this export cannot carry back", "",
                 ("Declared rather than discovered: schema-validity proves the "
                  "document is well-formed, not that every field survives a round "
                  "trip."), "",
@@ -977,20 +1134,5 @@ def render_aop_report(record) -> str:
         out += ["", (f"Benchmark eligibility: {eligibility['n_eligible']} of "
                      f"{len(record.ker_links)} relationship(s) could be compared "
                      f"against an AOP-Wiki reference rating.")]
-
-    from backend.synthesis.export_bundle import provenance_md
-    out += [provenance_md(record)]
-
-    out += ["", "## How this report was produced", "",
-            ("Each relationship was assessed on its own against the Handbook §3 "
-            "rubrics; the sections above integrate those stored assessments and "
-            "retrieved nothing and re-rated nothing. No aggregate High/Moderate/Low "
-            "is produced for the AOP: §4 integrates the component assessments "
-            "rather than reproducing them."), "",
-            f"Essentiality rubric provenance: {ESSENTIALITY_RUBRIC_PROVENANCE}", "",
-            label_md(_ponder_ref(record), field="This report"), "",
-            f"*{INDEPENDENCE_STATEMENT}*", ""]
-    if record.degradations:
-        out += ["What this derivation had to do differently:", ""]
-        out += [f"- {d}" for d in record.degradations]
+    out += ["", f"*{INDEPENDENCE_STATEMENT}*", ""]
     return "\n".join(out) + "\n"

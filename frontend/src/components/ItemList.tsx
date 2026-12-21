@@ -50,6 +50,12 @@ export interface ListGroup {
   headerNote?: ReactNode
 }
 
+/** Date and time, as the KER card shows them; an unreadable date shows as it came. */
+function fmtDate(iso: string): string {
+  const t = new Date(iso)
+  return iso && !Number.isNaN(t.getTime()) ? t.toLocaleString() : iso
+}
+
 const th: React.CSSProperties = {
   padding: '8px 11px', borderBottom: '2px solid #d7d9d3', textAlign: 'left',
   background: '#3f464c', fontSize: 12, fontWeight: 700, color: '#ffffff',
@@ -245,7 +251,7 @@ export default function ItemList({ title, intro, noun, numberLabel, groups, load
                     {v.chips}
                     <span style={{ fontSize: 12, color: MUTED }}>{v.detail}</span>
                     <span style={{ fontSize: 12, color: MUTED, marginLeft: 'auto' }}>
-                      {v.date.slice(0, 10)}</span>
+                      {fmtDate(v.date)}</span>
                     <ItemActions {...v.actions} />
                   </div>
                 ))}
@@ -279,7 +285,7 @@ export default function ItemList({ title, intro, noun, numberLabel, groups, load
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>{v.version}</td>
                       <td style={td}>{v.chips}</td>
                       <td style={td}>{v.detail}</td>
-                      <td style={{ ...td, whiteSpace: 'nowrap', color: MUTED }}>{v.date.slice(0, 10)}</td>
+                      <td style={{ ...td, whiteSpace: 'nowrap', color: MUTED }}>{fmtDate(v.date)}</td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}><ItemActions {...v.actions} /></td>
                     </tr>
                   ))}

@@ -16,6 +16,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { APP_NAME } from '../appInfo'
 import { apiError, type Project, type Rights, type SessionState, type User } from '../session'
 import { hashFor, navigate, useHashRoute } from '../useHashRoute'
+import ConfirmAction from './ConfirmAction'
+import SignOutButton from './SignOutButton'
 import ConsoleNav, { isAdminTab, isTab, type Tab } from './ConsoleNav'
 import Footer from './Footer'
 import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
@@ -131,7 +133,7 @@ function Labeled({ label, width, hint, children }: {
   )
 }
 
-export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onAbout, onOpenJob }: {
+export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onNewKer, onNewAop, onAbout, onOpenJob }: {
   session: SessionState
   /** A page that takes the Projects tab's place in the main area (a project's
    *  console, settings or the new-project form). The left panel stays. */
@@ -143,6 +145,9 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   onOpenEvaluation: (evalId: string) => void
   /** Open an assembled AOP in the workspace of the project that holds it. */
   onOpenAop?: (row: AopRow) => void
+  /** Start a KER assessment, and an AOP assessment: the buttons of the KER and AOP tabs. */
+  onNewKer?: () => void
+  onNewAop?: () => void
   onAbout?: () => void
   /** Open the page a finished run leads to (from the Platform button). */
   onOpenJob?: (job: PlatformJob) => void
@@ -276,9 +281,8 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
              style={{ ...HEADER_BTN, textDecoration: 'none', display: 'inline-flex',
                       alignItems: 'center' }}>Docs<span style={srOnlyLabel}> (opens in a new tab)</span></a>
           {session.user && (
-            <button onClick={() => void session.signOut()}
-                    title={`Signed in as ${session.user.name}${isAdmin ? ' (administrator)' : ''}`}
-                    style={HEADER_BTN}>Logout</button>
+            <SignOutButton signOut={session.signOut} label="Logout" style={HEADER_BTN}
+                    title={`Signed in as ${session.user.name}${isAdmin ? ' (administrator)' : ''}`} />
           )}
         </nav>
       </header>
@@ -323,12 +327,22 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
                             onOpen={(id) => navigate('console', ['methods', id])}
                             onClose={() => navigate('console', ['methods'])} />
             )}
+            {shown === 'ker' && onNewKer && (
+              <p style={{ margin: '0 0 12px' }}>
+                <button type="button" style={primaryBtn} onClick={onNewKer}>New KER assessment</button>
+              </p>
+            )}
             {shown === 'ker' && (
               <DatabasePanel embedded admin={isAdmin} projects={projects}
                              onClose={() => navigate('console', ['projects'])}
                              onOpen={onOpenEvaluation} />
             )}
             {shown === 'ke' && <KeTab isAdmin={isAdmin} projects={projects} />}
+            {shown === 'aop' && onNewAop && (
+              <p style={{ margin: '0 0 12px' }}>
+                <button type="button" style={primaryBtn} onClick={onNewAop}>New AOP assessment</button>
+              </p>
+            )}
             {shown === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop} />}
             {shown === 'statements' && (
               <StatementsDatabasePanel embedded onClose={() => navigate('console', ['projects'])}
@@ -735,7 +749,7 @@ function UsersTab({ users, meId, busy, act, editingUserId, onEdit }: {
                   // Disabling ends sessions and deletes memberships (see
                   // `update_user` in backend/api/admin.py), so it is armed
                   // first like Exclude. It was one click.
-                  <ConfirmDelete
+                  <ConfirmAction
                     label="Disable"
                     ariaLabel={`Disable the account of ${u.name}`}
                     question={`Disable ${u.name} (${u.email})?`}
@@ -747,10 +761,10 @@ function UsersTab({ users, meId, busy, act, editingUserId, onEdit }: {
                   />
                 )}{' '}
                 {u.id !== meId && (
-                  <ConfirmDelete
+                  <ConfirmAction
                     label="Exclude"
                     ariaLabel={`Exclude the account of ${u.name}`}
-                    what={`${u.name} (${u.email})`}
+                    question={`Permanently remove ${u.name} (${u.email})?`}
                     consequence="The account is removed and its sessions end. Their review history on existing assessments is kept."
                     busy={busy}
                     onConfirm={() => act(() => axios.delete(`/api/admin/users/${u.id}`))}
@@ -962,8 +976,14 @@ function RightsTab({ onSaved }: { onSaved: () => void }) {
               await load(); onSaved()
             } catch (e) { setError(apiError(e)) } finally { setBusy(false) }
           }}>Save rights</button>
-        <button style={btn} disabled={busy || !dirty}
-          onClick={() => { setDraft(data.matrix); setMsg('') }}>Discard changes</button>
+        {dirty ? (
+          <ConfirmAction label="Discard changes" triggerStyle={btn} confirmLabel="Yes, discard"
+            question="Discard your unsaved changes to the rights table?"
+            consequence="The table goes back to what is in force."
+            busy={busy} onConfirm={() => { setDraft(data.matrix); setMsg('') }} />
+        ) : (
+          <button style={btn} disabled>Discard changes</button>
+        )}
         <button style={btn} disabled={busy}
           onClick={() => { setDraft(data.defaults); setMsg('') }}>
           Reset to the shipped defaults
@@ -1181,82 +1201,6 @@ function SettingsTab({ session, isAdmin, onDone }: { session: SessionState; isAd
 }
 
 /* ── small pieces ─────────────────────────────────────────────────────── */
-
-/**
- * Deletion in two deliberate steps.
- *
- * The first click only arms it and says what will happen; the second does it.
- * A single red button next to a dropdown is a mis-click away from removing
- * someone's access, and a browser confirm() cannot say which row it refers to.
- */
-function ConfirmDelete({ label, ariaLabel, what, question, consequence, confirmLabel = 'Yes, remove',
-                         busy, onConfirm }: {
-  label: string
-  /** The button's accessible name, when the visible word is not enough on its own. */
-  ariaLabel?: string
-  what?: string
-  question?: string
-  consequence: string
-  confirmLabel?: string
-  busy: boolean
-  onConfirm: () => void
-}) {
-  const [armed, setArmed] = useState(false)
-  if (!armed) {
-    return (
-      <button style={{ ...btn, color: '#8d3621', borderColor: '#f3cdbd' }}
-              aria-label={ariaLabel}
-              disabled={busy} onClick={() => setArmed(true)}>{label}</button>
-    )
-  }
-  return (
-    <ConfirmPanel
-      question={question || `Permanently remove ${what}?`}
-      consequence={consequence} confirmLabel={confirmLabel} busy={busy}
-      onCancel={() => setArmed(false)}
-      onConfirm={() => { setArmed(false); onConfirm() }}
-    />
-  )
-}
-
-/** The armed half of a destructive action: what will happen, Cancel, confirm.
- *  `block` makes it a full-width row; otherwise it sits inline where the
- *  button was. It never exceeds the width of its container, so on a phone the
- *  buttons wrap under the text instead of leaving the card (CP-03). */
-function ConfirmPanel({ question, consequence, confirmLabel, busy, block, onCancel, onConfirm }: {
-  question: string
-  consequence: string
-  confirmLabel: string
-  busy: boolean
-  block?: boolean
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  return (
-    <div role="alertdialog" aria-label={question} style={{
-      display: block ? 'flex' : 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-      background: '#f3d0c3', border: '1px solid #f3cdbd', borderRadius: 8,
-      padding: '6px 10px', boxSizing: 'border-box', maxWidth: '100%',
-      // Inline (inside a table cell) it is a fixed-width note with the buttons
-      // wrapped beneath; left to size itself it stretched the whole row.
-      width: block ? undefined : 300, whiteSpace: 'normal', verticalAlign: 'top',
-    }}>
-      <span style={{ fontSize: 12.5, color: '#8d3621', maxWidth: block ? 560 : 420,
-                     lineHeight: 1.45, flex: '1 1 220px', minWidth: 0 }}>
-        {question} {consequence}
-      </span>
-      <span style={{ display: 'inline-flex', gap: 8 }}>
-        <button style={{ ...btn, borderColor: '#c9ccc6' }} disabled={busy}
-                onClick={onCancel}>Cancel</button>
-        <button style={{ ...btn, background: '#8d3621', color: 'white',
-                         borderColor: '#8d3621', fontWeight: 600 }}
-                disabled={busy} onClick={onConfirm}>
-          {confirmLabel}
-        </button>
-      </span>
-    </div>
-  )
-}
 
 function GrantRow({ users, members, busy, onGrant }: {
   users: User[]

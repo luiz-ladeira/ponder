@@ -65,7 +65,7 @@ def test_prisma_counts_populated_and_consistent():
     # Both renderers surface the SAME identified count from prisma_counts.
     html = _build_html_report(rec)
     md = render_report(rec)
-    assert "200" in html and "records identified" in html
+    assert "200" in html and "records identified" in html.lower()
     assert "200" in md and "Records identified" in md
     # The after-filter box says what it is. It used to say "After OA + 15-year
     # date filter", which named a criterion every record in the box above had

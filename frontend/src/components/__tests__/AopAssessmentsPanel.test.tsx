@@ -139,7 +139,7 @@ describe('the same row actions as the KER tab', () => {
     const row = screen.getAllByTestId('aop-row')[0]
     for (const label of ['Open', 'PDF', 'TXT', 'Log']) expect(within(row).getByText(label)).toBeTruthy()
     expect(within(row).queryByText('Edit')).toBeNull()
-    expect(within(row).getByText('PDF').getAttribute('href')).toBe('/api/aop/aop-eval-1/report?format=html')
+    expect(within(row).getByText('PDF').getAttribute('href')).toBe('/api/aop/aop-eval-1/report.pdf')
     expect(within(row).getByText('Log').getAttribute('href')).toBe('/api/aop/aop-eval-1/session-log')
     unmount()
     render(<AopAssessmentsPanel rows={ROWS} isAdmin projects={[{ id: 'pj-2', name: 'Thyroid project' }]} />)

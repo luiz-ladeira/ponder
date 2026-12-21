@@ -2,8 +2,7 @@
  * The row actions every console list shares: Edit, Open, PDF, TXT, Log.
  *
  * The KER tab set the pattern; the KE and AOP tabs use this same component, so a
- * change to a button is made once. PDF is the print-ready HTML report (the
- * browser's Print to PDF), TXT the report as plain text, Log the run's own log.
+ * change to a button is made once. PDF is the formatted report as a file, TXT the report as plain text, Log the run's own log.
  * When an item has no report (a key event that only appears inside a KER or an
  * AOP) the three report buttons stay on screen, disabled, and say why.
  */
@@ -61,7 +60,7 @@ export default function ItemActions({ onEdit, editTitle, open, pdf, txt, log, wh
         <button onClick={open.onClick} aria-label={open.ariaLabel} title={open.title}
                 style={OPEN_BTN}>{open.label || 'Open'}</button>
       )}
-      {link('PDF', 'Print-ready report (File → Print → Save as PDF)', pdf)}
+      {link('PDF', 'The formatted report as a PDF file', pdf)}
       {link('TXT', 'Report as plain text', txt?.href, txt?.name)}
       {link('Log', 'Session log: every step of the run, as plain text', log?.href, log?.name,
                 logWhy ?? why)}
