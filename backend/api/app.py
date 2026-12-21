@@ -36,6 +36,7 @@ from backend.api.settings_mgr import (
     apply_saved_settings,
     reset_caps_to_recommended,
     download_aopwiki_snapshot,
+    check_snapshot_daily,
     snapshot_currency,
     get_cap,
     get_flag,
@@ -165,6 +166,20 @@ def _owned_job(registry: dict, job_id: str, request) -> dict:
     return job
 
 
+async def _snapshot_daily_check() -> None:
+    """Look at aopwiki.org/downloads once a day for a newer quarterly release.
+
+    The answer is what the Platform button shows. A failed look is logged and the
+    next one is a day away; the loop never stops the server.
+    """
+    while True:
+        try:
+            await asyncio.to_thread(check_snapshot_daily)
+        except Exception as exc:       # noqa: BLE001 - a daily probe is never fatal
+            log.warning("The daily AOP-Wiki snapshot check failed: %s", exc)
+        await asyncio.sleep(24 * 3600)
+
+
 @app.on_event("startup")
 async def startup() -> None:
     global _store, _snapshot
@@ -190,6 +205,8 @@ async def startup() -> None:
     _store.on_session_ended = _on_session_ended
     _store.cancel_user_jobs = _cancel_user_jobs
     asyncio.create_task(fulltext_cache.sweeper(_session_is_live))
+    if os.environ.get("PONDER_SNAPSHOT_CHECK", "1") != "0":
+        asyncio.create_task(_snapshot_daily_check())
     from backend.assessment.grounding_diagnostics import purge as _purge_grounding_debug
     _purge_grounding_debug()        # a dump from an earlier process never survives a start
     # NA-20. The snapshot this instance read is registered as a release, so a

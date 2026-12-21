@@ -21,6 +21,7 @@ import KeTab, { KePage, assessmentLabel, ratingSummary, type KeRow } from '../Ke
 import type { SessionState, User } from '../../session'
 
 const get = axios.get as unknown as ReturnType<typeof vi.fn>
+const post = axios.post as unknown as ReturnType<typeof vi.fn>
 
 const ADMIN: User = {
   id: 'me', name: 'Root', email: 'root@example.test', affiliation: '',
@@ -174,7 +175,7 @@ describe('the KE tab', () => {
     await user.click(screen.getByRole('button', { name: 'KEs' }))
     expect(await screen.findAllByTestId('ke-row')).toHaveLength(3)
     expect(screen.getByTestId('ke-row-count').textContent).toContain('3 assessments in 3 key events')
-    expect(screen.getByText('AOP 277, KER 2002')).toBeTruthy()
+    expect(screen.getAllByText(/AOP 277, KER 2002/).length).toBeGreaterThan(0)
     expect(get).toHaveBeenCalledWith('/api/kes')
   })
 
@@ -193,19 +194,31 @@ describe('the KE tab', () => {
     expect(await screen.findAllByTestId('ke-row')).toHaveLength(3)
   })
 
-  it('gives a key event the row actions, and disables the reports of one without an assessment', async () => {
+  it('gives every key event Edit, the downloads and a code, assessed or not', async () => {
     const user = userEvent.setup()
     render(<KeTab rows={KE_ROWS} isAdmin projects={[{ id: 'p1', name: 'Skin project' }]} />)
     await user.click(screen.getByRole('button', { name: 'Table' }))
     const [bare, assessed] = screen.getAllByTestId('ke-row')
-    for (const label of ['Open', 'PDF', 'TXT', 'Log']) {
+    for (const label of ['Edit', 'Open', 'PDF', 'TXT', 'Log', 'Zip']) {
       expect(within(bare).getByText(label)).toBeTruthy()
       expect(within(assessed).getByText(label)).toBeTruthy()
     }
-    expect(within(bare).getByText('PDF').getAttribute('aria-disabled')).toBe('true')
+    // A key event with no assessment downloads its structure, by key-event id.
+    expect(within(bare).getByText('PDF').getAttribute('href')).toBe('/api/ke/1700/report.pdf')
+    expect(within(bare).getByText('Zip').getAttribute('href')).toBe('/api/ke/1700/export.zip')
+    expect(within(bare).getByText('KE-1700')).toBeTruthy()
     expect(within(assessed).getByText('TXT').getAttribute('href')).toBe('/api/ke-eval/k-new/report?format=md')
     expect(within(assessed).getByText('Log').getAttribute('href')).toBe('/api/ke-eval/k-new/session-log')
-    expect(within(assessed).getByText('Edit')).toBeTruthy()
+    expect(within(assessed).getByText('Zip').getAttribute('href')).toBe('/api/ke-eval/k-new/export.zip')
+  })
+
+  it('Edit on a key event with no assessment lists what holds it', async () => {
+    const user = userEvent.setup()
+    render(<KeTab rows={KE_ROWS} />)
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    await user.click(within(screen.getAllByTestId('ke-row')[0]).getByText('Edit'))
+    expect(screen.getByRole('dialog', { name: 'KE 1700' })).toBeTruthy()
+    expect(screen.getByText(/no assessment of its own/)).toBeTruthy()
   })
 
   it('says why it is empty, and filters', async () => {
@@ -360,18 +373,21 @@ describe('the New buttons on the KER and AOP tabs', () => {
 })
 
 describe('the Settings tab', () => {
-  it('"Return to app" at the end of the installation setup leaves for the Projects tab', async () => {
+  it('holds the API keys panel only: no steps, no AOP-Wiki snapshot', async () => {
     const user = userEvent.setup()
     const base = get.getMockImplementation()!
     get.mockImplementation((url: string) => url === '/api/settings/status'
       ? Promise.resolve({ data: { ncbi_api_key_set: false, aopwiki_snapshot_exists: true,
           aopwiki_snapshot_size_mb: 1, aopwiki_snapshot_mtime: null, aopwiki_snapshot_release: null,
           is_configured: true, anthropic_api_key_set: true } }) : base(url))
+    post.mockResolvedValue({ data: {} })
     render(<Console session={session(ADMIN)} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
     await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'Settings' }))
-    await user.click(await screen.findByTitle('Go to AOP-Wiki'))
-    await user.click(await screen.findByRole('button', { name: /Continue/ }))
-    await user.click(await screen.findByRole('button', { name: /Return to app/ }))
-    expect(window.location.hash).toBe('#/console/projects')
+    expect(await screen.findByRole('heading', { name: 'API Keys' })).toBeTruthy()
+    expect(screen.queryByTitle('Go to AOP-Wiki')).toBeNull()
+    expect(screen.queryByText('AOP-Wiki Snapshot')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/Settings saved/)).toBeTruthy()
+    expect(window.location.hash).not.toBe('#/console/projects')
   })
 })

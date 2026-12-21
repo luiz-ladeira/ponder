@@ -33,6 +33,8 @@ def isolated_settings(monkeypatch, tmp_path):
     import backend.api.settings_mgr as sm
     monkeypatch.setattr(sm, "_SETTINGS_PATH", tmp_path / "settings.json", raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    # The daily look at aopwiki.org/downloads is a network call; a test never starts it.
+    monkeypatch.setenv("PONDER_SNAPSHOT_CHECK", "0")
     # The seeded administrator's credentials are no longer compiled into the
     # source (LS-13), so the suite has to name them like any other deployment.
     monkeypatch.setenv("PONDER_ADMIN_EMAIL", "admin@ponder.test")

@@ -27,6 +27,38 @@ describe('PlatformStatus', () => {
     expect(await screen.findByText('Platform: ready')).toBeTruthy()
   })
 
+  describe('the AOP-Wiki snapshot notice', () => {
+    const latest = (over: Record<string, unknown>) => get.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === '/api/aopwiki/latest'
+        ? { exists: true, local_release: '2026-07-01', local_release_known: true,
+            latest_quarterly: '2026-10-01', outdated: true, error: null,
+            checked_at: new Date().toISOString(), ...over }
+        : { jobs: [] } }))
+
+    it('says a newer release is out, with the time of the last check, and lets an administrator update', async () => {
+      latest({})
+      render(<PlatformStatus onOpenJob={() => {}} isAdmin />)
+      fireEvent.click(await screen.findByText('Platform: ready'))
+      expect(await screen.findByText(/older than the newest quarterly release, 2026-10-01/)).toBeTruthy()
+      expect(screen.getByText(/Checked .* ago, then once a day/)).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Update to the newest release' })).toBeTruthy()
+    })
+
+    it('shows an up-to-date snapshot without an update button, and tells others who can update', async () => {
+      latest({ outdated: false, local_release: '2026-10-01' })
+      const { unmount } = render(<PlatformStatus onOpenJob={() => {}} isAdmin />)
+      fireEvent.click(await screen.findByText('Platform: ready'))
+      expect(await screen.findByText(/is the newest quarterly release/)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /Update to the newest/ })).toBeNull()
+      unmount()
+      latest({})
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      fireEvent.click(await screen.findByText('Platform: ready'))
+      expect(await screen.findByText('An administrator can update it.')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /Update to the newest/ })).toBeNull()
+    })
+  })
+
   it('names the colleague and the project of a running assessment', async () => {
     get.mockResolvedValue({ data: { jobs: [{
       id: 'j1', kind: 'reassess', status: 'running', started_at: Date.now() / 1000 - 120,

@@ -166,7 +166,10 @@ def make_ke_router(get_store: Callable[[], object],
             out.append({
                 "ke_id": ke_id, "id": ev.get("id", ""), "version": ev.get("version", 0),
                 "public_id": ev.get("public_id", ""),
-                "complete": ev.get("complete", False), "created_at": ev.get("created_at"),
+                "complete": ev.get("complete", False),
+                "created_at": ev.get("created_at") or d["date"] or None,
+                # The key event's own code: its assessment's code when it has one.
+                "code": ev.get("public_id") or f"KE-{ke_id}",
                 "title": ev.get("title") or d["title"],
                 "short_name": ev.get("short_name") or d["short_name"],
                 "level": ev.get("level") or d["level"],
@@ -311,6 +314,59 @@ def make_ke_router(get_store: Callable[[], object],
 
         record = _record(eval_id)
         _require_complete(record)
+        return Response(content=workspace_zip("ke", record), media_type="application/zip",
+                        headers=content_disposition(record, "workspace", "zip"))
+
+    # ── a key event with no assessment of its own ────────────────────────────
+    # The KE tab lists every key event a project holds, assessed or not. These
+    # routes give an unassessed one the same four downloads, built from the
+    # structure Ponder keeps (id, title, short name, level, components); every
+    # assessed topic reads "Not completed". Nothing is stored.
+
+    def _structure_record(request: Request, ke_id: str) -> KeEvaluationRecord:
+        from backend.store import entities_db
+        store = get_store()
+        caller = getattr(request.state, "caller", None)
+        pids = store.visible_project_ids(caller) if caller is not None else []
+        if ke_id not in entities_db.ke_directory(store.conn, pids):
+            raise HTTPException(404, f"Key event {ke_id} is not in a project you can open.")
+        from backend.agent.ke_orchestrator import build_ke_record
+        try:
+            return build_ke_record(ke_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("no structure for key event %s: %s", ke_id, exc)
+            raise HTTPException(404, f"Ponder holds no structure for key event {ke_id}.") from exc
+
+    @router.get("/ke/{ke_id}/report")
+    async def ke_structure_report(ke_id: str, request: Request):
+        from backend.synthesis.workspace_export import report_text
+        return PlainTextResponse(report_text("ke", _structure_record(request, ke_id)),
+                                 media_type="text/markdown; charset=utf-8")
+
+    @router.get("/ke/{ke_id}/report.pdf")
+    async def ke_structure_pdf(ke_id: str, request: Request):
+        from backend.synthesis.export_names import content_disposition
+        from backend.synthesis.pdf import PdfEngineUnavailable
+        from backend.synthesis.workspace_export import report_pdf
+        record = _structure_record(request, ke_id)
+        try:
+            data = report_pdf("ke", record)
+        except PdfEngineUnavailable as exc:
+            raise HTTPException(501, str(exc)) from exc
+        return Response(content=data, media_type="application/pdf",
+                        headers=content_disposition(record, "report", "pdf"))
+
+    @router.get("/ke/{ke_id}/session-log")
+    async def ke_structure_log(ke_id: str, request: Request):
+        from backend.synthesis.workspace_export import session_log
+        return PlainTextResponse(session_log("ke", _structure_record(request, ke_id)),
+                                 media_type="text/plain; charset=utf-8")
+
+    @router.get("/ke/{ke_id}/export.zip")
+    async def ke_structure_zip(ke_id: str, request: Request):
+        from backend.synthesis.export_names import content_disposition
+        from backend.synthesis.workspace_export import workspace_zip
+        record = _structure_record(request, ke_id)
         return Response(content=workspace_zip("ke", record), media_type="application/zip",
                         headers=content_disposition(record, "workspace", "zip"))
 

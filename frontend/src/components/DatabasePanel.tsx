@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useStoredState } from '../useStoredState'
 import axios from 'axios'
 import PageHeading from './PageHeading'
@@ -126,7 +126,10 @@ export default function DatabasePanel({
   onOpen,
   admin = false,
   projects = [],
+  action,
 }: {
+  /** A button placed after the page title. */
+  action?: ReactNode
   onClose: () => void
   /** Render as a full page inside the app shell instead of a modal overlay. */
   embedded?: boolean
@@ -237,6 +240,7 @@ export default function DatabasePanel({
       txt={{ href: `/api/evaluation/${e.id}/report`, name: `KER-${kerId}-v${e.version}.txt` }}
       log={{ href: `/api/evaluation/${e.id}/session-log`,
              name: `KER-${kerId}-v${e.version}-session-log.txt` }}
+      zip={{ href: `/api/evaluation/${e.id}/export.zip`, name: `KER-${kerId}-v${e.version}.zip` }}
     />
   )
 
@@ -283,7 +287,7 @@ export default function DatabasePanel({
           padding: '4px 12px', cursor: 'pointer', fontSize: 13, color: '#4b5157',
         }}>✕ Close</button>}
 
-        <PageHeading title="Key Event Relationships" sub={<>
+        <PageHeading title="Key Event Relationships" after={action} sub={<>
           {evals.length} evaluation{evals.length !== 1 ? 's' : ''} in {Object.keys(groupedAll).length} relationship{Object.keys(groupedAll).length !== 1 ? 's' : ''}.
           {search.trim() && ` ${filtered.length} match${filtered.length === 1 ? 'es' : ''} the search.`}
         </>} />

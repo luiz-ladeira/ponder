@@ -19,7 +19,7 @@
  * colours, and nothing at all in a printed page.
  */
 import axios from 'axios'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { apiError } from '../session'
 import { hashFor } from '../useHashRoute'
 import ItemList, { type ListGroup } from './ItemList'
@@ -46,7 +46,6 @@ export interface AopRow {
 }
 
 const INK = '#1f2328'
-const MUTED = '#6b7178'
 
 /** The words a chip carries, which are the chip's meaning. */
 export function progressLabel(row: AopRow): string {
@@ -109,7 +108,9 @@ function Chip({ text, tone }: { text: string; tone: 'done' | 'part' | 'none' }) 
   )
 }
 
-export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, projects = [] }: {
+export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, projects = [], action }: {
+  /** A button placed after the tab title. */
+  action?: ReactNode
   /** Supplied by a caller that already has them; otherwise fetched here. */
   rows?: AopRow[]
   /** Open this AOP in its project's workspace. */
@@ -150,7 +151,6 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, pro
         number: Number((/\d+/.exec(aopId) ?? ['9007199254740991'])[0]),
         project: [...new Set(list.map((r) => r.project_name).filter(Boolean))].join(', '),
         search: `${aopId} ${list.map((r) => r.id).join(' ')}`,
-        headerNote: <HeaderNote row={list[0]} />,
         versions: list.map((r) => {
           const ready = readinessState(r)
           const href = hashFor('aop', [r.id])
@@ -173,6 +173,7 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, pro
               txt: { href: `/api/aop/${r.id}/report`, name: `AOP-${aopId}-v${r.version}.txt` },
               log: { href: `/api/aop/${r.id}/session-log`,
                      name: `AOP-${aopId}-v${r.version}-session-log.txt` },
+              zip: { href: `/api/aop/${r.id}/export.zip`, name: `AOP-${aopId}-v${r.version}.zip` },
             },
           }
         }),
@@ -183,7 +184,7 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, pro
   return (
     <>
       <ItemList
-        title="Adverse Outcome Pathways" noun="AOP" numberLabel="AOP number"
+        title="Adverse Outcome Pathways" action={action} noun="AOP" numberLabel="AOP number"
         intro={<>{isAdmin ? 'Every AOP assembled in any project.'
                           : 'Every AOP assembled in a project you belong to.'}{' '}
           The status chips say how far each AOP is and whether it can be exported yet.</>}
@@ -200,17 +201,5 @@ export default function AopAssessmentsPanel({ rows, onOpen, isAdmin = false, pro
           onChanged={() => { setEditing(null); load() }} />
       )}
     </>
-  )
-}
-
-/** What stops the AOP being exported, written under its card heading. */
-function HeaderNote({ row }: { row: AopRow }) {
-  const blockers = readinessState(row).blockers
-  if (blockers.length === 0) return null
-  return (
-    <span data-testid="aop-blockers" style={{ flexBasis: '100%', color: MUTED, fontSize: 12,
-                                               lineHeight: 1.45, paddingLeft: 20 }}>
-      {blockers.join(' ')}
-    </span>
   )
 }

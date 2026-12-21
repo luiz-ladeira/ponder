@@ -275,7 +275,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
                    letterSpacing: '-0.01em' }}>{APP_NAME}</a>
         <nav aria-label="Site" style={{ marginLeft: 'auto', display: 'flex',
                                          alignItems: 'center', gap: 8, minWidth: 0 }}>
-          {onOpenJob && <PlatformStatus onOpenJob={onOpenJob} />}
+          {onOpenJob && <PlatformStatus onOpenJob={onOpenJob} isAdmin={isAdmin} />}
           <button onClick={onAbout} style={HEADER_BTN}>About</button>
           <a href="/api/docs-page" target="_blank" rel="noreferrer"
              style={{ ...HEADER_BTN, textDecoration: 'none', display: 'inline-flex',
@@ -327,23 +327,21 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
                             onOpen={(id) => navigate('console', ['methods', id])}
                             onClose={() => navigate('console', ['methods'])} />
             )}
-            {shown === 'ker' && onNewKer && (
-              <p style={{ margin: '0 0 12px' }}>
-                <button type="button" style={primaryBtn} onClick={onNewKer}>New KER assessment</button>
-              </p>
-            )}
             {shown === 'ker' && (
               <DatabasePanel embedded admin={isAdmin} projects={projects}
                              onClose={() => navigate('console', ['projects'])}
-                             onOpen={onOpenEvaluation} />
+                             onOpen={onOpenEvaluation}
+                             action={onNewKer && (
+                               <button type="button" style={primaryBtn} onClick={onNewKer}>
+                                 New KER assessment</button>)} />
             )}
             {shown === 'ke' && <KeTab isAdmin={isAdmin} projects={projects} />}
-            {shown === 'aop' && onNewAop && (
-              <p style={{ margin: '0 0 12px' }}>
-                <button type="button" style={primaryBtn} onClick={onNewAop}>New AOP assessment</button>
-              </p>
+            {shown === 'aop' && (
+              <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop}
+                                   action={onNewAop && (
+                                     <button type="button" style={primaryBtn} onClick={onNewAop}>
+                                       New AOP assessment</button>)} />
             )}
-            {shown === 'aop' && <AopAssessmentsPanel isAdmin={isAdmin} projects={projects} onOpen={onOpenAop} />}
             {shown === 'statements' && (
               <StatementsDatabasePanel embedded onClose={() => navigate('console', ['projects'])}
                                        onOpenEvaluation={onOpenEvaluation}
@@ -1191,7 +1189,7 @@ function SettingsTab({ session, isAdmin, onDone }: { session: SessionState; isAd
   return (
     <>
       <Heading title="Settings"
-               sub={isAdmin ? 'The provider, the shared keys, how far an assessment reads and the AOP-Wiki snapshot. They apply to every user of this installation.'
+               sub={isAdmin ? 'The provider, the shared keys and how far an assessment reads. They apply to every user of this installation. The AOP-Wiki snapshot is under Platform, in the top bar.'
                             : 'The API key your runs are charged to.'} />
       {error && <Empty text={error} />}
       {isAdmin ? (setup && <SetupWizard embedded isReopen status={setup} onComplete={onDone} />)

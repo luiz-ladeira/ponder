@@ -10,6 +10,7 @@ import axios from 'axios'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { usingFallback, type SourceState, type SourceStatus } from '../sources'
 import { useSourceStatus } from '../useSourceStatus'
+import { openStream } from '../session'
 import { formatDuration } from './formatDuration'
 
 export interface PlatformJob {
@@ -134,13 +135,106 @@ function SourcesBlock({ status, loaded }: { status: SourceStatus | null, loaded:
   )
 }
 
+interface SnapshotCurrency {
+  exists: boolean
+  local_release: string | null
+  local_release_known: boolean
+  latest_quarterly: string | null
+  outdated: boolean
+  checked_at?: string | null
+  error: string | null
+}
+
+/**
+ * The AOP-Wiki snapshot, as a standing notice. The server checks the AOP-Wiki
+ * downloads page once a day; this block states the release Ponder holds and whether a newer one
+ * is out. An administrator can update from here. The wording stays calm: an older
+ * snapshot still works, it is only less current.
+ */
+function SnapshotBlock({ info, isAdmin, onUpdated }: {
+  info: SnapshotCurrency | null; isAdmin: boolean; onUpdated: () => void
+}) {
+  const [lines, setLines] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState('')
+  const head = <div style={{ fontWeight: 700, margin: '8px 0 4px' }}>AOP-Wiki snapshot</div>
+  if (!info) {
+    return <div style={{ borderTop: '1px solid #eceee9' }}>{head}
+      <div style={{ color: '#6b7178' }}>Checking the snapshot.</div></div>
+  }
+  const release = info.local_release_known && info.local_release ? ` (release ${info.local_release})` : ''
+  async function update() {
+    setBusy(true); setFailed(''); setLines([])
+    try {
+      const res = await axios.post('/api/aopwiki/download')
+      const es = await openStream(`/api/aopwiki/download/${res.data.job_id}/stream`)
+      es.onmessage = (e) => {
+        if (String(e.data).startsWith('[DONE]')) {
+          const msg = String(e.data).replace('[DONE] ', '')
+          if (/could not|error/i.test(msg)) setFailed(msg)
+          setBusy(false); es.close(); onUpdated()
+        } else setLines((p) => [...p, String(e.data)].slice(-3))
+      }
+      es.onerror = () => { setFailed('The connection was lost during the update.'); setBusy(false); es.close() }
+    } catch (e: any) {
+      setFailed(e?.response?.data?.detail || 'The update could not be started.')
+      setBusy(false)
+    }
+  }
+  return (
+    <div style={{ borderTop: '1px solid #eceee9' }} data-testid="snapshot-block">
+      {head}
+      <div>
+        {!info.exists
+          ? 'No snapshot is installed yet.'
+          : info.outdated
+            ? `The snapshot${release} is older than the newest quarterly release${info.latest_quarterly ? `, ${info.latest_quarterly}` : ''}.`
+            : `The snapshot${release} is the newest quarterly release.`}
+      </div>
+      {info.error && (
+        <div style={{ color: '#6b7178' }}>The AOP-Wiki downloads page could not be reached at the last check.</div>
+      )}
+      {info.checked_at && ago(info.checked_at) && (
+        <div style={{ color: '#6b7178', marginTop: 2 }}>Checked {ago(info.checked_at)} ago, then once a day.</div>
+      )}
+      {busy && lines.length > 0 && (
+        <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#6b7178', marginTop: 4 }}>
+          {lines.map((l, i) => <div key={i}>{l}</div>)}
+        </div>
+      )}
+      {failed && <div role="alert" style={{ color: '#8d3621', marginTop: 4 }}>{failed}</div>}
+      {isAdmin && (!info.exists || info.outdated) && (
+        <button style={{ ...BTN, color: '#2b3136', border: '1px solid #c9ccc6', marginTop: 6 }}
+                disabled={busy} onClick={() => void update()}>
+          {busy ? 'Updating…' : info.exists ? 'Update to the newest release' : 'Download the snapshot'}
+        </button>
+      )}
+      {!isAdmin && info.outdated && (
+        <div style={{ color: '#6b7178', marginTop: 2 }}>An administrator can update it.</div>
+      )}
+    </div>
+  )
+}
+
 const BTN: React.CSSProperties = {
   fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent',
   border: '1px solid #3f464c', color: '#c9ccc6', cursor: 'pointer', whiteSpace: 'nowrap',
   display: 'inline-flex', alignItems: 'center', gap: 6,
 }
 
-export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: PlatformJob) => void }) {
+export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
+  onOpenJob: (job: PlatformJob) => void
+  /** An administrator can update the AOP-Wiki snapshot from the dialog. */
+  isAdmin?: boolean
+}) {
+  const [snapshot, setSnapshot] = useState<SnapshotCurrency | null>(null)
+  const loadSnapshot = useCallback(async () => {
+    try {
+      const r = await axios.get('/api/aopwiki/latest')
+      if (r?.data && typeof r.data === 'object' && 'exists' in r.data) setSnapshot(r.data)
+    } catch { /* the notice stays on "Checking" */ }
+  }, [])
+  useEffect(() => { void loadSnapshot() }, [loadSnapshot])
   const [jobs, setJobs] = useState<PlatformJob[]>([])
   const [up, setUp] = useState(true)
   const [stats, setStats] = useState<{ avg_seconds: number | null, n_timed: number }>({ avg_seconds: null, n_timed: 0 })
@@ -153,6 +247,7 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
   useEffect(() => { if (open) void refreshSources(true) }, [open, refreshSources])
   // The badge means "an assessment cannot start". A working backup is not a warning.
   const sourceWarn = !!sources.status && !sources.status.assessment_possible
+  const snapshotOld = snapshot?.outdated === true || snapshot?.exists === false
 
   const poll = useCallback(async () => {
     try {
@@ -207,6 +302,11 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
                 style={{ width: 14, height: 14, borderRadius: '50%', background: '#f0ad4e', color: '#1f2328',
                          fontSize: 10, fontWeight: 700, lineHeight: '14px', textAlign: 'center' }}>!</span>
         )}
+        {!sourceWarn && snapshotOld && (
+          <span role="img" aria-label="A newer AOP-Wiki snapshot is available"
+                title="A newer AOP-Wiki snapshot is available"
+                style={{ width: 8, height: 8, borderRadius: '50%', background: '#5bc0de' }} />
+        )}
       </button>
       <style>{'@keyframes ponderPulse { 50% { opacity: 0.25 } }'}</style>
       {open && (
@@ -224,6 +324,7 @@ export default function PlatformStatus({ onOpenJob }: { onOpenJob: (job: Platfor
               : 'No completed assessment has been timed yet.'}
           </div>
           <SourcesBlock status={sources.status} loaded={sources.loaded} />
+          <SnapshotBlock info={snapshot} isAdmin={isAdmin} onUpdated={() => void loadSnapshot()} />
           {shown.length === 0 && <div style={{ color: '#6b7178' }}>No assessments running.</div>}
           {clearable.length > 0 && (
             <div style={{ borderTop: '1px solid #eceee9', paddingTop: 6, display: 'flex',

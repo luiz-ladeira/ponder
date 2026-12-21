@@ -451,7 +451,7 @@ function Screens({ session }: { session: SessionState }) {
             Project: {session.activeProject.name}
           </a>
         )}
-        <PlatformStatus onOpenJob={openJob} />
+        <PlatformStatus onOpenJob={openJob} isAdmin={isAdmin} />
         <AccountMenu session={session} onAdmin={toConsole} />
         <button onClick={() => setShowAbout(true)}
           style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>

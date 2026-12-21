@@ -350,11 +350,14 @@ def ke_directory(conn, project_ids: list[str] | None = None) -> dict[str, dict]:
         return f" AND {column} IN ({marks})" if project_ids is not None else ""
     out: dict[str, dict] = {}
 
-    def add(ke_id, title, short_name, level, project, *, aop=None, ker=None) -> None:
+    def add(ke_id, title, short_name, level, project, *, aop=None, ker=None, when=None) -> None:
         if not ke_id:
             return
         e = out.setdefault(str(ke_id), {"title": "", "short_name": "", "level": "",
-                                        "projects": {}, "aops": set(), "kers": set()})
+                                        "projects": {}, "aops": set(), "kers": set(),
+                                        "date": ""})
+        # The newest date among the items that hold it; an assessment's own date wins in the list.
+        e["date"] = max(e["date"], str(when or ""))
         e["title"] = e["title"] or title or ""
         e["short_name"] = e["short_name"] or short_name or ""
         e["level"] = e["level"] or level or ""
@@ -380,13 +383,14 @@ def ke_directory(conn, project_ids: list[str] | None = None) -> dict[str, dict]:
                 f"json_extract_string(e.payload,'$.{end}.title'), "
                 f"json_extract_string(e.payload,'$.{end}.short_name'), "
                 f"json_extract_string(e.payload,'$.{end}.biological_organization_level'), "
-                "ep.project_id, COALESCE(p.name, ep.project_id), e.ker_id FROM evaluations e "
+                "ep.project_id, COALESCE(p.name, ep.project_id), e.ker_id, CAST(e.created_at AS VARCHAR) FROM evaluations e "
                 "JOIN evaluation_projects ep ON ep.evaluation_id = e.id "
                 f"LEFT JOIN projects p ON p.id = ep.project_id WHERE 1=1{where('ep.project_id')}",
                 params).fetchall():
-            add(*r[:4], r[4:6], ker=r[6])
-    for aop_id, payload, pid, pname in conn.execute(
-            "SELECT a.aop_id, a.payload, pi.project_id, COALESCE(p.name, pi.project_id) "
+            add(*r[:4], r[4:6], ker=r[6], when=r[7])
+    for aop_id, payload, pid, pname, made in conn.execute(
+            "SELECT a.aop_id, a.payload, pi.project_id, COALESCE(p.name, pi.project_id), "
+            "CAST(a.created_at AS VARCHAR) "
             "FROM project_items pi "
             "JOIN aop_evaluations a ON a.id = pi.item_id "
             f"LEFT JOIN projects p ON p.id = pi.project_id WHERE pi.item_kind='aop_eval'{where('pi.project_id')}",
@@ -395,7 +399,7 @@ def ke_directory(conn, project_ids: list[str] | None = None) -> dict[str, dict]:
         for ke in data.get("key_events") or []:
             s = ke.get("structure") or {}
             add(s.get("aop_wiki_id") or s.get("id"), s.get("title"), s.get("short_name"),
-                s.get("biological_organization_level"), (pid, pname), aop=aop_id)
+                s.get("biological_organization_level"), (pid, pname), aop=aop_id, when=made)
     if _table_columns(conn, "authored_entities"):
         # Authored key events: listed from the project that holds them, on
         # their current version, with no assessment needed.

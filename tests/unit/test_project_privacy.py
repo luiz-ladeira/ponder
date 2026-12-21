@@ -489,6 +489,26 @@ def test_the_ke_directory_lists_aop_and_ker_key_events_scoped_to_members(world):
     assert c.get("/kes", headers=world["outsider"]).json() == []
 
 
+def test_a_key_event_without_an_assessment_has_a_code_a_date_and_scoped_downloads(world):
+    conn = world["store"].conn
+    conn.execute(
+        "INSERT INTO aop_evaluations (id,aop_id,version,snapshot_ver,payload,created_at) "
+        "VALUES ('A-2','277',1,'t',?,?)",
+        [json.dumps({"key_events": [{"structure": {"aop_wiki_id": "1700", "id": "k1700",
+                                                   "title": "Liver injury"}}]}),
+         datetime(2026, 12, 3, tzinfo=timezone.utc)])
+    entities_db.add_item_to_project(conn, project_id=world["pid"],
+                                    kind="aop_eval", item_id="A-2")
+    c = world["c"]
+    row = {r["ke_id"]: r for r in c.get("/kes", headers=world["owner"]).json()}["1700"]
+    assert row["id"] == "" and row["code"] == "KE-1700"
+    assert row["created_at"].startswith("2026-12-03")
+    # The downloads of a key event with no assessment are scoped like the list.
+    for path in ("report", "report.pdf", "session-log", "export.zip"):
+        assert c.get(f"/ke/1700/{path}", headers=world["outsider"]).status_code == 404, path
+    assert c.get("/ke/9999/report", headers=world["owner"]).status_code == 404
+
+
 def test_the_ke_directory_lists_authored_key_events_scoped_to_members(world):
     eid = _create_authored_ke(world)
     c = world["c"]

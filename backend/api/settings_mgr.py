@@ -185,6 +185,22 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+#: When aopwiki.org/downloads was last read by the daily check (ISO time, UTC).
+_daily_check: dict[str, Any] = {"checked_at": None}
+
+
+def check_snapshot_daily() -> dict[str, Any]:
+    """Read aopwiki.org/downloads now, remember when, and return the comparison.
+
+    The server runs this once a day (``app._snapshot_daily_check``); the Platform
+    button shows the answer. Nothing is downloaded: replacing the snapshot changes
+    what every user reads, so an administrator does that.
+    """
+    discover_latest_quarterly(force=True)
+    _daily_check["checked_at"] = datetime.now(timezone.utc).isoformat()
+    return snapshot_currency()
+
+
 def snapshot_currency() -> dict[str, Any]:
     """Compare the local snapshot's recorded release against the newest quarterly.
 
@@ -212,6 +228,7 @@ def snapshot_currency() -> dict[str, Any]:
         "latest_url": latest["url"],
         "outdated": outdated,
         "error": latest["error"],
+        "checked_at": _daily_check["checked_at"],
     }
 
 

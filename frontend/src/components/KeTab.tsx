@@ -25,6 +25,7 @@ import { AopRefs } from '../aopLinks'
 import ItemList, { type ListGroup } from './ItemList'
 import { studyTypeLabel } from './studyTypes'
 import ItemProjectsModal from './ItemProjectsModal'
+import AdminEditModal from './AdminEditModal'
 import ExportMenu, { standardExportItems } from './ExportMenu'
 import { toneOf } from '../design/ratingTone'
 import type { NavSection } from './SideNav'
@@ -35,6 +36,8 @@ const MUTED = '#6b7178'
 export interface KeRow {
   /** The key-event assessment's id; empty when the key event is only part of a KER or AOP. */
   id: string
+  /** The key event's own code: its assessment's code, or `KE-<id>` when it has none. */
+  code?: string
   ke_id: string
   version: number
   complete: boolean
@@ -129,9 +132,11 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
     if (fetched === null) return null
     return fetched.map((r) => {
       const part = partOf(r)
-      const why = !r.id ? 'This key event has no assessment of its own: it only appears in a KER or an AOP.'
-        : !r.complete ? 'A partial run is not exported. Finish or re-run its topics.' : undefined
-      const stem = `KE-${r.ke_id}-v${r.version}`
+      const why = r.id && !r.complete
+        ? 'A partial run is not exported. Finish or re-run its topics.' : undefined
+      const stem = r.id ? `KE-${r.ke_id}-v${r.version}` : `KE-${r.ke_id}`
+      // An assessed key event downloads its assessment; any other, its structure.
+      const base = r.id ? `/api/ke-eval/${r.id}` : `/api/ke/${encodeURIComponent(r.ke_id)}`
       return {
         key: r.ke_id,
         heading: `KE ${r.ke_id}`,
@@ -144,20 +149,24 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
           {part !== '-' && <span style={{ fontSize: 12, color: MUTED }}>{part}</span>}
         </>),
         versions: [{
-          key: r.id || r.ke_id, version: r.id ? `v${r.version}` : '-', code: r.public_id ?? '',
+          key: r.id || r.ke_id, version: r.id ? `v${r.version}` : '-',
+          code: r.code || r.public_id || `KE-${r.ke_id}`,
           chips: <Chip text={assessmentLabel(r)} />,
           statusText: assessmentLabel(r),
-          detail: '',
+          detail: part === '-' ? '' : `in ${part}`,
           date: r.created_at ?? '',
           actions: {
-            onEdit: r.id && ((isAdmin && projects.length) || r.can_manage) ? () => setEditing(r) : undefined,
+            onEdit: !r.id || (isAdmin && projects.length) || r.can_manage
+              ? () => setEditing(r) : undefined,
+            editTitle: r.id ? undefined : 'See which projects, AOPs and KERs hold this key event',
             open: { ariaLabel: `Open KE ${r.ke_id} in its KE workspace`, onClick: () => navigate('ke', [r.ke_id]),
                     title: 'Open this KE in its KE workspace' },
-            pdf: r.id ? `/api/ke-eval/${r.id}/report.pdf` : undefined,
-            txt: r.id ? { href: `/api/ke-eval/${r.id}/report?format=md`, name: `${stem}.txt` } : undefined,
-            log: r.id ? { href: `/api/ke-eval/${r.id}/session-log`, name: `${stem}-session-log.txt` } : undefined,
+            pdf: `${base}/report.pdf`,
+            txt: { href: r.id ? `${base}/report?format=md` : `${base}/report`, name: `${stem}.txt` },
+            log: { href: `${base}/session-log`, name: `${stem}-session-log.txt` },
+            zip: { href: `${base}/export.zip`, name: `${stem}.zip` },
             why,
-            logWhy: r.id ? '' : why,
+            logWhy: r.id ? '' : undefined,
           },
         }],
       }
@@ -176,7 +185,22 @@ export default function KeTab({ isAdmin = false, rows, projects = [] }: {
         filterLabel="Filter key events" placeholder="Search key event number, title, level or project"
         storeKey="ke" countTestId="ke-row-count" rowTestId="ke-row"
         emptyText="No key event in a project you can open. A key event appears here once a project has assessed it, assessed a KER that ends in it, or assembled an AOP that contains it." />
-      {editing && (
+      {editing && !editing.id && (
+        <AdminEditModal title={`KE ${editing.ke_id}`} subtitle={editing.title || undefined}
+          dirty={false} onSave={() => setEditing(null)} onCancel={() => setEditing(null)}>
+          <p style={{ fontSize: 13, color: '#3f464c', lineHeight: 1.6, margin: '0 0 10px' }}>
+            This key event has no assessment of its own. It is listed because the items below
+            hold it, and it stays available for as long as one of them does.
+          </p>
+          {([['Projects', (editing.projects ?? []).map((p) => p.name)],
+             ['AOPs', (editing.aops ?? []).map((a) => `AOP ${a}`)],
+             ['KERs', (editing.kers ?? []).map((k) => `KER ${k}`)]] as const)
+            .filter(([, v]) => v.length).map(([k, v]) => (
+              <p key={k} style={{ fontSize: 13, margin: '0 0 6px' }}>
+                <strong>{k}:</strong> {v.join(', ')}</p>))}
+        </AdminEditModal>
+      )}
+      {editing && editing.id && (
         <ItemProjectsModal kind="ke_eval" itemId={editing.id}
           title={`KE ${editing.ke_id} \u00B7 version ${editing.version}`}
           current={(editing.projects ?? []).map((p) => p.id)}

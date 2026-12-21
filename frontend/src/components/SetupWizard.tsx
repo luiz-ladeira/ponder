@@ -89,6 +89,7 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
   const [pmcTouched, setPmcTouched] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
   const [downloadLines, setDownloadLines] = useState<string[]>([])
   const [downloadDone, setDownloadDone] = useState(status.aopwiki_snapshot_exists)
   const [downloadError, setDownloadError] = useState<string | null>(null)
@@ -109,7 +110,7 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
       setSaveError(`${PROVIDERS[provider].keyLabel} is required.`)
       return
     }
-    setSaving(true); setSaveError(null)
+    setSaving(true); setSaveError(null); setSaved(false)
     try {
       const payload: Record<string, string | number | boolean> = { llm_provider: provider }
       payload.anthropic_model = model
@@ -126,7 +127,8 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
       if (capMaxStmts.trim()) payload.max_stmts_per_key = parseInt(capMaxStmts, 10)
       if (capMaxIter.trim()) payload.max_iter = parseInt(capMaxIter, 10)
       await axios.post('/api/settings', payload)
-      setStep('aopwiki')
+      // In Settings the keys are the whole page: say it is saved and stay.
+      if (embedded) { setSaved(true); setApiKey('') } else setStep('aopwiki')
     } catch (e: any) {
       setSaveError(e?.response?.data?.detail || 'Failed to save settings.')
     } finally {
@@ -194,11 +196,12 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
         </div>}
 
         {/* Clickable step indicators */}
-        <StepIndicator step={step} onNavigate={setStep}
-          keySet={!!status.anthropic_api_key_set} />
+        {!embedded && <StepIndicator step={step} onNavigate={setStep}
+          keySet={!!status.anthropic_api_key_set} />}
 
         {step === 'keys' && (
           <KeysStep
+            embedded={embedded} saved={saved}
             provider={provider}
             apiKey={apiKey} setApiKey={setApiKey}
             model={model} setModel={setModel}
@@ -346,13 +349,16 @@ function Tooltip({ text }: { text: string }) {
   )
 }
 
-function KeysStep({ provider, apiKey, setApiKey, model, setModel,
+function KeysStep({ embedded, saved, provider, apiKey, setApiKey, model, setModel,
   extractionModel, setExtractionModel, verdictModel, setVerdictModel, preset, setPreset, ncbiKey, setNcbiKey,
   ncbiEmail, setNcbiEmail, emailAlreadySet, pmcFallback, setPmcFallback,
   saving, error, keyAlreadySet, onSave,
   capMaxArticles, setCapMaxArticles, capMaxFullText, setCapMaxFullText,
   capMaxStmts, setCapMaxStmts, capMaxIter, setCapMaxIter,
   recommendedCaps }: {
+  /** In Settings: the button only saves. */
+  embedded: boolean
+  saved: boolean
   provider: ProviderId
   apiKey: string; setApiKey: (v: string) => void
   model: string; setModel: (v: string) => void
@@ -572,12 +578,18 @@ function KeysStep({ provider, apiKey, setApiKey, model, setModel,
         </div>
       )}
 
+      {saved && (
+        <div role="status" style={{ marginTop: 12, padding: '8px 12px', background: '#f0f1ee', border: '1px solid #c9ccc6', borderRadius: 6, color: '#3f464c', fontSize: 13 }}>
+          Settings saved. They apply to the next assessment.
+        </div>
+      )}
+
       <button
         onClick={onSave}
         disabled={saving || (!apiKey.trim() && !keyAlreadySet)}
         style={{ ...btnPrimary, marginTop: '1.5rem', width: '100%' }}
       >
-        {saving ? 'Saving…' : 'Save & Continue →'}
+        {saving ? 'Saving…' : embedded ? 'Save' : 'Save & Continue →'}
       </button>
     </div>
   )

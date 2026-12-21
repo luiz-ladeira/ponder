@@ -14,6 +14,8 @@ export interface ItemActionsProps {
   pdf?: string
   txt?: { href: string; name: string }
   log?: { href: string; name: string }
+  /** The PDF, TXT and Log together in one zip. */
+  zip?: { href: string; name: string }
   /** When set, PDF, TXT and Log are disabled and this is the reason. */
   why?: string
   /** Overrides `why` for Log alone; '' keeps Log on while the reports are off. */
@@ -35,7 +37,7 @@ const OPEN_BTN: React.CSSProperties = {
   display: 'inline-block',
 }
 
-export default function ItemActions({ onEdit, editTitle, open, pdf, txt, log, why, logWhy }: ItemActionsProps) {
+export default function ItemActions({ onEdit, editTitle, open, pdf, txt, log, zip, why, logWhy }: ItemActionsProps) {
   const link = (label: string, title: string, href: string | undefined, download?: string,
                 reason = why) =>
     reason || !href ? (
@@ -64,6 +66,7 @@ export default function ItemActions({ onEdit, editTitle, open, pdf, txt, log, wh
       {link('TXT', 'Report as plain text', txt?.href, txt?.name)}
       {link('Log', 'Session log: every step of the run, as plain text', log?.href, log?.name,
                 logWhy ?? why)}
+      {link('Zip', 'The PDF, the plain-text report and the log in one zip file', zip?.href, zip?.name)}
     </div>
   )
 }

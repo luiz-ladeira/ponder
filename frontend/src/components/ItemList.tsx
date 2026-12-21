@@ -80,8 +80,10 @@ const COLS: { key: Col; label: string }[] = [
 ]
 
 export default function ItemList({ title, intro, noun, numberLabel, groups, loading, error,
-  emptyText, filterLabel, countTestId, rowTestId, placeholder, storeKey }: {
+  emptyText, filterLabel, countTestId, rowTestId, placeholder, storeKey, action }: {
   title: string
+  /** A button placed after the title, on the same line. */
+  action?: ReactNode
   intro: ReactNode
   /** 'AOP' or 'key event', for messages. */
   noun: string
@@ -156,8 +158,12 @@ export default function ItemList({ title, intro, noun, numberLabel, groups, load
   return (
     <div>
       <div style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 21, margin: '0 0 4px', color: INK, letterSpacing: '-0.015em' }}>
-          {title}</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
+                      margin: '0 0 4px' }}>
+          <h2 style={{ fontSize: 21, margin: 0, color: INK, letterSpacing: '-0.015em' }}>
+            {title}</h2>
+          {action}
+        </div>
         {groups !== null && (
           <p style={{ fontSize: 13, color: MUTED, margin: '0 0 4px' }} data-testid={countTestId}>
             {nVersions} assessment{nVersions === 1 ? '' : 's'} in {all.length} {noun}

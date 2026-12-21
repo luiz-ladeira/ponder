@@ -166,6 +166,12 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # call it could write the evidence calls they review.
     ("GET", "/ke/topics"): "approved",
     ("GET", "/ke/{ke_id}/preview"): "approved",
+    # A key event with no assessment of its own: structure only, so reading it
+    # needs sign-in; the handler lists only key events in the caller's projects.
+    ("GET", "/ke/{ke_id}/report"): "approved",
+    ("GET", "/ke/{ke_id}/report.pdf"): "approved",
+    ("GET", "/ke/{ke_id}/session-log"): "approved",
+    ("GET", "/ke/{ke_id}/export.zip"): "approved",
     ("GET", "/ke-evals"): "approved",
     ("GET", "/kes"): "approved",
     ("GET", "/ke-eval/{eval_id}"): "read",

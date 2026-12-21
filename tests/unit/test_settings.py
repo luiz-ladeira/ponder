@@ -233,6 +233,25 @@ def test_currency_old_quarterly_is_outdated(monkeypatch, tmp_path):
     assert res["outdated"] is True
 
 
+def test_the_daily_check_forces_a_fresh_look_and_stamps_the_time(monkeypatch, tmp_path):
+    sm = _patch_meta_path(monkeypatch, tmp_path)
+    (tmp_path / "snapshot.xml").write_text("<data/>")
+    sm._write_snapshot_meta("2026-07-01", "https://aopwiki.org/old.gz", "abc")
+    calls = []
+    monkeypatch.setattr(_aopwiki_download, "_default_fetch_html",
+                        lambda url: calls.append(url) or _FAKE_DOWNLOADS_HTML)
+    # A fresh cache entry would be served without a fetch; the daily check ignores it.
+    import time
+    monkeypatch.setattr(_aopwiki_download, "_latest_cache",
+                        {"ts": time.time(), "value": {"date": "2026-04-01", "url": "u", "error": None}})
+    monkeypatch.setattr(sm, "_daily_check", {"checked_at": None})
+    assert sm.snapshot_currency()["checked_at"] is None
+    res = sm.check_snapshot_daily()
+    assert calls, "the check must reach aopwiki.org's downloads page"
+    assert res["latest_quarterly"] == "2026-10-01" and res["outdated"] is True
+    assert res["checked_at"]
+
+
 def test_currency_offline_does_not_nag(monkeypatch, tmp_path):
     sm = _patch_meta_path(monkeypatch, tmp_path)
     (tmp_path / "snapshot.xml").write_text("<data/>")
