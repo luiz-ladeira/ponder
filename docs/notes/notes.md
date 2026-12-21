@@ -1,6 +1,6 @@
 Add a report a bug button. 
 In the footer and in the main page somewhere, add a link to a card or a page with the team information.
-Prompt manager goes to user and admin console.
+Prompt manager goes to user and admin console. (Done 2026-12-21: console tab for all users, read-only.)
 Work on feedback forms.
 Work on loud failures with logs for easier debugging.
 Platform buttom goes to admin console.

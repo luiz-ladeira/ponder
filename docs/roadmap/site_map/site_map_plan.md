@@ -45,14 +45,14 @@ Judged by role. First-time member: 2, 9, 11. Returning member: 1, 3, 4, 5, 8, 10
 |---|---|---|
 | Landing | Explorer, Console (sign in) | n/a |
 | Explorer (logged-out only, for now) | Landing (logo, "Sign in") | Landing |
-| Console tabs (left panel) | every tab, Project page, New project, KER workspace, AOP workspace, KE workspace, Library views, API docs (new tab) | n/a |
+| Console tabs (left panel) | every tab, Project page, New project, KER workspace, AOP workspace, KE workspace, Library views (superseded 2026-12-21), API docs (new tab) | n/a |
 | Project page, settings, new | KER entry, AOP workspace, KER workspace, KE workspace, Methods | Projects tab |
-| KER entry | Run progress, KER workspace, Library views | origin (Project page or KERs tab) |
+| KER entry | Run progress, KER workspace, Library views (superseded 2026-12-21) | origin (Project page or KERs tab) |
 | Run progress | KER workspace when done | origin; reopened from the Platform menu |
-| KER workspace | KER entry, Library views, each of its AOPs (AOP workspace) | origin: tab, or the AOP it was opened from |
+| KER workspace | KER entry, Library views (superseded 2026-12-21), each of its AOPs (AOP workspace) | origin: tab, or the AOP it was opened from |
 | AOP workspace | its KERs (KER workspace) and KEs (KE workspace), Project page | origin: AOPs tab or Project page; from a KE or KER, the same AOP and KER |
 | KE workspace | Methods, each of its AOPs (AOP workspace) | origin: KEs tab, or the AOP it was opened from |
-| Library views | KER entry | KERs, Evidence or Settings tab |
+| Library views (superseded 2026-12-21: they are console tabs, see Build status 2026-12-21) | KER entry | KERs, Evidence or Settings tab |
 | Platform menu (header) | KER workspace, AOP workspace (finished), Run progress (running) | closes in place |
 
 One name per destination: **Projects**, **KERs** (not PonderDB or "Key event relationships"), **Evidence**, **New KER assessment** (not "Evaluate a new KER"), **KE workspace**, **AOP workspace** and **KER workspace** for the three item pages, **Open** for every list row, **Platform** for the header menu and **Platform health** for the tab.
@@ -71,7 +71,7 @@ Steps 1 to 3 are not blocked by the rework. Steps 4 to 9 touch `App.tsx` and `Co
 8. Explorer for logged-out visitors only, for now (10): a signed-in user opening `#/explorer` goes to the console with the history entry replaced; its logo and "Sign in" go to Landing. Test: signed in, open `#/explorer`, land on the console, Back does not loop; logged out, the page shows as now. The owner may revisit this rule.
 9. Small faults (14) and a final check of the KE header (12).
 
-Open question for the owner: should Library views become tabs, so the second layout can go? This plan only links them.
+Answered by the owner 2026-12-21: yes, Library views become console tabs and the second layout goes. Built, see Build status 2026-12-21.
 
 ## Build status
 
@@ -90,3 +90,44 @@ Built 2026-12-19, uncommitted. Each step has its own vitest test. Final run: `ts
 | 9. Small faults, KE header (14, 12) | Done | `#/project` with no id goes to Projects. Saving a new project replaces the history entry. Admin tabs are guarded for non-admins. The console logo is a link. The KE workspace header gained the account menu, About and Docs. Docs links still open in a new tab and say so to screen readers. |
 
 Review fixes after reviews by `react-reviewer` and `a11y-architect`: guarded storage, one shared `/api/aops` request, a race guard on the project switch, focus and page title on route changes, distinct names for "Open" buttons, and the clickable `<h1>` headers removed.
+
+## Build status 2026-12-21
+
+Owner decisions of 2026-12-21, built on top of the status above. Uncommitted. Nothing was exercised in a real browser: each item has a vitest or pytest test, and the last list says what is still untried.
+
+| Item | Status | What was done |
+|---|---|---|
+| Explorer for logged-out visitors only | Done | A signed-in user, and local mode (no sign-in), is sent to the console with the history entry replaced. Nothing in the signed-in app links to the Explorer. New test for local mode in `App.guards.test.tsx`. |
+| AOP from another project | Done | AOP links in the KE and KER workspaces, and a direct load of `#/aop/<id>`, ask "This AOP is in project X. Switch to it?" with Cancel and "Switch to X". Cancel on a link does nothing; Cancel on a direct load goes to `#/console/aops`. The console AOPs tab and the Platform menu still switch without asking, because the person chose the row. The record rule is unchanged (active project's record, then latest version). Records already have unique ids, so there is no data-model change. |
+| Review and Visualise as one "Open" | Done | One "Open" row action. A KER row with no assessment shows Open disabled, with the reason. Server side, see Rights. |
+| "Evidence" replaces "Evidence bank" | Done | In the interface and in the server's sharing notice ("shared in Evidence"). A source test rejects "Evidence bank". Other server messages still say "bank" (owner to decide). |
+| Runs have an address | Done | `#/run/<job id>`: reload, Back, Forward and bookmarks return to the run. A finished run opens its KER or AOP workspace; an ended run says why; an unknown run says it is no longer available, with a link to the KERs tab. After a restart the server finds the run through its `run_usage` row, for the owner or an admin. Retry is disabled after a reload, with the reason on screen. `#/run` with no id goes to the KERs tab. Retry-unread jobs are not metered, so their address returns not found after a restart. |
+| KERs and library views as tabs | Done | The full-page library views are retired and their panels are console tabs (table below). One layout, one left panel. |
+| Prompt manager tab | Done | Console tab `#/console/prompts` for all users, in the section with Account and Settings. Read-only for everyone, admins included: the backend has only GET routes. Search queries stay editable in KER entry. |
+| Console left panel width | Done | Drag handle on the right edge of the panel. Arrow keys resize; Home or double-click resets; End sets the maximum. 180 to 420 px, default 212, stored in localStorage `ponder.consoleNavWidth`. No handle in the narrow strip or the Menu dialog. The KER workspace side panel uses the same handle. |
+
+### Retired views and where each feature lives
+
+| Retired view (side menu of a KER page) | Now |
+|---|---|
+| PonderDB | KERs tab: same panel; admins also edit. |
+| Evidence bank | Evidence tab: same panel; admins also get the paper-design review and the claim review queue. |
+| Prompt manager | Prompt manager tab, read-only. |
+| Installation Settings | Settings tab: the same wizard for admins, KeyStep for other users. "Return to app" goes to the Projects tab. |
+
+The old addresses `#/database`, `#/statements`, `#/prompts` and `#/settings` redirect to `#/console/ker`, `/statements`, `/prompts` and `/settings`. The KER workspace keeps its side panel (sections, table of contents, New KER assessment, Assemble an AOP); its Menu button opens the console tabs.
+
+### Rights
+
+Found: the server action list had "review" (validate) and "visualise" (read) as two row actions. Changed: the action list only. `open` now needs the read right; `review` and `visualise` are removed. No route right changed, and `backend/api/policy.py` is untouched. The KER graph (`GET /evaluation/{id}/graph`) still needs export, as before. Tested: a read-only member can open an item, but cannot validate, reassess, override or add notes.
+
+### Not tried in a real browser
+
+- Native dialog focus and Escape on the switch confirmation.
+- Dragging the panel handle with a pointer, and the 24 px hit strip.
+- `location.replace`, and Back and Forward across the Explorer and run addresses.
+- EventSource reconnect on reload of a running job.
+- Screen-reader reading of the disabled-button reasons.
+- The SideNav edge after removing `overflowX: hidden`.
+
+Final test counts: see lead's report.

@@ -1,5 +1,7 @@
 # Plan: console pages rework
 
+> Superseded in part 2026-12-21: Review and Visualise are one "Open" row action, and the library views are console tabs. See `site_map/site_map_plan.md`, Build status 2026-12-21.
+
 Started 2026-12-18. Four console tabs open pages that leave the console: Projects (the open project,
 `#/project/<id>`), KERs, KEs and AOPs. The owner reworks them one at a time. This plan covers the first
 round: the project pages, cancelling an assessment, and a collapsible console panel on the KER, KE and

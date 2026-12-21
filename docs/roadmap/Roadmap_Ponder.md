@@ -10,6 +10,7 @@ Ponder handles well, implements, does weakly, and lacks, with a prioritised plan
 Started 2026-12-18. The project pages load inside the console and are redesigned, cancelling an
 assessment aborts at once, and the KER, KE and AOP pages hide the console panel behind a button.
 Full plan: [PLAN_console_pages_rework.md](PLAN_console_pages_rework.md).
+Site map navigation and build status (2026-12-21, uncommitted): [site_map_plan.md](site_map/site_map_plan.md#build-status-2026-12-21).
 
 ## Fourth week of December 2026: Projects and the project console
 
