@@ -16,6 +16,7 @@ vi.mock('axios', () => {
 })
 
 import axios from 'axios'
+import { HEADER_BUTTON } from '../headerButton'
 import Console from '../Console'
 import KeTab, { KePage, assessmentLabel, ratingSummary, type KeRow } from '../KeTab'
 import type { SessionState, User } from '../../session'
@@ -114,7 +115,12 @@ describe('the header', () => {
     const header = within(screen.getByRole('banner'))
     expect(header.getByText('Ponder')).toBeTruthy()
     expect(header.queryByRole('link', { name: /^Docs/ })).toBeNull()
-    await user.click(header.getByRole('button', { name: 'About' }))
+    const about = header.getByRole('button', { name: 'About' })
+    const probe = document.createElement('button')   // a button in the shared header style
+    Object.assign(probe.style, HEADER_BUTTON)
+    expect(about.style.borderColor).toBe(probe.style.borderColor)
+    expect(about.style.color).toBe(probe.style.color)
+    await user.click(about)
     expect(onAbout).toHaveBeenCalled()
     await user.click(header.getByRole('button', { name: 'Logout' }))
     expect(signOut).toHaveBeenCalled()

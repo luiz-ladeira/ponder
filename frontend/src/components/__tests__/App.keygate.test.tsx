@@ -30,7 +30,10 @@ vi.mock('../SetupWizard', () => ({
   default: ({ onComplete }: { onComplete: () => void }) => (
     <div>setup-wizard<button onClick={onComplete}>wizard-done</button></div>),
 }))
-vi.mock('../KeyStep', () => ({ default: () => <div>user-key-step</div> }))
+vi.mock('../KeyStep', () => ({
+  default: ({ onSaved }: { onSaved: () => void }) => (
+    <div>key-step<button onClick={onSaved}>key-saved</button></div>),
+}))
 vi.mock('../KerEntry', () => ({ default: () => <div>ker-entry</div> }))
 vi.mock('../ProjectConsole', () => ({
   default: ({ onNewKer }: { onNewKer: () => void }) => (
@@ -55,14 +58,14 @@ describe('key step on starting an assessment', () => {
   })
 
   it('signed in without a key lands on the console, not the wizard', async () => {
-    status.value = { ...base, is_configured: false, caller_key_set: false }
+    status.value = { ...base, is_configured: true, key_ready: false }
     render(<App />)
     await screen.findByText('console-screen')
-    expect(screen.queryByText('setup-wizard')).toBeNull()
+    expect(screen.queryByText('key-step')).toBeNull()
   })
 
   it('a project address renders inside the console, and so do its settings and the new-project form', async () => {
-    status.value = { ...base, is_configured: false, caller_key_set: false }
+    status.value = { ...base, is_configured: true, key_ready: false }
     window.location.hash = '#/project/p1'
     const { unmount } = render(<App />)
     expect((await screen.findByText('console-screen')).textContent).toContain('project-screen')
@@ -76,21 +79,21 @@ describe('key step on starting an assessment', () => {
   })
 
   it('starting an assessment without a key opens the key step, then proceeds', async () => {
-    status.value = { ...base, is_configured: false, caller_key_set: false }
+    status.value = { ...base, is_configured: true, key_ready: false }
     window.location.hash = '#/project/p1'
     render(<App />)
     fireEvent.click(await screen.findByText('start-assessment'))
-    await screen.findByText('setup-wizard')
-    fireEvent.click(screen.getByText('wizard-done'))
+    await screen.findByText('key-step')
+    fireEvent.click(screen.getByText('key-saved'))
     await screen.findByText('ker-entry')
   })
 
   it('a user with a key starts without interruption', async () => {
-    status.value = { ...base, is_configured: false, caller_key_set: true }
+    status.value = { ...base, is_configured: false, key_ready: true }
     window.location.hash = '#/project/p1'
     render(<App />)
     fireEvent.click(await screen.findByText('start-assessment'))
     await screen.findByText('ker-entry')
-    await waitFor(() => expect(screen.queryByText('setup-wizard')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('key-step')).toBeNull())
   })
 })

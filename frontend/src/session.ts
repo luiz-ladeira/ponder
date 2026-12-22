@@ -59,7 +59,14 @@ export const onSessionExpired = (fn: () => void) => {
   return () => window.removeEventListener(EXPIRED, fn)
 }
 
+/** The key of a browser with no sign-in (local mode): this browser session only, never stored on the server. */
+const LOCAL_KEY = 'ponder.localApiKey'
+export const getLocalKey = () => sessionStorage.getItem(LOCAL_KEY) || ''
+export const setLocalKey = (k: string) => sessionStorage.setItem(LOCAL_KEY, k)
+
 axios.interceptors.request.use((config) => {
+  const key = getLocalKey()
+  if (key) config.headers['X-Ponder-Api-Key'] = key
   const token = getToken()
   if (token) config.headers.Authorization = `Bearer ${token}`
   // Which project new work belongs to. Advisory: the backend checks it

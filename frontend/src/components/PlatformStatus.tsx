@@ -221,7 +221,7 @@ function SnapshotBlock({ info, isAdmin, onUpdated }: {
   )
 }
 
-/** 'ready' when a key is in force for this caller (their own, or the installation's where they may use it), 'missing' when none is, null while unknown. */
+/** 'ready' when a key is in force for this caller (their own; there is no installation key), 'missing' when none is, null while unknown. */
 export type KeyState = 'ready' | 'missing' | null
 
 export function keyStateOf(data: unknown): KeyState {

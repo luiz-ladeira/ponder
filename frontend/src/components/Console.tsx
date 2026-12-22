@@ -90,7 +90,7 @@ export const primaryBtn: React.CSSProperties = {
   ...btn, background: PRIMARY, color: 'white', borderColor: PRIMARY, fontWeight: 600,
 }
 /** A header button: quiet on the dark bar, the same as the app's own header. */
-const HEADER_BTN: React.CSSProperties = { ...HEADER_BUTTON, borderColor: '#9aa0a6', flexShrink: 0 }
+const HEADER_BTN: React.CSSProperties = { ...HEADER_BUTTON, flexShrink: 0 }
 const field: React.CSSProperties = {
   fontSize: 13, padding: '8px 10px', borderRadius: 8, border: '1px solid #c9ccc6',
   boxSizing: 'border-box', background: 'white',
@@ -1209,8 +1209,8 @@ function SettingsTab({ session, isAdmin, onDone }: { session: SessionState; isAd
                sub={isAdmin ? 'The provider, the shared keys and how far an assessment reads. They apply to every user of this installation. The AOP-Wiki snapshot is under Platform, in the top bar.'
                             : 'The API key your runs are charged to.'} />
       {error && <Empty text={error} />}
-      {isAdmin ? (setup && <SetupWizard embedded isReopen status={setup} onComplete={onDone} />)
-               : <KeyStep embedded session={session} onSaved={() => undefined} />}
+      <KeyStep embedded session={session} onSaved={() => undefined} />
+      {isAdmin && setup && <SetupWizard embedded isReopen status={setup} onComplete={onDone} />}
     </>
   )
 }

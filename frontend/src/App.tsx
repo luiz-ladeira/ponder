@@ -18,7 +18,6 @@ import KerEntry from './components/KerEntry'
 import EvaluationPanel, { SECTIONS, KER_PAGE_TOC, TOPIC_LABELS, type Section } from './components/EvaluationPanel'
 import EvidencePanel, { AnchorsProvider, clampEvidenceWidth, useAnchors } from './components/EvidencePanel'
 import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry } from './components/SideNav'
-import SetupWizard from './components/SetupWizard'
 import KeyStep from './components/KeyStep'
 import AboutPanel from './components/AboutPanel'
 import LandingPage from './components/LandingPage'
@@ -132,6 +131,8 @@ interface SettingsStatus {
   is_configured: boolean
   /** The caller's own key (session or saved) is in force. */
   caller_key_set?: boolean
+  /** A key is in force for this caller: their own. There is no installation key. */
+  key_ready?: boolean
   cap_max_articles?: number
   cap_max_full_text?: number
   cap_max_stmts_per_key?: number
@@ -394,7 +395,7 @@ function Screens({ session }: { session: SessionState }) {
       status = (await axios.get('/api/settings/status')).data
       setSettingsStatus(status)
     } catch { /* fall through */ }
-    if (!status || status.is_configured || status.caller_key_set) go()
+    if (!status || status.key_ready) go()
     else setKeyGate({ go })
   }
 
@@ -428,11 +429,7 @@ function Screens({ session }: { session: SessionState }) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#1f2328' }}>
         <main aria-label="Set up an API key" style={{ flex: 1 }}>
-          {isAdmin ? (
-            <SetupWizard status={settingsStatus} onComplete={proceed} />
-          ) : (
-            <KeyStep session={session} onSaved={proceed} />
-          )}
+          <KeyStep session={session} onSaved={proceed} />
           <div style={{ textAlign: 'center', padding: '12px 12px 64px' }}>
             <button onClick={() => setKeyGate(null)}
               style={{ background: 'none', border: 'none', color: '#c9ccc6', cursor: 'pointer', textDecoration: 'underline' }}>

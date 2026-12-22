@@ -22,7 +22,7 @@ const RIGHTS_LABEL: Record<string, string> = {
   read_only: 'Read only — read and export; nothing can be changed',
 }
 
-const btn: React.CSSProperties = { ...HEADER_BUTTON, color: '#9aa0a6' }
+const btn: React.CSSProperties = HEADER_BUTTON
 const field: React.CSSProperties = {
   width: '100%', fontSize: 13, padding: '7px 9px', borderRadius: 7,
   border: '1px solid #c9ccc6', boxSizing: 'border-box',
