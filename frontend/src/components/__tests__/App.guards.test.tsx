@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({ signedIn: true, authEnabled: true, opts: null 
 
 vi.mock('axios', () => ({
   default: {
-    get: vi.fn(() => Promise.resolve({ data: { is_configured: true, caller_key_set: true, ncbi_api_key_set: false } })),
+    get: vi.fn(() => Promise.resolve({ data: { key_ready: true, ncbi_api_key_set: false } })),
     post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },

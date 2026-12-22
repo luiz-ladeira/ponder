@@ -796,9 +796,15 @@ def install_policy_middleware(app, store):
                 # disabled-auth paths do not diverge in what they record.
                 uid_token = CURRENT_USER_ID.set("local")
                 sid_token = CURRENT_SESSION_DIGEST.set("local")
+                # No accounts here, so no stored key: the browser sends the key
+                # it keeps for its own session, on every request. Nothing is
+                # written on the server.
+                key_token = CURRENT_API_KEY.set(
+                    (request.headers.get("x-ponder-api-key") or "").strip())
                 try:
                     return await call_next(request)
                 finally:
+                    CURRENT_API_KEY.reset(key_token)
                     CURRENT_USER_ID.reset(uid_token)
                     CURRENT_SESSION_DIGEST.reset(sid_token)
             path = request.url.path

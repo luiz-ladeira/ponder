@@ -10,6 +10,7 @@
  * the Settings and Account tabs of the console, and the buttons below go there.
  */
 import SignOutButton from './SignOutButton'
+import { HEADER_BUTTON } from './headerButton'
 import { useId, useState } from 'react'
 import type { SessionState } from '../session'
 import { navigate } from '../useHashRoute'
@@ -21,10 +22,7 @@ const RIGHTS_LABEL: Record<string, string> = {
   read_only: 'Read only — read and export; nothing can be changed',
 }
 
-const btn: React.CSSProperties = {
-  fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent',
-  border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer',
-}
+const btn: React.CSSProperties = HEADER_BUTTON
 const field: React.CSSProperties = {
   width: '100%', fontSize: 13, padding: '7px 9px', borderRadius: 7,
   border: '1px solid #c9ccc6', boxSizing: 'border-box',

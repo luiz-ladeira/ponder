@@ -40,7 +40,6 @@ from backend.api.settings_mgr import (
     snapshot_currency,
     get_cap,
     get_flag,
-    is_configured,
     save_settings,
     settings_status,
     RECOMMENDED_CAPS,
@@ -669,7 +668,6 @@ async def get_evaluation_prompts(eval_id: str):
 
 class SettingsPayload(BaseModel):
     llm_provider: str | None = None          # "anthropic" (the only provider)
-    anthropic_api_key: str | None = None
     anthropic_model: str | None = None
     extraction_model: str | None = None
     verdict_model: str | None = None
@@ -689,16 +687,11 @@ def _llm_api_key() -> str:
     """API key for the LLM provider (Anthropic Claude).
 
     The caller's own key when they supplied one — at sign-in for this session,
-    or saved to their account — and the installation key otherwise. Without
-    this every user would spend the administrator's quota, which is the one
-    thing per-user keys exist to prevent.
+    or saved to their account. There is no installation key to fall back to
+    (see ``llm_key``): a user without a key cannot start a run.
     """
-    from backend.api.caller_key import CURRENT_API_KEY
-    own = CURRENT_API_KEY.get()
-    if own:
-        return own
-    from backend.llm_provider import api_key
-    return api_key()
+    from backend.api.caller_key import llm_key
+    return llm_key()
 
 
 @app.get("/settings/status")
@@ -715,8 +708,6 @@ async def post_settings(payload: SettingsPayload):
         if prov not in PROVIDERS:
             raise HTTPException(400, f"Unknown llm_provider: {payload.llm_provider!r}")
         to_save["LLM_PROVIDER"] = prov
-    if payload.anthropic_api_key:
-        to_save["ANTHROPIC_API_KEY"] = payload.anthropic_api_key
     if payload.anthropic_model:
         to_save["ANTHROPIC_MODEL"] = payload.anthropic_model
     if payload.extraction_model is not None:
@@ -1030,6 +1021,8 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
         # every later request quote the same one.
         req = req.model_copy(update={"ker_id": _custom_ker_id(req.custom_ker,
                                                               mint=True)})
+    from backend.api.caller_key import require_run_key
+    require_run_key()
     job_id = str(uuid.uuid4())
     _jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None, "error": None, "cancelled": False}
     # The key and the project are read HERE, while the request context still
@@ -3317,6 +3310,8 @@ async def reassess(eval_id: str, request: Request, bg: BackgroundTasks):
         project_id = _project_for_new_work(request)
     except HTTPException:
         project_id = None      # project unknown: the run reads no notes
+    from backend.api.caller_key import require_run_key
+    require_run_key()
     job_id = str(uuid.uuid4())
     _jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": eval_id, "error": None, "cancelled": False}
     bg.add_task(_run_reassess_job, job_id, eval_id, project_id)

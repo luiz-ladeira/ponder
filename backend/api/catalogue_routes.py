@@ -301,10 +301,10 @@ def _read_papers(pmcids: list[str], metadata: list[dict]) -> list[dict]:
 
 def _default_call_model():
     """``(call, model name)`` on the caller's key, or ``None`` with no key configured."""
-    from backend.api.caller_key import CURRENT_API_KEY
+    from backend.api.caller_key import llm_key
     from backend.api.settings_mgr import get_model
-    from backend.llm_provider import api_key, make_client
-    key = CURRENT_API_KEY.get() or api_key()
+    from backend.llm_provider import make_client
+    key = llm_key()
     if not key:
         return None
     model = get_model("extraction")

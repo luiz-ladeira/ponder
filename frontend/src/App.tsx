@@ -18,7 +18,6 @@ import KerEntry from './components/KerEntry'
 import EvaluationPanel, { SECTIONS, KER_PAGE_TOC, TOPIC_LABELS, type Section } from './components/EvaluationPanel'
 import EvidencePanel, { AnchorsProvider, clampEvidenceWidth, useAnchors } from './components/EvidencePanel'
 import SideNav, { clampNavWidth, DEFAULT_NAV_WIDTH, type TocEntry } from './components/SideNav'
-import SetupWizard from './components/SetupWizard'
 import KeyStep from './components/KeyStep'
 import AboutPanel from './components/AboutPanel'
 import LandingPage from './components/LandingPage'
@@ -39,7 +38,7 @@ import RunPage from './components/RunPage'
 import AopSwitch from './components/AopSwitch'
 import AopWorkspace from './components/aop/AopWorkspace'
 import { guardedStart } from './sources'
-import { srOnly } from './components/ExportMenu'
+import { HEADER_BUTTON } from './components/headerButton'
 import BackLabel from './components/BackLabel'
 import PlatformStatus, { type PlatformJob } from './components/PlatformStatus'
 import AccountMenu from './components/AccountMenu'
@@ -120,7 +119,6 @@ function screenTitle(route: Route, params: string[], itemName?: string): string 
 
 interface SettingsStatus {
   llm_provider?: 'anthropic'
-  anthropic_api_key_set?: boolean
   anthropic_model?: string
   ncbi_api_key_set: boolean
   ncbi_email_set?: boolean
@@ -129,9 +127,10 @@ interface SettingsStatus {
   aopwiki_snapshot_size_mb: number | null
   aopwiki_snapshot_mtime: string | null
   aopwiki_snapshot_release: string | null
-  is_configured: boolean
   /** The caller's own key (session or saved) is in force. */
   caller_key_set?: boolean
+  /** A key is in force for this caller: their own. There is no installation key. */
+  key_ready?: boolean
   cap_max_articles?: number
   cap_max_full_text?: number
   cap_max_stmts_per_key?: number
@@ -394,7 +393,7 @@ function Screens({ session }: { session: SessionState }) {
       status = (await axios.get('/api/settings/status')).data
       setSettingsStatus(status)
     } catch { /* fall through */ }
-    if (!status || status.is_configured || status.caller_key_set) go()
+    if (!status || status.key_ready) go()
     else setKeyGate({ go })
   }
 
@@ -428,11 +427,7 @@ function Screens({ session }: { session: SessionState }) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#1f2328' }}>
         <main aria-label="Set up an API key" style={{ flex: 1 }}>
-          {isAdmin ? (
-            <SetupWizard status={settingsStatus} onComplete={proceed} />
-          ) : (
-            <KeyStep session={session} onSaved={proceed} />
-          )}
+          <KeyStep session={session} onSaved={proceed} />
           <div style={{ textAlign: 'center', padding: '12px 12px 64px' }}>
             <button onClick={() => setKeyGate(null)}
               style={{ background: 'none', border: 'none', color: '#c9ccc6', cursor: 'pointer', textDecoration: 'underline' }}>
@@ -524,14 +519,9 @@ function Screens({ session }: { session: SessionState }) {
         )}
         <PlatformStatus onOpenJob={openJob} isAdmin={isAdmin} />
         {accountMenu}
-        <button onClick={() => setShowAbout(true)}
-          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
+        <button onClick={() => setShowAbout(true)} style={HEADER_BUTTON}>
           About
         </button>
-        <a href="/api/docs-page" target="_blank" rel="noreferrer"
-          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-          Docs<span style={srOnly}> (opens in a new tab)</span>
-        </a>
       </div>
     </header>
   )

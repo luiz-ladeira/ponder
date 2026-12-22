@@ -106,7 +106,7 @@ describe('PlatformStatus', () => {
         : Promise.resolve({ data: { jobs: [] } }))
 
     it('says a key is in place and links to Settings', async () => {
-      status({ is_configured: false, caller_key_set: true })
+      status({ key_ready: true })
       render(<PlatformStatus onOpenJob={() => {}} />)
       fireEvent.click(await screen.findByText(/^Platform:/))
       expect(await screen.findByText('An API key is in place. Assessments can start.')).toBeTruthy()
@@ -116,7 +116,7 @@ describe('PlatformStatus', () => {
     })
 
     it('says a key is missing, marks the button and leads to Settings', async () => {
-      status({ is_configured: false, caller_key_set: false })
+      status({ key_ready: false })
       render(<PlatformStatus onOpenJob={() => {}} />)
       expect(await screen.findByLabelText('No API key is set')).toBeTruthy()
       fireEvent.click(screen.getByText(/^Platform:/))

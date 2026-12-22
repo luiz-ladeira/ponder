@@ -25,7 +25,7 @@ vi.mock('axios', () => ({
       : url === '/api/aops' ? [{ id: 'aop-1', aop_id: '42', title: 'First AOP', version: 1, n_kers: 1, n_done: 1,
                                  project_id: 'p1', project_ids: ['p1'] }]
       : url === '/api/admin/overview' ? { users: [], projects: [], evaluations: [] }
-      : { is_configured: true, caller_key_set: true, ncbi_api_key_set: false } })),
+      : { key_ready: true, ncbi_api_key_set: false } })),
     post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },

@@ -1,12 +1,12 @@
 /**
- * The key step for a signed-in user who is not an administrator, shown when
- * they start an assessment and have no key. The installation's keys are an
- * administrator's to set, so this saves the user's own, via the same route as
- * the account menu: for this session only, or kept for next time.
+ * The key step, shown to anyone who starts an assessment without a key. There
+ * is no installation key, so every user, the administrator too, saves their
+ * own, via the same route as the account menu: for this session only, or kept
+ * for next time. With sign-in off it is held in this browser session.
  */
 import axios from 'axios'
 import { useState } from 'react'
-import { apiError, type SessionState } from '../session'
+import { apiError, setLocalKey, type SessionState } from '../session'
 
 export default function KeyStep({ session, onSaved, embedded = false }: {
   session: SessionState
@@ -22,7 +22,9 @@ export default function KeyStep({ session, onSaved, embedded = false }: {
   async function save() {
     setBusy(true); setError('')
     try {
-      await axios.post('/api/auth/api-key', { api_key: apiKey.trim(), remember })
+      // Without sign-in there is no account to keep it in: this browser session holds it.
+      if (!session.authEnabled) setLocalKey(apiKey.trim())
+      else await axios.post('/api/auth/api-key', { api_key: apiKey.trim(), remember })
       await session.refresh()
       onSaved()
     } catch (e) { setError(apiError(e)) } finally { setBusy(false) }
@@ -46,7 +48,7 @@ export default function KeyStep({ session, onSaved, embedded = false }: {
              onKeyDown={(e) => e.key === 'Enter' && apiKey.trim() && !busy && save()}
              style={{ width: '100%', padding: '0.6rem 0.9rem', borderRadius: 8, border: '1.5px solid #c9ccc6', fontSize: 14, boxSizing: 'border-box' }} />
       <label style={{ display: 'flex', gap: 6, fontSize: 12.5, color: '#4b5157', marginTop: 10 }}>
-        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        <input type="checkbox" checked={remember} disabled={!session.authEnabled} onChange={(e) => setRemember(e.target.checked)} />
         Keep it for next time. Unticked, it lasts this session only.
       </label>
       {error && <div role="alert" style={{ marginTop: 12, padding: '8px 12px', background: '#f3d0c3', borderRadius: 6, color: '#8d3621', fontSize: 13 }}>{error}</div>}

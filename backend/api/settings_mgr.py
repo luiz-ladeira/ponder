@@ -510,12 +510,6 @@ def _get_anthropic_model(role: str) -> str:
     return base
 
 
-def is_configured() -> bool:
-    """Returns True only when the active provider's API key is present."""
-    from backend.llm_provider import API_KEY_SETTING, active_provider
-    return bool(get_setting(API_KEY_SETTING[active_provider()]))
-
-
 def _segmenter_version():
     from backend.assessment.span_canonical import segmenter_version
     return segmenter_version()
@@ -529,6 +523,7 @@ def _caller_key() -> str:
 def settings_status() -> dict[str, Any]:
     s = load_settings()
     snap = _AOPWIKI_SNAPSHOT_PATH
+    from backend.api.caller_key import llm_key
     from backend.llm_provider import PROVIDER_MODEL_CHOICES, active_provider
     provider = active_provider()
     return {
@@ -537,7 +532,6 @@ def settings_status() -> dict[str, Any]:
         # Whether a key is set, never the key. The value is not read here at
         # all: presence is decided from the stored record, so a decryption
         # failure cannot put a ciphertext into a status payload.
-        "anthropic_api_key_set": bool(s.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")),
         "anthropic_model": s.get("ANTHROPIC_MODEL") or os.environ.get("ANTHROPIC_MODEL") or "claude-sonnet-5-5",
         "extraction_model": s.get("EXTRACTION_MODEL") or os.environ.get("EXTRACTION_MODEL") or "",
         "verdict_model": s.get("VERDICT_MODEL") or os.environ.get("VERDICT_MODEL") or "",
@@ -551,10 +545,12 @@ def settings_status() -> dict[str, Any]:
         "aopwiki_snapshot_size_mb": round(snap.stat().st_size / 1_048_576, 1) if snap.exists() else None,
         "aopwiki_snapshot_mtime": datetime.fromtimestamp(snap.stat().st_mtime, tz=timezone.utc).isoformat() if snap.exists() else None,
         "aopwiki_snapshot_release": (_read_snapshot_meta() or {}).get("release"),
-        "is_configured": is_configured(),
         # The caller's own key (this session's or saved) is in force, so
         # their runs do not need the installation key. Only the fact.
         "caller_key_set": bool(_caller_key()),
+        # The caller has a key of their own. There is no installation key
+        # for runs, so the Platform notice reads this, not an installation key.
+        "key_ready": bool(llm_key()),
         #: None when pysbd is missing; runs are refused in that state.
         "sentence_segmenter": _segmenter_version(),
         # Effective cap values (user-saved or recommended defaults)

@@ -1078,3 +1078,66 @@ def test_a_version_taken_mid_run_does_not_destroy_the_assessment(client):
     stored = dict(store.conn.execute(
         "SELECT id, version FROM evaluations WHERE ker_id='31'").fetchall())
     assert stored == {"first": 11, "second": 12}
+
+
+def test_a_new_user_does_not_inherit_the_installation_or_another_users_key(client, monkeypatch):
+    """Issue #7: the notice and the runs must agree, and neither may use a key that is not the caller's."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-installation")
+    admin = _admin(client)
+    _a, first = _make_user(client, admin, "one@x.org", "One")
+    _b, second = _make_user(client, admin, "two@x.org", "Two")
+    client.post("/auth/api-key", headers=first, json={"api_key": "sk-first", "remember": True})
+
+    assert client.get("/settings/status", headers=first).json()["key_ready"] is True
+    seen = client.get("/settings/status", headers=second).json()
+    assert seen["key_ready"] is False and seen["caller_key_set"] is False
+    # Nobody, the administrator included, runs on an installation key.
+    assert client.get("/settings/status", headers=admin).json()["key_ready"] is False
+
+    assert "sk-" not in client.get("/settings/status", headers=second).text
+
+
+def test_a_run_is_refused_without_the_callers_own_key(monkeypatch):
+    from fastapi import HTTPException
+
+    from backend.api import caller_key as ck
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-installation")
+    assert ck.llm_key() == ""
+    with pytest.raises(HTTPException) as exc:
+        ck.require_run_key()
+    assert exc.value.status_code == 409
+    k = ck.CURRENT_API_KEY.set("sk-own")
+    try:
+        assert ck.llm_key() == "sk-own"
+        ck.require_run_key()
+    finally:
+        ck.CURRENT_API_KEY.reset(k)
+
+
+def test_with_sign_in_off_the_browsers_own_key_is_the_one_in_force(monkeypatch):
+    import importlib
+    import tempfile
+
+    monkeypatch.setenv("PONDER_AUTH", "off")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-installation")
+    with tempfile.TemporaryDirectory() as tmp:
+        monkeypatch.setenv("DB_PATH", os.path.join(tmp, "t.duckdb"))
+        monkeypatch.setenv("PONDER_DATA_DIR", tmp)
+        import backend.api.app as app_mod
+        importlib.reload(app_mod)
+        with TestClient(app_mod.app) as c:
+            assert c.get("/settings/status").json()["key_ready"] is False
+            r = c.get("/settings/status", headers={"X-Ponder-Api-Key": "sk-mine"})
+            assert r.json()["key_ready"] is True and "sk-mine" not in r.text
+
+
+def test_settings_no_longer_stores_an_installation_key(client, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    admin = _admin(client)
+    # The field no longer exists, so a payload with only it saves nothing.
+    r = client.post("/settings", headers=admin, json={"anthropic_api_key": "sk-ignored"})
+    assert r.status_code == 400, r.text
+    from backend.api.settings_mgr import load_settings
+    assert not load_settings().get("ANTHROPIC_API_KEY")
+    status = client.get("/settings/status", headers=admin).json()
+    assert "anthropic_api_key_set" not in status and "is_configured" not in status

@@ -16,6 +16,7 @@ vi.mock('axios', () => {
 })
 
 import axios from 'axios'
+import { HEADER_BUTTON } from '../headerButton'
 import Console from '../Console'
 import KeTab, { KePage, assessmentLabel, ratingSummary, type KeRow } from '../KeTab'
 import type { SessionState, User } from '../../session'
@@ -105,7 +106,7 @@ describe('the left panel', () => {
 })
 
 describe('the header', () => {
-  it('holds Ponder, About, Docs and Logout', async () => {
+  it('holds Ponder, About and Logout, and no Docs link', async () => {
     const onAbout = vi.fn()
     const signOut = vi.fn(async () => undefined)
     const user = userEvent.setup()
@@ -113,8 +114,13 @@ describe('the header', () => {
                     onOpenEvaluation={() => undefined} onAbout={onAbout} />)
     const header = within(screen.getByRole('banner'))
     expect(header.getByText('Ponder')).toBeTruthy()
-    expect(header.getByRole('link', { name: /^Docs/ }).getAttribute('href')).toBe('/api/docs-page')
-    await user.click(header.getByRole('button', { name: 'About' }))
+    expect(header.queryByRole('link', { name: /^Docs/ })).toBeNull()
+    const about = header.getByRole('button', { name: 'About' })
+    const probe = document.createElement('button')   // a button in the shared header style
+    Object.assign(probe.style, HEADER_BUTTON)
+    expect(about.style.borderColor).toBe(probe.style.borderColor)
+    expect(about.style.color).toBe(probe.style.color)
+    await user.click(about)
     expect(onAbout).toHaveBeenCalled()
     await user.click(header.getByRole('button', { name: 'Logout' }))
     expect(signOut).toHaveBeenCalled()
@@ -407,17 +413,17 @@ describe('the New buttons on the KER and AOP tabs', () => {
 })
 
 describe('the Settings tab', () => {
-  it('holds the API keys panel only: no steps, no AOP-Wiki snapshot', async () => {
+  it('holds the key step and the models and sources: no steps, no AOP-Wiki snapshot', async () => {
     const user = userEvent.setup()
     const base = get.getMockImplementation()!
     get.mockImplementation((url: string) => url === '/api/settings/status'
       ? Promise.resolve({ data: { ncbi_api_key_set: false, aopwiki_snapshot_exists: true,
           aopwiki_snapshot_size_mb: 1, aopwiki_snapshot_mtime: null, aopwiki_snapshot_release: null,
-          is_configured: true, anthropic_api_key_set: true } }) : base(url))
+          key_ready: true } }) : base(url))
     post.mockResolvedValue({ data: {} })
     render(<Console session={session(ADMIN)} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
     await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('link', { name: 'Settings' }))
-    expect(await screen.findByRole('heading', { name: 'API Keys' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Models and sources' })).toBeTruthy()
     expect(screen.queryByTitle('Go to AOP-Wiki')).toBeNull()
     expect(screen.queryByText('AOP-Wiki Snapshot')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save' }))

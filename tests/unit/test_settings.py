@@ -14,7 +14,6 @@ from backend.api.settings_mgr import (
     snapshot_release_label,
     apply_saved_settings,
     get_cap,
-    is_configured,
     load_settings,
     RECOMMENDED_CAPS,
     save_settings,
@@ -62,15 +61,6 @@ def test_empty_string_not_saved():
     assert s["ANTHROPIC_API_KEY"] == "sk-first"
 
 
-def test_is_configured_false_when_no_key():
-    assert not is_configured()
-
-
-def test_is_configured_true_after_save():
-    save_settings({"ANTHROPIC_API_KEY": "sk-ant-valid"})
-    assert is_configured()
-
-
 def test_a_saved_provider_key_is_readable_but_never_enters_the_environment():
     """NS-07 reverses what this test used to assert, deliberately.
 
@@ -98,9 +88,10 @@ def test_a_non_secret_setting_still_reaches_the_environment():
 
 def test_settings_status_keys():
     status = settings_status()
-    assert "anthropic_api_key_set" in status
     assert "aopwiki_snapshot_exists" in status
-    assert "is_configured" in status
+    # There is no installation key, so the status says nothing about one.
+    assert "anthropic_api_key_set" not in status
+    assert "is_configured" not in status
 
 
 # ── cap tests ──────────────────────────────────────────────────────────────────
@@ -340,17 +331,6 @@ def test_stale_gemini_model_ignored_under_anthropic(monkeypatch, tmp_path):
     sm = _anthropic_env(monkeypatch, tmp_path)
     monkeypatch.setenv("VERDICT_MODEL", "gemini-2.5-pro")
     assert sm.get_model("verdict") == "claude-sonnet-5-5"
-
-
-def test_is_configured_follows_provider(monkeypatch, tmp_path):
-    sm = _anthropic_env(monkeypatch, tmp_path)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert sm.is_configured() is False
-    monkeypatch.setenv("GEMINI_API_KEY", "g-key")      # wrong provider's key
-    assert sm.is_configured() is False
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "a-key")
-    assert sm.is_configured() is True
 
 
 def test_settings_status_reports_provider(monkeypatch, tmp_path):

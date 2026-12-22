@@ -12,8 +12,7 @@ import SetupWizard from '../SetupWizard'
 
 const post = axios.post as unknown as ReturnType<typeof vi.fn>
 const base = { ncbi_api_key_set: false, aopwiki_snapshot_exists: false, aopwiki_snapshot_size_mb: null,
-  aopwiki_snapshot_mtime: null, aopwiki_snapshot_release: null, is_configured: true,
-  anthropic_api_key_set: true }
+  aopwiki_snapshot_mtime: null, aopwiki_snapshot_release: null, }
 const save = () => fireEvent.click(screen.getByRole('button', { name: /save|next|continue/i }))
 
 describe('NCBI settings', () => {
