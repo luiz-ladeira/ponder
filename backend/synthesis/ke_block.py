@@ -1,13 +1,10 @@
 """
 The "Key events of this relationship" block of a KER page and report.
 
-Two kinds of content sit side by side and are labelled apart:
-
-* what AOP-Wiki holds for each key event, ingested and NOT assessed by Ponder
-  (policy wording from ``assessment.ke_topics`` and ``KeFieldValue.label``);
-* what this run read from the retrieved papers: the measurability call and the
-  measurement items (``KeEndContent``), and the references of the statements
-  attributed to that end.
+Per key event: what this run read from the retrieved papers (the measurability
+call and the measurement items, ``KeEndContent``), the references of the
+statements attributed to that end, and the AOPs that include the event. Nothing
+read from AOP-Wiki is shown here as a value: it supplies structure only.
 
 The two human-only fields (regulatory significance, method validation status)
 are named and left for the author. Presentation only: nothing here rates or
@@ -19,19 +16,8 @@ from __future__ import annotations
 import html as _html
 
 from backend.assessment.citations import short_citation
-from backend.assessment.ke_topics import FIELD_POLICY, FieldPolicy
 from backend.assessment.modularity_lint import lint_key_event
 from backend.export.source_licence import for_source_paper, quote_for_release
-from backend.models.ke import KeFieldValue
-
-#: (label, KeyEventStructure attribute, ke_topics field key) for AOP-Wiki values.
-_WIKI_FIELDS = (
-    ("Short name", "short_name", "short_name"),
-    ("Level of biological organisation", "level", "biological_organization_level"),
-    ("Organ term", "organ", "organ_term"),
-    ("Cell term", "cell", "cell_term"),
-    ("Components (action, process, object)", "components", "key_event_components"),
-)
 
 #: Fields Ponder must not draft (policy HUMAN_ONLY), named rather than hidden.
 HUMAN_ONLY_FIELDS = (
@@ -41,35 +27,6 @@ HUMAN_ONLY_FIELDS = (
      "method_validation_status"),
 )
 HUMAN_ONLY_TEXT = "For the author to complete. Ponder does not draft this field."
-
-
-def provenance_label(field: str, snapshot: str) -> str:
-    """How an ingested AOP-Wiki value is labelled, from the field's policy."""
-    policy = FIELD_POLICY[field]
-    if policy is FieldPolicy.STRUCTURED_LOOKUP:
-        how = KeFieldValue(field=field, policy=policy).label()
-    elif policy is FieldPolicy.HUMAN_ONLY:
-        how = KeFieldValue(field=field, policy=policy,
-                           authored_by="the AOP-Wiki authors").label()
-    else:
-        how = "ingested text"
-    return f"From AOP-Wiki, snapshot {snapshot}: {how}; not assessed by Ponder"
-
-
-def _wiki_value(ke, attr: str) -> str:
-    if attr == "level":
-        lvl = ke.biological_organization_level
-        return getattr(lvl, "value", "") if lvl else ""
-    if attr in ("organ", "cell"):
-        term = ke.organ_term if attr == "organ" else ke.cell_term
-        return term.name if term else ""
-    if attr == "components":
-        return "; ".join(
-            ", ".join(p for p in (c.get("action"), c.get("process"), c.get("object")) if p)
-            for c in ke.components)
-    if attr == "stressors":
-        return "; ".join(s.get("name") or s.get("id", "") for s in ke.stressors)
-    return str(getattr(ke, attr, "") or "")
 
 
 def _aops_containing(ke) -> list[dict]:
@@ -104,19 +61,16 @@ def _releasable_measurements(content, articles_metadata) -> list[dict]:
     return out
 
 
-def ke_block_data(record, snapshot: str) -> list[dict]:
+def ke_block_data(record) -> list[dict]:
     """One dict per end, in a shape both the HTML and Markdown renderers read."""
     blocks = []
     from backend.sources.aopwiki.structure_only import structure_view
     for side, ke in (("upstream", record.upstream_ke), ("downstream", record.downstream_ke)):
         ke = structure_view(ke)
-        wiki = [(label, _wiki_value(ke, attr), provenance_label(key, snapshot))
-                for label, attr, key in _WIKI_FIELDS]
         lint = lint_key_event(ke.description or "", title=ke.title)
         blocks.append({
             "side": side,
             "title": ke.title,
-            "wiki": [row for row in wiki if row[1]],
             "aops": _aops_containing(ke),
             "content": (record.ke_content or {}).get(side),
             "measurements": _releasable_measurements(
@@ -139,13 +93,10 @@ def _measurability_text(content) -> str:
 def ke_block_md(blocks: list[dict]) -> list[str]:
     """The block as Markdown lines (report.py)."""
     lines = ["## Key events of this relationship", "",
-             "> AOP-Wiki values are ingested and not assessed by Ponder. The measurability "
-             "call and measurement items are AI-drafted from the retrieved papers, are not a "
-             "rating of the event, and cannot be overridden.", ""]
+             "> The measurability call and measurement items are AI-drafted from the "
+             "retrieved papers, are not a rating of the event, and cannot be overridden.", ""]
     for b in blocks:
         lines += [f"### {b['side'].capitalize()} event: {b['title']}", ""]
-        for label, value, prov in b["wiki"]:
-            lines += [f"- **{label}** ({prov}): {value}"]
         if b["aops"]:
             lines += ["- **AOPs including this key event:** " + "; ".join(
                 f"AOP {a['aop_id']} ({a['role']}): {a['title']}" for a in b["aops"])]
@@ -173,15 +124,11 @@ def ke_block_md(blocks: list[dict]) -> list[str]:
 def ke_block_html(blocks: list[dict]) -> str:
     """The block as HTML (aopwiki_page.py). Every value is escaped here."""
     esc = _html.escape
-    out = ['<p class="text-muted"><small>AOP-Wiki values are ingested and not assessed by '
-           'Ponder. The measurability call and measurement items are AI-drafted from the '
-           'retrieved papers, are not a rating of the event, and cannot be overridden.'
-           '</small></p>']
+    out = ['<p class="text-muted"><small>The measurability call and measurement items are '
+           'AI-drafted from the retrieved papers, are not a rating of the event, and cannot '
+           'be overridden.</small></p>']
     for b in blocks:
         out.append(f'<h5>{esc(b["side"].capitalize())} event: {esc(b["title"])}</h5><dl>')
-        for label, value, prov in b["wiki"]:
-            out.append(f'<dt>{esc(label)}</dt><dd>{esc(value)}<br>'
-                       f'<small class="text-muted">{esc(prov)}</small></dd>')
         if b["aops"]:
             out.append("<dt>AOPs including this key event</dt><dd>" + "; ".join(
                 f'<a href="{esc(a["url"])}" target="_blank" rel="noopener">AOP '

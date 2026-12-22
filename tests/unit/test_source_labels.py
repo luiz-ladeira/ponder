@@ -17,17 +17,15 @@ import zipfile
 import io
 
 import pytest
-from lxml import etree
 
 from backend.synthesis.aop_page import (
-    build_aop_page_html, build_aop_xml, render_aop_report,
+    build_aop_page_html, render_aop_report,
 )
 from backend.synthesis.aopwiki_page import build_aopwiki_page_html
 from backend.synthesis.report import render_report
 from backend.synthesis.source_labels import (
     LABEL_CLASS, MIXED_BLOCK_NOTE, STRUCTURE_NOTE, block_label, label_attrs, label_text,
 )
-from backend.synthesis.xml_builder import build_ker_xml
 from tests.unit.conftest import FIXTURE_RELEASE
 
 
@@ -35,7 +33,6 @@ def _ker_renderers(record) -> dict[str, str]:
     return {
         "markdown report": render_report(record),
         "HTML KER page": build_aopwiki_page_html(record),
-        "KER XML": etree.tostring(build_ker_xml(record), encoding="unicode"),
     }
 
 
@@ -43,7 +40,6 @@ def _aop_renderers(record) -> dict[str, str]:
     return {
         "HTML AOP page": build_aop_page_html(record),
         "markdown AOP report": render_aop_report(record),
-        "AOP XML": etree.tostring(build_aop_xml(record), encoding="unicode"),
     }
 
 
@@ -126,10 +122,10 @@ def test_the_authored_description_and_strategy_are_never_rendered(
         wiki_ker_record, pinned_snapshot):
     """AOP-Wiki serves as structure only: its description and evidence-collection
     strategy are in the snapshot and in no renderer's output."""
-    from backend.sources.aopwiki.snapshot import _parse_ker
-    raw = _parse_ker(pinned_snapshot.find_ker("1688"), pinned_snapshot.version,
-                     pinned_snapshot._taxonomy_map)
-    authored = [t.strip() for t in (raw.description, raw.evidence_collection_strategy)
+    from backend.sources.aopwiki.snapshot import _text
+    el = pinned_snapshot.find_ker("1688")
+    authored = [t.strip() for t in (_text(el, "description"),
+                                    _text(el, "evidence-collection-strategy"))
                 if t and t.strip()]
     assert authored, "the fixture must hold the prose this test checks for"
     for name, out in _ker_renderers(wiki_ker_record).items():
@@ -148,21 +144,6 @@ def test_no_ingested_string_renders_without_a_label_in_the_markdown_report(
         window = md[max(0, idx - 600):idx + 600]
         assert "Source: AOP-Wiki" in window, \
             f"ingested text with no label nearby: {text[:60]!r}"
-
-
-def test_the_xml_carries_the_block_as_attributes_a_machine_can_read(
-        wiki_ker_record, pinned_snapshot):
-    root = build_ker_xml(wiki_ker_record)
-    refs = root.findall(".//source-ref")
-    assert refs, "the vendor-specific block carries no source-ref element"
-    first = refs[0]
-    assert first.get("source") == "aop-wiki-snapshot"
-    assert first.get("release-date") == FIXTURE_RELEASE
-    assert first.get("checksum") == pinned_snapshot.sha256[:12]
-    assert first.get("wiki-status") and first.get("ponder-status")
-    assert first.get("platform-version")
-    assert {r.get("field") for r in refs} >= {"upstream key event",
-                                              "downstream key event"}
 
 
 def test_the_label_fields_are_the_same_ones_every_surface_shows(pinned_snapshot):

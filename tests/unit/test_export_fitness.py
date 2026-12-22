@@ -186,5 +186,5 @@ def test_completeness_route_no_longer_equates_may_export_with_not_partial(
     assert record.completeness.partial is False
     _serve(app_module, record)
     payload = api.get(f"/evaluation/{record.id}/completeness").json()
-    assert payload["may_export_aopwiki"] is False
+    assert payload["export_fitness"]["may_export"] is False
     assert payload["export_fitness"]["partial"] is False

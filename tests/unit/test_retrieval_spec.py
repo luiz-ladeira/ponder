@@ -251,7 +251,6 @@ def test_strategy_topic_renders_the_verbatim_issued_query(monkeypatch):
 def test_orchestrator_path_carries_a_complete_fingerprint(tmp_path: Path, monkeypatch):
     """A record produced through run_ker_assessment has a fingerprint and a manifest."""
     import backend.agent.orchestrator as orch
-    import backend.synthesis.xml_builder as xml_builder
 
     ker = KERStructure(id="KER:1", upstream_ke_id="u", downstream_ke_id="d",
                        detail_level=KERDetailLevel.HYPOTHETICAL,
@@ -308,7 +307,6 @@ def test_orchestrator_path_carries_a_complete_fingerprint(tmp_path: Path, monkey
     monkeypatch.setattr(orch, "KERAssessor", _FakeAssessor)
     monkeypatch.setattr(orch, "PassageStore", lambda paragraphs: object())
     monkeypatch.setattr(orch, "render_report", lambda record: "# report")
-    monkeypatch.setattr(xml_builder, "export_to_file", lambda record, path: [])
 
     record = orch.run_ker_assessment(
         "KER:1", force_new=True,

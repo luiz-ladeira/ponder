@@ -1,7 +1,7 @@
 """
-Which relationships may enter the AOP-Wiki benchmark, and what an export drops.
+Which relationships may enter the AOP-Wiki benchmark.
 
-Roadmap P-03 part 4 and S-02/S-03. The benchmark compares Ponder's rating of a
+Roadmap S-02/S-03. The benchmark compares Ponder's rating of a
 relationship with the rating AOP-Wiki holds for the same relationship. A
 relationship AOP-Wiki does not hold — one a user authored, or one whose endpoint
 is a user-defined key event with no AOP-Wiki identifier — has no reference
@@ -87,71 +87,3 @@ def benchmark_eligibility_report(record: AopEvaluationRecord) -> dict:
         "n_ineligible": sum(1 for r in rows if not r["eligible"]),
         "relationships": rows,
     }
-
-
-def lossy_field_manifest(record: AopEvaluationRecord) -> list[dict]:
-    """What this AOP's AOP-Wiki XML export provably cannot carry.
-
-    Declared rather than discovered (roadmap P-03 part 4, H-12). The export is
-    schema-valid either way; schema-validity is not the same as the assessment
-    surviving the document, and a user whose user-defined key event comes back
-    from AOP-Wiki as a derived GUID with no number should read that here rather
-    than find it out on import.
-    """
-    manifest: list[dict] = []
-    if record.origin is AuthoredOrigin.USER:
-        manifest.append({
-            "field": "aop/@id",
-            "kind": "derived",
-            "detail": (
-                f"AOP {record.aop_id} was authored in Ponder and has no AOP-Wiki "
-                f"GUID. The export derives a stable GUID from the local id, and "
-                f"names the AOP as user-authored in the authors element, so the "
-                f"document cannot be mistaken for an AOP-Wiki record."),
-        })
-    authored_kes = record.authored_key_events()
-    if authored_kes:
-        manifest.append({
-            "field": "aop/key-events/key-event/@key-event-id",
-            "kind": "cannot-round-trip",
-            "detail": (
-                f"{len(authored_kes)} user-defined key event(s) "
-                f"({', '.join(ke.id for ke in authored_kes)}) have no AOP-Wiki "
-                f"identifier. Their key-event-id is derived locally, so re-importing "
-                f"this document into AOP-Wiki would create new events rather than "
-                f"matching existing ones, and the KER XML for a relationship ending "
-                f"on one of them cannot round-trip."),
-        })
-        manifest.append({
-            "field": "aops_referencing",
-            "kind": "not-applicable",
-            "detail": (
-                "A user-defined key event is not in AOP-Wiki, so the referencing-AOPs "
-                "lookup has nothing to resolve. It renders \u201cnot applicable \u2014 "
-                "user-defined key event\u201d rather than an empty list, which would "
-                "read as \u201cno AOP uses this\u201d."),
-        })
-    authored_links = record.authored_links()
-    if authored_links:
-        manifest.append({
-            "field": "aop/key-event-relationships/relationship/@id",
-            "kind": "cannot-round-trip",
-            "detail": (
-                f"{len(authored_links)} relationship(s) "
-                f"({', '.join(link.ker_id for link in authored_links)}) were authored "
-                f"in Ponder. AOP-Wiki holds no relationship with these identifiers, so "
-                f"the exported ids are derived and the relationships cannot be matched "
-                f"back."),
-        })
-    ineligible = [r for r in benchmark_eligibility_report(record)["relationships"]
-                  if not r["eligible"]]
-    if ineligible:
-        manifest.append({
-            "field": "benchmark eligibility",
-            "kind": "not-applicable",
-            "detail": (
-                f"{len(ineligible)} relationship(s) "
-                f"({', '.join(r['ker_id'] for r in ineligible)}) are outside the "
-                f"AOP-Wiki benchmark: no reference rating can exist for them."),
-        })
-    return manifest

@@ -275,7 +275,6 @@ def test_the_export_routes_refuse_a_partial_run_with_409(tmp_path, monkeypatch):
         client = TestClient(app)
 
         for url in (f"/ke-eval/{rec.id}/report?format=md",
-                    f"/ke-eval/{rec.id}/report?format=xml",
                     f"/ke-eval/{rec.id}/export.zip",
                     f"/ke-eval/{rec.id}/report.pdf"):
             resp = client.get(url)
@@ -310,23 +309,6 @@ def test_the_ke_workspace_zip_holds_report_log_and_readme(record):
     names = set(zipfile.ZipFile(io.BytesIO(workspace_zip("ke", record))).namelist())
     assert {"report.txt", "log.txt", "README.txt"} <= names
     assert names <= {"report.txt", "report.pdf", "log.txt", "README.txt"}
-
-
-def test_the_ke_xml_validates_and_carries_the_field_policy(record):
-    from backend.synthesis.aopwiki_xml import validate_document
-    from backend.synthesis.ke_page import build_ke_xml_document
-
-    sid = _admit(record, "Inhibition of the enzyme reduced androgen output")
-    ko.draft_grounded_field(record, "description",
-                            [{"text": "A grounded sentence.", "statement_ids": [sid]}])
-    root = build_ke_xml_document(record)
-    assert validate_document(root) == []
-    policy = root.find(".//field-policy")
-    assert policy is not None
-    assert {f.get("name") for f in policy} >= {"title", "description"}
-    drafted = next(f for f in policy if f.get("name") == "description")
-    assert drafted.get("policy") == "llm_draft_grounded"
-    assert drafted.find("sentence").get("statement-ids") == sid
 
 
 # ── NH-09: an immutable snapshot ─────────────────────────────────────────────

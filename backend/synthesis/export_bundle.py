@@ -12,8 +12,7 @@ Three artefacts, built from the same facts so they cannot disagree:
 
 ``origins.csv``
     NA-22. One row per field: field, origin, detail, AOP-Wiki release, retrieval
-    time. Produced from the same :class:`OriginMap` the XML carries, so the CSV
-    and the ``field-origins`` block are two renderings of one object.
+    time.
 
 ``prov.jsonld``
     NH-25. A PROV-O graph: every rendered artefact is an entity that
@@ -189,8 +188,8 @@ def provenance_text(record, *, title: str = "") -> str:
         f"{'=' * (13 + len(head))}\n\n"
         f"{_policy_text('INDEPENDENCE_STATEMENT')}\n\n"
         f"{body}\n\n"
-        "Every field of this export carries an origin. Read origins.csv, or the\n"
-        "field-origins block inside the XML, before relying on any value.\n"
+        "Every field of this export carries an origin. Read origins.csv before\n"
+        "relying on any value.\n"
         f"\nWritten {datetime.now(UTC).isoformat(timespec='seconds')}.\n"
     )
 
@@ -208,22 +207,6 @@ def provenance_html(record) -> str:
     return ('<div class="ponder-note ponder-provenance"><strong>Provenance.</strong> '
             '<table class="table table-bordered thead-light ponder-runconfig">'
             f"<tbody>{rows}</tbody></table></div>")
-
-
-def provenance_element(record):
-    """The same block as an XML element (NA-13: MD, HTML *and* XML).
-
-    Unqualified, so it sits inside ``vendor-specific``'s ``xs:any`` without
-    making the document invalid.
-    """
-    from lxml import etree
-
-    el = etree.Element("provenance")
-    for label, value in provenance_lines(record):
-        row = etree.SubElement(el, "fact")
-        row.set("label", label)
-        row.text = value
-    return el
 
 
 def _policy_text(name: str) -> str:
@@ -362,7 +345,7 @@ __all__ = [
     "LEGACY_CHECKSUM_NOTE", "NOT_RECORDED", "PROVENANCE_FIELDS", "PROV_CONTEXT",
     "build_prov_jsonld",
     "prov_dangling_references", "provenance_facts", "provenance_html",
-    "provenance_element", "provenance_lines", "provenance_md",
+    "provenance_lines", "provenance_md",
     "provenance_text", "run_facts",
     "run_fingerprint_id", "snapshot_entity_id",
 ]

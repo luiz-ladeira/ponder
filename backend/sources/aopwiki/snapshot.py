@@ -18,20 +18,12 @@ from lxml import etree
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from backend.models import (
-    ApplicabilityRecord,
     BiologicalOrganizationLevel,
-    BiologicalTermRef,
-    ConfidenceLevel,
     KERDetailLevel,
     KERStructure,
     KeyEventStructure,
-    LifeStageApplicability,
-    QuantitativeUnderstanding,
-    SexApplicability,
-    TaxonomyApplicability,
-    WeightOfEvidence,
 )
-from backend.models.aop import Adjacency, AopStressor, AopStructure, KeyEventRole
+from backend.models.aop import Adjacency, AopStructure, KeyEventRole
 from backend.sources.source_ref import SourceKind, SourceRef, WikiStatus
 
 # Re-exported here so every caller resolving an AOP imports its failure
@@ -105,12 +97,7 @@ class AopWikiSnapshot:
         self._ker_num_map:  dict[str, str] = {}
         self._aop_guid_map: dict[str, str] = {}  # aop-wiki-id → guid
         self._aop_num_map:  dict[str, str] = {}  # guid → aop-wiki-id (inverse)
-        # <taxonomy> vocabulary: guid → (name, source-id, source). Applicability
-        # entries reference taxa by GUID only, so without this map the authored
-        # taxonomic domain cannot be displayed or compared by name.
-        self._taxonomy_map: dict[str, tuple[str | None, str | None, str | None]] = {}
         self._build_id_maps()
-        self._build_taxonomy_map()
         # KE search index, built on first use: (ke numeric id, title, short name,
         # organ, cell, level). Without it the question "does this key event already
         # exist in AOP-Wiki?" cannot be asked at all, and a re-typed key event
@@ -144,23 +131,6 @@ class AopWikiSnapshot:
             "AOP-Wiki ID maps built: %d KEs, %d KERs",
             len(self._ke_guid_map), len(self._ker_guid_map),
         )
-
-    def _build_taxonomy_map(self) -> None:
-        """Index the snapshot's <taxonomy> vocabulary by GUID."""
-        ns = self._ns
-        for tx in self._root.iter():
-            tag = tx.tag.split("}")[-1] if "}" in tx.tag else tx.tag
-            if tag != "taxonomy":
-                continue
-            guid = tx.get("id")
-            if not guid:
-                continue  # applicability <taxonomy> entries carry taxonomy-id, not id
-            self._taxonomy_map[guid] = (
-                _text(tx, "name", ns=bool(ns.get("a"))),
-                _text(tx, "source-id", ns=bool(ns.get("a"))),
-                _text(tx, "source", ns=bool(ns.get("a"))),
-            )
-        log.info("AOP-Wiki taxonomy vocabulary indexed: %d terms", len(self._taxonomy_map))
 
     @staticmethod
     def _compute_sha256(path: Path) -> str:
@@ -233,16 +203,12 @@ class AopWikiSnapshot:
             short = _text(el, "short-name", ns=ns_on) or ""
             if not (title or short):
                 continue
-            organ = _parse_biological_term(el, "organ-term")
-            cell = _parse_biological_term(el, "cell-term")
             index.append({
                 "guid": guid,
                 "aop_wiki_id": self._ke_num_map.get(guid),
                 "title": title,
                 "short_name": short,
                 "biological_organization_level": _text(el, "biological-organization-level", ns=ns_on),
-                "organ_term": organ.name if organ else None,
-                "cell_term": cell.name if cell else None,
             })
         log.info("AOP-Wiki key-event search index built: %d events", len(index))
         return index
@@ -438,102 +404,8 @@ def _text(el: etree._Element | None, tag: str, ns: bool = True) -> str | None:
     return child.text.strip() if child is not None and child.text else None
 
 
-def _parse_applicability(
-    el: etree._Element | None,
-    taxonomy_map: dict[str, tuple[str | None, str | None, str | None]] | None = None,
-) -> ApplicabilityRecord | None:
-    if el is None:
-        return None
-    app_el = el.find("a:applicability", _NS)
-    if app_el is None:
-        return None
-    r = ApplicabilityRecord()
-    for s in app_el.findall("a:sex", _NS):
-        ev = s.find("a:evidence", _NS)
-        sv = s.find("a:sex", _NS)
-        if sv is not None and sv.text:
-            r.sex.append(SexApplicability(
-                evidence=ConfidenceLevel(ev.text.strip()) if ev is not None and ev.text else ConfidenceLevel.NOT_SPECIFIED,
-                sex=sv.text.strip(),
-            ))
-    for ls in app_el.findall("a:life-stage", _NS):
-        ev = ls.find("a:evidence", _NS)
-        lv = ls.find("a:life-stage", _NS)
-        if lv is not None and lv.text:
-            r.life_stage.append(LifeStageApplicability(
-                evidence=ConfidenceLevel(ev.text.strip()) if ev is not None and ev.text else ConfidenceLevel.NOT_SPECIFIED,
-                life_stage=lv.text.strip(),
-            ))
-    for tx in app_el.findall("a:taxonomy", _NS):
-        ev = tx.find("a:evidence", _NS)
-        tid = tx.get("taxonomy-id")
-        if tid:
-            name, src_id, src = (taxonomy_map or {}).get(tid, (None, None, None))
-            r.taxonomy.append(TaxonomyApplicability(
-                evidence=ConfidenceLevel(ev.text.strip()) if ev is not None and ev.text else ConfidenceLevel.NOT_SPECIFIED,
-                taxonomy_id=tid,
-                taxonomy_name=name,
-                taxonomy_source_id=src_id,
-                taxonomy_source=src,
-            ))
-    return r
-
-
-def _parse_biological_term(el: etree._Element | None, tag: str) -> BiologicalTermRef | None:
-    if el is None:
-        return None
-    child = el.find(f"a:{tag}", _NS)
-    if child is None:
-        return None
-    name_el = child.find("a:name", _NS)
-    if name_el is None or not name_el.text:
-        return None
-    return BiologicalTermRef(
-        source_id=_text(child, "source-id"),
-        source=_text(child, "source"),
-        name=name_el.text.strip(),
-        synonym=_text(child, "synonym"),
-    )
-
-
-def _vocab_name(root: etree._Element, tag: str, guid: str) -> str:
-    """The name of a document-level vocabulary term (object / process / action)."""
-    if not guid:
-        return ""
-    term = root.find(f'a:{tag}[@id="{guid}"]', _NS)
-    return (_text(term, "name") or "") if term is not None else ""
-
-
-def _parse_ke_extras(el: etree._Element) -> dict:
-    """Components, stressors, references and associated tests of one key event.
-
-    Reuses the NA-08 readers; only the GUID-to-name lookups are added here.
-    """
-    from . import dropped_fields as _df
-    root = el.getroottree().getroot()
-    components = [
-        {"object": _vocab_name(root, "biological-object", ev["object_id"]),
-         "process": _vocab_name(root, "biological-process", ev["process_id"]),
-         "action": _vocab_name(root, "biological-action", ev["action_id"])}
-        for ev in _df.ke_biological_events(el)
-    ]
-    stressors = []
-    holder = el.find("a:key-event-stressors", _NS)
-    for st in (holder.findall("a:key-event-stressor", _NS) if holder is not None else []):
-        sid = st.get("stressor-id") or ""
-        src = root.find(f'a:stressor[@id="{sid}"]', _NS) if sid else None
-        stressors.append({"id": sid, "name": (_text(src, "name") or "") if src is not None else ""})
-    return {
-        "components": components,
-        "stressors": stressors,
-        "references": _df.ke_references(el) or None,
-        "associated_tests": _df.ke_associated_tests(el) or None,
-    }
-
-
 def _parse_ke(
     el: etree._Element, snapshot_version: str,
-    taxonomy_map: dict[str, tuple[str | None, str | None, str | None]] | None = None,
     source_ref: SourceRef | None = None,
 ) -> KeyEventStructure:
     ke_id = el.get("id", "")
@@ -550,13 +422,7 @@ def _parse_ke(
         title=_text(el, "title") or "",
         short_name=_text(el, "short-name") or "",
         biological_organization_level=bol,
-        description=_text(el, "description") or "",
-        measurement_methodology=_text(el, "measurement-methodology"),
-        evidence_supporting_taxonomic_applicability=_text(el, "evidence-supporting-taxonomic-applicability"),
-        organ_term=_parse_biological_term(el, "organ-term"),
-        cell_term=_parse_biological_term(el, "cell-term"),
-        applicability=_parse_applicability(el, taxonomy_map),
-        **_parse_ke_extras(el),
+        description="",   # AOP-Wiki prose is never read (the model requires the field)
         source=_text(el, "source"),
         source_internal_id=_text(el, "source-internal-id"),
         uri=_text(el, "uri"),
@@ -567,7 +433,6 @@ def _parse_ke(
 
 def _parse_ker(
     el: etree._Element, snapshot_version: str,
-    taxonomy_map: dict[str, tuple[str | None, str | None, str | None]] | None = None,
     source_ref: SourceRef | None = None,
 ) -> KERStructure:
     ker_id = el.get("id", "")
@@ -580,39 +445,11 @@ def _parse_ker(
     except ValueError:
         detail_level = KERDetailLevel.HYPOTHETICAL
 
-    woe_el = el.find("a:weight-of-evidence", _NS)
-    woe = None
-    if woe_el is not None:
-        woe = WeightOfEvidence(
-            value=_text(woe_el, "value") or "",
-            biological_plausibility=_text(woe_el, "biological-plausibility"),
-            emperical_support_linkage=_text(woe_el, "emperical-support-linkage"),
-            uncertainties_or_inconsistencies=_text(woe_el, "uncertainties-or-inconsistencies"),
-        )
-
-    qu_el = el.find("a:quantitative-understanding", _NS)
-    qu = None
-    if qu_el is not None:
-        qu = QuantitativeUnderstanding(
-            description=_text(qu_el, "description") or "",
-            support_evidence=_text(qu_el, "support-evidence"),
-            response_response_relationship=_text(qu_el, "response-response-relationship"),
-            time_scale=_text(qu_el, "time-scale"),
-            feedforward_feedback_loops=_text(qu_el, "feedforward-feedback-loops"),
-        )
-
     return KERStructure(
         id=ker_id,
         upstream_ke_id=upstream_id,
         downstream_ke_id=downstream_id,
         detail_level=detail_level,
-        description=_text(el, "description"),
-        evidence_collection_strategy=_text(el, "evidence-collection-strategy"),
-        weight_of_evidence=woe,
-        quantitative_understanding=qu,
-        applicability=_parse_applicability(el, taxonomy_map),
-        evidence_supporting_taxonomic_applicability=_text(el, "evidence-supporting-taxonomic-applicability"),
-        references=_text(el, "references"),
         source=_text(el, "source"),
         source_internal_id=_text(el, "source-internal-id"),
         uri=_text(el, "uri"),
@@ -630,7 +467,7 @@ def _resolve_ker(ker_id: str, snapshot: AopWikiSnapshot | None) -> KERStructure:
     if snapshot is not None:
         el = snapshot.find_ker(ker_id)
         if el is not None:
-            ker = _parse_ker(el, snapshot.version, snapshot._taxonomy_map,
+            ker = _parse_ker(el, snapshot.version,
                              source_ref=snapshot.source_ref())
             # Attach human-readable numeric ID; ker_id itself may already be numeric
             num = snapshot._ker_num_map.get(ker.id) or (ker_id if ker_id.isdigit() else None)
@@ -661,7 +498,7 @@ def _resolve_ke(ke_id: str, snapshot: AopWikiSnapshot | None) -> KeyEventStructu
     if snapshot is not None:
         el = snapshot.find_ke(ke_id)
         if el is not None:
-            ke = _parse_ke(el, snapshot.version, snapshot._taxonomy_map,
+            ke = _parse_ke(el, snapshot.version,
                            source_ref=snapshot.source_ref())
             num = snapshot._ke_num_map.get(ke.id) or (ke_id if ke_id.isdigit() else None)
             ke.aop_wiki_id = num
@@ -811,35 +648,12 @@ def _parse_aop(el: etree._Element, snapshot: AopWikiSnapshot,
         ker_num = snapshot._ker_num_map.get(rel_guid, rel_guid)
         rels.append((ker_num, _aop_adjacency(rel, num or guid, ker_num)))
 
-    stressors: list[AopStressor] = []
-    st_parent = el.find("a:aop-stressors", _NS)
-    for st in (st_parent.findall("a:aop-stressor", _NS) if st_parent is not None else []):
-        sid = st.get("stressor-id") or ""
-        name, desc = "", ""
-        src = snapshot._root.find(f'.//a:stressor[@id="{sid}"]', _NS) if sid else None
-        if src is not None:
-            name = _text(src, "name") or ""
-            desc = _text(src, "description") or ""
-        stressors.append(AopStressor(id=sid, name=name, description=desc))
-
     status_el = el.find("a:status", _NS)
-    oa_el = el.find("a:overall-assessment", _NS)
-    overall: dict[str, str] = {}
-    if oa_el is not None:
-        for child in ("description", "applicability", "key-event-essentiality-summary",
-                      "weight-of-evidence-summary", "known-modulating-factors",
-                      "quantitative-considerations"):
-            value = _text(oa_el, child)
-            if value:
-                overall[child] = value
-
     return AopStructure(
         aop_id=num or guid,
         guid=guid,
         title=_text(el, "title") or "",
         short_name=_text(el, "short-name") or "",
-        abstract=_text(el, "abstract") or "",
-        background=_text(el, "background") or "",
         status={
             "oecd_status": (_text(status_el, "oecd-status") if status_el is not None else "") or "",
             "saaop_status": "",
@@ -857,9 +671,6 @@ def _parse_aop(el: etree._Element, snapshot: AopWikiSnapshot,
         oecd_project=_text(el, "oecd-project") or "",
         key_event_ids=ordered,
         relationships=rels,
-        stressors=stressors,
-        overall_assessment=overall,
-        potential_applications=_text(el, "potential-applications") or "",
         source_ref=snapshot.source_ref(
             wiki_status=WikiStatus.from_status_map({
                 "oecd_status": (_text(status_el, "oecd-status")

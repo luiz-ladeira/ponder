@@ -17,7 +17,6 @@ from .eligibility import (
     ker_id_is_benchmark_eligible,
     link_ineligibility_reasons,
     link_is_benchmark_eligible,
-    lossy_field_manifest,
 )
 
 __all__ = [
@@ -28,5 +27,4 @@ __all__ = [
     "ker_id_is_benchmark_eligible",
     "link_ineligibility_reasons",
     "link_is_benchmark_eligible",
-    "lossy_field_manifest",
 ]

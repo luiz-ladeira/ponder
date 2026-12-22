@@ -89,8 +89,7 @@ class AuthoredOrigin(str, Enum):
     ``AOPWIKI`` means the element was read from the AOP-Wiki record and carries
     its identifier; ``USER`` means a user authored it here. The distinction
     decides what the element can do downstream — a user-authored relationship is
-    assessed through the custom-KER pipeline, cannot round-trip through the
-    AOP-Wiki XML as an AOP-Wiki entity, and is ineligible for the benchmark,
+    assessed through the custom-KER pipeline, is not an AOP-Wiki entity, and is ineligible for the benchmark,
     because no AOP-Wiki reference rating can exist for something AOP-Wiki does
     not hold.
     """
@@ -562,12 +561,8 @@ class AopEvaluationRecord(BaseModel):
         # What the front end needs in order to show the consequences of
         # authoring instead of discovering them later: which relationships can
         # be compared against AOP-Wiki, and what this export cannot carry.
-        from backend.benchmark.eligibility import (
-            benchmark_eligibility_report,
-            lossy_field_manifest,
-        )
+        from backend.benchmark.eligibility import benchmark_eligibility_report
         data["benchmark_eligibility"] = benchmark_eligibility_report(self)
-        data["lossy_fields"] = lossy_field_manifest(self)
         # The same source and status labels every other surface shows, so the
         # interface renders provenance without rebuilding the sentence (NA-21).
         from backend.synthesis.source_labels import label_attrs, label_text

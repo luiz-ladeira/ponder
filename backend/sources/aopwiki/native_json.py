@@ -32,7 +32,7 @@ from backend.models import (
     KERStructure,
     KeyEventStructure,
 )
-from backend.models.aop import Adjacency, AopStressor, AopStructure, KeyEventRole
+from backend.models.aop import Adjacency, AopStructure, KeyEventRole
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +121,6 @@ def ker_from_native_json(ker_id: str, data: dict) -> KERStructure:
         upstream_ke_id=str(up) if up is not None else "",
         downstream_ke_id=str(dn) if dn is not None else "",
         detail_level=detail_level,
-        description=_first(data, "description", "title"),
         aop_wiki_snapshot_version="native-json",
     )
 
@@ -159,7 +158,7 @@ def ke_from_native_json(ke_id: str, data: dict) -> KeyEventStructure:
         title=title,
         short_name=(_first(data, "short_name", default=title) or "")[:80],
         biological_organization_level=level_from_native_json(data),
-        description=_first(data, "description", default="") or "",
+        description="",   # AOP-Wiki prose is never read (the model requires the field)
         aop_wiki_snapshot_version="native-json",
     )
 
@@ -380,26 +379,10 @@ def aop_from_native_json(aop_id: str, data: dict) -> AopStructure:
             continue
         rels.append((_num(rid), _adjacency(adj, aop_id, _num(rid))))
 
-    stressors: list[AopStressor] = []
-    raw_str = _first(data, "aop_stressors", "stressors", default=[]) or []
-    if isinstance(raw_str, dict):
-        raw_str = [raw_str]
-    for item in raw_str:
-        if isinstance(item, dict):
-            stressors.append(AopStressor(
-                id=str(_first(item, "stressor_id", "id", default="") or ""),
-                name=str(_first(item, "name", "title", default="") or ""),
-                description=str(_first(item, "description", default="") or ""),
-            ))
-        elif item:
-            stressors.append(AopStressor(name=str(item)))
-
     return AopStructure(
         aop_id=_num(aop_id),
         title=str(_first(data, "title", "name", default="") or ""),
         short_name=str(_first(data, "short_name", default="") or ""),
-        abstract=str(_first(data, "abstract", "summary", default="") or ""),
-        background=str(_first(data, "background", default="") or ""),
         status={
             "oecd_status": str(_first(data, "oecd_status", default="") or ""),
             "saaop_status": str(_first(data, "saaop_status", default="") or ""),
@@ -409,7 +392,6 @@ def aop_from_native_json(aop_id: str, data: dict) -> AopStructure:
         oecd_project=str(_first(data, "oecd_project", default="") or ""),
         key_event_ids=kes,
         relationships=rels,
-        stressors=stressors,
         snapshot_version="native-json",
         source="native-json",
     )

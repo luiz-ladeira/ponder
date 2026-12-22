@@ -4,9 +4,9 @@ NA-10's ``/ke/...`` routes and NA-14's key-event export routes.
 NA-14's acceptance clause is the one that shapes this module: *a partial run
 gets 409 with a named reason.* The reason is computed on the record
 (:meth:`KeEvaluationRecord.is_complete`) and not in the route, so the Markdown,
-HTML, XML and ZIP paths cannot disagree about whether a record is exportable.
+HTML and ZIP paths cannot disagree about whether a record is exportable.
 
-Formats follow OD-13: AOP-Wiki XML plus JSON-LD, CSV for tables. ``md`` and
+Formats follow OD-13: JSON-LD, CSV for tables. ``md`` and
 ``html`` are the reading formats; the ZIP is the submission proposal and
 carries all of them.
 
@@ -246,14 +246,11 @@ def make_ke_router(get_store: Callable[[], object],
 
     @router.get("/ke-eval/{eval_id}/report")
     async def ke_report(eval_id: str, format: str = "md"):
-        from backend.synthesis.ke_page import (
-            build_ke_page_html, build_ke_xml_document, render_ke_report,
-        )
-        from lxml import etree
+        from backend.synthesis.ke_page import build_ke_page_html, render_ke_report
 
         record = _record(eval_id)
-        if format not in ("md", "html", "xml", "pdf"):
-            raise HTTPException(422, "format must be 'md', 'html', 'xml' or 'pdf'")
+        if format not in ("md", "html", "pdf"):
+            raise HTTPException(422, "format must be 'md', 'html' or 'pdf'")
         _require_complete(record)
         if format == "pdf":
             # NA-15 / OD-16: the engine is optional. When the image does not
@@ -268,10 +265,6 @@ def make_ke_router(get_store: Callable[[], object],
             return Response(content=data, media_type="application/pdf")
         if format == "html":
             return HTMLResponse(build_ke_page_html(record))
-        if format == "xml":
-            xml = etree.tostring(build_ke_xml_document(record), encoding="UTF-8",
-                                 xml_declaration=True, pretty_print=True)
-            return Response(content=xml, media_type="application/xml")
         return PlainTextResponse(render_ke_report(record),
                                  media_type="text/markdown; charset=utf-8")
 

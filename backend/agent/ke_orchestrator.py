@@ -68,8 +68,6 @@ def build_ke_record(ke_id: str, *, snapshot=None,
         ("short_name", structure.short_name),
         ("biological_organization_level",
          getattr(structure.biological_organization_level, "value", "") or ""),
-        ("organ_term", getattr(structure.organ_term, "name", "") or ""),
-        ("cell_term", getattr(structure.cell_term, "name", "") or ""),
     ):
         if value:
             write_field(record, field, value, author_kind=Author.INGESTED,

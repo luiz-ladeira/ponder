@@ -824,8 +824,7 @@ def _article_html(record) -> str:
         + _section("Downstream event", _event_link(dn, dn_url), level=5, hid="rel_downstream",
                    source=record.downstream_ke)
         + _section("Key events of this relationship",
-                   ke_block_html(ke_block_data(record, _snapshot_label(
-                       record.aop_wiki_snapshot_version))),
+                   ke_block_html(ke_block_data(record)),
                    hid="rel_key_events", source=[record.upstream_ke, record.downstream_ke])
         + _section("Key Event Relationship Overview", _overview_inner(record), hid="rel_overview",
                    source=record.ker_structure)

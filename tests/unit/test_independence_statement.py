@@ -11,7 +11,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from lxml import etree
 
 from backend.synthesis.policy_text import (
     AUTHORITY_WORDS,
@@ -22,7 +21,7 @@ from backend.synthesis.policy_text import (
 SYNTHESIS = Path(__file__).resolve().parents[2] / "backend" / "synthesis"
 
 #: Every module that renders a surface a reader sees.
-RENDERERS = ("report.py", "aopwiki_page.py", "aop_page.py", "xml_builder.py")
+RENDERERS = ("report.py", "aopwiki_page.py", "aop_page.py")
 
 
 def test_the_statement_is_one_constant_with_the_mandated_wording():
@@ -44,12 +43,10 @@ def test_every_renderer_imports_the_constant(module):
 def test_every_rendered_ker_surface_carries_the_statement(wiki_ker_record):
     from backend.synthesis.aopwiki_page import build_aopwiki_page_html
     from backend.synthesis.report import render_report
-    from backend.synthesis.xml_builder import build_ker_xml
 
     outputs = {
         "markdown report": render_report(wiki_ker_record),
         "HTML page": build_aopwiki_page_html(wiki_ker_record),
-        "XML": etree.tostring(build_ker_xml(wiki_ker_record), encoding="unicode"),
     }
     for name, out in outputs.items():
         assert INDEPENDENCE_STATEMENT in out or _html_equivalent(out), \
@@ -58,13 +55,12 @@ def test_every_rendered_ker_surface_carries_the_statement(wiki_ker_record):
 
 def test_every_rendered_aop_surface_carries_the_statement(wiki_aop_record):
     from backend.synthesis.aop_page import (
-        build_aop_page_html, build_aop_xml, render_aop_report,
+        build_aop_page_html, render_aop_report,
     )
 
     outputs = {
         "HTML page": build_aop_page_html(wiki_aop_record),
         "markdown report": render_aop_report(wiki_aop_record),
-        "XML": etree.tostring(build_aop_xml(wiki_aop_record), encoding="unicode"),
     }
     for name, out in outputs.items():
         assert INDEPENDENCE_STATEMENT in out or _html_equivalent(out), \
@@ -99,13 +95,11 @@ def test_rendered_output_uses_the_authority_words_only_as_allowed(
     from backend.synthesis.aop_page import build_aop_page_html, render_aop_report
     from backend.synthesis.aopwiki_page import build_aopwiki_page_html
     from backend.synthesis.report import render_report
-    from backend.synthesis.xml_builder import build_ker_xml
 
     quoted = _quoted_wiki_values(wiki_ker_record) + _quoted_wiki_values(wiki_aop_record)
     outputs = {
         "KER markdown": render_report(wiki_ker_record),
         "KER HTML": build_aopwiki_page_html(wiki_ker_record),
-        "KER XML": etree.tostring(build_ker_xml(wiki_ker_record), encoding="unicode"),
         "AOP HTML": build_aop_page_html(wiki_aop_record),
         "AOP markdown": render_aop_report(wiki_aop_record),
     }

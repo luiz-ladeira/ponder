@@ -1,5 +1,5 @@
 """
-The key-event surfaces: Markdown, HTML and AOP-Wiki XML.
+The key-event surfaces: Markdown and HTML.
 
 The page follows the AOP-Wiki key event section order: title and short name,
 key event components, AOPs including this key event (with its role), stressors,
@@ -26,15 +26,10 @@ import html as _html
 import logging
 from typing import Any
 
-from lxml import etree
-
 from backend.assessment.ke_topics import KE_TOPIC_REGISTRY, FieldPolicy
 from backend.synthesis.policy_text import INDEPENDENCE_STATEMENT
 
 log = logging.getLogger(__name__)
-
-_NS = "http://www.aopkb.org/aop-xml"
-
 
 def esc(value: Any) -> str:
     return _html.escape("" if value is None else str(value))
@@ -223,86 +218,6 @@ def build_ke_page_html(record) -> str:
             f'<style>{page_css(record)}</style></head><body class="body-nav">{page}</body></html>')
 
 
-# ── AOP-Wiki XML ──────────────────────────────────────────────────────────────
-
-def build_ke_xml_document(record, origins=None):
-    """A self-contained ``<data>`` document carrying this key event (NA-12).
-
-    The drafted fields overwrite the structure's own before the entity is
-    built, so the document carries what the page shows and not a stale copy of
-    what the snapshot held.
-    """
-    from backend.synthesis.aopwiki_xml import (
-        OriginMap, assemble_document, build_key_event_element, _guid,
-    )
-    from backend.synthesis.export_bundle import provenance_element
-
-    origins = origins if origins is not None else OriginMap()
-    structure = record.structure.model_copy(deep=True)
-    if (d := record.fields.get("description")) is not None and d.text:
-        structure.description = d.text
-    if (m := record.fields.get("how_it_is_measured")) is not None and m.text:
-        structure.measurement_methodology = m.text
-    if (r := record.fields.get("references")) is not None and r.text:
-        # The XSD has no key-event references element of its own beyond this
-        # free-text one; §2K goes there.
-        structure.evidence_supporting_taxonomic_applicability = (
-            structure.evidence_supporting_taxonomic_applicability or None)
-
-    holder = etree.Element(f"{{{_NS}}}holder")
-    guid = _guid("events", structure.aop_wiki_id or structure.id, structure.id)
-    ke_el = build_key_event_element(holder, structure, guid=guid, origins=origins)
-    if (r := record.fields.get("references")) is not None and r.text:
-        _insert_references(ke_el, r.text, origins, guid)
-
-    vendor_children = [provenance_element(record), _field_policy_element(record)]
-    root = assemble_document(
-        key_events=[ke_el], origins=origins, vendor_children=vendor_children,
-        vendor_name="ponder-key-event-proposal",
-        vendor_id=_guid("ponder-ke", record.id))
-    return root
-
-
-def _insert_references(ke_el, text: str, origins, guid: str) -> None:
-    """``<references>`` in its XSD position: after key-event-stressors, before source."""
-    from backend.synthesis.aopwiki_xml import Origin
-
-    el = etree.Element(f"{{{_NS}}}references")
-    el.text = text
-    anchor = ke_el.find(f"{{{_NS}}}source")
-    if anchor is not None:
-        anchor.addprevious(el)
-    else:
-        ke_el.append(el)
-    origins.record(f"key-event[{guid}]/references", Origin.PONDER_SYSTEM,
-                   detail="assembled from admitted spans only")
-
-
-def _field_policy_element(record):
-    """Who wrote each field, as a machine-readable block.
-
-    The same facts the page prints. A reader of the XML alone can tell a
-    drafted sentence from an authored one, which is the whole contract of
-    NA-10's field policy.
-    """
-    el = etree.Element("field-policy")
-    for key, value in record.fields.items():
-        f = etree.SubElement(el, "field")
-        f.set("name", key)
-        f.set("policy", value.policy.value)
-        f.set("author-kind", value.author_kind)
-        if value.authored_by:
-            f.set("authored-by", value.authored_by)
-        if value.checked_in_ponder_by:
-            f.set("checked-in-ponder-by", value.checked_in_ponder_by)
-        for s in value.sentences:
-            s_el = etree.SubElement(f, "sentence")
-            s_el.set("statement-ids", " ".join(s.statement_ids))
-            s_el.text = s.text
-    return el
-
-
 __all__ = [
-    "NOT_COMPLETED", "build_ke_page_html", "build_ke_xml_document", "ke_sections",
-    "render_ke_report",
+    "NOT_COMPLETED", "build_ke_page_html", "ke_sections", "render_ke_report",
 ]

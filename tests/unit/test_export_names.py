@@ -245,7 +245,7 @@ def test_the_payload_names_only_exports_the_record_can_actually_produce(aop):
 def test_the_bundle_stem_is_the_name_without_the_kind(aop):
     stem = bundle_stem(aop)
     assert stem == "ponder_AOP-37_v3_20261214T1042Z"
-    for kind in ("report", "aopwiki-xml"):
+    for kind in ("report", "prov"):
         name = export_filename(aop, kind)
         assert name.startswith("ponder_AOP-37_" + kind)
         assert name.endswith(stem.split("_v", 1)[1] + "." + name.rsplit(".", 1)[1])

@@ -13,7 +13,6 @@ or renderer that happened to need one, and they did not agree:
 | `KER-log-<uuid8>.txt` | `backend/api/app.py` |
 | `aop_<id>_v<n>.zip` | `backend/api/aop_routes.py` |
 | `ke_<id>_v<n>_proposal.zip` | `backend/api/ke_routes.py` |
-| `ker_<id>_v<n>.xml` | `backend/synthesis/aopwiki_page.py` |
 | `ke_<id>_v<n>_report.md` | `backend/synthesis/ke_page.py` |
 | `KER-report-<uuid8>.txt` | `frontend/.../EvaluationPanel.tsx` |
 | `KER-<id>-v<n>.txt` | `frontend/.../DatabasePanel.tsx` |
@@ -84,7 +83,6 @@ be added without adding a kind here and a row to the table in §2.
 | `report` | `.md` | The assessment as Markdown (also served as plain text) |
 | `page` | `.html` | The same assessment as a styled, printable page |
 | `workspace` | `.zip` | The workspace ZIP: `report.txt`, `report.pdf`, `log.txt`, `README.txt` |
-| `aopwiki-xml` | `.xml` | The AOP-Wiki XML rendition |
 | `handbook-assessment` | `.md` | The Handbook §4A–4G account with its Annex 1 tables |
 | `summary-rollup` | `.md` | The KER confidence summary — a Ponder indicator, outside the Handbook |
 | `origins` | `.csv` | One row per field: where its value came from |
@@ -170,7 +168,6 @@ and does not build them.
 | `GET /evaluation/{id}/report.html` | `report` | `text/html` | The complete report in the AOP-Wiki page layout, with Ponder's own material in a trailing "About this Ponder draft" section (served `inline`) |
 | `GET /evaluation/{id}/report.pdf` | `report` | `application/pdf` | The same report as a PDF. 501 when the server has no PDF engine |
 | `GET /evaluation/{id}/export.zip` | `workspace` | `application/zip` | `report.txt`, `report.pdf`, `log.txt` and `README.txt` |
-| `GET /evaluation/{id}/xml` | `aopwiki-xml` | `application/xml` | The AOP-Wiki XML rendition, framed `status="proposal"`, with an origin entry per field |
 | `GET /evaluation/{id}/session-log` | `session-log` | `text/plain` | Every step the run took, in order, with timings |
 | `GET /evaluation/{id}/graph` | — | `application/json` | A graph payload, read by the UI; not a download |
 
@@ -190,7 +187,6 @@ and does not build them.
 |---|---|---|---|
 | `GET /ke-eval/{id}/report?format=md` | `report` | `text/markdown` | Each completed field with its Handbook section, its policy label (who wrote it) and, for a grounded draft, a sentence-to-span table; then the sections not completed, listed rather than omitted |
 | `GET /ke-eval/{id}/report?format=html` | `page` | `text/html` | The same as a printable page |
-| `GET /ke-eval/{id}/report?format=xml` | `aopwiki-xml` | `application/xml` | The key event as an AOP-Wiki `<data>` document with a machine-readable field-policy block |
 | `GET /ke-eval/{id}/report?format=pdf` | `page` | `application/pdf` | The page, rendered by WeasyPrint. Returns 503 naming the missing library when the engine is not installed |
 | `GET /ke-eval/{id}/report.html` | `report` | `text/html` | The complete report in the key event page layout |
 | `GET /ke-eval/{id}/report.pdf` | `report` | `application/pdf` | The same report as a PDF. 501 when the server has no PDF engine |

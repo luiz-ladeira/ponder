@@ -63,7 +63,7 @@ from backend.retrieval import EpmcClient, EpmcUnavailable, JatsChunker, search_a
 from backend.retrieval import fulltext_cache
 from backend.retrieval.passage_store import PassageStore
 from backend.store import CausalityStore
-from backend.synthesis import build_ker_xml, render_report, validate_xml
+from backend.synthesis import render_report
 
 log = logging.getLogger(__name__)
 
@@ -1603,13 +1603,12 @@ async def get_completeness(eval_id: str):
         "failure_counts": _ledger.failure_counts(record),
         "unread_papers": [u.model_dump() for u in (record.unread_papers or [])],
         "failures": [f.model_dump() for f in (record.failures or [])],
-        "may_export_aopwiki": _export_fitness_summary(record)["may_export"],
         "export_fitness": _export_fitness_summary(record),
     }
 
 
 def _export_fitness_summary(record) -> dict:
-    """TX-03. ``may_export_aopwiki`` used to mean ``not partial``.
+    """TX-03. ``may_export`` used to mean ``not partial``.
 
     That answered a retrieval question with a retrieval measure and was read as an
     evidence-adequacy answer. It now reports the export-fitness verdict, and
@@ -2173,7 +2172,7 @@ backend/assessment/topic_engine.py  ← prose/applicability/synthesis topics
     ▼
 backend/store/              ← PonderDB (DuckDB) — persist EvaluationRecord
     ▼
-backend/synthesis/          ← Markdown report + XSD-valid XML export
+backend/synthesis/          ← Markdown report
 backend/api/app.py          ← FastAPI + SSE + HTML report + docs page
     ▼
 frontend/                   ← React + Vite: topic selector, statement UI, graph
@@ -2632,162 +2631,6 @@ methodology note.</p>
 <p>Self-contained; suitable for browser Print → Save as PDF. Adds: KER header with KE hyperlinks,
 WoE pill, PRISMA count cards, interactive reference links, expert-actions block, methodology footer.</p>
 
-<h3>XSD-valid XML (<code>/evaluation/{{id}}/xml</code>)</h3>
-<p>AOP-Wiki XSD-compliant export. Data that the constrained XSD cannot express (NCBI taxonomy IDs,
-per-topic tables, reference links) is preserved in the <code>vendor-specific</code> extension
-element.</p>
-
-<table>
-  <tr><th>XSD element</th><th>Source in Ponder</th></tr>
-  <tr><td><code>weight-of-evidence/value</code></td><td><code>overall_ker_woe</code></td></tr>
-  <tr><td><code>weight-of-evidence/biological-plausibility</code></td><td><code>biological_plausibility.narrative</code></td></tr>
-  <tr><td><code>weight-of-evidence/emperical-support-linkage</code></td><td><code>empirical_support.narrative</code> (XSD typo kept)</td></tr>
-  <tr><td><code>weight-of-evidence/uncertainties-or-inconsistencies</code></td><td>Joined uncertainties (BP, empirical, QU)</td></tr>
-  <tr><td><code>quantitative-understanding</code></td><td>QU topic narrative</td></tr>
-  <tr><td><code>known-modulating-factors</code></td><td>Modulating factors topic</td></tr>
-  <tr><td><code>applicability</code></td><td>Taxonomic + sex entries</td></tr>
-  <tr><td><code>vendor-specific[@name="aop-causality-assessor"]</code></td><td>Full per-topic results + grounded-statement superset</td></tr>
-</table>
-
-<!-- ═══════════════════════════════════════════════════════════════════════ -->
-<h2 id="limits">14. Known limitations &amp; future work</h2>
-
-<h3>Evidence base limitations</h3>
-<ul>
-  <li><strong>OA-only.</strong> Paywalled, grey-literature, and non-indexed sources are excluded.
-  This is particularly impactful for new or niche KERs where the OA evidence is thin.</li>
-  <li><strong>15-year window (default).</strong> Older foundational evidence is excluded for most
-  topics (biological plausibility relaxes this).</li>
-  <li><strong>Cap-bounded.</strong> MAX_FULL_TEXT 60 and MAX_ARTICLES 150 are configurable but
-  create a hard ceiling on the evidence set size.</li>
-  <li><strong>Grounding rate.</strong> Not all indexed papers yield grounded statements. Papers
-  whose paragraphs score below retrieved passages in hybrid ranking are never retrieved by the
-  grounding loop. This is expected but means some relevant evidence may not be captured.</li>
-</ul>
-
-<h3>LLM limitations</h3>
-<ul>
-  <li><strong>Non-determinism.</strong> Ponder does not and cannot run at temperature&nbsp;0 —
-  the parameter is rejected by the models it uses (see the provider section above), so nothing in
-  the pipeline is sampled deterministically. Run-to-run variation over a fixed evidence set is
-  expected. Measured over 20 runs (4 relationships x 5 replicates): the set of papers read was identical in every replicate (Jaccard 1.00), 73% of statements recurred from the same passage cut at slightly different boundaries, 30% recurred with a byte-identical quote, and 9 of 16 rating calls were unanimous across five replicates.</li>
-  <li><strong>Hallucination risk mitigated but not zero.</strong> The no-quote-without-span
-  invariant prevents hallucinated citations, but the reasoning step (rating derivation, narrative
-  prose) is not span-verified.</li>
-  <li><strong>Context window limits.</strong> Very large evidence sets may exceed the model context
-  window; the current implementation passes all admissible statements in one call.</li>
-</ul>
-
-<h3>Out of scope (by design)</h3>
-<ul>
-  <li>Essentiality (KE manipulation evidence) — AOP-level, not KER-level (Handbook §4B)</li>
-  <li>AOP-level evaluation, AOP networks, shared-KE assembly</li>
-  <li>Quantitative numeric aggregation of the ordinal scale (Collier 2003 warning)</li>
-  <li>A registered PRISMA systematic-review protocol (pre-registered inclusion/exclusion criteria); the counts in §9 are record-keeping only</li>
-</ul>
-
-<h3>Roadmap (open items)</h3>
-<ul>
-  <li>Phase 0: Regression audit on 3–4 real KERs end-to-end</li>
-  <li>Phase 3: Supporting/counter statement counts in Markdown/HTML reports</li>
-  <li>Phase 4: Uncertainties &amp; Inconsistencies as standalone synthesis topic</li>
-  <li>Phase 5: Confirmation gates between pipeline phases; in-place relax-and-rerun</li>
-  <li>Phase 5: Live phase tracker driven by real backend events (not regex)</li>
-  <li>Phase 6: Multi-KER runs, AOP-level evaluation</li>
-  <li>Phase 7: Benchmark vs AOP-Wiki endorsed evaluations</li>
-</ul>
-
-<!-- ═══════════════════════════════════════════════════════════════════════ -->
-<h2 id="faq">15. FAQ &amp; troubleshooting</h2>
-
-<h4>Why is my KER showing Low Empirical Support even though I know there is evidence?</h4>
-<p>The most likely causes: (1) The relevant papers are not OA full text in Europe PMC. (2) The
-papers are in the index but their passages scored below other papers in the hybrid retrieval and
-were never retrieved by the grounding loop. (3) The relevant studies do not co-measure both
-upstream and downstream KE endpoints, making dose/temporal/incidence concordance "untestable."
-Try raising MAX_FULL_TEXT, switching to research-article-only filter, or manually adding a
-counter-evidence statement and re-assessing.</p>
-
-<h4>Why don't I see any counter-evidence?</h4>
-<p>Counter-evidence is actively searched but only surfaced if found in the retrieved OA literature.
-Absence is documented in the uncertainties field. A rating is never withheld solely because none
-was found.</p>
-
-<h4>Why does AOPs Referencing show zero AOPs?</h4>
-<p>This topic resolves via the live AOP-Wiki JSON feed. If the KER is not listed in any AOP on
-AOP-Wiki, the result will be empty. If you believe this is wrong, check
-<code>aopwiki.org/relationships/{{ker_id}}</code> directly to see if <code>aop_relationships</code>
-is populated in the feed. Note also that AOP-Wiki JSON feeds can take time to update after KER
-additions.</p>
-
-<h4>Can I use Ponder for a regulatory submission?</h4>
-<p>No. Ponder is a helper/triage tool. Human expert validation of individual evidence statements
-is required before use in regulatory or scientific decision-making. See the methodology note on
-every generated report.</p>
-
-<h4>How do I cite Ponder?</h4>
-<p>Until a preprint is available, cite the GitHub repository:
-Ladeira, L. ({APP_VERSION}). {APP_NAME}: Causal relationship assessment helper for adverse outcome pathways.
-<a href="{GITHUB_URL}" target="_blank">{GITHUB_URL}</a></p>
-
-<h4>Why is the Build query step shown before Anthropic API usage appears?</h4>
-<p>Query building is one Anthropic Claude call (mechanism extraction and boolean query come back
-in the same JSON reply). It is not deterministic: the same KER can yield a different query on a
-later run, which is why the query is stored on the record. Only when no API key is configured, or
-the call fails or returns malformed JSON, does Ponder fall back to a plain title-concatenation
-query. The "Build query" step icon tracks the LLM call completion, but the SSE log may show the
-step starting before usage registers in the Anthropic console, because usage reporting lags.</p>
-
-<h4>How do I interpret "Indexed but yielded no verifiable grounded statement"?</h4>
-<p>This PRISMA exclusion phase means the paper's JATS XML was fetched and its paragraphs were
-added to the passage index, but the Claude grounding loop never retrieved a passage from that
-paper above the hybrid scoring threshold — or retrieved one but could not produce a quote that
-passed all 4 tiers of span verification. This is normal: the hybrid index returns the globally
-highest-scoring passages, not one per paper.</p>
-
-<!-- ═══════════════════════════════════════════════════════════════════════ -->
-<h2 id="refs">References</h2>
-<ul>
-  <li>OECD (2018+). <em>Users' Handbook supplement to the Guidance Document for developing and
-  assessing Adverse Outcome Pathways.</em> OECD Series on Testing and Assessment.
-  <a href="https://www.oecd.org/en/publications/users-handbook-supplement-to-the-guidance-document-for-developing-and-assessing-adverse-outcome-pathways_5jlv1m9d1g32-en.htm" target="_blank" rel="noopener">OECD ↗</a></li>
-  <li>Becker, R.A. et al. (2015). Increasing scientific confidence in adverse outcome pathways:
-  Application of tailored Bradford-Hill considerations for evaluating weight of evidence.
-  <em>Regulatory Toxicology and Pharmacology</em>, 72(3), 514–537.
-  <a href="https://doi.org/10.1016/j.yrtph.2015.04.004" target="_blank" rel="noopener">https://doi.org/10.1016/j.yrtph.2015.04.004 ↗</a></li>
-  <li>Collier, A.C. (2003). The role of structured expert judgment in integrated risk assessment.
-  <em>Human and Ecological Risk Assessment</em>, 9(4), 971–987.
-  <a href="https://doi.org/10.1080/713610016" target="_blank" rel="noopener">https://doi.org/10.1080/713610016 ↗</a></li>
-  <li>Phillips, C.V. &amp; Goodman, K.J. (2004). The missed lessons of Sir Austin Bradford Hill.
-  <em>Epidemiologic Perspectives &amp; Innovations</em>, 1(1), 3.
-  <a href="https://doi.org/10.1186/1742-5573-1-3" target="_blank" rel="noopener">https://doi.org/10.1186/1742-5573-1-3 ↗</a></li>
-  <li>Hill, A.B. (1965). The environment and disease: association or causation?
-  <em>Proceedings of the Royal Society of Medicine</em>, 58(5), 295–300.
-  <a href="https://doi.org/10.1177/003591576505800503" target="_blank" rel="noopener">https://doi.org/10.1177/003591576505800503 ↗</a></li>
-  <li>Svingen, T. et al. (2021). Challenges and opportunities in adverse outcome pathway development.
-  <em>Toxicological Sciences</em>, 181(2), 175–188.
-  <a href="https://doi.org/10.1093/toxsci/kfab024" target="_blank" rel="noopener">https://doi.org/10.1093/toxsci/kfab024 ↗</a></li>
-  <li>AOP-Wiki. <a href="https://aopwiki.org" target="_blank" rel="noopener">https://aopwiki.org ↗</a></li>
-  <li>Europe PMC REST API documentation.
-  <a href="https://europepmc.org/RestfulWebService" target="_blank" rel="noopener">https://europepmc.org/RestfulWebService ↗</a></li>
-</ul>
-
-<!-- How to Cite -->
-<h2 id="cite">How to Cite</h2>
-<div style="border:1px solid #e2e8f0;border-radius:8px;padding:1.2rem;background:#f8fafc;margin-bottom:1.5rem">
-  <div style="display:inline-block;background:#fef3c7;color:#92400e;border-radius:4px;
-              padding:0.2rem 0.6rem;font-size:12px;font-weight:600;margin-bottom:0.8rem">
-    🚧 Under construction — citation details will be updated upon publication.
-  </div>
-  <p><strong>How to Cite Ponder</strong></p>
-  <p>When referencing assessments produced with Ponder, please cite:<br>
-  <em>Ladeira, L. et al. Ponder: An AI-assisted evidence assessment tool for
-  Adverse Outcome Pathway Key Event Relationships. [Journal, year, DOI — to be
-  updated upon publication.]</em></p>
-  <p>Assessments should also cite the AOP-Wiki KER being evaluated and the primary
-  literature sources identified during the assessment.</p>
-</div>
-
 <p style="font-size:12px;color:#94a3b8;margin-top:3rem;border-top:1px solid #e2e8f0;padding-top:1rem">
 Generated by {APP_NAME} v{APP_VERSION} ·
 <a href="{GITHUB_URL}" target="_blank" style="color:#94a3b8">{GITHUB_URL}</a> ·
@@ -2816,18 +2659,6 @@ async def get_session_log(eval_id: str):
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="KER-log-{eval_id[:8]}.txt"'},
     )
-
-
-@app.get("/evaluation/{eval_id}/xml")
-async def get_xml(eval_id: str):
-    from lxml import etree
-    record = _store.get_evaluation(eval_id)
-    if not record:
-        raise HTTPException(404, "Evaluation not found")
-    root = build_ker_xml(record)
-    xml_bytes = etree.tostring(root, encoding="UTF-8", xml_declaration=True, pretty_print=True)
-    return Response(content=xml_bytes, media_type="application/xml",
-                    headers=_download_headers(record, "aopwiki-xml", "xml"))
 
 
 @app.get("/evaluation/{eval_id}/graph")

@@ -32,16 +32,11 @@ from backend.benchmark.eligibility import (
     benchmark_eligibility_report,
     ker_id_is_benchmark_eligible,
     link_is_benchmark_eligible,
-    lossy_field_manifest,
 )
 from backend.sources.aopwiki import AdjacencyMissing, AopWikiSnapshot
 from backend.models.aop import AuthoredOrigin, LinkStatus
 from backend.store.aop_db import AopStore
-from backend.synthesis.aop_page import (
-    build_aop_xml,
-    render_aop_report,
-    validate_aop_xml,
-)
+from backend.synthesis.aop_page import render_aop_report
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "aop"
 
@@ -408,25 +403,6 @@ def test_an_aopwiki_relationship_between_aopwiki_events_stays_eligible(store, sn
     assert link_is_benchmark_eligible(record, record.ker_links[0]) is True
 
 
-def test_the_lossy_manifest_declares_what_cannot_round_trip(store, snapshot):
-    record = orch.author_aop("Manifest check", store=store)
-    record = orch.apply_structure(
-        record,
-        [_user_ke("ke-a", "Upstream event"), _user_ke("ke-b", "Downstream event")],
-        [_user_ker("ke-a", "ke-b")],
-        store=store, snapshot=snapshot)
-    manifest = lossy_field_manifest(record)
-    fields = {row["field"] for row in manifest}
-    assert "aop/key-events/key-event/@key-event-id" in fields
-    assert "aop/key-event-relationships/relationship/@id" in fields
-    assert "aops_referencing" in fields
-    assert "benchmark eligibility" in fields
-    assert any("not applicable" in row["detail"] for row in manifest)
-    # And it reaches the report and the API payload rather than only the model.
-    assert "What this export cannot carry back" in render_aop_report(record)
-    assert record.api_payload()["lossy_fields"] == manifest
-
-
 def test_aops_referencing_says_not_applicable_for_a_custom_endpoint():
     """P-03 part 4: inapplicable is not the same claim as empty."""
     from backend.assessment.topic_engine import _aops_referencing_topic
@@ -452,7 +428,7 @@ def test_aops_referencing_says_not_applicable_for_a_custom_endpoint():
     assert topic.no_evidence is True
 
 
-def test_an_authored_aop_exports_and_names_itself_user_authored(store, snapshot):
+def test_an_authored_aop_report_names_itself_user_authored(store, snapshot):
     record = orch.author_aop("An authored pathway", store=store,
                              authored_by="L. Ladeira")
     record = orch.apply_structure(
@@ -462,18 +438,9 @@ def test_an_authored_aop_exports_and_names_itself_user_authored(store, snapshot)
         [_user_ker("ke-a", "ke-b")],
         store=store, snapshot=snapshot)
 
-    root = build_aop_xml(record)
-    assert validate_aop_xml(root) == []
-    ns = {"a": "http://www.aopkb.org/aop-xml"}
-    authors = root.find(".//a:aop/a:authors", ns).text
-    assert "Authored in Ponder by L. Ladeira" in authors
-    assert "NOT an AOP-Wiki record" in authors
-    meta = root.find(".//aop-evaluation-metadata")
-    assert meta.get("origin") == "user"
-    assert meta.get("authored-by") == "L. Ladeira"
-    # The declared manifest travels in the document itself.
-    assert root.find(".//lossy-fields") is not None
-    assert root.find(".//benchmark-eligibility").get("eligible") == "0"
+    report = render_aop_report(record)
+    assert "authored in Ponder by L. Ladeira" in report
+    assert "no AOP-Wiki record" in report
 
 
 # ── 3g. removing authored material ───────────────────────────────────────────

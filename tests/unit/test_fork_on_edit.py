@@ -7,7 +7,6 @@ criterion is the last line: the ingested structure stays byte-identical.
 
 from __future__ import annotations
 
-from lxml import etree
 
 from backend.ingestion import fetch_ke, fetch_ker
 from backend.sources.forking import (
@@ -67,17 +66,6 @@ def test_the_vendor_note_names_the_entity_and_the_snapshot(pinned_snapshot):
     forked_ker = fork_relationship(ker, local_id=LOCAL_KER)
     assert fork_note(forked_ker) == (
         f"proposed revision of Relationship 1688 (snapshot {FIXTURE_RELEASE})")
-
-
-def test_the_note_travels_into_the_xml_export(wiki_ker_record, pinned_snapshot):
-    from backend.synthesis.xml_builder import build_ker_xml
-
-    forked = fork_key_event(wiki_ker_record.upstream_ke, local_id=LOCAL_KE)
-    wiki_ker_record.upstream_ke = forked
-    xml = etree.tostring(build_ker_xml(wiki_ker_record), encoding="unicode")
-    assert "proposed revision of Event 100" in xml
-    assert 'derived-from="100"' in xml
-    assert "ponder-fork" in xml
 
 
 def test_a_fork_of_a_legacy_structure_still_says_what_it_proposes():

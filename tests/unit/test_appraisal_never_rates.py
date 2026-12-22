@@ -123,13 +123,3 @@ def test_no_rating_call_is_handed_an_appraisal():
         "a rating call is being handed an appraisal (OD-57): " + "; ".join(bad[:3]))
 
 
-def test_the_export_carries_no_constant_quality_tier():
-    """The first half of OD-57, held where it was broken: the XML export."""
-    builder = BACKEND / "synthesis" / "xml_builder.py"
-    text = builder.read_text(encoding="utf-8")
-    offenders = [line.strip() for line in text.splitlines()
-                 if 'set("tier"' in line and not line.lstrip().startswith("#")]
-    assert offenders == [], (
-        "the export carries a study-quality tier again (OD-57): " + "; ".join(offenders))
-    assert "no_appraisal_statement" in text, (
-        "the export no longer declares that no appraisal was performed (OD-57)")

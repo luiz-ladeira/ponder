@@ -10,7 +10,6 @@ import json
 import types as _t
 
 import pytest
-from lxml import etree
 
 from backend.assessment import prompts, stance_check
 from backend.assessment.statement_selection import (
@@ -315,27 +314,6 @@ def test_one_allocator_sequence_serves_every_statement(tmp_path, monkeypatch):
 
 
 # ── exports ──────────────────────────────────────────────────────────────────
-
-def test_the_xml_export_emits_stance_reason_and_the_derived_booleans():
-    from backend.synthesis.xml_builder import build_ker_xml
-    from tests.unit.test_xml_builder import _make_minimal_record
-
-    rec = _make_minimal_record()
-    rec.statements = [
-        _stmt("s", stance=Stance.SUPPORTS),
-        _stmt("c", stance=Stance.CONTRADICTS, counter_reason="opposite_direction"),
-        _stmt("x", stance=Stance.CONTEXT),
-    ]
-    xml = etree.tostring(build_ker_xml(rec), encoding="unicode")
-    root = etree.fromstring(xml.encode())
-    by_id = {e.get("id"): e for e in root.iter() if e.tag.endswith("statement")}
-    assert (by_id["s"].get("stance"), by_id["s"].get("supports"), by_id["s"].get("counter")) \
-        == ("supports", "true", "false")
-    assert (by_id["c"].get("stance"), by_id["c"].get("reason"), by_id["c"].get("supports"),
-            by_id["c"].get("counter")) == ("contradicts", "opposite_direction", "false", "true")
-    assert (by_id["x"].get("supports"), by_id["x"].get("counter")) == ("false", "false")
-    assert by_id["x"].get("consideration") == "empirical_support"      # kept
-
 
 def test_the_evidence_card_carries_stance_and_derived_flags():
     from backend.assessment.evidence_anchors import evidence_cards

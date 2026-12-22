@@ -42,9 +42,8 @@ PROSE_EXCEPTIONS: dict[str, str] = {
     "synthesis/aopwiki_page.py":
         "the export page reproduces the source's own styling; its navigation "
         "comes from links.NAV_LINKS and its brand href from links.BASE",
-    "synthesis/aopwiki_xml.py":
-        "the export is an AOP-Wiki-format document and names the format's own "
-        "namespace and the source it proposes a revision to; it builds no URL",
+    "api/settings_mgr.py":
+        "the daily snapshot check names the downloads page it reads, in prose",
 }
 
 #: An AOP-Wiki URL being CONSTRUCTED: an f-string, a format template or a

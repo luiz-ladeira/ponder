@@ -488,6 +488,25 @@ def _migrate_52(conn) -> None:
     _apply_migration_52(conn)
 
 
+#: Migration 54: the user's Handbook v2.8 judgement of a method for one key event. Blank until a
+#: person writes it; the name and date are those of the last edit.
+LINK_CONFIDENCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("fit_for_purpose", "VARCHAR NOT NULL DEFAULT ''"),
+    ("direct_or_indirect", "VARCHAR NOT NULL DEFAULT ''"),
+    ("reproducible", "VARCHAR NOT NULL DEFAULT ''"),
+    ("accepted", "VARCHAR NOT NULL DEFAULT ''"),
+    ("confidence_by", "VARCHAR NOT NULL DEFAULT ''"),
+    ("confidence_at", "VARCHAR"),                # ISO date and time, UTC
+)
+
+
+def _apply_migration_54(conn) -> None:
+    """Confidence fields on the method-to-KE link (uncertainty statements plan 4.6)."""
+    from backend.store.catalogue_db import ensure_catalogue_tables
+    ensure_catalogue_tables(conn)
+    _add_columns(conn, "method_ke_link", LINK_CONFIDENCE_COLUMNS)
+
+
 def _apply_migration_16(conn) -> None:
     from backend.store.catalogue_db import ensure_catalogue_tables
     ensure_catalogue_tables(conn)
@@ -520,7 +539,7 @@ def ensure_methods_tables(conn) -> None:
                   _apply_migration_17, _apply_migration_18, _apply_migration_19,
                   _apply_migration_42, _apply_migration_45, _apply_migration_46,
                   _apply_migration_47, _apply_migration_50, _apply_migration_51,
-                  _apply_migration_52):
+                  _apply_migration_52, _apply_migration_54):
         apply(conn)
 
 
@@ -555,6 +574,8 @@ def register_store_migrations() -> None:
                        "OBI or BAO assay term", _migrate_51, dbs=("assessments",))
     register_migration(52, "catalogue_method: entry status, draft or complete",
                        _migrate_52, dbs=("assessments",))
+    register_migration(54, "method_ke_link: Handbook confidence fields, user and date",
+                       _apply_migration_54, dbs=("assessments",))
     register_migration(37, "drop the AOP-Wiki span table: AOP-Wiki text is structure only",
                        _apply_migration_37, dbs=("assessments",))
 

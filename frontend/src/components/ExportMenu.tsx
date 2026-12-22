@@ -54,18 +54,16 @@ export const srOnly: React.CSSProperties = {
 
 /**
  * The menu every workspace and list row shares: PDF, text, session log, the
- * workspace bundle and, where the item has one, the gated AOP-Wiki XML.
+ * workspace bundle.
  * `base` is the item's own route, e.g. `/api/evaluation/<id>`; `stem` names
  * the files.
  */
-export function standardExportItems({ base, stem, txtHref, logHref, aopwiki }: {
+export function standardExportItems({ base, stem, txtHref, logHref }: {
   base: string
   stem: string
   txtHref: string
   /** Absent for an item that keeps no session log. */
   logHref?: string
-  /** The gated AOP-Wiki XML item, already built by the caller. */
-  aopwiki?: ExportItem
 }): ExportItem[] {
   return [
     { id: 'pdf', href: `${base}/report.pdf`, download: `${stem}.pdf`,
@@ -76,7 +74,6 @@ export function standardExportItems({ base, stem, txtHref, logHref, aopwiki }: {
       title: 'Session log (.txt)', note: 'Every step of the run, as plain text.' }] : []),
     { id: 'zip', href: `${base}/export.zip`, download: `${stem}-bundle.zip`,
       title: 'Workspace bundle (.zip)', note: 'txt, PDF, log and README' },
-    ...(aopwiki ? [aopwiki] : []),
   ]
 }
 

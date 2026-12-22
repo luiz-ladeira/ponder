@@ -166,8 +166,11 @@ def test_aop_ker_job_cancel_is_immediate_and_api_stays_responsive(world, monkeyp
 
     monkeypatch.setattr(app_mod, "_run_evaluation_job", fake_pipeline)
     t, out = _post_in_thread(
-        c, f"/aop/{record.id}/ker/{ker_id}/evaluate", headers)
+        c, f"/aop/{record.id}/ker/{ker_id}/evaluate",
+        {**headers, "X-Ponder-Project": pid})
     job_id = _find_job(app_mod, lambda j: j.get("aop_eval_id") == record.id)
+    # The assessment is placed like a panel-started one: in the caller's project.
+    assert app_mod._jobs[job_id]["project_id"] == pid
     _assert_cancel_is_immediate(app_mod, c, headers, job_id, held, t, out)
     assert held.calls == 1
 

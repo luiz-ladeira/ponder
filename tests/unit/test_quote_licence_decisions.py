@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 
 import pytest
-from lxml import etree
 
 from backend.assessment.source_stamp import sha256_normalised
 from backend.export.source_licence import (
@@ -64,26 +63,6 @@ def test_a_released_span_gains_the_hash_of_the_full_quote_before_it_is_cut():
     assert out["verbatim_quote"] != LONG_QUOTE            # cut, licence UNKNOWN
     assert out["quote_sha256"] == sha256_normalised(LONG_QUOTE)
     assert out["europepmc_url"].endswith("/PMC/1")
-
-
-def test_both_xml_builders_ship_the_locator():
-    from backend.synthesis import aopwiki_xml, xml_builder
-    s = _stmt()
-    rec = _record([s])
-    parent = etree.Element("x")
-    xml_builder._build_vendor_specific(parent, rec)
-    span, quote = parent.find(".//span"), parent.find(".//verbatim-quote")
-    assert span.get("europepmc-url").endswith("/PMC/1")
-    assert span.get("section-xpath") == "body/sec[1]/p[1]"
-    assert quote.get("quote-sha256") == sha256_normalised(LONG_QUOTE)
-
-    el = aopwiki_xml._ke_evaluation_block(
-        type("R", (), {"id": "k", "ke_id": "ke", "version": 1,
-                       "topic_results": {}, "statements": [s]})())
-    span, quote = el.find(".//span"), el.find(".//verbatim-quote")
-    assert span.get("section-xpath") == "body/sec[1]/p[1]" and span.get("para-idx") == "0"
-    assert span.get("europepmc-url").endswith("/PMC/1")
-    assert quote.get("quote-sha256") == sha256_normalised(LONG_QUOTE)
 
 
 def test_the_bank_listing_carries_the_locator(store):  # noqa: F811

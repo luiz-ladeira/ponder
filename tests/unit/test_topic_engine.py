@@ -74,7 +74,8 @@ def test_no_client_degrades_to_no_evidence():
     run_topics(rec, client=None, api_key="")
     t = rec.topic_results["taxonomic_applicability"]
     assert t.no_evidence is True
-    assert t.uncertainties  # mandatory
+    assert t.uncertainty_state == "not_drafted"  # optional field, no filler sentence
+    assert t.uncertainties == ""
     assert "No" in t.narrative
 
 
@@ -83,7 +84,7 @@ def test_applicability_rows_get_epmc_urls():
     run_topics(rec, client=_FakeClient())
     t = rec.topic_results["taxonomic_applicability"]
     assert t.no_evidence is False
-    assert t.rating is not None and t.rating.value == "High"   # overall applicability L/M/H
+    assert t.rating is None   # WP3: the applicability topics carry no rating
     assert t.table_rows[0]["references"][0]["url"] == "https://europepmc.org/article/PMC/123"
 
 
@@ -92,7 +93,7 @@ def test_modulating_factors_table():
     run_topics(rec, client=_FakeClient())
     t = rec.topic_results["modulating_factors"]
     assert t.table_rows[0]["factor"] == "Age"
-    assert t.uncertainties
+    assert t.uncertainty_state in ("text", "none_identified")  # may be empty (plan item 8)
 
 
 def test_ker_description_prose():
@@ -119,7 +120,8 @@ def test_evidence_strategy_is_deterministic_without_client():
     run_topics(rec, client=None)
     t = rec.topic_results["evidence_strategy"]
     assert "term a" in t.narrative
-    assert t.uncertainties
+    assert t.uncertainty_state == "not_applicable"  # decision B: no statement on this topic
+    assert t.uncertainties == ""
 
 
 def test_unselected_topics_not_rendered():
@@ -129,11 +131,13 @@ def test_unselected_topics_not_rendered():
     assert "ker_description" in rec.topic_results
 
 
-def test_every_topic_has_uncertainties():
+def test_every_topic_has_an_uncertainty_state():
+    # uncertainties are optional (PLAN_uncertainty_statements items 1-8); what every
+    # topic carries is the state, so "not drafted" is never read as "none".
     rec = _record([])  # empty ⇒ all topics
     run_topics(rec, client=_FakeClient())
     for key, t in rec.topic_results.items():
-        assert t.uncertainties, f"{key} missing uncertainties"
+        assert t.uncertainty_state, f"{key} has no uncertainty state"
 
 
 # ── applicability full-text scan (passage store) ─────────────────────────────────
@@ -166,7 +170,7 @@ def test_applicability_scans_full_text_corpus():
     run_topics(rec, client=_FakeClient(), passage_store=ps)
     t = rec.topic_results["taxonomic_applicability"]
     assert ps.queries, "passage store should have been queried (full-text scan)"
-    assert t.rating is not None and t.rating.value == "High"
+    assert t.rating is None   # WP3: no rating on the applicability topics
     assert "Full-text scan" in t.methods
     assert t.table_rows[0]["term"] == "Rattus norvegicus"
 
@@ -327,7 +331,7 @@ def test_concurrent_applicability_axes_match_serial(monkeypatch):
     ser, ps_ser = _run("0")
 
     for a in axes:
-        assert par[a].rating.value == ser[a].rating.value
+        assert par[a].rating is None and ser[a].rating is None
         assert par[a].table_rows == ser[a].table_rows
         assert par[a].methods == ser[a].methods
     # one retrieve per axis in both modes (no warm-up fired; no double-scan), plus

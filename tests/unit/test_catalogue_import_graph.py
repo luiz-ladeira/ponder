@@ -41,7 +41,6 @@ VERDICT_MODULES: tuple[str, ...] = (
     "agent/orchestrator.py",
     "agent/aop_orchestrator.py",
     "synthesis/report.py",
-    "synthesis/xml_builder.py",
 )
 
 #: Every module outside ``backend/catalogue/`` that may import it, with the

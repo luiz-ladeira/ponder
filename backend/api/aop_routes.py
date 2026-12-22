@@ -42,6 +42,16 @@ class AopEvaluateRequest(BaseModel):
     force_new: bool = False
 
 
+class AopAssessRequest(BaseModel):
+    """Options for (re)deriving the AOP assessment.
+
+    ``article_types`` filters the essentiality literature search like the KER
+    search does. Essentiality rests on perturbation experiments, so the default
+    is research articles only; ``null`` searches all types.
+    """
+    article_types: list[str] | None = ["Journal Article"]
+
+
 class AopAuthorRequest(BaseModel):
     """A new AOP, built here rather than read from AOP-Wiki (roadmap P-09)."""
     title: str
@@ -400,12 +410,20 @@ def make_aop_router(get_store: Callable[[], object],
         if record.link(ker_id) is None:
             raise HTTPException(404, f"AOP {record.aop_id} does not contain "
                                      f"relationship {ker_id}")
+        # The relationship's assessment is placed in the caller's active project,
+        # by the rule POST /evaluate uses (the header, else their only project).
+        # Read here, while the request exists; the job runs after the response.
+        project_id = None
+        if getattr(request.state, "caller", None) is not None:
+            from backend.api.placement import project_for_new_item
+            project_id = project_for_new_item(_store(), request)
         from backend.api.source_preflight import preflight_sources
         source_notice = await preflight_sources()
         job_id = str(uuid.uuid4())
         jobs[job_id] = {"status": "queued", "progress": [source_notice] if source_notice else [],
                         "evaluation_id": None,
                         "aop_eval_id": aop_eval_id, "ker_id": ker_id,
+                        "project_id": project_id,
                         "error": None, "cancelled": False}
         # Read in the request context, as the KER route does: a background task
         # runs after the response, outside it.
@@ -419,11 +437,13 @@ def make_aop_router(get_store: Callable[[], object],
     # ── (re)derive the AOP-level assessment ───────────────────────────────────
 
     @router.post("/aop/{aop_eval_id}/assess")
-    async def assess_aop(aop_eval_id: str, bg: BackgroundTasks):
+    async def assess_aop(aop_eval_id: str, bg: BackgroundTasks,
+                         req: AopAssessRequest = AopAssessRequest()):
         _record(aop_eval_id)
         job_id = str(uuid.uuid4())
         jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
-                        "aop_eval_id": aop_eval_id, "error": None, "cancelled": False}
+                        "aop_eval_id": aop_eval_id, "error": None, "cancelled": False,
+                        "article_types": req.article_types}
         from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
         jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
         jobs[job_id]["model"] = CURRENT_MODEL.get()
@@ -712,8 +732,12 @@ def make_aop_router(get_store: Callable[[], object],
             from backend.assessment.topic_engine import _llm_json
             from backend.retrieval.fulltext_cache import workspace_for
 
+            article_types = job.get("article_types")
+            progress("Essentiality publication types: "
+                     + (", ".join(article_types) if article_types else "all"))
             collector = LiveEssentialityCollector(
                 store=store, client=client, progress_cb=progress,
+                article_types=article_types,
                 cache=workspace_for(jobs[job_id].get("session_digest"),
                                     jobs[job_id].get("owner_id")))
             record = await asyncio.to_thread(

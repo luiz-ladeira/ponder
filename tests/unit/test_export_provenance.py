@@ -20,7 +20,6 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from lxml import etree
 
 from backend.agent import aop_orchestrator as orch
 from backend.ingestion import AopWikiSnapshot, fetch_aop, fetch_ker
@@ -34,7 +33,6 @@ from backend.models.evaluation import (
 from backend.models.xsd_types import ConfidenceLevel
 from backend.synthesis.aop_page import (
     build_aop_page_html,
-    build_aop_xml,
     render_aop_report,
 )
 from backend.synthesis.aopwiki_page import build_aopwiki_page_html
@@ -47,7 +45,6 @@ from backend.synthesis.export_bundle import (
     run_fingerprint_id,
 )
 from backend.synthesis.report import render_report
-from backend.synthesis.xml_builder import build_ker_xml
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "aop"
 
@@ -92,7 +89,7 @@ def ker_record(aop_record, snapshot):
     )
 
 
-# ── NA-13: the same fields on all three surfaces ──────────────────────────────
+# ── NA-13: the same fields on every surface ──────────────────────────────
 
 def test_the_provenance_block_names_all_five_fields(ker_record):
     labels = [k for k, _ in provenance_lines(ker_record)]
@@ -101,14 +98,12 @@ def test_the_provenance_block_names_all_five_fields(ker_record):
     assert set(PROVENANCE_FIELDS) <= set(provenance_facts(ker_record))
 
 
-@pytest.mark.parametrize("surface", ["md", "html", "xml"])
+@pytest.mark.parametrize("surface", ["md", "html"])
 def test_every_provenance_field_appears_on_every_surface(ker_record, surface):
     if surface == "md":
         text = render_report(ker_record)
-    elif surface == "html":
-        text = build_aopwiki_page_html(ker_record)
     else:
-        text = etree.tostring(build_ker_xml(ker_record), encoding="unicode")
+        text = build_aopwiki_page_html(ker_record)
     for label, value in provenance_lines(ker_record):
         assert label in text, f"{label} missing from {surface}"
 
@@ -118,14 +113,6 @@ def test_the_aop_surfaces_carry_the_provenance_block_too(aop_record, surface):
     text = render_aop_report(aop_record) if surface == "md" else build_aop_page_html(aop_record)
     for label, _ in provenance_lines(aop_record):
         assert label in text, f"{label} missing from the AOP {surface}"
-
-
-def test_the_ker_xml_is_framed_as_a_proposal_with_an_origin_map(ker_record):
-    root = build_ker_xml(ker_record)
-    block = root.find(".//ponder-export")
-    assert block is not None and block.get("status") == "proposal"
-    origins = root.find(".//field-origins")
-    assert origins is not None and int(origins.get("count")) > 0
 
 
 # ── NH-25: the PROV-O sidecar closes ─────────────────────────────────────────

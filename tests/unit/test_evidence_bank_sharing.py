@@ -746,8 +746,6 @@ def test_no_export_or_renderer_carries_a_validator(world):
 
     backend = Path(__file__).resolve().parents[2] / "backend"
     suspects = [
-        backend / "synthesis" / "xml_builder.py",
-        backend / "synthesis" / "aopwiki_xml.py",
         backend / "synthesis" / "aop_page.py",
         backend / "synthesis" / "report.py",
         backend / "synthesis" / "export_bundle.py",

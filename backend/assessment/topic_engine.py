@@ -9,9 +9,10 @@ quantitative_understanding) and the overall WoE are produced by
 ``verdict_engine.derive_ratings``; this module fills in everything else so the
 report can render every selected topic.
 
-Every prose/applicability topic emits a mandatory ``uncertainties`` field (an
-empty uncertainties field is a defect). LLM calls degrade gracefully: with no
-client (or on failure) the topic reports ``no_evidence`` / a deterministic note
+``uncertainties`` is optional on every topic and the engine never writes a sentence
+to fill it: the topic stores one of three states (``uncertainty_state``: not
+drafted, none identified with counts, or text). LLM calls degrade gracefully: with
+no client (or on failure) the topic reports ``no_evidence`` / a deterministic note
 rather than raising.
 
 Europe PMC reference links use the canonical article URL
@@ -28,7 +29,6 @@ from backend.assessment import json_salvage as _salvage
 from typing import Any, Callable
 
 from backend.models import (
-    ConfidenceLevel,
     EvaluationRecord,
     StatementStatus,
     TopicResult,
@@ -41,6 +41,8 @@ from .statement_selection import (
 )
 from .topics import TopicKind, expand_selection
 from .ker_page_order import TOPIC_LABELS
+from .process_block import build_process_block
+from .uncertainty_state import no_statement, uncertainty_fields
 
 log = logging.getLogger(__name__)
 
@@ -246,6 +248,20 @@ def run_topics(
             record, up, dn, evidence, methods, client, _log,
         )
 
+    # The KER description points at the uncertainties topic, so a reader of the
+    # description can reach what is not established. The data only; the page links.
+    _kd = record.topic_results.get("ker_description")
+    _ui = record.topic_results.get("uncertainties_inconsistencies")
+    if _do_synthesis and _kd is not None and _ui is not None:
+        _kd.extra["uncertainties_link"] = {
+            "topic_key": "uncertainties_inconsistencies",
+            "state": _ui.uncertainty_state,
+        }
+
+    # What limits the assessment as an instrument, collected from the run itself.
+    if _do_synthesis:
+        record.process_block = build_process_block(record)
+
     # Stamp all topic-table references with PubMed-preferred links (single pass).
     _stamp_reference_urls(record)
 
@@ -276,11 +292,8 @@ def _aops_referencing_topic(record: EvaluationRecord, log_cb) -> TopicResult:
             methods=("No AOP-Wiki lookup was made: the relationship has at least one "
                      "user-defined endpoint and therefore no AOP-Wiki identifier to "
                      "resolve referencing AOPs for."),
-            no_evidence=True,
-            uncertainties=("A user-defined key event may correspond to an event "
-                           "AOP-Wiki already holds under another name. Ponder offers "
-                           "candidate matches at entry; declining them is recorded, "
-                           "but it does not prove the wiki has no equivalent."),
+            no_evidence=True, extra={"user_defined_endpoint": True},
+            **no_statement(),
         )
     rows: list[dict] = []
     method = "AOP-Wiki not consulted."
@@ -326,20 +339,10 @@ def _aops_referencing_topic(record: EvaluationRecord, log_cb) -> TopicResult:
     return TopicResult(
         topic_key="aops_referencing", kind=TopicKind.STRUCTURAL.value, rating=None,
         narrative=narrative, table_rows=rows, methods=method,
-        # This topic makes no claim about the biology, so it has no uncertainty
-        # about the relationship. It does have one about ITSELF, and that is not
-        # the same thing as the snapshot currency already stated in the methods
-        # note: the list says which AOPs cite this KER in AOP-Wiki, which is not
-        # the set of AOPs the relationship is relevant to. A KER used in an AOP
-        # that was never entered in the wiki is invisible here, and a reader
-        # weighing "only one AOP uses this" needs to know that bound.
-        uncertainties=(
-            "This list is bounded by AOP-Wiki itself: it names the AOPs that cite "
-            "this KER in the wiki, not the AOPs for which the relationship is "
-            "relevant. A KER used in an AOP that has not been entered in AOP-Wiki, "
-            "or entered without this KER linked, does not appear here."
-        ),
-        no_evidence=no_evidence,
+        # No statement about the biology, and none about the list itself: that the
+        # list is bounded by AOP-Wiki describes the wiki's coverage, so it is in
+        # the process block (item 11).
+        no_evidence=no_evidence, **no_statement(),
     )
 
 
@@ -373,6 +376,14 @@ def _evidence_pool(record: EvaluationRecord, topic_key: str | None = None) -> st
             cite=_cite(pmcid), pmcid=pmcid, claim=s.claim,
             quote=s.span.verbatim_quote, mark="-"))
     return "\n".join(lines) + record.annotation_context
+
+
+def _statement_counts(record: EvaluationRecord | None) -> dict[str, int]:
+    """What a "none identified" was read over: statements and distinct sources."""
+    stmts = [s for s in (getattr(record, "statements", None) or [])
+             if s.status != StatementStatus.REJECTED]
+    return {"statements": len(stmts),
+            "sources": len({s.span.pmcid for s in stmts if s.span})}
 
 
 def _methods_line(record: EvaluationRecord, methods_meta: dict | None) -> str:
@@ -564,9 +575,37 @@ _APPLICABILITY_AXIS_TERMS = {
     "life_stage_applicability": "life stage developmental juvenile adult neonatal embryo larval "
                                 "fetal prenatal postnatal aged measured in vitro in vivo",
 }
-_APPLICABILITY_RATINGS = {
-    "high": ConfidenceLevel.HIGH, "moderate": ConfidenceLevel.MODERATE, "low": ConfidenceLevel.LOW,
-}
+# Systems whose evidence is indirect for a claim about organisms (paper_system codes).
+_INDIRECT_SYSTEMS = {"EXV": "ex vivo", "VIT": "in vitro", "CHM": "in chemico", "SIL": "in silico"}
+
+
+def _indirectness(record: EvaluationRecord, rows: list[dict]) -> str:
+    """Which applicability terms rest only on indirect systems.
+
+    Built from the systems of the statements the row's references point to; the model
+    plays no part. A term is named only when EVERY cited paper has a known system and
+    all are indirect: a paper with no statement or no system could be in vivo, so
+    nothing is claimed then.
+    """
+    by_paper: dict[str, set] = {}
+    for s in record.statements or []:
+        if s.status == StatementStatus.REJECTED or not s.span:
+            continue
+        system = s.system_override or (s.paper_design or {}).get("system")
+        if system:
+            by_paper.setdefault(s.span.pmcid.strip().upper(), set()).add(system)
+    parts = []
+    for r in rows:
+        term = _str(r.get("term"))
+        pmcids = {str(ref.get("pmcid") or "").strip().upper()
+                  for ref in (r.get("references") or []) if isinstance(ref, dict)}
+        if not term or not pmcids or any(p not in by_paper for p in pmcids):
+            continue
+        systems = set().union(*(by_paper[p] for p in pmcids))
+        if systems <= _INDIRECT_SYSTEMS.keys():
+            how = ", ".join(sorted(_INDIRECT_SYSTEMS[c] for c in systems))
+            parts.append(f"{term} rests only on {how} evidence.")
+    return " ".join(parts)
 
 
 def _passage_pmcid(p) -> str:
@@ -717,28 +756,21 @@ def _applicability_topic(
             _c = _canon_sex(_r.get("term"))
             if _c:
                 _r["term"] = _c
-    # Absence of retrieved evidence is NOT a Low confidence call: Low is the
-    # plausibility-only cell of the §3D rubric, which still asserts the link is
-    # biologically plausible in the group. With nothing retrieved, the axis is
-    # recorded as not characterised (rating None) — the prompt now asks for an empty
-    # overall_rating in that case rather than "Low" (audit finding A10).
+    # The topic carries no rating; absence of retrieved evidence is recorded as not characterised.
     no_evidence = bool(out.get("no_evidence", not rows)) or not rows
-    rating = None if no_evidence else _APPLICABILITY_RATINGS.get(
-        str(out.get("overall_rating", "")).strip().lower()
-    )
     narrative = _str(out.get("narrative")) or (
         f"No {axis_label} applicability evidence (KE measurement) was found in the retrieved "
         f"full-text literature." if no_evidence else
         f"{axis_label.capitalize()} applicability assessed for {len(rows)} group(s)."
     )
-    uncertainties = _str(out.get("uncertainties")) or (
-        "Applicability is bounded by the retrieved Open Access literature; absence of "
-        "a group here reflects absence of retrieved evidence, not biological exclusion."
-    )
     return TopicResult(
-        topic_key=axis, kind=TopicKind.APPLICABILITY.value, rating=rating,
+        topic_key=axis, kind=TopicKind.APPLICABILITY.value, rating=None,
         narrative=narrative, table_rows=rows, methods=f"{methods} {source_note}".strip(),
-        uncertainties=uncertainties, no_evidence=no_evidence,
+        no_evidence=no_evidence,
+        **uncertainty_fields(" ".join(filter(None, (_indirectness(record, rows),
+                                                     _str(out.get("uncertainties"))))),
+                             drafted=bool(out),
+                             counts=_statement_counts(record)),
     )
 
 
@@ -802,13 +834,11 @@ def _domain_of_applicability_topic(
         # synthesis chose to mention them.
         extra["extends_beyond_declared"] = "; ".join(
             ln.lstrip("- ") for ln in out_of_scope)
-    uncertainties = _str(out.get("uncertainties")) or (
-        "Groups where conservation of the regulation of the downstream KE by the upstream "
-        "KE is unknown remain outside the demonstrated domain."
-    )
     return TopicResult(
         topic_key="domain_of_applicability", kind=TopicKind.SYNTHESIS.value, rating=None,
-        narrative=narrative, methods=methods, uncertainties=uncertainties, extra=extra,
+        narrative=narrative, methods=methods, extra=extra,
+        **uncertainty_fields(_str(out.get("uncertainties")), drafted=bool(out),
+                             counts=_statement_counts(record)),
     )
 
 
@@ -874,10 +904,6 @@ def _ker_description_topic(
         f"Describes how a change in {up} leads to a change in {dn}, to the extent the "
         f"retrieved Open Access literature supports."
     )
-    uncertainties = _str(out.get("uncertainties")) or (
-        "The retrieved literature may not yet specify the magnitude/persistence of the "
-        "change with precision."
-    )
     # The §3E perturbation specificity, kept as its own fields. "Not established"
     # is the expected answer for most relationships and is recorded as a finding
     # rather than left out.
@@ -887,7 +913,9 @@ def _ker_description_topic(
     }
     return TopicResult(
         topic_key="ker_description", kind=TopicKind.PROSE.value, rating=None,
-        narrative=narrative, methods=methods, uncertainties=uncertainties, extra=extra,
+        narrative=narrative, methods=methods, extra=extra,
+        **uncertainty_fields(_str(out.get("uncertainties")), drafted=bool(out),
+                             counts=_statement_counts(record)),
         narrative_slots=build_narrative_slots("ker_description", out),
         ungrounded_citations=[str(x) for x in (out.get("__citation_violations__") or [])],
     )
@@ -1003,17 +1031,15 @@ def _modulating_factors_topic(
     if rejected:
         narrative += (
             " " + f"{len(rejected)} factor(s) were considered and excluded as outside "
-            f"the Handbook's definition of a modulating factor "
+            f"the definition of a modulating factor "
             f"({'; '.join(str(r.get('factor', '')) for r in rejected[:5])})."
         )
-    uncertainties = _str(out.get("uncertainties")) or (
-        "Only factors with solid evidence of altering the response-response relationship "
-        "are listed; plausible-but-unevidenced modifiers are deliberately excluded."
-    )
     return TopicResult(
         topic_key="modulating_factors", kind=TopicKind.PROSE.value, rating=None,
         narrative=narrative, table_rows=rows, methods=methods,
-        uncertainties=uncertainties, no_evidence=no_evidence,
+        no_evidence=no_evidence,
+        **uncertainty_fields(_str(out.get("uncertainties")), drafted=bool(out),
+                             counts=_statement_counts(record)),
         narrative_slots=build_narrative_slots("modulating_factors", out),
         ungrounded_citations=[str(x) for x in (out.get("__citation_violations__") or [])],
     )
@@ -1111,14 +1137,11 @@ def _evidence_strategy_topic(
             "authors, so study records cannot be scoped against it."
         )
     narrative = "\n".join(lines)
-    uncertainties = (
-        "This is the realised collection record, not a pre-registered protocol; coverage "
-        "is bounded by the Open Access subset and the retrieval caps in effect."
-    )
+    # No statement on this topic (decision B): its limits are in the process block.
     return TopicResult(
         topic_key="evidence_strategy", kind=TopicKind.PROSE.value, rating=None,
         narrative=narrative, methods=_methods_line(record, methods_meta),
-        uncertainties=uncertainties,
+        **no_statement(),
     )
 
 
@@ -1145,10 +1168,6 @@ def _qu_subtopic(sub_key: str, extra_key: str, qu_extra: dict, qu_tr,
     out = _llm_json(client, prompts.build_qu_subtopic_prompt(
         sub_key, up, dn, evidence, hint, registers=registers))
     narrative = _str(out.get("narrative")) or hint
-    uncertainties = _str(out.get("uncertainties")) or (
-        "Quantitative detail is bounded by what the retrieved literature reports; many KERs "
-        "lack a formal quantitative model, characterised time-course, or documented feedback."
-    )
     no_evidence = not (narrative or "").strip()
     if no_evidence:
         narrative = (f"No {label.lower()} could be resolved from the retrieved Open Access "
@@ -1170,7 +1189,9 @@ def _qu_subtopic(sub_key: str, extra_key: str, qu_extra: dict, qu_tr,
             "the retrieved studies state about this aspect of the relationship, and "
             "silence here means the retrieved studies did not report it."
         ),
-        uncertainties=uncertainties,
+        # No statement on these three (decision A, item 4): the narrative says
+        # "not characterised" where nothing was reported.
+        **no_statement(),
         supporting_statement_ids=(list(qu_tr.supporting_statement_ids) if qu_tr else []),
         counter_statement_ids=(list(qu_tr.counter_statement_ids) if qu_tr else []),
         no_evidence=no_evidence,
@@ -1235,7 +1256,7 @@ def _qu_structured(sub_key: str, out: dict) -> dict:
     return {}
 
 
-# ── uncertainties & inconsistencies (synthesis, §3G-ii) ───────────────────────────
+# ── uncertainties & inconsistencies (synthesis) ───────────────────────────
 
 # Topics whose per-topic uncertainties feed the synthesis (exclude meta / self /
 # the QU subtopics, whose uncertainty text is a shared boilerplate).
@@ -1324,7 +1345,7 @@ _UNCERTAINTY_CLASS_LABELS = {
 
 
 def _append_uncertainty_classes(narrative: str, out: dict) -> str:
-    """Render the four §3G-ii classes and the excluded list beneath the synthesis.
+    """Render the four uncertainty classes and the excluded list beneath the synthesis.
 
     An empty class is printed as "none found" rather than omitted: an omitted class
     is indistinguishable from one nobody examined, which is the ambiguity this
@@ -1334,7 +1355,7 @@ def _append_uncertainty_classes(narrative: str, out: dict) -> str:
     lines = []
     if rows:
         lines.append("")
-        lines.append("Uncertainties by Handbook §3G-ii class:")
+        lines.append("Uncertainties by class:")
         for row in rows:
             label = _UNCERTAINTY_CLASS_LABELS.get(
                 str(row.get("class", "")).strip(), str(row.get("class", "")).strip())
@@ -1349,8 +1370,8 @@ def _append_uncertainty_classes(narrative: str, out: dict) -> str:
         lines.append("")
         lines.append(
             "Considered and excluded as having little bearing on regulatory use "
-            "(§3G-ii directs that these need not be described; they are listed so "
-            "the filter is visible rather than silent):"
+            "(these need not be described; they are listed so the filter is "
+            "visible rather than silent):"
         )
         lines.extend(
             f"- {str(r.get('uncertainty', '')).strip()} — "
@@ -1401,21 +1422,24 @@ def _uncertainties_synthesis_topic(
     # De-duplicate reference ids, preserve order.
     support = list(dict.fromkeys(support))
     counter = list(dict.fromkeys(counter))
-    no_evidence = not parts
-    if no_evidence:
+    limitations = "\n".join(
+        f"- [{lim.pmcid}] {lim.limitation}" for lim in record.paper_limitations)
+    if not (parts or limitations or counter):
+        # Nothing to roll up. "None identified" is claimed only when every upstream
+        # topic was drafted; a failed or skipped call leaves it "not drafted".
+        all_drafted = all(
+            tr.uncertainty_state != "not_drafted"
+            for key, tr in record.topic_results.items() if key not in _UNC_EXCLUDE)
         return TopicResult(
             topic_key="uncertainties_inconsistencies", kind=TopicKind.SYNTHESIS.value,
             rating=None,
             narrative="No per-topic uncertainties were recorded to synthesise.",
-            methods=methods,
-            uncertainties="Synthesis is empty because no upstream topic reported uncertainties.",
-            no_evidence=True,
+            methods=methods, no_evidence=True,
+            **uncertainty_fields("", drafted=all_drafted, counts=_statement_counts(record)),
         )
     per_topic = "\n".join(parts)
-    # What each paper's own authors said limits their study: first-hand and
-    # specific, where a synthesis over per-topic caveats is second-hand and general.
-    limitations = "\n".join(
-        f"- [{lim.pmcid}] {lim.limitation}" for lim in record.paper_limitations)
+    # limitations (above): what each paper's own authors said limits their study,
+    # first-hand and specific where per-topic caveats are second-hand and general.
     out = _llm_json(client, prompts.build_uncertainties_synthesis_prompt(
         up, dn, per_topic, limitations=limitations,
         disconfirming_effort=_disconfirming_effort(record),
@@ -1428,12 +1452,11 @@ def _uncertainties_synthesis_topic(
     # a reader has to be able to see that a filter was applied rather than that an
     # uncertainty was overlooked.
     narrative = _append_uncertainty_classes(narrative, out)
-    residual = _str(out.get("uncertainties")) or (
-        "Coverage is bounded by the Open Access subset and the retrieval caps in effect."
-    )
     return TopicResult(
         topic_key="uncertainties_inconsistencies", kind=TopicKind.SYNTHESIS.value,
-        rating=None, narrative=narrative, methods=methods, uncertainties=residual,
+        rating=None, narrative=narrative, methods=methods,
+        **uncertainty_fields(_str(out.get("uncertainties")), drafted=bool(out),
+                             counts=_statement_counts(record)),
         narrative_slots=build_narrative_slots(
             "uncertainties_inconsistencies",
             {"narrative_slots": [

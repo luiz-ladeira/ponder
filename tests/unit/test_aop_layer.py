@@ -62,11 +62,9 @@ from backend.models.xsd_types import ConfidenceLevel
 from backend.store.aop_db import AopStore
 from backend.synthesis.aop_page import (
     build_aop_page_html,
-    build_aop_xml,
     essentiality_table_html,
     render_aop_report,
     unassessed_links,
-    validate_aop_xml,
 )
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "aop"
@@ -336,17 +334,6 @@ def test_adjacency_is_read_per_relationship_from_the_aop(record):
     assert record.link("1689").adjacency is Adjacency.NON_ADJACENT
 
 
-def test_each_relationship_exports_its_own_adjacency(record):
-    root = build_aop_xml(record)
-    ns = {"a": "http://www.aopkb.org/aop-xml"}
-    got = {}
-    for rel in root.iter("{http://www.aopkb.org/aop-xml}relationship"):
-        adj = rel.find("a:adjacency", ns).text
-        got[rel.get("id")] = adj
-    assert sorted(got.values()) == ["adjacent", "non-adjacent"]
-    assert validate_aop_xml(root) == []
-
-
 def test_a_missing_adjacency_raises_a_named_error():
     snap = AopWikiSnapshot(FIXTURES / "missing_adjacency_aop.xml")
     with pytest.raises(AdjacencyMissing) as exc:
@@ -368,16 +355,6 @@ def test_a_non_adjacent_link_carries_its_caveat_everywhere(record):
 
 def test_an_unassessed_relationship_exports_not_specified_and_is_listed(record):
     assert len(unassessed_links(record)) == 2
-    root = build_aop_xml(record)
-    ns = {"a": "http://www.aopkb.org/aop-xml"}
-    for rel in root.iter("{http://www.aopkb.org/aop-xml}relationship"):
-        # All three children are mandatory in the schema: omitting one would be
-        # invalid, and omitting the element would drop the relationship.
-        assert rel.find("a:adjacency", ns) is not None
-        assert rel.find("a:quantitative-understanding-value", ns).text == "Not Specified"
-        assert rel.find("a:evidence", ns).text == "Not Specified"
-    assert validate_aop_xml(root) == []
-
     report = render_aop_report(record)
     assert "Not assessed, exported as “Not Specified”" in report
     assert "KER 1688" in report and "KER 1689" in report
@@ -427,13 +404,9 @@ def test_a_user_placement_is_attributed_and_survives_a_recompute(record, store):
         "a recompute must never silently change a placement")
     assert ke.level_placed_by == "L. Ladeira"
 
-    # And it reaches the report and the export as an attributed annotation.
+    # And it reaches the report as an attributed annotation.
     report = render_aop_report(rec)
     assert "placed by L. Ladeira" in report
-    root = build_aop_xml(rec)
-    placed = [el for el in root.iter("key-event")
-              if el.get("level-origin") == "user"]
-    assert placed and placed[0].get("placed-by") == "L. Ladeira"
 
 
 def test_an_unknown_level_is_refused_rather_than_stored(record):
@@ -580,15 +553,6 @@ def test_end_to_end_two_ker_aop(record, store, tmp_path):
     rated = [k for k, tr in record.aop_topic_results.items() if tr.rating is not None]
     assert rated == ["key_event_essentiality"]
 
-    # The XML is schema-valid and carries the §4 block.
-    root = build_aop_xml(record)
-    assert validate_aop_xml(root) == []
-    ns = {"a": "http://www.aopkb.org/aop-xml"}
-    oa = root.find(".//a:overall-assessment", ns)
-    assert oa is not None
-    assert oa.find("a:key-event-essentiality-summary", ns).text
-    assert oa.find("a:weight-of-evidence-summary", ns) is not None
-
     # The page renders, and the contract payload is the shape the panel expects.
     html = build_aop_page_html(record)
     assert "Essentiality of the Key Events" in html
@@ -601,12 +565,6 @@ def test_end_to_end_two_ker_aop(record, store, tmp_path):
     assert payload["essentiality"]["confidence"] == "Moderate"
     assert all("rating" not in row and "confidence" not in row
                for row in payload["essentiality"]["evidence"])
-
-    errors = []
-    out = tmp_path / "aop.xml"
-    from backend.synthesis.aop_page import export_aop_to_file
-    errors = export_aop_to_file(record, out)
-    assert errors == [] and out.exists()
 
 
 def test_the_synthesis_agent_records_an_untraceable_citation(record, store):

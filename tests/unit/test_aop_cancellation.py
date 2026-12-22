@@ -276,13 +276,11 @@ def test_the_essentiality_pass_stops_between_key_events(aop_record):
 # ── the record's own vocabulary ──────────────────────────────────────────────
 
 def test_cancelled_is_rendered_rather_than_left_looking_pending(aop_record, store):
-    """A cancelled relationship says so in the page, the report and the XML."""
+    """A cancelled relationship says so in the page and the report."""
     from backend.synthesis.aop_page import (
         build_aop_page_html,
-        build_aop_xml,
         cancelled_links,
         render_aop_report,
-        validate_aop_xml,
     )
 
     link = aop_record.link("1688")
@@ -291,11 +289,6 @@ def test_cancelled_is_rendered_rather_than_left_looking_pending(aop_record, stor
     assert "stopped at the user's request" in link.status_note()
     assert "Stopped at the user" in render_aop_report(aop_record)
     assert "Stopped at the user" in build_aop_page_html(aop_record)
-    root = build_aop_xml(aop_record)
-    assert validate_aop_xml(root) == []
-    statuses = {el.get("ker-id"): el.get("status")
-                for el in root.iter("relationship-link")}
-    assert statuses["1688"] == "cancelled"
 
 
 def test_a_cancelled_link_is_not_counted_as_assessed(aop_record):

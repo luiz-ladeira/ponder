@@ -201,20 +201,20 @@ def test_sample_zip_is_gone_from_the_backend():
 #:       -> headers=export_names.content_disposition(record, "proposal", "zip")
 #:   backend/api/app.py            KER-log-<uuid8>.txt
 #:       -> headers=export_names.content_disposition(record, "session-log", "txt")
-#:   backend/synthesis/aop_page.py aop_<id>_v<n>{.xml,_report.md}
-#:       -> export_names.export_filename(record, "aopwiki-xml"/"report")
-#:   backend/agent/orchestrator.py ker_<id>_v<n>{.xml,_report.md}
+#:   backend/agent/orchestrator.py ker_<id>_v<n>_report.md
 #:       -> the CLI's on-disk output, not a download; same grammar would suit it
 KNOWN_OFF_GRAMMAR_SITES = {
     "backend/api/aop_routes.py",
     "backend/api/ke_routes.py",
     "backend/api/app.py",
-    "backend/synthesis/aop_page.py",
     "backend/agent/orchestrator.py",
     # A project's export zip and a project's methods CSV are not versioned
     # assessment records, so the record-based grammar has no subject for them.
     "backend/api/project_items_routes.py",
     "backend/api/catalogue_routes.py",
+    # A backup's zip (<label>-<UTC stamp>.zip) and the KEK file
+    # (ponder-kek-<id>.key) are administration files, not assessment records.
+    "backend/api/admin.py",
 }
 
 #: A literal file name inside a Content-Disposition header, or an f-string
@@ -238,13 +238,13 @@ def test_no_new_place_builds_an_export_name_of_its_own():
 #: EMPTY, and it must stay empty.
 #:
 #: It briefly held ``{"aopwiki", "ker"}``: /aopwiki.html and /aopwiki.zip both
-#: passed ``aopwiki`` and /xml passed ``ker``, none of which is in
+#: passed ``aopwiki`` and /xml passed ``ker`` (now removed), none of which is in
 #: ``EXPORT_KINDS``. ``export_filename`` raised on each, the helper's broad
 #: ``except Exception`` caught the refusal, and the route fell back to its own
 #: ad-hoc name -- so three routes reported themselves as using the shared builder
 #: while using a different scheme, and the closed vocabulary that exists to
 #: prevent exactly that was being silently overruled. They are now ``page``,
-#: ``proposal`` and ``aopwiki-xml``, and the helper catches only ``ImportError``,
+#: ``page`` and ``proposal``, and the helper catches only ``ImportError``,
 #: so a wrong kind raises in this test instead of degrading in production.
 KNOWN_UNKNOWN_KINDS: set[str] = set()
 

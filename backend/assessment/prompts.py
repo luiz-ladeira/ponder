@@ -389,8 +389,10 @@ def build_biological_plausibility_prompt(
         f' "documentation_standing":"<established and broadly accepted | plausible by\n'
         f'   analogy | speculative \u2014 and on what basis, naming reviews as reviews>",\n'
         f' "narrative":"<mechanistic rationale, inline (Author, Year) citations>",\n'
-        f' "uncertainties":"<gaps in the structural/functional account; note any\n'
-        f'   unexplained inconsistency and whether it is explicable by assay/species>"}}\n\n'
+        f' "uncertainties":"<gaps in the structural/functional account that the\n'
+        f'   evidence leaves open; note any unexplained inconsistency and whether it is\n'
+        f'   explicable by assay/species. Leave empty if none. Do not list a strand you\n'
+        f'   left empty above: the engine lists unfilled strands itself>"}}\n\n'
         + CITATION_FORM + CITABLE_SOURCES_RULE + NARRATIVE_CLAIMS_CONTRACT
     )
 
@@ -398,7 +400,7 @@ def build_biological_plausibility_prompt(
 def build_quantitative_understanding_prompt(
     up: str, dn: str, ker_id: str, evidence: str,
     response_response: str = "", time_scale: str = "", feedback_loops: str = "",
-    modulating_factors: str = "", domain_coverage: str = "",
+    modulating_factors: str = "", domain_coverage: str = "", numbers: str = "",
 ) -> str:
     """The quantitative-understanding rating, over the four Annex 2 characteristics.
 
@@ -438,7 +440,11 @@ def build_quantitative_understanding_prompt(
         f"characteristic is absent, that absence is itself the finding and the\n"
         f"descriptors are to be applied to it as stated.\n\n"
         f"{characteristics}"
-        f"EVIDENCE:\n{evidence}\n\n"
+        + (f"NUMBERS EXTRACTED FROM THE EVIDENCE (found by the engine):\n{numbers}\n"
+           f"State imprecision (sample size, range, interval) only from these.\n\n"
+           if (numbers or "").strip() else
+           "NO NUMBERS WERE EXTRACTED from the evidence, so leave uncertainties empty.\n\n")
+        + f"EVIDENCE:\n{evidence}\n\n"
         f"Return:\n"
         f"The rating is a JUDGEMENT OVER THE FOUR CHARACTERISTICS, so return your\n"
         f"reading of each one separately before the rating is defensible. A\n"
@@ -458,7 +464,8 @@ def build_quantitative_understanding_prompt(
         f' "time_scale":"<grounded>",\n'
         f' "feedback_loops":"<grounded, or \'none reported\'>",\n'
         f' "narrative":"<synthesis, inline citations>",\n'
-        f' "uncertainties":"<grounded>"}}\n\n'
+        f' "uncertainties":"<imprecision stated only where numbers were extracted;\n'
+        f'   leave empty if none>"}}\n\n'
         + CITATION_FORM + CITABLE_SOURCES_RULE + NARRATIVE_CLAIMS_CONTRACT
     )
 
@@ -466,7 +473,7 @@ def build_quantitative_understanding_prompt(
 def build_empirical_support_prompt(
     up: str, dn: str, ker_id: str, study_records: str, evidence: str = "",
     authored_domain: str = "", domain_counts: str = "", qu_context: str = "",
-    time_scale: str = "",
+    time_scale: str = "", evidence_counts: str = "",
 ) -> str:
     """Full §5.2 by-species concordance prompt. ``study_records`` carries the
     per-species StudyEvidenceRecords; ``evidence`` is optional supporting context.
@@ -547,6 +554,9 @@ def build_empirical_support_prompt(
         "- a mechanistic or in-silico argument that the two events should co-vary.\n"
         "Each of these can still raise or lower confidence, and a rating that silently\n"
         "folded them into concordance would be unreviewable. Say what each one adds.\n"
+        + (f"\nSTORED STATEMENTS FOR THIS AXIS (counted by the engine, facts not estimates): "
+           f"{evidence_counts}. Do not recount; say what the contradicting ones are, if any.\n"
+           if (evidence_counts or "").strip() else "")
         + f"\nPER-SPECIES STUDY RECORDS (each field is verbatim-grounded):\n{study_records}\n\n"
         + (f"ADDITIONAL GROUNDED EVIDENCE:\n{evidence}\n\n" if evidence else "")
         + "GROUP THE ANALYSIS BY SPECIES + SEX + LIFE STAGE, not by species alone. A\n"
@@ -574,7 +584,8 @@ def build_empirical_support_prompt(
         '   "what_it_adds":"<one sentence; it is not concordance>"}],\n'
         ' "genuine_unexplained_inconsistency": false,\n'
         ' "narrative":"<overall concordance reasoning, inline citations>",\n'
-        ' "uncertainties":"<data gaps, untestable patterns, unexplained inconsistencies>",\n'
+        ' "uncertainties":"<data gaps, untestable patterns, unexplained inconsistencies.\n'
+        '   Leave empty if none>",\n'
         ' "measurability_constraints":"<assay/antibody/reagent/method availability that\n'
         '   limits what CAN be observed for this KER in the relevant taxa — e.g. an\n'
         '   endpoint for which no validated assay or discriminating antibody exists.\n'
@@ -671,18 +682,16 @@ def build_applicability_prompt(
         f"{records_block}"
         + systems_block
         + f"{sex_vocab_note}"
-        f"Give an OVERALL {axis} applicability call for this KER plus one row per supported group.\n"
+        f"Give an OVERALL {axis} applicability narrative for this KER plus one row per supported group.\n"
         f"Emit a row ONLY for a group that is actually named in the passages or study records\n"
         f"above; do NOT invent groups or add one inferred solely from general conservation with\n"
         f"no passage mentioning it. Each row MUST carry at least one reference drawn from those\n"
-        f"passages. If nothing is found, set no_evidence=true and leave overall_rating empty \u2014\n"
-        f"absence of retrieved evidence is not a Low confidence call, and the engine records it\n"
-        f"as not characterised.\n"
-        f'{{"overall_rating":"High|Moderate|Low|" ,\n'
-        f' "narrative":"<overall reasoned call, grounded, with (Author Year) citations;\n'
+        f"passages. If nothing is found, set no_evidence=true: the engine records it as not\n"
+        f"characterised. Do not give an overall rating.\n"
+        f'{{"narrative":"<overall reasoned call, grounded, with (Author Year) citations;\n'
         f'   state for which groups the relationship itself has been shown, and for which only\n'
         f'   its plausibility>",\n'
-        f' "uncertainties":"<gaps limiting the applicability call>",\n'
+        f' "uncertainties":"<gaps limiting the applicability call; leave empty if none>",\n'
         f' "no_evidence": false,\n'
         f' "rows":[{{"term":"<species/sex/life-stage>","ncbi_id":"<if taxon, else null>",\n'
         f'   "evidence":"High|Moderate|Low",\n'
@@ -924,7 +933,7 @@ def build_modulating_factors_prompt(
         '"rejected":[{"factor":"<what you considered>",'
         '"reason":"<which exclusion above applies>"}],'
         '"no_evidence": false,'
-        '"uncertainties":"<what the modulation evidence does not establish>"}'
+        '"uncertainties":"<what the modulation evidence does not establish. Leave empty if none>"}'
     )
 
 
@@ -1014,7 +1023,7 @@ def build_uncertainties_synthesis_prompt(
         f' "excluded_as_low_impact":[{{"uncertainty":"<what you excluded>",\n'
         f'   "reason":"<why it has little bearing on regulatory use>"}}],\n'
         f' "narrative":"<grouped synthesis; attribute each point to its topic>",\n'
-        f' "uncertainties":"<the single dominant residual uncertainty for this KER>"}}'
+        f' "uncertainties":"<a residual uncertainty not already listed above. Leave empty if none>"}}'
     )
 
 
@@ -1540,7 +1549,7 @@ def build_overall_woe_prompt(
         f"Quantitative Understanding: {qu_rating} \u2014 {qu_narrative}\n"
         + status_block
         + f"{OVERALL_WOE_GUIDANCE} Return:\n"
-        f'{{"narrative":"...", "uncertainties":"<the dominant residual uncertainty>"}}'
+        f'{{"narrative":"...", "uncertainties":"<a residual uncertainty. Leave empty if none>"}}'
     )
 
 
@@ -1648,10 +1657,11 @@ def build_qu_subtopic_prompt(
         "finding about this relationship's quantitative understanding and is what the\n"
         "Annex 2 descriptors are read against. Output JSON only.\n\n"
     )
+    # No "uncertainties" field (decision A): where nothing is reported, the
+    # narrative says "not characterised".
     schema = (
-        '{"narrative":"<focused grounded paragraph, or an explicit not-characterised statement>",\n'
-        + extra +
-        ' "uncertainties":"<what remains unquantified for this specific dimension>"}'
+        '{"narrative":"<focused grounded paragraph, or an explicit not-characterised statement>"'
+        + (",\n" + extra.rstrip(",\n") if extra else "") + "}"
     )
     return header + hint + reg + "EVIDENCE:\n" + evidence + "\n\n" + schema
 

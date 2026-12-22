@@ -1,5 +1,7 @@
 # Key Event content: what the KER run covers, and what it does not
 
+> **Superseded in part (2026-12-22).** AOP-Wiki supplies structure only (ids, titles, level, adjacency, MIE/AO flags); its text and ratings are never read into content, prompts or outputs. The rows and additions below that describe showing AOP-Wiki values "labelled as not assessed" (short name, level, organ and cell term, components, stressors, description, how it is measured, applicability evidence text, references, associated tests; additions 1, 2 and 9) describe a premise that no longer holds: those values are blanked at fetch and the KE block no longer shows them. What remains of the block is the per-end content read from the retrieved papers, the AOPs that include the event, and the human-only fields. See `PLAN_uncertainty_statements.md`.
+
 Written for the product owner, 2026-12-16. Answers open decision **PC-3**: Ponder shows Key Event (KE)
 content read-through from KER assessments, with no KE run of its own. This report compares the sections of
 an AOP-Wiki **Key Event page** against what the KER assessment run actually extracts or shows for the two
@@ -23,7 +25,7 @@ already recorded in `backend/assessment/ke_topics.py` (§2A-§2K), and the live 
   (`backend/assessment/prompts.py:182-202`).
 - Four KE fields the schema declares are not parsed at all — components, stressors, references,
   associated tests. Readers for them were written and are called by nothing but a test
-  (`backend/sources/aopwiki/dropped_fields.py:63-109`, `tests/unit/test_na08_dropped_fields.py:21`).
+  (`dropped_fields.py`, since deleted: the parsers no longer read AOP-Wiki text, 2026-12-22).
 - A complete KE machine already exists unused: registry, record, save path with field policy, exports
   (`backend/assessment/ke_topics.py`, `backend/models/ke.py`, `backend/synthesis/ke_page.py`,
   `backend/agent/ke_orchestrator.py`). PC-3 says do not give it a run route; the additions below reuse its

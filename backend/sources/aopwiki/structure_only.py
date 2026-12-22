@@ -1,10 +1,11 @@
 """AOP-Wiki serves as STRUCTURE only: ids, adjacency, titles, level, MIE/AO flags.
 
 Its free text (descriptions, evidence prose, ratings, references, stressor
-descriptions, abstract, background) is never content or evidence for Ponder, so
-the fetch functions blank it before any caller sees the object. The model
-fields stay (the XSD needs them); they are emptied, not deleted, and renderers
-already guard on emptiness.
+descriptions, abstract, background) is never content or evidence for Ponder.
+The parsers do not read it at all. This module is the second line: it empties
+those fields on a structure that carries them (a record stored before the rule,
+a fork source), and every fetch function and reader applies it. The model
+fields stay, because authored (Ponder's own) entities use them.
 """
 
 from __future__ import annotations

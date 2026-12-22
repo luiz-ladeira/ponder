@@ -250,14 +250,6 @@ def run_ker_assessment(
     report_path.write_text(render_report(record), encoding="utf-8")
     _log(f"Report written to {report_path}")
 
-    from backend.synthesis.xml_builder import export_to_file
-    xml_path = output_dir / f"ker_{ker_id}_v{version}.xml"
-    errors = export_to_file(record, xml_path)
-    if errors:
-        _log(f"XML validation warnings: {errors}")
-    else:
-        _log(f"XML exported to {xml_path}")
-
     if owns_store:
         store.close()
     return record

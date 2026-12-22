@@ -99,7 +99,6 @@ EXPORT_KINDS = frozenset({
     "report",               # the Markdown or plain-text assessment
     "page",                 # the styled HTML page
     "workspace",            # the workspace ZIP: report, PDF, log and README
-    "aopwiki-xml",          # the AOP-Wiki XML rendition
     "origins",              # origins.csv on its own
     "provenance",           # PROVENANCE.txt on its own
     "prov",                 # the PROV-O JSON-LD sidecar
@@ -112,10 +111,10 @@ EXPORT_KINDS = frozenset({
 #: Deliberately not "all of them": a payload that advertises a name for a file
 #: no route serves is a promise the API does not keep.
 _KINDS_BY_SUBJECT = {
-    "AOP": ("report", "page", "workspace", "aopwiki-xml",
+    "AOP": ("report", "page", "workspace",
             "handbook-assessment", "summary-rollup"),
-    "KER": ("report", "page", "workspace", "aopwiki-xml", "session-log", "prov"),
-    "KE": ("report", "page", "workspace", "aopwiki-xml", "prov"),
+    "KER": ("report", "page", "workspace", "session-log", "prov"),
+    "KE": ("report", "page", "workspace", "prov"),
 }
 
 #: Extension per kind, so a caller does not have to remember that ``proposal``
@@ -126,7 +125,6 @@ _EXT_BY_KIND = {
     "report": "md",
     "page": "html",
     "workspace": "zip",
-    "aopwiki-xml": "xml",
     "origins": "csv",
     "provenance": "txt",
     "prov": "jsonld",
@@ -261,7 +259,7 @@ def bundle_stem(record) -> str:
     """The stem a ZIP and its entries share: everything but the kind and the ext.
 
     A bundle is one artefact in several renditions, so its entries differ only
-    in kind: ``ponder_KER-31_aopwiki-xml_v1_<stamp>.xml`` beside
+    in kind: ``ponder_KER-31_prov_v1_<stamp>.jsonld`` beside
     ``ponder_KER-31_report_v1_<stamp>.md``. Callers build each entry with
     :func:`export_filename` and use this only where a kindless stem is wanted.
     """

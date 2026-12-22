@@ -195,23 +195,6 @@ def test_an_item_with_no_licence_on_record_lists_as_unknown(store):
 
 # ── release surfaces ─────────────────────────────────────────────────────────
 
-def test_the_xml_export_cuts_a_quote_unless_the_licence_allows_it():
-    from backend.synthesis.xml_builder import _build_vendor_specific
-    from lxml import etree
-    rows = {}
-    for lic in ("CC BY", "CC BY-NC", "UNKNOWN"):
-        s = _stmt()
-        s.source_licence = lic
-        rec = _record([s])
-        parent = etree.Element("x")
-        _build_vendor_specific(parent, rec)
-        el = parent.find(".//verbatim-quote")
-        rows[lic] = el.text
-        assert el.get("source-licence") == lic
-    assert rows["CC BY"] == LONG_QUOTE
-    assert rows["CC BY-NC"] != LONG_QUOTE and rows["UNKNOWN"] != LONG_QUOTE
-
-
 def test_the_release_export_cuts_stored_payloads(store):
     open_, closed = _stmt(), _stmt()
     open_.source_licence, closed.source_licence = "CC BY", "CC BY-NC"
@@ -239,8 +222,7 @@ def test_a_non_member_bank_projection_cuts_and_a_member_keeps_the_stored_quote(s
 def test_every_module_that_writes_a_quote_goes_through_the_release_function():
     """Inventory guard: a release module that reads ``verbatim_quote`` must also
     call ``quote_for_release`` or ``release_quotes``."""
-    for path in ("backend/synthesis/xml_builder.py", "backend/synthesis/aopwiki_xml.py",
-                 "backend/synthesis/aop_tables.py", "backend/export/release.py"):
+    for path in ("backend/synthesis/aop_tables.py", "backend/export/release.py"):
         text = (ROOT / path).read_text(encoding="utf-8")
         assert "quote_for_release" in text or "release_quotes" in text, path
         # no other direct assignment of the raw quote into an output

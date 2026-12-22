@@ -73,7 +73,7 @@ NO_ROLLUP_RULE = (
 
 def _envelope(body: str, *, uncertainties: bool = True) -> str:
     shape = ('{"claims": [...]' +
-             (', "uncertainties": "<what is unresolved in this section>"'
+             (', "uncertainties": "<what is unresolved in this section; empty if nothing is>"'
               if uncertainties else "") + "}")
     return f"{body}\n\n{TRACEABILITY_CONTRACT}\n\nReturn exactly: {shape}\n"
 
@@ -83,6 +83,7 @@ def _envelope(body: str, *, uncertainties: bool = True) -> str:
 def build_aop_overall_description_prompt(
     aop_title: str, topology: str, ker_digest: str,
 ) -> str:
+    # No uncertainties: this section integrates sections that carry their own.
     return _envelope(
         f"{AOP_SYNTHESIS_SYSTEM}\n\n"
         "## Section: Overall Assessment of the AOP (Handbook §4, overall description)\n"
@@ -96,14 +97,15 @@ def build_aop_overall_description_prompt(
         f"## AOP\n{aop_title}\n\n"
         f"## Topology, with each key event's biological level and where that "
         f"level came from\n{topology}\n\n"
-        f"## The assessed relationships\n{ker_digest}\n"
+        f"## The assessed relationships\n{ker_digest}\n",
+        uncertainties=False,
     )
 
 
 # ── 4A — domain of applicability ──────────────────────────────────────────────
 
 def build_aop_domain_of_applicability_prompt(
-    aop_title: str, topology: str, ker_domains: str,
+    aop_title: str, topology: str, ker_domains: str, coverage: str,
 ) -> str:
     return _envelope(
         f"{AOP_SYNTHESIS_SYSTEM}\n\n"
@@ -113,8 +115,11 @@ def build_aop_domain_of_applicability_prompt(
         "relationships is: where the relationships disagree, the pathway's domain "
         "is the narrower one, and the disagreement itself is the finding. Name the "
         "relationship that narrows it, and say which groups are supported for part "
-        "of the pathway only.\n\n"
+        "of the pathway only. Use the coverage counts as given, and say in the "
+        "uncertainties which relationships lack taxonomic, sex or life-stage "
+        "evidence.\n\n"
         f"## AOP\n{aop_title}\n\n## Topology\n{topology}\n\n"
+        f"## Coverage, counted from the stored assessments\n{coverage}\n\n"
         f"## Each relationship's assessed applicability\n{ker_domains}\n"
     )
 
@@ -173,13 +178,15 @@ def build_aop_essentiality_rating_prompt(evidence_table: str) -> str:
         "events within the AOP, and that therefore only one rationale is required. "
         "Assign **Not Specified** only when no admissible manipulation evidence was "
         "collected for any key event.\n\n"
-        "## The uncertainties narrative is required, and is its own answer\n"
+        "## The uncertainties narrative is its own answer\n"
         "§4B asks specifically about: studies in which blocking or modifying a key "
         "event did NOT affect the downstream events; whether such discordance is a "
         "finding about the pathway or about the adequacy of the study design and "
         "the sensitivity of the methods used to detect the downstream change; and "
         "key events for which there is no essentiality data at all. Address all "
-        "three. Do not write 'none'.\n\n"
+        "three from the table. Where there is nothing to report, write 'none "
+        "found' with the count (for example 'none found among 3 key events with "
+        "manipulation studies'), and write nothing else about it.\n\n"
         "## The collected evidence, by key event\n"
         f"{evidence_table}\n\n"
         'Return exactly: {"confidence": "High|Moderate|Low|Not Specified", '
@@ -193,7 +200,10 @@ def build_aop_essentiality_rating_prompt(evidence_table: str) -> str:
 
 def build_aop_weight_of_evidence_prompt(
     aop_title: str, topology: str, ker_digest: str, essentiality_digest: str,
+    rating_counts: str,
 ) -> str:
+    # The counts and the weakest relationship are computed from the stored
+    # ratings and given as facts; the uncertainties are written by the engine.
     return _envelope(
         f"{AOP_SYNTHESIS_SYSTEM}\n\n"
         "## Section: Weight of Evidence Summary (Handbook §4C)\n"
@@ -202,11 +212,14 @@ def build_aop_weight_of_evidence_prompt(
         "relationship, and the one essentiality call for the AOP. Say which part "
         "of the pathway the evidence is strongest for, where it is thinnest, and "
         "what that pattern implies for using the pathway. Where a relationship is "
-        "non-adjacent, say so and say what its support rests on.\n\n"
+        "non-adjacent, say so and say what its support rests on. Name the weakest "
+        "relationship given below.\n\n"
         f"{NO_ROLLUP_RULE}\n\n"
         f"## AOP\n{aop_title}\n\n## Topology\n{topology}\n\n"
+        f"## Ratings counted from the stored assessments\n{rating_counts}\n\n"
         f"## Relationship assessments\n{ker_digest}\n\n"
-        f"## Essentiality ({ESSENTIALITY_RUBRIC_ATTRIBUTION})\n{essentiality_digest}\n"
+        f"## Essentiality ({ESSENTIALITY_RUBRIC_ATTRIBUTION})\n{essentiality_digest}\n",
+        uncertainties=False,
     )
 
 
@@ -230,7 +243,7 @@ def build_aop_modulating_factors_prompt(aop_title: str, ker_modulators: str) -> 
 # ── 4E — quantitative considerations ──────────────────────────────────────────
 
 def build_aop_quantitative_considerations_prompt(
-    aop_title: str, topology: str, ker_quantitative: str,
+    aop_title: str, topology: str, ker_quantitative: str, supply: str,
 ) -> str:
     return _envelope(
         f"{AOP_SYNTHESIS_SYSTEM}\n\n"
@@ -244,6 +257,7 @@ def build_aop_quantitative_considerations_prompt(
         "chain as a whole supports.\n\n"
         f"{NO_ROLLUP_RULE}\n\n"
         f"## AOP\n{aop_title}\n\n## Topology\n{topology}\n\n"
+        f"## How many relationships supply numbers, counted\n{supply}\n\n"
         f"## Quantitative understanding recorded per relationship\n{ker_quantitative}\n"
     )
 
@@ -265,7 +279,8 @@ def build_aop_potential_applications_prompt(
         "expresses confidence in the review process, not automatic regulatory "
         "applicability.\n\n"
         f"## AOP\n{aop_title}\n\n"
-        f"## What the assessments support\n{woe_digest}\n"
+        f"## What the assessments support\n{woe_digest}\n",
+        uncertainties=False,
     )
 
 
@@ -305,6 +320,10 @@ _PLACEHOLDER_ARGS: dict[str, str] = {
                   "recorded ratings and their rationales>",
     "ker_domains": "<each relationship's assessed taxonomic, sex and life-stage "
                    "applicability>",
+    "coverage": "<which relationships lack taxonomic, sex or life-stage evidence>",
+    "rating_counts": "<counts by rating for each consideration, the Not Specified "
+                     "count and the weakest relationship>",
+    "supply": "<how many relationships supply quantitative inputs>",
     "ker_modulators": "<the modulating factors recorded against each relationship>",
     "ker_quantitative": "<each relationship's recorded quantitative understanding>",
     "essentiality_digest": "<the one AOP-level essentiality call and the per-key-"

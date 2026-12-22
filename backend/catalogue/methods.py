@@ -72,10 +72,17 @@ OBSERVATION_FIELDS: tuple[str, ...] = (
     "authority", "confirmed_by", "confirmed_at", "source_id",
 )
 
+#: The user's Handbook v2.8 judgement of a method for one key event (migration 54): fit for
+#: purpose, direct or indirect measure, reproducible, accepted. Validation status is not here.
+CONFIDENCE_FIELDS: tuple[str, ...] = (
+    "fit_for_purpose", "direct_or_indirect", "reproducible", "accepted")
+_CONFIDENCE_READ = (*CONFIDENCE_FIELDS, "confidence_by", "confidence_at")
+
 _LINK_READ = (
     "method_id", "ke_id", "relation", "quote", "paragraph_id", "source_pmcid",
     "confidence", "linked_by", "polarity", "direction", "relevance",
     "proxy_for_effect", "status", "authority", "confirmed_by", "source_id",
+    *_CONFIDENCE_READ,
 )
 
 
@@ -290,6 +297,36 @@ def observation(conn, method_id: str, ke_id: str, *, relation: str = "measures")
     return dict(zip(_LINK_READ, row)) if row else None
 
 
+def set_link_confidence(conn, method_id: str, ke_id: str, fields: dict, *, user_id: str,
+                        relation: str = "measures", viewer=None) -> dict:
+    """A named person writes the confidence fields of one method-to-KE link.
+
+    Only the fields given change; an empty string clears one. The name and date are those of
+    this edit. No model writes these fields, and validation status is not among them. The person
+    must be able to see the method (``viewer``, by default just their own rows and the platform's);
+    a method they cannot see answers as not linked.
+    """
+    if not (user_id or "").strip():
+        raise ValueError("a confidence entry must name the person who made it")
+    unknown = sorted(set(fields) - set(CONFIDENCE_FIELDS))
+    if unknown:
+        raise ValueError(f"not a confidence field: {', '.join(unknown)}; "
+                         f"one of {', '.join(CONFIDENCE_FIELDS)}")
+    viewer = viewer or vis.Viewer(user_id.strip())
+    if (observation(conn, method_id, ke_id, relation=relation) is None
+            or not vis.visible(conn, method_id, viewer)):
+        raise LookupError(f"method {method_id} is not linked to {ke_id}")
+    sets = [f"{k}=?" for k in fields] + ["confidence_by=?", "confidence_at=?"]
+    conn.execute(
+        f"UPDATE method_ke_link SET {', '.join(sets)} WHERE method_id=? AND ke_id=? AND relation=?",
+        [*(str(v or "").strip() for v in fields.values()), user_id,
+         datetime.now(timezone.utc).isoformat(timespec="seconds"), method_id, str(ke_id), relation])
+    record_provenance(conn, entity_table="method_ke_link",
+                      entity_id=f"{method_id}|{ke_id}|{relation}", activity="curation",
+                      agent=user_id, agent_kind="prov:Person", note="confidence fields set")
+    return observation(conn, method_id, ke_id, relation=relation)
+
+
 def confirm_observation(conn, method_id: str, ke_id: str, *, relation: str = "measures",
                         confirmer_id: str, note: str = "") -> dict:
     """A named person confirms an observation (NM-06's human step, NM-04's status).
@@ -326,7 +363,7 @@ def methods_for_ke(conn, ke_id: str, *, polarity: str | None = None,
     link_cols = ", ".join(f"l.{c}" for c in
                           ("relation", "polarity", "direction", "relevance",
                            "proxy_for_effect", "status", "authority", "quote",
-                           "source_id", "confirmed_by"))
+                           "source_id", "confirmed_by", *_CONFIDENCE_READ))
     seen, seen_params = vis.clause(viewer)
     where, params = ["l.ke_id=?", seen], [str(ke_id), *seen_params]
     if polarity is not None:
@@ -347,7 +384,7 @@ def methods_for_ke(conn, ke_id: str, *, polarity: str | None = None,
     keys = (list(_METHOD_COLUMNS) + list(EMOD_METHOD_FIELDS) + list(USER_FIELDS) +
             ["relation", "link_polarity", "link_direction", "link_relevance",
              "proxy_for_effect", "link_status", "link_authority", "link_quote",
-             "source_id", "confirmed_by"])
+             "source_id", "confirmed_by", *_CONFIDENCE_READ])
     out = []
     for r in rows:
         row = dict(zip(keys, r))

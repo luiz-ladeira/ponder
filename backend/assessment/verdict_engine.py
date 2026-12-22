@@ -69,6 +69,7 @@ from backend.models import (
     TopicResult,
 )
 from . import prompts
+from .uncertainty_state import uncertainty_fields
 from .citations import short_citation
 
 log = logging.getLogger(__name__)
@@ -211,6 +212,14 @@ def derive_ratings(
     except Exception as exc:   # noqa: BLE001 — the counts are supporting detail
         log.warning("documentation-extent counts unavailable: %s", exc)
         ctx["documentation_extent"] = ""
+    # What the quantitative axis may state imprecision about: numbers that were
+    # actually extracted. Detected once, before the call, and reused after it.
+    from .quantitative_object import detect as _detect_numbers
+    _qobj = _detect_numbers(record)
+    ctx["qobj"] = _qobj
+    ctx["qu_numbers"] = "\n".join(
+        [_qobj.summary()] + [f"- [{pm}] ({kind}) {txt}" for kind, pm, txt in _qobj.evidence]
+    ) if _qobj.found else ""
     cross_check = ordinal_cross_check(ctx, record)
     from backend.llm_provider import default_model as _default_model
     _model = model or _default_model("verdict")
@@ -304,7 +313,10 @@ def derive_ratings(
     topic_results["overall_ker_woe"] = TopicResult(
         topic_key="overall_ker_woe", kind="synthesis", rating=overall_rating,
         narrative=overall_note,
-        uncertainties=_overall_uncertainties(bp, emp, qu),
+        **uncertainty_fields(
+            _overall_uncertainties(bp, emp, qu),
+            drafted=any(topic_results[a].uncertainty_state in ("text", "none_identified")
+                        for a in RATED_AXES if a in topic_results)),
         extra=_overall_extra,
     )
 
@@ -665,7 +677,7 @@ def _resolve_rated_topic(
             rating=ConfidenceLevel.NOT_SPECIFIED,
             evidence_confidence=EvidenceConfidence.INSUFFICIENT,
             narrative=_no_ev,
-            uncertainties=_counter_uncertainties(c),
+            uncertainties="",
             supporting_statement_ids=[],
             counter_statement_ids=counter_ids,
             abstention_kind="no_evidence",
@@ -675,9 +687,10 @@ def _resolve_rated_topic(
         )
         tr = TopicResult(
             topic_key=axis, kind="rated", rating=ConfidenceLevel.NOT_SPECIFIED,
-            narrative=cr.narrative, uncertainties=cr.uncertainties,
+            narrative=cr.narrative, **uncertainty_fields("", drafted=False),
             supporting_statement_ids=[], counter_statement_ids=counter_ids,
-            no_evidence=True, extra={"n_distinct_sources": cr.n_distinct_sources},
+            no_evidence=True, extra={"n_distinct_sources": cr.n_distinct_sources,
+                                     "evidence_counts": _axis_counts(c)},
         )
         return cr, tr
 
@@ -758,13 +771,25 @@ def _resolve_rated_topic(
             f"{len(supporting_ids)} supporting statement(s); the axis abstains to Not "
             f"Specified rather than inferring a rating from the source count."
         )
-    if c["has_counter"]:
-        uncertainties = _as_text(llm.get("uncertainties")) or _counter_uncertainties(c)
-    else:
-        uncertainties = _as_text(llm.get("uncertainties")) or (
-            "No admissible counter-evidence was identified; absence of "
-            "contradiction is noted but does not by itself raise the rating."
-        )
+    # Optional, and never filled in by the engine. The model's own statement, plus
+    # the two things the engine knows better than the model: the plausibility
+    # strands left unfilled, and that quantitative imprecision exists only where
+    # numbers were extracted.
+    uncertainties = (_as_text(llm.get("uncertainties")) or "").strip()
+    _drafted = _parsed_ok and not _call_failed
+    _unfilled: list[str] = []
+    if axis == "biological_plausibility" and _drafted:
+        _unfilled = _unfilled_strands(llm)
+        if _unfilled:
+            uncertainties = (uncertainties + " " if uncertainties else "") + (
+                "Not characterised in the retrieved evidence: "
+                + "; ".join(_BP_STRANDS[k] for k in _unfilled) + ".")
+    if axis == "quantitative_understanding" and _drafted:
+        from .quantitative_object import detect as _detect_qobj
+        uncertainties = (
+            uncertainties if (ctx.get("qobj") or _detect_qobj(record)).found else
+            "Imprecision is not characterised: no equation, point estimate or "
+            "measured lag was extracted from the evidence read.")
 
     cr = ConsiderationResult(
         rating=rating,
@@ -804,7 +829,10 @@ def _resolve_rated_topic(
     )
 
     # Topic-specific structured payload.
-    extra: dict = {"n_distinct_sources": c.get("n_sources")}
+    extra: dict = {"n_distinct_sources": c.get("n_sources"),
+                   "evidence_counts": _axis_counts(c)}
+    if _unfilled:
+        extra["unfilled_strands"] = _unfilled
     if _vote is not None:
         # The measurement travels with the rating. A reader seeing High needs to
         # know whether all three calls said High or two of three did.
@@ -875,7 +903,9 @@ def _resolve_rated_topic(
 
     tr = TopicResult(
         topic_key=axis, kind="rated", rating=rating, narrative=narrative,
-        methods=methods, uncertainties=uncertainties,
+        methods=methods,
+        **uncertainty_fields(uncertainties, drafted=_drafted,
+                             counts=_axis_counts(c)),
         measurability_constraints=measurability,
         supporting_statement_ids=supporting_ids, counter_statement_ids=counter_ids,
         # The same claims the consideration carries. The KER page renders from
@@ -1098,6 +1128,7 @@ def _build_topic_prompt(axis: str, ctx: dict) -> tuple[str, dict[str, str]]:
             feedback_loops=ctx.get("qu_feedback_loops", ""),
             modulating_factors=ctx.get("qu_modulating_factors", ""),
             domain_coverage=ctx.get("domain_counts", ""),
+            numbers=ctx.get("qu_numbers", ""),
         ))
     if axis == "empirical_support":
         # Real per-species StudyEvidenceRecords drive the concordance reasoning;
@@ -1116,8 +1147,32 @@ def _build_topic_prompt(axis: str, ctx: dict) -> tuple[str, dict[str, str]]:
             # events. Without it the two are indistinguishable, and the second was
             # being scored as the first.
             time_scale=ctx.get("qu_time_scale", ""),
+            evidence_counts=_evidence_counts_text(c),
         ))
     raise ValueError(f"No prompt builder for rated axis {axis!r}")
+
+
+def _axis_counts(c: dict) -> dict[str, int]:
+    return {"supporting": len(c["supporting_ids"]), "contradicting": len(c["counter_ids"])}
+
+
+def _evidence_counts_text(c: dict) -> str:
+    n = _axis_counts(c)
+    return f"{n['supporting']} supporting and {n['contradicting']} contradicting"
+
+
+#: The strands the plausibility reply must fill, with what an empty one means.
+_BP_STRANDS = {
+    "link_evidence": "evidence on the relationship between the two events",
+    "documentation_standing": "the documented standing of the mechanism",
+}
+
+
+def _unfilled_strands(llm: dict) -> list[str]:
+    """Strands the reply left empty or marked absent, listed by the engine itself."""
+    empty = {"", "none", "not characterised", "not characterized"}
+    return [k for k in _BP_STRANDS
+            if (_as_text(llm.get(k)) or "").strip().strip(".").lower() in empty]
 
 
 def _counts_block(axis: str, ctx: dict, record: EvaluationRecord, c: dict) -> tuple[str, dict]:
@@ -1604,8 +1659,8 @@ def _resolve_overall_uncertainty_text(*crs: ConsiderationResult) -> str:
 def _overall_uncertainties(*crs: ConsiderationResult) -> str:
     parts = [c.uncertainties for c in crs if c and c.uncertainties]
     if not parts:
-        return "No dominant residual uncertainty recorded."
-    return "Dominant residual uncertainties across the rated axes: " + " | ".join(parts)
+        return ""
+    return "Uncertainties across the rated axes: " + " | ".join(parts)
 
 
 def _build_rollup_parts(
@@ -1765,18 +1820,6 @@ def _as_text(value: Any) -> str | None:
         parts = [_as_text(v) for v in value.values()]
         return "; ".join(p for p in parts if p) or None
     return str(value)
-
-
-def _counter_uncertainties(c: dict) -> str:
-    if not c["counter"]:
-        return "No counter-evidence statements identified."
-    parts = [f"[{i+1}] ({x['cite']}) {x['claim'][:200]}" for i, x in enumerate(c["counter"])]
-    return (
-        f"{len(c['counter'])} counter-evidence statement(s) identified "
-        "(Handbook §3G-iii: assess whether the inconsistency is explicable by "
-        "species/assay/dose differences or a genuine contradiction):\n"
-        + "\n".join(parts)
-    )
 
 
 def _parse_rating(value: Any) -> ConfidenceLevel:

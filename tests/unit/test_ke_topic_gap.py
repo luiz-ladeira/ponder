@@ -15,7 +15,7 @@ from backend.models import (
 from backend.models.evaluation import GroundedStatement, PassageSpan
 from backend.sources.aopwiki.snapshot import AopWikiSnapshot
 from backend.synthesis.ke_block import (
-    HUMAN_ONLY_FIELDS, ke_block_data, ke_block_html, ke_block_md, provenance_label,
+    HUMAN_ONLY_FIELDS, ke_block_data, ke_block_html, ke_block_md,
 )
 
 NS = "http://www.aopkb.org/aop-xml"
@@ -70,16 +70,14 @@ def _record(**ke_kwargs):
 
 # 2. the four unparsed children, 7. AOPs including the event --------------------
 
-def test_ke_children_are_parsed_with_names(tmp_path):
+def test_ke_children_are_not_read_from_the_wiki(tmp_path):
     snap = _snapshot(tmp_path)
     from backend.sources.aopwiki import fetch_ke
     from backend.sources.aopwiki.snapshot import _parse_ke
-    raw = _parse_ke(snap.find_ke("11"), snap.version, snap._taxonomy_map)
-    assert raw.stressors == [{"id": "st-1", "name": "Propylthiouracil"}]
-    assert raw.references == "Smith 2019." and raw.associated_tests == "OECD TG 456."
-    assert raw.components == [{"object": "thyroid peroxidase", "process": "iodination",
-                               "action": "decreased"}]
-    # Served structure keeps neither the components nor the AOP-Wiki prose.
+    raw = _parse_ke(snap.find_ke("11"), snap.version)
+    # The wiki holds them (the fixture has them); the parser does not read them.
+    assert raw.stressors == [] and raw.components == []
+    assert not raw.references and not raw.associated_tests
     ke = fetch_ke("11", snap)
     assert ke.components == []
     assert ke.stressors == [] and not ke.references and not ke.associated_tests
@@ -175,7 +173,7 @@ def test_prompt_uses_the_key_event_descriptors_and_marks_text_untrusted():
 
 # 1, 8, 9, 10. the block --------------------------------------------------------
 
-def test_block_shows_labelled_wiki_values_and_the_human_only_fields():
+def test_block_shows_no_wiki_values_and_the_human_only_fields():
     rec = _record(short_name="UP", references="Doe 2020", associated_tests="TG 1",
                   components=[{"action": "decreased", "process": "", "object": "TPO"}],
                   stressors=[{"id": "s", "name": "PTU"}])
@@ -190,12 +188,9 @@ def test_block_shows_labelled_wiki_values_and_the_human_only_fields():
         claim="c", ke_end="link", supports=True,
         span=PassageSpan(pmcid="PMC8", section_xpath="x", paragraph_index=0,
                          char_start=0, char_end=1, verbatim_quote="q")))
-    blocks = ke_block_data(rec, "snap-1")
+    blocks = ke_block_data(rec)
     up = blocks[0]
-    labels = {label: prov for label, _v, prov in up["wiki"]}
-    assert set(labels) == {"Short name"}      # components are not read from AOP-Wiki
-    assert all("not assessed by Ponder" in p and "snap-1" in p for p in labels.values())
-    assert labels["Short name"].endswith("read from the source; not assessed by Ponder")
+    assert "wiki" not in up                   # nothing read from AOP-Wiki is shown as a value
     assert up["lint"] == []                                # the wiki description is not read
     assert up["references"] == ["PMC7 (record not retrieved) [PMC7]"]       # the link-only paper is not listed
     md = "\n".join(ke_block_md(blocks))
@@ -204,20 +199,16 @@ def test_block_shows_labelled_wiki_values_and_the_human_only_fields():
         assert label in md and label.split(" (")[0] in html
     assert "For the author to complete" in md
     assert "Not read in this run." in md
+    for text in (md, html):
+        assert "AOP-Wiki" not in text and "not assessed by Ponder" not in text
 
 
 def test_block_escapes_html_and_labels_the_ai_call():
     rec = _record()
     rec.upstream_ke.title = "<script>x</script>"
-    html = ke_block_html(ke_block_data(rec, "s"))
+    html = ke_block_html(ke_block_data(rec))
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "cannot be overridden" in html
-
-
-def test_every_label_field_has_a_policy():
-    for field in ("title", "short_name", "applicability_evidence_call", "references",
-                  "how_it_is_measured"):
-        assert "AOP-Wiki" in provenance_label(field, "s")
 
 
 def test_report_and_page_carry_the_block():

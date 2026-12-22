@@ -520,7 +520,14 @@ class TopicResult(BaseModel):
     #: reader has to be able to see. Empty is the normal case.
     ungrounded_citations: list[str] = Field(default_factory=list)
     methods: str = ""                       # query used, window, sources screened
-    uncertainties: str = ""                 # per-topic, mandatory for rated/prose/applicability
+    uncertainties: str = ""                 # per-topic, optional: empty when none was identified
+    #: Three states, so "not drafted" is never read as "no uncertainty":
+    #: ``not_drafted`` (no model call completed), ``none_identified`` (the topic
+    #: was drafted and found none; ``uncertainty_counts`` says what was read) and
+    #: ``text``. ``not_applicable`` marks a topic the plan gives no statement.
+    #: "" is a record written before the field existed; readers derive from the text.
+    uncertainty_state: str = ""
+    uncertainty_counts: dict[str, int] = Field(default_factory=dict)
     # MEASURABILITY constraints, kept separate from biological uncertainty: assay,
     # antibody, reagent or method availability that limits what CAN be observed for
     # this KER (e.g. no antibody discriminating LH from FSH outside salmonids). A
@@ -1123,6 +1130,12 @@ class EvaluationRecord(BaseModel):
     #: Per-key-event content read by the KER run, keyed "upstream" / "downstream".
     #: Kept apart from ``topic_results`` so nothing that walks topics sees it.
     ke_content: dict[str, KeEndContent] = Field(default_factory=dict)
+    #: What limits the assessment as an instrument rather than the biology: search
+    #: coverage, unavailable full text, verification, abstentions, failed calls,
+    #: vote agreement, and the limits of the sources. Collected by the engine, never
+    #: by a model. Keys: search, retrieval, verification, abstentions, failed_calls,
+    #: vote, limits; each a list of plain sentences.
+    process_block: dict[str, list[str]] = Field(default_factory=dict)
     # Per-species study records for empirical concordance (design §3). Absent on legacy rows.
     study_records: list[StudyEvidenceRecord] = Field(default_factory=list)
     # Per-topic Europe PMC queries actually issued (design §2). Absent on legacy rows.

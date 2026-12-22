@@ -139,7 +139,6 @@ def test_a_curator_may_review_evidence_but_not_author_it(client):
     # The reports are NOT refused: the model is cumulative, so a curator holds
     # everything a read-only member holds and adds validation on top.
     assert client.get(f"/evaluation/{eid}/report", headers=curator).status_code != 403
-    assert client.get(f"/evaluation/{eid}/xml", headers=curator).status_code != 403
 
 
 def test_a_read_only_account_can_read_and_export_but_not_write(client):

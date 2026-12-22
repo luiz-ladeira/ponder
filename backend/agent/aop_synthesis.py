@@ -43,6 +43,12 @@ log = logging.getLogger(__name__)
 LlmJson = Callable[[str], dict]
 
 
+#: Sections whose prompt asks for no uncertainties (plan items 14 and 19), and
+#: whose uncertainties the engine writes (item 16, decision C).
+_NO_UNCERTAINTIES = frozenset({"aop_overall_description", "potential_applications",
+                               "aop_weight_of_evidence"})
+
+
 class AopSynthesisAgent:
     """Composes the §4 sections from the AOP context and the stored KER reports."""
 
@@ -71,6 +77,7 @@ class AopSynthesisAgent:
 
         topology = render_topology(record)
         digest = self._ker_digest(record, children)
+        counts = rating_summary(record, children)
         out: dict[str, TopicResult] = {}
 
         sections = (
@@ -79,20 +86,32 @@ class AopSynthesisAgent:
                 topology=topology, ker_digest=digest)),
             ("aop_domain_of_applicability", lambda: P.build_aop_domain_of_applicability_prompt(
                 aop_title=record.title, topology=topology,
-                ker_domains=self._facet_digest(record, children, "applicability"))),
+                ker_domains=self._facet_digest(record, children, "applicability"),
+                coverage=domain_coverage(record, children))),
             ("aop_weight_of_evidence", lambda: P.build_aop_weight_of_evidence_prompt(
                 aop_title=record.title, topology=topology, ker_digest=digest,
-                essentiality_digest=essentiality_digest)),
+                essentiality_digest=essentiality_digest,
+                rating_counts=counts["text"])),
             ("aop_known_modulating_factors", lambda: P.build_aop_modulating_factors_prompt(
                 aop_title=record.title,
                 ker_modulators=self._facet_digest(record, children, "modulating"))),
             ("aop_quantitative_considerations",
              lambda: P.build_aop_quantitative_considerations_prompt(
                  aop_title=record.title, topology=topology,
-                 ker_quantitative=self._facet_digest(record, children, "quantitative"))),
+                 ker_quantitative=self._facet_digest(record, children, "quantitative"),
+                 supply=quantitative_supply(record, children))),
         )
         for key, build in sections:
             out[key] = self._run_section(key, build, record, children)
+
+        # Decision C: the weight-of-evidence uncertainties are the counts, the
+        # Not Specified count and the weakest relationship, written from the
+        # stored ratings. No dominant item is picked.
+        woe = out["aop_weight_of_evidence"]
+        if not woe.extra.get("failed"):
+            woe.uncertainties = counts["text"]
+            woe.extra["rating_counts"] = counts["counts"]
+            woe.extra["weakest_kers"] = counts["weakest"]
 
         # §4F reads what §4C concluded, so it runs after it.
         woe = out.get("aop_weight_of_evidence")
@@ -189,7 +208,8 @@ class AopSynthesisAgent:
             narrative=narrative,
             narrative_claims=claims,
             ungrounded_citations=sorted(set(ungrounded)),
-            uncertainties=str(out.get("uncertainties") or "").strip(),
+            uncertainties=("" if key in _NO_UNCERTAINTIES
+                           else str(out.get("uncertainties") or "").strip()),
             supporting_statement_ids=sorted(set(statement_ids)),
             no_evidence=not narrative,
             extra={
@@ -238,6 +258,107 @@ class AopSynthesisAgent:
                     lines.append(f"  uncertainties: {_trim(tr.uncertainties, 400)}")
             blocks.append("\n".join(lines))
         return "\n\n".join(blocks) or "No relationship in this AOP has been assessed yet."
+
+
+# ── facts counted from the stored KER assessments ────────────────────────────
+
+_LEVELS = ("High", "Moderate", "Low", "Not Specified")
+_CONSIDERATIONS = (("biological_plausibility", "biological plausibility"),
+                   ("empirical_support", "empirical support"),
+                   ("quantitative_understanding", "quantitative understanding"))
+
+
+_INSTRUMENT_FAILURES = ("call_failed", "unparseable")
+_RANKED = ("biological_plausibility", "empirical_support")
+
+
+def rating_summary(record: AopEvaluationRecord,
+                   children: dict[str, EvaluationRecord]) -> dict:
+    """Counts by rating per consideration, the Not Specified count, the weakest KER.
+
+    Written from the stored ratings. No aggregate rating and no dominant item.
+    """
+    counts = {key: dict.fromkeys(_LEVELS, 0) for key, _ in _CONSIDERATIONS}
+    lowest: dict[str, int] = {}
+    n_assessed = 0
+    n_failed = 0
+    for link in record.ker_links:
+        rec = children.get(link.evaluation_id or "")
+        tbh = rec.tailored_bh if rec else None
+        if tbh is None:
+            continue
+        n_assessed += 1
+        for key, _ in _CONSIDERATIONS:
+            cons = getattr(tbh, key, None)
+            if cons is None:                       # an axis never rated is Not Specified
+                counts[key]["Not Specified"] += 1
+            elif cons.abstention_kind in _INSTRUMENT_FAILURES:
+                n_failed += 1                      # nothing was assessed: not a finding
+            else:
+                counts[key][cons.rating.value] += 1
+        # Weakest: lowest rated level of the two Handbook considerations. Not
+        # Specified is the absence of a call, not a level, so it does not rank;
+        # quantitative understanding is a non-Handbook roll-up and does not rank.
+        ranked = [_LEVELS.index(c.rating.value) for k in _RANKED
+                  if (c := getattr(tbh, k, None)) is not None
+                  and c.abstention_kind not in _INSTRUMENT_FAILURES
+                  and c.rating.value != "Not Specified"]
+        if ranked:
+            lowest[link.ker_id] = max(ranked)      # higher index = lower level
+    n_total = len(record.ker_links)
+    if not n_assessed:
+        return {"text": (f"No relationship in this AOP has a stored rating "
+                         f"({n_total} not assessed)."),
+                "counts": counts, "weakest": []}
+    parts = [f"Ratings across {n_assessed} assessed relationship(s):"]
+    for key, label in _CONSIDERATIONS:
+        parts.append(f"{label}: " + ", ".join(f"{lv} {counts[key][lv]}" for lv in _LEVELS) + ";")
+    ns = sum(c["Not Specified"] for c in counts.values())
+    parts.append(f"Not Specified, total across the three considerations: {ns}.")
+    weakest: list[str] = []
+    if lowest:
+        floor = max(lowest.values())
+        weakest = [k for k, r in lowest.items() if r == floor]
+        parts.append(f"Weakest relationship ({_LEVELS[floor]} on biological plausibility "
+                     f"or empirical support): " + ", ".join(f"KER {k}" for k in weakest) + ".")
+    else:
+        parts.append("No relationship has a rated biological plausibility or empirical support.")
+    if n_failed:
+        parts.append(f"{n_failed} rating(s) did not complete and are not counted.")
+    if n_total > n_assessed:
+        parts.append(f"{n_total - n_assessed} of {n_total} relationships not assessed.")
+    return {"text": " ".join(parts), "counts": counts, "weakest": weakest}
+
+
+def domain_coverage(record: AopEvaluationRecord,
+                    children: dict[str, EvaluationRecord]) -> str:
+    """Which relationships lack taxonomic, sex or life-stage evidence."""
+    axes = (("taxonomic_applicability", "taxonomic"), ("sex_applicability", "sex"),
+            ("life_stage_applicability", "life stage"))
+    lines: list[str] = []
+    for link in record.ker_links:
+        rec = children.get(link.evaluation_id or "")
+        if rec is None:
+            lines.append(f"- KER {link.ker_id}: not assessed.")
+            continue
+        missing = []
+        for key, label in axes:
+            tr = (rec.topic_results or {}).get(key)
+            if tr is None or tr.no_evidence or not (tr.table_rows or tr.narrative.strip()):
+                missing.append(label)
+        if missing:
+            lines.append(f"- KER {link.ker_id}: no {', '.join(missing)} evidence.")
+    n = len(record.ker_links)
+    head = f"Coverage across {n} relationship(s)."
+    return head + ("\n" + "\n".join(lines) if lines
+                   else " Every relationship has taxonomic, sex and life-stage evidence.")
+
+
+def quantitative_supply(record: AopEvaluationRecord,
+                        children: dict[str, EvaluationRecord]) -> str:
+    n = sum(1 for link in record.ker_links
+            if (rec := children.get(link.evaluation_id or "")) and rec.quantitative_findings)
+    return f"{n} of {len(record.ker_links)} relationships supply quantitative inputs."
 
 
 # ── rendering helpers, shared with the report and the export ──────────────────

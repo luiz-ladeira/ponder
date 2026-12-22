@@ -92,37 +92,6 @@ def test_a_stub_structure_is_marked_as_one(monkeypatch):
     assert not ker.source_ref.exportable()
 
 
-def test_exporting_a_stub_based_record_is_refused(wiki_ker_record, monkeypatch):
-    from backend.synthesis.xml_builder import build_ker_xml
-
-    build_ker_xml(wiki_ker_record)  # the wiki-derived record exports
-
-    wiki_ker_record.source_ref = SourceRef.stub("no snapshot loaded")
-    wiki_ker_record.ker_structure.source_ref = SourceRef.stub("no snapshot loaded")
-    with pytest.raises(StubNotExportable) as exc:
-        build_ker_xml(wiki_ker_record)
-    assert "placeholder" in str(exc.value)
-
-
-def test_a_legacy_stub_row_without_a_block_is_also_refused(wiki_ker_record):
-    from backend.synthesis.xml_builder import build_ker_xml
-
-    wiki_ker_record.source_ref = None
-    wiki_ker_record.ker_structure.source_ref = None
-    wiki_ker_record.aop_wiki_snapshot_version = "stub"
-    with pytest.raises(StubNotExportable):
-        build_ker_xml(wiki_ker_record)
-
-
-def test_an_aop_on_stub_structure_is_refused(wiki_aop_record):
-    from backend.synthesis.aop_page import build_aop_xml
-
-    build_aop_xml(wiki_aop_record)
-    wiki_aop_record.key_events[0].structure.source_ref = SourceRef.stub("unresolved")
-    with pytest.raises(StubNotExportable):
-        build_aop_xml(wiki_aop_record)
-
-
 # ── the snapshot_releases table ──────────────────────────────────────────────
 
 def test_the_register_resolves_a_checksum_a_record_quotes(pinned_snapshot):

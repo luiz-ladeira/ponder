@@ -24,7 +24,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from lxml import etree
 
 from backend.sources.aopwiki import AopWikiSnapshot, fetch_aop, fetch_ke, fetch_ker
 from tests.unit.conftest import FIXTURE_RELEASE, FIXTURE_RETRIEVED, FIXTURE_URL, FIXTURES
@@ -119,21 +118,88 @@ def _assert_clean(text: str, where: str) -> None:
     assert not hit, f"{where} carries AOP-Wiki free text: {hit}"
 
 
-def test_the_fixture_is_poisoned(pinned_snapshot):
+def test_the_fixture_is_poisoned():
     """Without this, every clean result below could be an empty fixture."""
+    xml = _poisoned_xml()
+    for token in TOKENS:
+        assert token in xml, token
+
+
+def _with_prose(structure):
+    """A copy of *structure* holding AOP-Wiki prose, as a record stored before the
+    rule or a fork source would. The parsers no longer produce this."""
+    from backend.models import (
+        ApplicabilityRecord, BiologicalTermRef, ConfidenceLevel, KERStructure,
+        QuantitativeUnderstanding, SexApplicability, WeightOfEvidence)
+    s = structure.model_copy(deep=True)
+    app = ApplicabilityRecord(sex=[SexApplicability(
+        evidence=ConfidenceLevel.HIGH, sex="POISON_SEX")])
+    s.description = "POISON_KER_DESC" if isinstance(s, KERStructure) else "POISON_KE_DESC"
+    s.applicability = app
+    if isinstance(s, KERStructure):
+        s.evidence_collection_strategy = "POISON_ECS"
+        s.weight_of_evidence = WeightOfEvidence(
+            value="High", biological_plausibility="POISON_WOE_BP")
+        s.quantitative_understanding = QuantitativeUnderstanding(description="POISON_QU")
+        s.references = "POISON_REFS"
+    else:
+        s.measurement_methodology = "POISON_MM"
+        s.organ_term = BiologicalTermRef(name="POISON_ORGAN")
+        s.cell_term = BiologicalTermRef(name="POISON_CELL")
+        s.components = [{"object": "POISON_COMPONENT"}]
+        s.stressors = [{"id": "s", "name": "POISON_STRESSOR_NAME"}]
+        s.references = "POISON_REFS"
+    return s
+
+
+# ── 0. the parsers never read it ─────────────────────────────────────────────
+
+def test_the_parsers_do_not_read_free_text_or_ratings(pinned_snapshot):
+    """Before any stripping: nothing of the wiki's text or ratings is parsed."""
     from backend.sources.aopwiki.snapshot import _parse_ke, _parse_ker
-    ke = _parse_ke(pinned_snapshot.find_ke("100"), pinned_snapshot.version,
-                   pinned_snapshot._taxonomy_map)
-    ker = _parse_ker(pinned_snapshot.find_ker("1688"), pinned_snapshot.version,
-                     pinned_snapshot._taxonomy_map)
-    raw = ke.model_dump_json() + ker.model_dump_json()
-    assert "POISON_COMPONENT" in raw and "POISON_ORGAN" in raw and "POISON_CELL" in raw
-    assert "POISON_SEX" in raw and "POISON_LIFE" in raw and "POISON_TAXON" in raw
-    assert "POISON_STRESSOR_NAME" in raw
-    for token in ("POISON_KE_DESC", "POISON_MM", "POISON_REFS", "POISON_KER_DESC",
-                  "POISON_ECS", "POISON_WOE_BP", "POISON_QU"):
-        assert token in raw, token
-    assert pinned_snapshot.aop_structure("42").abstract == "POISON_ABSTRACT"
+    snap = pinned_snapshot
+    for ke_id in ("100", "200", "300"):
+        ke = _parse_ke(snap.find_ke(ke_id), snap.version)
+        _assert_clean(ke.model_dump_json(), f"parsed KE {ke_id}")
+        assert ke.title and ke.applicability is None and ke.organ_term is None
+    for ker_id in ("1688", "1689"):
+        ker = _parse_ker(snap.find_ker(ker_id), snap.version)
+        _assert_clean(ker.model_dump_json(), f"parsed KER {ker_id}")
+        assert ker.weight_of_evidence is None and ker.quantitative_understanding is None
+        assert ker.upstream_ke_id and ker.downstream_ke_id
+    aop = snap.aop_structure("42")
+    _assert_clean(aop.model_dump_json(), "parsed AOP")
+    assert aop.abstract == "" and aop.overall_assessment == {} and aop.stressors == []
+    assert len(aop.key_event_ids) == 3 and len(aop.relationships) == 2
+
+
+def test_the_native_json_mappers_do_not_read_free_text():
+    from backend.sources.aopwiki import native_json as nj
+    _assert_clean(nj.ke_from_native_json("1", {
+        "title": "An event", "description": "POISON_KE_DESC"}).model_dump_json(), "KE")
+    ker = nj.ker_from_native_json("1", {
+        "upstream_id": "1", "downstream_id": "2", "title": "POISON_KER_DESC",
+        "description": "POISON_KER_DESC"})
+    _assert_clean(ker.model_dump_json(), "KER")
+    aop = nj.aop_from_native_json("9", {
+        "title": "An AOP", "abstract": "POISON_ABSTRACT", "background": "POISON_BACKGROUND",
+        "stressors": [{"id": "s", "name": "POISON_STRESSOR_NAME",
+                       "description": "POISON_STRESSOR_DESC"}]})
+    _assert_clean(aop.model_dump_json(), "AOP")
+
+
+def test_the_search_index_carries_no_wiki_terms(pinned_snapshot):
+    """/ke/search rows reach the browser: structure only (id, title, level)."""
+    rows = pinned_snapshot.search_kes("Reduced testosterone")
+    assert pinned_snapshot.ke_index()
+    for entry in pinned_snapshot.ke_index() + rows:
+        assert "organ_term" not in entry and "cell_term" not in entry
+        _assert_clean(json.dumps(entry), "a search row")
+
+
+def test_no_ingestion_reader_for_unused_wiki_fields_is_left():
+    import importlib.util
+    assert importlib.util.find_spec("backend.sources.aopwiki.dropped_fields") is None
 
 
 # ── 1. what the fetch functions return ───────────────────────────────────────
@@ -178,7 +244,7 @@ def test_the_native_json_path_is_stripped_too(monkeypatch):
 def test_a_stub_keeps_its_own_notice_and_a_fork_starts_without_prose(
         pinned_snapshot, monkeypatch):
     from backend.sources.aopwiki import snapshot as snap
-    from backend.sources.aopwiki.snapshot import _parse_ke, _stub_ke
+    from backend.sources.aopwiki.snapshot import _stub_ke
 
     def no_network(ke_id):
         raise OSError("offline")
@@ -187,8 +253,7 @@ def test_a_stub_keeps_its_own_notice_and_a_fork_starts_without_prose(
     from backend.sources.identifiers import EntityKind, format_local_id
     stub = fetch_ke("999999", pinned_snapshot)   # REST unreachable offline -> stub
     assert "STRUCTURE UNAVAILABLE" in stub.description
-    raw = _parse_ke(pinned_snapshot.find_ke("100"), pinned_snapshot.version,
-                    pinned_snapshot._taxonomy_map)
+    raw = _with_prose(fetch_ke("100", pinned_snapshot))
     assert "POISON_KE_DESC" in raw.description
     forked = fork_key_event(raw, local_id=format_local_id(EntityKind.KEY_EVENT, 1))
     _assert_clean(forked.model_dump_json(), "fork")
@@ -289,15 +354,14 @@ def test_prompts_are_clean_even_if_a_structure_were_not_stripped(
     from backend.assessment.statement_bank import _query_text
     from backend.assessment.topic_engine import run_topics
     from backend.assessment.topics import TOPIC_REGISTRY
-    from backend.sources.aopwiki.snapshot import _parse_ke, _parse_ker
 
     snap = pinned_snapshot
     rec = wiki_ker_record
-    rec.ker_structure = _parse_ker(snap.find_ker("1688"), snap.version, snap._taxonomy_map)
-    rec.upstream_ke = _parse_ke(snap.find_ke("100"), snap.version, snap._taxonomy_map)
-    rec.downstream_ke = _parse_ke(snap.find_ke("200"), snap.version, snap._taxonomy_map)
+    rec.ker_structure = _with_prose(fetch_ker("1688", snap))
+    rec.upstream_ke = _with_prose(fetch_ke("100", snap))
+    rec.downstream_ke = _with_prose(fetch_ke("200", snap))
     assert "POISON_KER_DESC" in rec.ker_structure.model_dump_json()
-    assert "POISON_TAXON" in rec.upstream_ke.model_dump_json()
+    assert "POISON_SEX" in rec.upstream_ke.model_dump_json()
     _assert_clean(A.KERAssessor._build_context(object.__new__(A.KERAssessor), rec), "context")
     _assert_clean(_query_text(rec), "bank query")
     rec.topics_selected = list(TOPIC_REGISTRY)
@@ -389,12 +453,10 @@ def _text_of(bundle: dict) -> str:
 def test_ker_exports_carry_no_wiki_free_text(wiki_ker_record):
     from backend.synthesis.aopwiki_page import build_aopwiki_page_html
     from backend.synthesis.report import render_report
-    from backend.synthesis.xml_builder import build_ker_xml
 
     outputs = {
         "report": render_report(wiki_ker_record),
         "KER page": build_aopwiki_page_html(wiki_ker_record),
-        "KER XML": etree.tostring(build_ker_xml(wiki_ker_record), encoding="unicode"),
     }
     for name, text in outputs.items():
         _assert_clean(text, name)
@@ -402,12 +464,11 @@ def test_ker_exports_carry_no_wiki_free_text(wiki_ker_record):
 
 def test_aop_exports_carry_no_wiki_free_text(wiki_aop_record):
     from backend.synthesis.aop_page import (
-        build_aop_page_html, build_aop_xml, render_aop_report)
+        build_aop_page_html, render_aop_report)
 
     outputs = {
         "AOP page": build_aop_page_html(wiki_aop_record),
         "AOP report": render_aop_report(wiki_aop_record),
-        "AOP XML": etree.tostring(build_aop_xml(wiki_aop_record), encoding="unicode"),
     }
     for name, text in outputs.items():
         _assert_clean(text, name)
@@ -416,15 +477,37 @@ def test_aop_exports_carry_no_wiki_free_text(wiki_aop_record):
 def test_ke_page_exports_carry_no_wiki_free_text(pinned_snapshot):
     from backend.agent.ke_orchestrator import build_ke_record
     from backend.synthesis.ke_page import (
-        build_ke_page_html, build_ke_xml_document, render_ke_report)
+        build_ke_page_html, render_ke_report)
 
     rec = build_ke_record("100", snapshot=pinned_snapshot)
     for name, text in {
         "KE report": render_ke_report(rec),
         "KE page": build_ke_page_html(rec),
-        "KE XML": etree.tostring(build_ke_xml_document(rec), encoding="unicode"),
     }.items():
         _assert_clean(text, name)
+
+
+def test_no_wiki_value_label_or_rating_reaches_any_output(wiki_ker_record, wiki_aop_record):
+    """No page or report presents an AOP-Wiki value as ingested content, and the
+    fixture's wiki ratings (applicability evidence High, weight of evidence) are gone."""
+    from backend.synthesis.aop_page import build_aop_page_html, render_aop_report
+    from backend.synthesis.aopwiki_page import build_aopwiki_page_html
+    from backend.synthesis.report import render_report
+
+    for ke in (wiki_ker_record.upstream_ke, wiki_ker_record.downstream_ke):
+        assert ke.applicability is None
+    assert wiki_ker_record.ker_structure.weight_of_evidence is None
+    assert wiki_ker_record.ker_structure.applicability is None
+    outputs = {
+        "report": render_report(wiki_ker_record),
+        "KER page": build_aopwiki_page_html(wiki_ker_record),
+        "AOP page": build_aop_page_html(wiki_aop_record),
+        "AOP report": render_aop_report(wiki_aop_record),
+    }
+    for name, text in outputs.items():
+        for phrase in ("From AOP-Wiki, snapshot", "not assessed by Ponder",
+                       "AOP-Wiki values are ingested"):
+            assert phrase not in text, f"{name} carries {phrase!r}"
 
 
 def test_the_methodology_note_and_labels_say_structure_only(wiki_ker_record):
@@ -457,15 +540,9 @@ _RECEIVER = re.compile(
 EXCEPTIONS: dict[tuple[str, str], str] = {
     ("api/app.py", "ke.description"):
         "the request body of a user-entered (custom) key event, not an AOP-Wiki structure",
-    ("synthesis/aopwiki_xml.py", "struct.description"):
-        "the export writes the description of the entity it is given; AOP-Wiki text is "
-        "blanked at fetch, so only user-entered and Ponder-drafted text is left, and an "
-        "empty one is written as 'No description was transferred.'",
     ("synthesis/ke_block.py", "ke.description"):
         "lints the description held on the record, which is empty for an AOP-Wiki "
         "event and the author's own text for a custom one",
-    ("synthesis/ke_page.py", "structure.evidence_supporting_taxonomic_applicability"):
-        "a self-assignment on the Ponder page's copy of the structure; reads nothing new",
 }
 
 
@@ -502,6 +579,6 @@ def test_no_module_outside_sources_reads_wiki_free_text():
 
 
 def test_the_exception_list_is_exactly_as_long_as_it_claims():
-    assert len(EXCEPTIONS) == 4
+    assert len(EXCEPTIONS) == 2
     assert set(EXCEPTIONS) == _free_text_reads() & set(EXCEPTIONS), \
         "an exception no longer matches any read: remove it"
