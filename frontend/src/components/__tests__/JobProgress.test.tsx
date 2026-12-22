@@ -45,6 +45,12 @@ describe('P-14 progress announcements', () => {
     expect(region.textContent).toBe('Step 2 of 5: Build query finished.')
   })
 
+  it('announces a dropped connection', async () => {
+    await mount()
+    act(() => { stream.onerror?.() })
+    expect(screen.getAllByRole('status').some((el) => /reconnecting/.test(el.textContent || ''))).toBe(true)
+  })
+
   it('announces a heartbeat with elapsed minutes and the current step', async () => {
     await mount()
     send('[STEP] search running')
@@ -68,6 +74,26 @@ describe('P-14 progress announcements', () => {
     send('[ERROR] 401 invalid api key')
     fireEvent.click(screen.getByText('Open the console to update the key'))
     expect(onOpenConsole).toHaveBeenCalledTimes(1)
+  })
+
+  it('the key-failure console link hands the click over: the address is not also set by the browser', async () => {
+    render(<JobProgress jobId="j1" attempt={1} onDone={() => undefined} onRetry={() => undefined}
+                        onOpenConsole={() => undefined} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    send('[ERROR] 401 invalid api key')
+    expect(fireEvent.click(screen.getByText('Open the console to update the key'))).toBe(false)
+  })
+
+  it('the key-failure link leads to Settings, and a ctrl-click is left to the browser', async () => {
+    const onOpenConsole = vi.fn()
+    render(<JobProgress jobId="j1" attempt={1} onDone={() => undefined} onRetry={() => undefined}
+                        onOpenConsole={onOpenConsole} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    send('[ERROR] 401 invalid api key')
+    const link = screen.getByText('Open the console to update the key')
+    expect(link.getAttribute('href')).toBe('#/console/settings')
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true)
+    expect(onOpenConsole).not.toHaveBeenCalled()
   })
 
   it('a run reopened without its settings cannot be retried, and says why', async () => {

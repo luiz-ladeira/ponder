@@ -8,8 +8,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import ConsoleNav, { type Tab } from './ConsoleNav'
 
-export default function ConsoleMenu({ isAdmin, onSelect, style }: {
+export default function ConsoleMenu({ isAdmin, current = null, onSelect, style }: {
   isAdmin: boolean
+  /** The console tab the page belongs to, marked as the current one. */
+  current?: Tab | null
   onSelect: (tab: Tab) => void
   /** The button's look, so it matches the bar it sits in. */
   style?: React.CSSProperties
@@ -33,7 +35,7 @@ export default function ConsoleMenu({ isAdmin, onSelect, style }: {
         aria-expanded={open} aria-controls={panelId}
         title="Projects, KERs, KEs, AOPs and the other console sections"
         style={style}>
-        ☰ Menu
+        <span aria-hidden="true">☰</span> Menu
       </button>
       <dialog id={panelId} ref={dialog} aria-label="Console menu"
         onClose={() => { setOpen(false); button.current?.focus() }}
@@ -43,8 +45,13 @@ export default function ConsoleMenu({ isAdmin, onSelect, style }: {
                  width: 'fit-content', height: '100vh', maxHeight: '100vh', overflowY: 'auto',
                  background: 'white', boxShadow: '2px 0 12px rgba(0,0,0,0.25)',
                  display: open ? 'flex' : undefined }}>
-        {open && <ConsoleNav current={null} isAdmin={isAdmin} narrow={false}
-          onSelect={(tab) => { setOpen(false); onSelect(tab) }} />}
+        {open && (
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <ConsoleNav current={current} isAdmin={isAdmin} narrow={false}
+              onSelect={(tab) => { setOpen(false); onSelect(tab) }} />
+            <button onClick={() => setOpen(false)} style={{ margin: 12 }}>Close</button>
+          </div>
+        )}
       </dialog>
     </>
   )

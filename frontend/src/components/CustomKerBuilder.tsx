@@ -23,8 +23,6 @@ interface Candidate {
   title: string
   short_name: string
   biological_organization_level: string | null
-  organ_term: string | null
-  cell_term: string | null
   score: number
   match_reason: string
 }
@@ -135,8 +133,6 @@ function EndpointEditor({
                     <div style={{ fontSize: 12, color: '#5a6168', marginTop: 1 }}>
                       {c.aop_wiki_id ? `KE ${c.aop_wiki_id}` : 'no numeric id in snapshot'}
                       {c.biological_organization_level ? ` · ${c.biological_organization_level}` : ''}
-                      {c.organ_term ? ` · ${c.organ_term}` : ''}
-                      {c.cell_term ? ` · ${c.cell_term}` : ''}
                     </div>
                     {c.match_reason && !/(textually similar|contains the text entered)/i.test(c.match_reason.trim()) && (
                       <div style={{ fontSize: 12, color: '#5a6168', fontStyle: 'italic', marginTop: 1 }}>

@@ -679,7 +679,7 @@ function AopWikiStep({ alreadyExists, existingSize, existingDate, downloadLines,
       <div style={{ display: 'flex', gap: 8 }}>
         <button onClick={onBack} disabled={downloading} style={{ ...btnSecondary }}>← Back</button>
         <button onClick={onDownload} disabled={downloading} style={{ ...(outdated ? btnPrimary : btnSecondary), flex: 1 }}>
-          {downloading ? 'Downloading…' : !alreadyExists ? '⬇ Download AOP-Wiki XML' : outdated ? '↻ Update to latest quarterly' : '↻ Re-download latest'}
+          {downloading ? 'Downloading…' : !alreadyExists ? '⬇ Download AOP-Wiki snapshot' : outdated ? '↻ Update to latest quarterly' : '↻ Re-download latest'}
         </button>
         <button onClick={onContinue} disabled={downloading} style={{ ...btnPrimary, flex: 1 }}>
           {alreadyExists ? 'Continue →' : 'Skip →'}

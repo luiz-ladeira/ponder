@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, Component, ReactNode, CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, Component, ReactNode, CSSProperties } from 'react'
 import axios from 'axios'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
@@ -25,8 +25,11 @@ import LandingPage from './components/LandingPage'
 import ExplorerPage from './components/ExplorerPage'
 import { hashFor, legacyTab, parseHash, useHashRoute, type Route } from './useHashRoute'
 import Footer from './components/Footer'
+import PrivacyPage from './components/PrivacyPage'
 import Console from './components/Console'
 import ConsoleMenu from './components/ConsoleMenu'
+import { isPlainClick, isTab } from './components/ConsoleNav'
+import SkipLink from './components/SkipLink'
 import ItemProjectsModal from './components/ItemProjectsModal'
 import { DELETE_TEXT, type ItemKind } from './components/itemKinds'
 import { KE_SECTIONS, KePage, type KeHeader, type KeSection } from './components/KeTab'
@@ -74,17 +77,44 @@ const currentView = (): View => {
 /** Where the back link of a KER, KE or AOP workspace returns: the console tab or
  *  project page last shown, remembered for the browser tab so a reload keeps it. */
 const TAB_NAMES: Record<string, string> = { ker: 'KERs', ke: 'KEs', aop: 'AOPs', statements: 'Evidence', methods: 'Methods' }
+/** A name from a table keyed by an address segment: only its own keys, so 'constructor' names nothing. */
+const named = (table: Record<string, string>, key = ''): string | undefined =>
+  Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined
 /** Where the KE and KER workspaces return: the same, or the AOP (with its KER and screen) they were opened from. */
-function originLabel(key = ORIGIN_KEY): string {
+function originLabel(key = ORIGIN_KEY, kind = ''): string {
   const { route, params } = parseHash(readStored(key))
   if (route === 'aop') return '← AOP workspace'
   if (route === 'project') return '← Project'
-  return route === 'console' && TAB_NAMES[params[0]] ? `← ${TAB_NAMES[params[0]]}` : '← Projects'
+  const tab = route === 'console' ? named(TAB_NAMES, params[0]) : undefined
+  if (tab) return `← ${tab}`
+  // Nothing remembered (a pasted link): the tab of the kind of item the page shows.
+  const own = named(TAB_NAMES, kind)
+  return own ? `← ${own}` : '← Projects'
 }
 
 const SCREEN_TITLES: Record<Route, string> = {
   landing: 'Welcome', ker: 'KER workspace', explorer: 'AOP-Wiki explorer', aop: 'AOP workspace',
-  console: 'Console', project: 'Project', ke: 'KE workspace', run: 'Run progress',
+  console: 'Console', project: 'Project', ke: 'KE workspace', run: 'Run progress', privacy: 'Privacy notice',
+}
+const TAB_TITLES: Record<string, string> = {
+  ...TAB_NAMES, projects: 'Projects', account: 'Account', settings: 'Settings',
+  prompts: 'Prompt manager', users: 'Users', rights: 'Rights', performance: 'Platform health',
+}
+
+/** The tab title: the item or tab where known, then the screen, then the app. */
+function screenTitle(route: Route, params: string[], itemName?: string): string {
+  let head = SCREEN_TITLES[route]
+  if (route === 'console' && params[0] === 'methods' && params[1]) head = `Method ${params[1]} · Methods · ${head}`
+  else if (route === 'console') head = `${named(TAB_TITLES, params[0]) ?? 'Projects'} · ${head}`
+  else if (route === 'ke' && params[0]) head = `KE ${params[0]} · ${head}`
+  else if (route === 'ker' && params[0] && itemName) head = `${itemName} · ${head}`
+  else if (route === 'project') {
+    // The new-project form and a project's settings are not the project's own page.
+    if (params[0] === 'new') head = 'New project'
+    else if (params[1] === 'settings') head = itemName ? `${itemName} · Project settings` : 'Project settings'
+    else if (itemName) head = `${itemName} · ${head}`
+  }
+  return `${head} · ${APP_NAME}`
 }
 
 interface SettingsStatus {
@@ -176,7 +206,13 @@ function Screens({ session }: { session: SessionState }) {
   const [anchors, reloadAnchors] = useAnchors(showEvidence ? evalId : null)
   const [topicKeys, setTopicKeys] = useState<string[]>([])
   // Label of the open evaluation, shown at the top of the left panel.
-  const [evalTitle, setEvalTitle] = useState<{ title: string; subtitle?: string; wikiUrl?: string | null } | null>(null)
+  // Held with the id it was loaded for: another KER, or a failed one, shows no title of the last.
+  const [loadedTitle, setLoadedTitle] = useState<{ id: string; title: string; subtitle?: string; wikiUrl?: string | null } | null>(null)
+  const evalTitle = loadedTitle && loadedTitle.id === evalId ? loadedTitle : null
+  // Stable: the panel reloads whenever this changes.
+  const onKerLoaded = useCallback((info: { title: string; subtitle?: string; wikiUrl?: string | null }) => {
+    if (evalId) setLoadedTitle({ ...info, id: evalId })
+  }, [evalId])
   // The KE workspace's own section and the key event it names in the left panel.
   const [keSection, setKeSection] = useState<KeSection>('page')
   const [keInfo, setKeInfo] = useState<KeHeader | null>(null)
@@ -261,25 +297,42 @@ function Screens({ session }: { session: SessionState }) {
   const noRun = route === 'run' && !routeParams[0]
   useEffect(() => { if (noRun) window.location.replace(hashFor('console', ['ker'])) }, [noRun])
   // On a change of screen (not the first load) say where the reader is: the tab title, and focus on the page.
-  const screenKey = `${route}/${routeParams[0] ?? ''}`
+  // A project's settings and a method's page are screens of their own; a user's drawer is not, and keeps its focus.
+  const sub = route === 'project' || (route === 'console' && routeParams[0] === 'methods') ? routeParams[1] ?? '' : ''
+  const screenKey = `${route}/${routeParams[0] ?? ''}/${sub}`
   const lastScreen = useRef<string | null>(null)
+  const itemName = route === 'ker' ? evalTitle?.title
+    : route === 'project' && routeParams[0] && session.activeProject?.id === routeParams[0] ? session.activeProject.name : undefined
+  const title = screenTitle(route, routeParams, itemName)
+  useEffect(() => { document.title = title }, [title])
   useEffect(() => {
-    document.title = `${SCREEN_TITLES[route]} · ${APP_NAME}`
-    const main = document.querySelector('main')
-    if (lastScreen.current !== null && lastScreen.current !== screenKey && main) {
+    // A reader who used a navigation (console tabs, sections, AOP rail) keeps their place in it;
+    // other controls (the account menu in the header) do not count.
+    const inNav = !!document.activeElement?.closest(
+      'nav[aria-label="Console sections"], nav[aria-label="Sections"], nav[aria-label="AOP workspace"]')
+    const moves = lastScreen.current !== null && lastScreen.current !== screenKey && !inNav
+    lastScreen.current = screenKey
+    if (!moves) return
+    // After the render: on Back or Forward the shell of the new screen is drawn by the view effect, one render later.
+    const frame = requestAnimationFrame(() => {
+      const main = document.querySelector('main')
+      if (!main) return
       main.setAttribute('tabindex', '-1')
       main.focus({ preventScroll: true }) // focus must not scroll the top bar out of view
-    }
-    lastScreen.current = screenKey
+    })
+    return () => cancelAnimationFrame(frame)
   }, [screenKey])
   // While the session is still being read, a visitor (no stored token) already sees the Explorer.
   if (route === 'explorer' && (session.loading ? !getToken() : !session.signedIn)) {
     return <ExplorerPage />
   }
 
+  // The privacy notice is public: it opens for visitors and signed-in users alike.
+  if (route === 'privacy') return <PrivacyPage />
+
   if (session.loading) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#1f2328', color: '#9aa0a6', fontSize: 14 }}>
+      <div role="status" style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#1f2328', color: '#9aa0a6', fontSize: 14 }}>
         <div className={styles.spinner} />
         <span className={styles.pulse}>Connecting…</span>
       </div>
@@ -294,7 +347,7 @@ function Screens({ session }: { session: SessionState }) {
 
   if (view === 'loading') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#1f2328', color: '#9aa0a6', fontSize: 14 }}>
+      <div role="status" style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#1f2328', color: '#9aa0a6', fontSize: 14 }}>
         {probeError && (
           <div role="alert" data-testid="probe-error" style={{ maxWidth: 460, padding: '14px 16px', background: '#f3d0c3', border: '1px solid #e8b89a', borderRadius: 8, color: '#8d3621', fontSize: 13 }}>
             <div style={{ fontWeight: 700, marginBottom: 6 }}>Cannot reach the Ponder API</div>
@@ -352,11 +405,11 @@ function Screens({ session }: { session: SessionState }) {
     if (job.project_id) session.setProject(job.project_id)
     if (job.kind === 'aop_ker' || job.kind === 'aop_derive') {
       setView('entry'); navigate('aop', job.aop_eval_id ? [job.aop_eval_id] : [])
-    } else if (job.status === 'queued' || job.status === 'running') {
-      // A relationship run still going: its progress page, as when it started.
-      setJobRequest(null); setJobAttempt(1); setView('job'); navigate('run', [job.id])
-    } else if (job.evaluation_id) {
+    } else if (job.status !== 'queued' && job.status !== 'running' && job.evaluation_id) {
       openEvaluation(job.evaluation_id)
+    } else {
+      // A run still going, or one that ended without a result: its progress page says which.
+      setJobRequest(null); setJobAttempt(1); setView('job'); navigate('run', [job.id])
     }
   }
 
@@ -364,7 +417,7 @@ function Screens({ session }: { session: SessionState }) {
     const proceed = () => { const { go } = keyGate; setKeyGate(null); go() }
     return (
       <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ flex: 1 }}>
+        <main aria-label="Set up an API key" style={{ flex: 1 }}>
           {isAdmin ? (
             <SetupWizard status={settingsStatus} onComplete={proceed} />
           ) : (
@@ -376,7 +429,7 @@ function Screens({ session }: { session: SessionState }) {
               Not now
             </button>
           </div>
-        </div>
+        </main>
         <Footer />
       </div>
     )
@@ -389,15 +442,20 @@ function Screens({ session }: { session: SessionState }) {
   // The back link of the KER, KE and AOP workspaces: the tab or project they were opened from.
   // The AOP workspace leaves to the tab or project; the KE and KER workspaces go back to the AOP or tab they were opened from.
   const backKey = route === 'aop' ? ORIGIN_KEY : FROM_KEY
+  // With nothing remembered the link leads to the tab of the item's own kind.
+  const kind = route === 'run' ? 'ker' : route
+  const originHash = readStored(backKey) || hashFor('console', [named(TAB_NAMES, kind) ? kind : 'projects'])
   const goOrigin = () => {
     setView('console')
-    window.location.hash = readStored(backKey) || hashFor('console', ['projects'])
+    window.location.hash = originHash
   }
+  const backLabel = originLabel(backKey, kind)
   // The menu on the KER, KE and AOP pages: the console's tabs, one click away.
   const menuBtn: CSSProperties = { fontSize: 12, padding: '5px 10px', borderRadius: 6,
     background: 'transparent', border: '1px solid #9aa0a6', color: '#9aa0a6', cursor: 'pointer' }
   const consoleMenu = (
     <ConsoleMenu isAdmin={isAdmin} style={menuBtn}
+      current={route === 'console' && isTab(routeParams[0]) ? routeParams[0] : null}
       onSelect={(tab) => { setView('console'); navigate('console', [tab]) }} />
   )
   let projectPage: ReactNode
@@ -416,6 +474,7 @@ function Screens({ session }: { session: SessionState }) {
       />
     ) : (
       <ProjectConsole
+        key={pid}
         projectId={pid}
         session={session}
         onBack={toConsole}
@@ -424,11 +483,13 @@ function Screens({ session }: { session: SessionState }) {
         onAssembleAop={() => void withKeys(() => { setView('entry'); navigate('aop') })}
         onOpenAop={(id) => { setView('entry'); navigate('aop', [id]) }}
         onOpenEvaluation={openEvaluation}
-        onOpenMethod={(mid) => { setView('console'); navigate('console', ['methods', mid]) }}
+        onOpenMethod={(mid) => { writeStored(ORIGIN_KEY, window.location.hash); setView('console'); navigate('console', ['methods', mid]) }}
       />
     )
   }
 
+  // One account menu for both shells: the workspace header and the console's.
+  const accountMenu = <AccountMenu session={session} />
   // One header for the KER, KE and AOP workspaces: the brand leads back to the console.
   const appHeader = (
     <header className={styles.header}>
@@ -438,11 +499,11 @@ function Screens({ session }: { session: SessionState }) {
       </h1>
       {consoleMenu}
       <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-        <button onClick={goOrigin}
+        <a href={originHash} onClick={(e) => { if (isPlainClick(e)) { e.preventDefault(); goOrigin() } }}
           title="Back to where you came from"
-          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
-          <BackLabel text={originLabel(backKey)} />
-        </button>
+          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none' }}>
+          <BackLabel text={backLabel} />
+        </a>
         {session.activeProject && (
           <a href={`#/project/${encodeURIComponent(session.activeProject.id)}`}
             title="The project this work belongs to. Open its console."
@@ -452,7 +513,7 @@ function Screens({ session }: { session: SessionState }) {
           </a>
         )}
         <PlatformStatus onOpenJob={openJob} isAdmin={isAdmin} />
-        <AccountMenu session={session} onAdmin={toConsole} />
+        {accountMenu}
         <button onClick={() => setShowAbout(true)}
           style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
           About
@@ -476,9 +537,10 @@ function Screens({ session }: { session: SessionState }) {
   if (route === 'ke') {
     return (
       <div className={styles.layout}>
+        <SkipLink />
         {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
         {appHeader}
-        <main className={styles.main} aria-label="KE workspace">
+        <main id="main" tabIndex={-1} className={styles.main} aria-label="KE workspace">
           <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
             <SideNav
               header={keInfo}
@@ -511,6 +573,7 @@ function Screens({ session }: { session: SessionState }) {
         {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
         <Console
           session={session}
+          accountMenu={accountMenu}
           page={projectPage}
           onLeavePage={() => setView('console')}
           onOpenProject={(pid) => {
@@ -536,9 +599,10 @@ function Screens({ session }: { session: SessionState }) {
 
   return (
     <div className={styles.layout}>
+      <SkipLink />
       {showAbout && <AboutPanel onClose={() => setShowAbout(false)} />}
       {appHeader}
-      <main className={styles.main}>
+      <main id="main" tabIndex={-1} className={styles.main} aria-label={route === 'aop' ? 'AOP workspace' : 'KER workspace'}>
         <AnchorsProvider value={anchors}>
         <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
           {/* The AOP workspace is a second shell over the same machinery: its
@@ -548,14 +612,14 @@ function Screens({ session }: { session: SessionState }) {
               header, the account menu and the footer stay where they are. */}
           {route === 'aop' ? (
             <AopWorkspace
-              key={routeParams[0] || ''}
+              key={`${session.user?.id ?? ''}/${session.activeProject?.id ?? ''}/${routeParams[0] || ''}`}
               params={routeParams}
               rights={session.rights}
               may={session.may}
               navWidth={navWidth}
               beforeStart={(go) => void withKeys(() => void guardedStart(go))}
               onLeave={goOrigin}
-              leaveLabel={originLabel(backKey)}
+              leaveLabel={backLabel}
             />
           ) : (
           <>
@@ -595,7 +659,7 @@ function Screens({ session }: { session: SessionState }) {
                   jobId={runId}
                   attempt={jobAttempt}
                   onDone={(eid) => openEvaluation(eid, true)}
-                  onOpenConsole={toConsole}
+                  onOpenConsole={() => { setView('console'); navigate('console', ['settings']) }}
                   onRetry={jobRequest?.jobId === runId ? async () => {
                     // force_new: the previous attempt saved nothing, and the user
                     // asked for this run — never hand back an older evaluation here.
@@ -612,7 +676,7 @@ function Screens({ session }: { session: SessionState }) {
             {view === 'evaluation' && evalId && (
               <div style={{ height: '100%' }}>
                 <ErrorBoundary>
-                  <EvaluationPanel beforeStart={(go) => void withKeys(() => void guardedStart(go))} evalId={evalId} section={section} onSection={(k) => setSection(k)} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={setEvalTitle} />
+                  <EvaluationPanel key={evalId} beforeStart={(go) => void withKeys(() => void guardedStart(go))} evalId={evalId} section={section} onSection={(k) => setSection(k)} rights={session.rights} may={session.may} onTopicsLoaded={setTopicKeys} onKerLoaded={onKerLoaded} />
                 </ErrorBoundary>
               </div>
             )}

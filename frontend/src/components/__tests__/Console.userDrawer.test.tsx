@@ -84,7 +84,7 @@ describe('editing an account is a place', () => {
   it('writes the account into the hash when Edit is pressed', async () => {
     const user = userEvent.setup()
     renderConsole()
-    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(screen.getByRole('link', { name: 'Users' }))
     await user.click(await screen.findByRole('link', { name: 'Edit the account of M. Example' }))
     await waitFor(() => expect(window.location.hash).toBe('#/console/users/u-7'))
     expect(await screen.findByRole('dialog')).toBeDefined()
@@ -93,7 +93,7 @@ describe('editing an account is a place', () => {
   it('offers the drawer as a real link, so it can be copied', async () => {
     const user = userEvent.setup()
     renderConsole()
-    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(screen.getByRole('link', { name: 'Users' }))
     expect((await screen.findByRole('link', { name: 'Edit the account of M. Example' })).getAttribute('href'))
       .toBe('#/console/users/u-7')
   })
@@ -108,7 +108,7 @@ describe('editing an account is a place', () => {
   it('closes the panel when the reader goes Back', async () => {
     const user = userEvent.setup()
     renderConsole()
-    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(screen.getByRole('link', { name: 'Users' }))
     await user.click(await screen.findByRole('link', { name: 'Edit the account of M. Example' }))
     await screen.findByRole('dialog')
     window.history.back()
@@ -118,7 +118,7 @@ describe('editing an account is a place', () => {
   it('leaves no inline-row editor behind', async () => {
     const user = userEvent.setup()
     const { container } = renderConsole()
-    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(screen.getByRole('link', { name: 'Users' }))
     const rowsBefore = container.querySelectorAll('tbody tr').length
     await user.click(await screen.findByRole('link', { name: 'Edit the account of M. Example' }))
     await screen.findByRole('dialog')
@@ -161,7 +161,7 @@ describe('the console gives its controls names and confirms Disable', () => {
   it('names the role select and the invite fields', async () => {
     const user = userEvent.setup()
     renderConsole()
-    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(screen.getByRole('link', { name: 'Users' }))
     expect(await screen.findByRole('combobox', { name: 'Role of M. Example' })).toBeDefined()
     expect(screen.getByLabelText('Initial password')).toBeDefined()
     expect(screen.getByLabelText('Email')).toBeDefined()
@@ -173,7 +173,7 @@ describe('the console gives its controls names and confirms Disable', () => {
     patch.mockReset()
     patch.mockResolvedValue({ data: {} })
     renderConsole()
-    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(screen.getByRole('link', { name: 'Users' }))
     await user.click(await screen.findByRole('button', { name: 'Disable the account of M. Example' }))
     expect(patch).not.toHaveBeenCalled()
     expect(screen.getByText(/memberships? is revoked|membership is revoked/i)).toBeDefined()
@@ -197,7 +197,7 @@ describe('the console gives its controls names and confirms Disable', () => {
     ;(axios.put as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { warnings: [] } })
     const user = userEvent.setup()
     renderConsole()
-    await user.click(screen.getByRole('button', { name: 'Rights' }))
+    await user.click(screen.getByRole('link', { name: 'Rights' }))
     expect(await screen.findByRole('checkbox', { name: 'Curator may: Run an assessment' })).toBeDefined()
     expect(screen.getByRole('checkbox', { name: 'Full access may: Run an assessment' })).toBeDefined()
   })

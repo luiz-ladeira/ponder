@@ -173,7 +173,7 @@ describe('a run has an address', () => {
     window.location.hash = '#/run/gone'
     render(<App />)
     expect(await screen.findByText(/This run is no longer available/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: /KERs/ }).getAttribute('href')).toBe('#/console/ker')
+    expect(screen.getByRole('link', { name: /KERs tab/ }).getAttribute('href')).toBe('#/console/ker')
   })
 
   it('a run that ended without a result says it ended and why, announced as a status', async () => {
@@ -184,7 +184,7 @@ describe('a run has an address', () => {
     expect(msg.getAttribute('role')).toBe('status')
     expect(msg.textContent).toMatch(/cancelled/)
     expect(screen.queryByText(/no longer available/)).toBeNull()
-    expect(screen.getByRole('link', { name: /KERs/ }).getAttribute('href')).toBe('#/console/ker')
+    expect(screen.getByRole('link', { name: /KERs tab/ }).getAttribute('href')).toBe('#/console/ker')
   })
 
   it('a failed run shows the server\'s error text', async () => {

@@ -88,7 +88,7 @@ describe('a change of screen', () => {
     window.location.hash = '#/ke/1'
     render(<App />)
     await screen.findByText('ke-page-1')
-    expect(document.title).toBe('KE workspace · Ponder')
+    expect(document.title).toBe('KE 1 · KE workspace · Ponder')
     expect(document.activeElement).toBe(document.body)
     act(() => { window.location.hash = '#/ke/2' })
     await screen.findByText('ke-page-2')

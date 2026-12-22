@@ -2,6 +2,11 @@
 
 Date 2026-12-18. Facts: `routes_facts.md` (checked against the source, two small corrections noted there). Figures: `site_map_current.svg/png` and `site_map_proposed.svg/png`.
 
+**Correction, 2026-12-21** (checked against the code; the text below is otherwise unchanged):
+- Cancel on a direct load of `#/aop/<id>` goes to `#/console/aop`, the AOPs tab (AopSwitch.tsx:40), not `#/console/aops` as the AOP switch row says.
+- The KER workspace side panel has sections, table of contents and the Edit card only. It has no "New KER assessment" and no "Assemble an AOP" (SideNav.tsx, used at App.tsx:621). Starting a new assessment from a KER workspace needs Menu, then the KERs tab.
+- The 2026-12-19 navigation build is committed (`dd0a839`, `2373a61`). The "uncommitted" note in the build status is stale. The 2026-12-21 fixes are in the working tree and not yet committed.
+
 ## Summary
 
 Getting into a page is easy. Getting back is not. Every page that opens from a console tab leaves the console, and every way back lands on the Projects tab, whatever tab you came from. The tab you were on, the filters and the scroll are lost, because the tab is not in the address.

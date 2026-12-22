@@ -16,6 +16,7 @@ import { STUDY_TYPES, studyTypeLabel } from './studyTypes'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiError } from '../session'
 import { ORIGIN_KEY, readStored } from '../origin'
+import { parseHash } from '../useHashRoute'
 import CustomMethodForm, { OriginBadges } from './CustomMethodForm'
 import { useNarrow } from './DatabasePanel'
 import {
@@ -104,13 +105,13 @@ export default function MethodsPanel({ methodId, isAdmin = false, onOpen, onClos
   // The way out of a method is the page the app last showed (a console tab or a
   // project page, kept by App). With none (a pasted link in a new tab) or when it is
   // the list itself, the list is the way out. The browser history is never used,
-  // so Back cannot leave the app.
-  const back = () => {
-    const from = readStored(ORIGIN_KEY)
-    if (from && from !== window.location.hash && !from.startsWith('#/console/methods')) window.location.hash = from
-    else onClose()
-  }
-  if (methodId) return <MethodDetail methodId={methodId} onClose={back} />
+  // so Back cannot leave the app. The way out is a link, so it can be opened apart.
+  const from = readStored(ORIGIN_KEY)
+  const target = from && from !== window.location.hash && !from.startsWith('#/console/methods') ? from : ''
+  // From a KE the way back is named after that KE.
+  const { route, params } = parseHash(from)
+  const label = route === 'ke' && params[0] ? `← KE ${params[0]}` : '← All methods'
+  if (methodId) return <MethodDetail methodId={methodId} label={label} target={target} onClose={onClose} />
   return <MethodLists onOpen={onOpen} isAdmin={isAdmin} />
 }
 
@@ -324,7 +325,9 @@ function UnitNote({ row, unitKey, quiet = false }: { row: MethodRow; unitKey: Un
   )
 }
 
-function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => void }) {
+function MethodDetail({ methodId, label, target, onClose }: {
+  methodId: string; label: string; target: string; onClose: () => void
+}) {
   const [data, setData] = useState<Detail | null>(null)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
@@ -343,7 +346,9 @@ function MethodDetail({ methodId, onClose }: { methodId: string; onClose: () => 
       .then(onClose)
       .catch((e) => setError(apiError(e, 'The method could not be removed.')))
 
-  const back = <button type="button" style={button} onClick={onClose}><BackLabel text="← All methods" /></button>
+  const back = target
+    ? <a href={target} style={{ ...button, display: 'inline-block', textDecoration: 'none' }}><BackLabel text={label} /></a>
+    : <button type="button" style={button} onClick={onClose}><BackLabel text={label} /></button>
   if (!data) {
     return <>{back}<p role={error ? 'alert' : undefined}>{error || 'Loading…'}</p></>
   }

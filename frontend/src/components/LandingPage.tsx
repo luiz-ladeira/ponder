@@ -24,6 +24,7 @@ import { APP_NAME, CONTACT_EMAIL } from '../appInfo'
 import { apiError, clearToken, setToken, type User } from '../session'
 import { navigate } from '../useHashRoute'
 import Footer from './Footer'
+import SkipLink from './SkipLink'
 import PonderMark from './PonderMark'
 import { PARTNER_LINKS } from '../links'
 
@@ -164,6 +165,8 @@ export default function LandingPage({ onSignedIn }: { onSignedIn: () => void }) 
     <div className="pl" style={{ background: '#ffffff', color: INK }}>
       <style>{CSS}</style>
 
+      <SkipLink target="pl-top" />
+
       <header className={`pl-head${lifted ? ' lifted' : ''}`}>
         <div className="shell pl-bar">
           <a className="pl-brand" href="#pl-top" onClick={jump('pl-top')}>
@@ -180,7 +183,7 @@ export default function LandingPage({ onSignedIn }: { onSignedIn: () => void }) 
         </div>
       </header>
 
-      <main id="pl-top">
+      <main id="pl-top" tabIndex={-1} style={{ outline: 'none' }}>
         <section className="pl-hero">
           <div className="shell pl-hero-grid">
             <div className="pl-hero-copy">

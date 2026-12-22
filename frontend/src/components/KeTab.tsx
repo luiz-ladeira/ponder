@@ -21,7 +21,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { apiError } from '../session'
 import { aopWikiKeUrl } from '../links'
 import { hashFor, navigate } from '../useHashRoute'
-import { AopRefs } from '../aopLinks'
+import { ORIGIN_KEY, writeStored } from '../origin'
+import { isPlainClick } from './ConsoleNav'
+import { AopRefs, KerRefs } from '../aopLinks'
 import ItemList, { type ListGroup } from './ItemList'
 import { studyTypeLabel } from './studyTypes'
 import ItemProjectsModal from './ItemProjectsModal'
@@ -256,11 +258,10 @@ export function KePage({ keId, section = 'page', onHeader }: {
     })
   }, [row])  // eslint-disable-line react-hooks/exhaustive-deps
   if (row) return <KeDetailView row={row} section={section} />
-  return (
-    <p role={error ? 'alert' : undefined} style={{ fontSize: 13, color: error ? '#8a2b2b' : MUTED }}>
-      {error || 'Loading…'}
-    </p>
-  )
+  // Two elements, not one whose role changes: a mounted alert is announced, a role added later is not.
+  return error
+    ? <p key="error" role="alert" style={{ fontSize: 13, color: '#8a2b2b' }}>{error}</p>
+    : <p key="loading" role="status" style={{ fontSize: 13, color: MUTED }}>Loading…</p>
 }
 
 /** The structure Ponder holds for a key event, when the server sends it. */
@@ -325,9 +326,6 @@ function KeDetailView({ row, section }: { row: KeRow; section: KeSection }) {
   const base = `/api/ke-eval/${encodeURIComponent(row.id)}`
   const exportItems = standardExportItems({
     base, stem, txtHref: `${base}/report?format=md`, logHref: `${base}/session-log`,
-    aopwiki: { id: 'aopwiki', href: `${base}/report?format=xml`, title: 'AOP-Wiki XML (.xml)',
-               note: 'The key event in AOP-Wiki\'s XML, for a person to check. Ponder never writes to AOP-Wiki.',
-               disabledReason: row.complete ? undefined : 'A partial run is not exported. Finish or re-run its topics.' },
   })
   const list = (items: string[]) => items.length
     ? <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.7 }}>
@@ -377,6 +375,11 @@ function KeDetailView({ row, section }: { row: KeRow; section: KeSection }) {
               : (row.aops?.length ?? 0) > 0
                 ? <p style={{ fontSize: 13.5, margin: 0 }}><AopRefs aops={row.aops ?? []} /></p>
                 : <Empty />}
+          </Block>
+          <Block label="KERs including this key event">
+            {(row.kers?.length ?? 0) > 0
+              ? <p style={{ fontSize: 13.5, margin: 0 }}><KerRefs kers={row.kers ?? []} /></p>
+              : <Empty />}
           </Block>
           <Block label="Stressors">
             {list((st?.stressors ?? []).filter(Boolean))}</Block>
@@ -458,7 +461,8 @@ function KeDetailView({ row, section }: { row: KeRow; section: KeSection }) {
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.7 }}>
               {methods.map((m) => (
                 <li key={m.id}>
-                  <a href={hashFor('console', ['methods', m.public_id])}>{m.title}</a>
+                  <a href={hashFor('console', ['methods', m.public_id])}
+                     onClick={(e) => { if (isPlainClick(e)) writeStored(ORIGIN_KEY, window.location.hash) }}>{m.title}</a>
                   {' '}<code style={{ fontSize: 12 }}>{m.public_id}</code>
                   {m.study_type ? <span style={{ color: MUTED }}> · {studyTypeLabel(m.study_type)}</span> : null}
                 </li>

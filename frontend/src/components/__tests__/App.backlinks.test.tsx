@@ -94,7 +94,7 @@ describe('step 4: the tab and its filter come back', () => {
   it('changing the console tab writes it in the address', async () => {
     window.location.hash = '#/console/projects'
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'AOPs' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'AOPs' }))
     expect(window.location.hash).toBe('#/console/aop')
   })
 

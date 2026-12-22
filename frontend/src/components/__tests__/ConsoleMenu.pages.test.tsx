@@ -78,7 +78,7 @@ describe('console menu on the KER, KE and AOP pages', () => {
       const panel = screen.getByRole('dialog', { name: 'Console menu' }) as HTMLDialogElement
       expect(button.getAttribute('aria-controls')).toBe(panel.id)
       for (const label of ['Projects', 'KERs', 'KEs', 'AOPs', 'Users', 'Platform health']) {
-        expect(within(panel).getByRole('button', { name: label })).toBeTruthy()
+        expect(within(panel).getByRole('link', { name: label })).toBeTruthy()
       }
 
       // Escape: the browser closes the dialog, which fires close and returns focus.
@@ -93,7 +93,7 @@ describe('console menu on the KER, KE and AOP pages', () => {
       expect(screen.queryByRole('dialog', { name: 'Console menu' })).toBeNull()
 
       fireEvent.click(button)
-      fireEvent.click(within(screen.getByRole('dialog', { name: 'Console menu' })).getByRole('button', { name: 'Evidence' }))
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Console menu' })).getByRole('link', { name: 'Evidence' }))
       await screen.findByText('console-screen')
       await waitFor(() => expect(window.location.hash).toBe('#/console/statements'))
       expect(screen.queryByRole('dialog', { name: 'Console menu' })).toBeNull()

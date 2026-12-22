@@ -42,7 +42,7 @@ describe('the two routes in', () => {
 
   it('says, before anything is spent, what an authored AOP cannot do', () => {
     render(<AopEntry onOpen={() => undefined} canAssess />)
-    expect(screen.getByText(/round-tripped to AOP-Wiki XML/)).toBeTruthy()
+    expect(screen.getByText(/matched to an AOP-Wiki entry/)).toBeTruthy()
     expect(screen.getByText(/excluded from the benchmark/)).toBeTruthy()
   })
 

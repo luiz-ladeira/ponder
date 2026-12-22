@@ -98,7 +98,7 @@ export default function AopRail({
           {onEdit && (
             <button type="button" onClick={onEdit} title="Who can see this, and delete it"
               style={{ marginTop: 6, fontSize: 11, color: '#3f464c', border: '1px solid #c9ccc6',
-                       borderRadius: 6, padding: '2px 8px', background: 'white', cursor: 'pointer' }}>Edit</button>
+                       borderRadius: 6, padding: '2px 8px', minHeight: 24, background: 'white', cursor: 'pointer' }}>Edit</button>
           )}
         </div>
       )}
@@ -110,7 +110,7 @@ export default function AopRail({
             key={s.key}
             onClick={() => onScreen(s.key)}
             disabled={!record}
-            aria-current={!selectedKerId && screen === s.key ? 'page' : undefined}
+            aria-current={!selectedKerId && screen === s.key ? 'true' : undefined}
             style={{
               ...item(!selectedKerId && screen === s.key),
               cursor: record ? 'pointer' : 'default',
@@ -136,7 +136,7 @@ export default function AopRail({
             <div key={l.ker_id}>
               <button
                 onClick={() => onSelectKer(l.ker_id)}
-                aria-current={active ? 'page' : undefined}
+                aria-current={active ? 'true' : undefined}
                 title={l.title || `KER ${l.ker_id}`}
                 style={{ ...item(active), flexDirection: 'column', alignItems: 'stretch', gap: 3 }}
               >
@@ -172,7 +172,7 @@ export default function AopRail({
                     <button
                       key={sec.key}
                       onClick={() => onKerSection(sec.key)}
-                      aria-current={kerSection === sec.key ? 'page' : undefined}
+                      aria-current={kerSection === sec.key ? 'true' : undefined}
                       style={{
                         width: '100%', textAlign: 'left', fontSize: 12, lineHeight: 1.4,
                         padding: '4px 6px', borderRadius: 5, boxSizing: 'border-box',

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { EmptyState } from './UnderConstruction'
 import RunConfiguration, { type RunFingerprint } from './RunConfiguration'
 import StudyRecordTable, { type StudyEvidenceRecord } from './StudyRecordTable'
@@ -8,12 +8,11 @@ import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
 import { type NavIconName } from './NavIcon'
 import axios from 'axios'
 import { pillStyle, toneOf } from '../design/ratingTone'
-import { useAopWikiExportGate, type AopWikiExportGate, type GateReason } from './useAopWikiExportGate'
 import { openStream, detailText, apiError } from '../session'
 import { usePersonNames } from '../personNames'
 import StatementCard from './StatementCard'
 import ConfirmAction from './ConfirmAction'
-import ExportMenu, { srOnly, standardExportItems, type ExportItem } from './ExportMenu'
+import ExportMenu, { srOnly, standardExportItems } from './ExportMenu'
 import BoundNarrative from './BoundNarrative'
 import ReferenceRows, { newRow, rowsReady, rowsToReferences, type RefRow } from './ReferenceRows'
 import { useDialog } from './useDialog'
@@ -422,7 +421,6 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
   const tab = section
   // UX-02: the server's own answer about whether this run may leave as an
   // AOP-Wiki submission export, read once per evaluation.
-  const aopwikiGate = useAopWikiExportGate(evalId)
   const [reassessing, setReassessing] = useState(false)
   // The re-assessment's own ladder, driven by the same `[STEP] <key> <state>`
   // events a full run emits. A re-assessment is minutes of model calls with no
@@ -442,8 +440,19 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
   const [rollupMode, setRollupMode] = useRollupMode()
   const [explainerOpen, setExplainerOpen] = useState(false)
 
+  // The id this panel is showing now. A reply for any other id arrived late
+  // and is dropped, so the old KER never overwrites the new one.
+  const shownId = useRef<string | null>(null)
+  // Not there (404) is a different answer from not reachable now (anything else).
+  const [missing, setMissing] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
   const load = useCallback(() => {
+    const current = () => shownId.current === evalId
     axios.get(`/api/evaluation/${evalId}`).then((r) => {
+      if (!current()) return
+      setMissing(false)
+      setLoadError(null)
       setEval(r.data)
       onTopicsLoaded?.(Object.keys(r.data.topic_results || {}))
       // A custom relationship has no AOP-Wiki page; only an id the wiki issued
@@ -455,10 +464,28 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
         subtitle: `${r.data.upstream_ke?.title || ''} → ${r.data.downstream_ke?.title || ''}`,
         wikiUrl: aopWikiKerUrl(wikiId) || null,
       })
+    }).catch((e) => {
+      if (!current()) return
+      if (e?.response?.status === 404) setMissing(true)
+      else setLoadError(apiError(e, 'The assessment could not be loaded.'))
     })
-    axios.get(`/api/evaluation/${evalId}/statements`).then((r) => setStatements(r.data))
-    STRATEGY_API.get(evalId).then(setStrategy).catch(() => setStrategy(NO_STRATEGY))
+    axios.get(`/api/evaluation/${evalId}/statements`)
+      .then((r) => { if (current()) setStatements(r.data) })
+      .catch(() => { /* the evaluation request above reports an id that cannot be opened */ })
+    STRATEGY_API.get(evalId)
+      .then((s) => { if (current()) setStrategy(s) })
+      .catch(() => { if (current()) setStrategy(NO_STRATEGY) })
   }, [evalId, onTopicsLoaded, onKerLoaded])
+
+  // Declared before the load effect so the id is set when load runs.
+  useEffect(() => {
+    shownId.current = evalId
+    setEval(null)
+    setStatements([])
+    setMissing(false)
+    setLoadError(null)
+    return () => { shownId.current = null }
+  }, [evalId])
 
   useEffect(() => { load() }, [load])
 
@@ -560,7 +587,23 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
     load()
   }
 
-  if (!eval_) return <div style={{ padding: 24 }}>Loading…</div>
+  if (missing && !eval_) {
+    return (
+      <div role="alert" style={{ padding: 24, fontSize: 14 }}>
+        <p style={{ margin: '0 0 8px' }}>This assessment is not available.</p>
+        <a href={hashFor('console', ['ker'])} style={{ color: '#3f464c' }}>Back to the KERs tab</a>
+      </div>
+    )
+  }
+  if (loadError && !eval_) {
+    return (
+      <div role="alert" style={{ padding: 24, fontSize: 14 }}>
+        <p style={{ margin: '0 0 8px' }}>{loadError}</p>
+        <button onClick={() => { setLoadError(null); load() }}>Try again</button>
+      </div>
+    )
+  }
+  if (!eval_) return <div role="status" style={{ padding: 24 }}>Loading…</div>
 
   const overall = eval_.tailored_bh?.overall_ker_woe || 'Not Specified'
   const bpRating = eval_.tailored_bh?.biological_plausibility?.rating || 'Not Specified'
@@ -588,11 +631,16 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
               {eval_.downstream_ke.title}
             </a>
           </p>
+          <p style={{ fontSize: 12.5, color: '#6b7178' }}>
+            <a href={hashFor('ke', [eval_.upstream_ke.id])} style={{ color: '#3f464c' }}>Upstream key event</a>
+            {' · '}
+            <a href={hashFor('ke', [eval_.downstream_ke.id])} style={{ color: '#3f464c' }}>Downstream key event</a>
+          </p>
         </div>
         <ExportMenu
           reportHref={`/api/evaluation/${evalId}/report.html`}
           disabledReason={mayExport ? undefined : 'Exporting needs export rights in this project.'}
-          items={kerExportItems(evalId, eval_.ker_id, eval_.version, aopwikiGate)} />
+          items={kerExportItems(evalId, eval_.ker_id, eval_.version)} />
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
@@ -734,7 +782,7 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
           onRun={handleReview}
         />
       )}
-      {tab === 'export' && <ExportPanel evalId={evalId} gate={aopwikiGate} kerId={eval_.ker_id} version={eval_.version} />}
+      {tab === 'export' && <ExportPanel evalId={evalId} kerId={eval_.ker_id} version={eval_.version} />}
     </div>
   )
 }
@@ -888,37 +936,22 @@ function parseRollup(text: string): RollupParts {
   }
 }
 
-/** The AOP-Wiki XML item: gated by the server's own answer, with its reason on the item. */
-function aopwikiExportItem(evalId: string, gate: AopWikiExportGate): ExportItem {
-  // No `download` name: the server names the file after the relationship and
-  // its version in Content-Disposition, and a literal here overrode that.
-  return {
-    id: 'aopwiki', href: `/api/evaluation/${evalId}/xml`,
-    title: 'AOP-Wiki XML (.xml)',
-    note: 'The relationship in AOP-Wiki\'s XML, for a person to check. Ponder never writes to AOP-Wiki.',
-    disabledReason: gate.allowed ? undefined : gate.reason || 'Not available yet.',
-  }
-}
-
 /** The export menu's items for one KER assessment. */
-export function kerExportItems(evalId: string, kerId: string, version: number, gate: AopWikiExportGate) {
+export function kerExportItems(evalId: string, kerId: string, version: number) {
   return standardExportItems({
     base: `/api/evaluation/${evalId}`, stem: `KER-${kerId}-v${version}`,
     txtHref: `/api/evaluation/${evalId}/report`,
     logHref: `/api/evaluation/${evalId}/session-log`,
-    aopwiki: aopwikiExportItem(evalId, gate),
   })
 }
 
 /** The export formats, as a page rather than only a header menu. */
-export function ExportPanel({ evalId, gate, kerId = evalId.slice(0, 8), version = 1 }: {
+export function ExportPanel({ evalId, kerId = evalId.slice(0, 8), version = 1 }: {
   evalId: string
-  /** UX-02. Refuses the AOP-Wiki item, with the reason on it. */
-  gate: AopWikiExportGate
   kerId?: string
   version?: number
 }) {
-  const items = kerExportItems(evalId, kerId, version, gate)
+  const items = kerExportItems(evalId, kerId, version)
   return (
     <div style={{ maxWidth: 720 }}>
       <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Export</h3>
@@ -935,33 +968,6 @@ export function ExportPanel({ evalId, gate, kerId = evalId.slice(0, 8), version 
         const box: React.CSSProperties = {
           display: 'block', textDecoration: 'none', border: '1px solid #e4e5e0',
           borderRadius: 8, padding: '10px 14px', marginBottom: 8, background: 'white',
-        }
-        if (it.disabledReason) {
-          return (
-            <div
-              key={it.id}
-              data-testid="aopwiki-export-refused-panel"
-              aria-disabled="true"
-              style={{ ...box, background: '#fcfcfb', cursor: 'not-allowed' }}
-            >
-              <div style={{ fontSize: 13, fontWeight: 600, color: '#9aa0a6' }}>{it.title}</div>
-              <div style={{ fontSize: 12, color: '#6b7178', marginTop: 2, lineHeight: 1.55 }}>
-                {it.note}
-              </div>
-              <div style={{ fontSize: 12, color: '#7d5200', marginTop: 6, lineHeight: 1.55 }}>
-                <strong>Not available yet.</strong>
-                {gate.reasons.map((r: GateReason, i: number) => (
-                  <div key={i} style={{ marginTop: 6 }}>
-                    <div>{r.headline}</div>
-                    {r.detail && <div style={{ color: '#4b5157' }}>{r.detail}</div>}
-                    {r.action && (
-                      <div style={{ color: '#1f2328' }}><strong>To unblock:</strong> {r.action}</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )
         }
         return (
           <a

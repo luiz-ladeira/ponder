@@ -5,6 +5,7 @@
  * (the project pages today) draws the same list, in the same order.
  */
 import { Fragment, useState } from 'react'
+import { hashFor } from '../useHashRoute'
 import ResizeHandle from './ResizeHandle'
 
 const WIDTH_KEY = 'ponder.consoleNavWidth'
@@ -53,6 +54,10 @@ const TABS: { id: Tab; label: string; admin: boolean; hint: string; after?: bool
     hint: 'Whether the server and sources answer, running assessments, time and cost' },
 ]
 
+/** A plain left click: the app handles it. A modified click is the browser's (new tab, new window). */
+export const isPlainClick = (e: React.MouseEvent) =>
+  e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
+
 /** A tab only an administrator may open. */
 export const isAdminTab = (s: string | undefined) => TABS.some((t) => t.id === s && t.admin)
 export const isTab = (s: string | undefined): s is Tab => TABS.some((t) => t.id === s)
@@ -86,13 +91,14 @@ export default function ConsoleNav({ current, isAdmin, narrow, resizable = false
           {t.after && <hr aria-hidden style={{ border: 0, borderTop: '1px solid #e4e5e0',
                                                 margin: narrow ? '0 4px' : '8px 4px',
                                                 width: narrow ? 1 : undefined }} />}
-          <button title={t.hint} onClick={() => onSelect(t.id)}
+          <a href={hashFor('console', [t.id])} title={t.hint}
+            onClick={(e) => { if (isPlainClick(e)) { e.preventDefault(); onSelect(t.id) } }}
             aria-current={current === t.id ? 'page' : undefined} style={{
             textAlign: 'left', fontSize: 13.5, padding: '9px 12px', borderRadius: 8,
-            border: 'none', cursor: 'pointer', fontWeight: current === t.id ? 650 : 500,
+            textDecoration: 'none', cursor: 'pointer', fontWeight: current === t.id ? 650 : 500,
             background: current === t.id ? '#f0f1ee' : 'transparent',
             color: current === t.id ? PRIMARY : '#3f464c',
-          }}>{t.label}</button>
+          }}>{t.label}</a>
         </Fragment>
       ))}
       {resizable && !narrow && (

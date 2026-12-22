@@ -9,7 +9,7 @@
  */
 import BackLabel from './BackLabel'
 import axios from 'axios'
-import { Fragment, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { apiError, type SessionState } from '../session'
 import { navigate } from '../useHashRoute'
 import { aopReportHref } from '../aop/api'
@@ -97,11 +97,23 @@ export default function ProjectConsole({ projectId, session, onBack, onSettings,
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState<AuthoredEntity | null>(null)
 
+  // The project being shown now: a late reply for another one is dropped.
+  const shownId = useRef(projectId)
+
   const load = useCallback(() => {
     if (!projectId) return
+    const current = () => shownId.current === projectId
     axios.get(`/api/projects/${encodeURIComponent(projectId)}/summary`)
-      .then((r) => { setData(r.data); setError('') })
-      .catch((e) => setError(apiError(e, 'This project could not be opened.')))
+      .then((r) => { if (current()) { setData(r.data); setError('') } })
+      .catch((e) => { if (current()) setError(apiError(e, 'This project could not be opened.')) })
+  }, [projectId])
+
+  // Declared before the load effect so the id is set when load runs.
+  useEffect(() => {
+    shownId.current = projectId
+    setData(null)
+    setError('')
+    return () => { shownId.current = undefined }
   }, [projectId])
 
   useEffect(() => { load() }, [load])

@@ -50,7 +50,7 @@ describe('a project page in the console', () => {
     expect(await screen.findByRole('heading', { name: 'Liver study' })).toBeTruthy()
     const nav = screen.getByRole('navigation', { name: 'Console sections' })
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('Projects')
-    expect(screen.getByRole('button', { name: 'KERs' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'KERs' })).toBeTruthy()
     // The Projects tab's own list is replaced, not stacked under the page.
     expect(screen.queryByRole('heading', { name: 'Projects' })).toBeNull()
   })
@@ -67,7 +67,7 @@ describe('a project page in the console', () => {
     render(<Console session={session} page={project} onLeavePage={onLeavePage}
       onOpenProject={noop} onOpenEvaluation={noop} />)
     await screen.findByRole('heading', { name: 'Liver study' })
-    await userEvent.click(screen.getByRole('button', { name: 'Account' }))
+    await userEvent.click(screen.getByRole('link', { name: 'Account' }))
     expect(onLeavePage).toHaveBeenCalledOnce()
   })
 
@@ -76,7 +76,7 @@ describe('a project page in the console', () => {
     render(<Console session={session} onOpenProject={noop} onOpenEvaluation={noop} />)
     const nav = screen.getByRole('navigation', { name: 'Console sections' })
     await waitFor(() => expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('KERs'))
-    await userEvent.click(screen.getByRole('button', { name: 'Account' }))
+    await userEvent.click(screen.getByRole('link', { name: 'Account' }))
     expect(window.location.hash).not.toContain('ker')
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('Account')
     window.location.hash = ''

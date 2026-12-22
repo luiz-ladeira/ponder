@@ -59,7 +59,9 @@ requested; a paper that turns out to carry such a licence after download is disc
 
 **Cookies, local storage and addresses.** Ponder sets no cookies. The browser's local storage
 holds the session token, the active project and interface settings such as panel widths;
-nothing there is sent to a third party. Client IP addresses are used in memory to rate-limit
+nothing there is sent to a third party. The token is needed to keep you signed in and the
+settings are your own choices; they stay in your browser, and signing out removes the token
+(clearing the browser's site data removes the rest). Client IP addresses are used in memory to rate-limit
 sign-in and are lost on restart; a web server placed in front of Ponder may log them, and the
 Operator must state its own logging and retention. **[COUNSEL]** Confirm.
 
@@ -86,8 +88,13 @@ of an authored record or the person who accepted an assessment as complete); rel
 no identifier (deposits carry the word "reviewer"). Members also see the ORCID iD of a validator
 where one is stored.
 An append-only erasure ledger beside the database holds ids and dates only, so that erasures
-can be replayed after a restore into the same place. A restore into another directory replays
-nothing. Copies taken before an erasure keep the person until they are destroyed.
+can be replayed after a restore. The ledger is included in every backup and is merged with any ledger
+already at the restore target before the replay. Erasures made after the last backup are lost if the
+volume is lost. Copies taken before an erasure keep the person until they are destroyed.
+
+Administrators can download a backup as a zip, after re-entering their password. Each download is logged
+with the administrator's id and time. A downloaded copy leaves the control of the server and holds all
+personal data in clear text; the administrator must protect and destroy it under the same retention rule.
 
 **[COUNSEL]** Retention of the erasure ledger. *Proposed default (to be confirmed by counsel):
 kept while any older backup exists and for 12 months after the oldest retained backup.*
@@ -98,9 +105,9 @@ kept while any older backup exists and for 12 months after the oldest retained b
 |---|---|---|
 | User tombstone (id and deletion date) | `users.duckdb` | Indefinite, so that attribution stays resolvable to "a deleted user" |
 | Sessions | `users.duckdb` | 14 days, then expired; deleted at erasure. **[COUNSEL]** *Proposed default (to be confirmed by counsel): 14 days.* |
-| Erasure ledger (`<main file>.erasures`: ids and dates) | Beside the database, outside the backup set | **[COUNSEL]** period to be set. *Proposed default (to be confirmed by counsel): while any older backup exists and for 12 months after the oldest retained backup.* |
+| Erasure ledger (`<main file>.erasures`: ids and dates) | Beside the database, and included in each backup | **[COUNSEL]** period to be set. *Proposed default (to be confirmed by counsel): while any older backup exists and for 12 months after the oldest retained backup.* |
 | Audit log actor id | Audit tables | **[COUNSEL]** *Proposed default (to be confirmed by counsel): 6 years, with name, e-mail and ORCID cleared at erasure.* |
-| Backups, and pre-migration and pre-split copies | `backups/`, `*.pre-*`, `*.pre-split-backup-*/` | Hold all personal data until destroyed. **[COUNSEL]** expiry to be set. *Proposed default (to be confirmed by counsel): routine backups 90 days; pre-migration and pre-split copies destroyed within 30 days of a verified migration.* |
+| Backups, and pre-migration and pre-split copies | `backups/`, `*.pre-*`, `*.pre-split-backup-*/` | Hold all personal data until destroyed. Routine backups: 90 days (owner decision, 2026-12-22, pruned automatically after each successful backup). Downloaded zips: the same 90 days, held by the administrator. **[COUNSEL]** expiry of pre-migration and pre-split copies to be set. *Proposed default (to be confirmed by counsel): destroyed within 30 days of a verified migration.* |
 | Assessment and statement files | `*.duckdb` (not users) | Shareable only through the filtered release export, never as files |
 | Releases (deposits) | `releases/<stamp>/` | No personal data. The release scan checks e-mail addresses and ORCID iDs in every string and user names in person-typed fields, and any user id found anywhere blocks the export. Deposits carry the word "reviewer". The deposit licence is not yet chosen |
 

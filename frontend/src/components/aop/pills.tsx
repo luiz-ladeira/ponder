@@ -195,7 +195,7 @@ export const srOnly: React.CSSProperties = {
  *
  * Distinct from `LevelOriginMark`, which says where one *level* came from.
  * This says whether the key event or relationship itself exists on the wiki,
- * which is what decides the link, the XML round-trip and the benchmark.
+ * which is what decides the link and the benchmark.
  */
 export function OriginMark({ origin }: { origin: EntityOrigin }) {
   const wiki = origin !== 'user'
@@ -203,8 +203,8 @@ export function OriginMark({ origin }: { origin: EntityOrigin }) {
     <span
       title={wiki
         ? 'An AOP-Wiki entity, read from the pinned snapshot.'
-        : 'Authored in this project. It has no AOP-Wiki page, cannot be round-tripped to '
-          + 'AOP-Wiki XML, and is excluded from the benchmark.'}
+        : 'Authored in this project. It has no AOP-Wiki page, cannot be matched to '
+          + 'an AOP-Wiki entry, and is excluded from the benchmark.'}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5,
         padding: '1px 6px', borderRadius: 999, whiteSpace: 'nowrap',

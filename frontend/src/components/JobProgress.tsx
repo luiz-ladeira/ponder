@@ -11,6 +11,8 @@ import axios from 'axios'
 import { openStream, apiError } from '../session'
 import styles from '../app.module.css'
 import OperationProgress, { useJobProgress } from './OperationProgress'
+import { isPlainClick } from './ConsoleNav'
+import { hashFor } from '../useHashRoute'
 
 // The ladder is driven by `[STEP] <key> <running|done>` events the backend emits
 // at each transition (app.py `_run_evaluation_job.step`). It used to be inferred by
@@ -324,7 +326,7 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
       )}
 
       {reconnecting && !done && (
-        <div style={{ marginBottom: 12, padding: '8px 12px', background: '#f8eabe', border: '1px solid #e0b73f', borderRadius: 8, color: '#2b3136', fontSize: 12.5 }}>
+        <div role="status" style={{ marginBottom: 12, padding: '8px 12px', background: '#f8eabe', border: '1px solid #e0b73f', borderRadius: 8, color: '#2b3136', fontSize: 12.5 }}>
           Connection to the run interrupted — reconnecting…
         </div>
       )}
@@ -356,7 +358,9 @@ export default function JobProgress({ jobId, attempt, onDone, onRetry, onOpenCon
                 if you administer this installation), then start the assessment again.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <a href="#/console" onClick={onOpenConsole} style={btn('#8d3621', 'white', '#7d3122')}>
+                <a href={hashFor('console', ['settings'])}
+                   onClick={onOpenConsole && ((e) => { if (isPlainClick(e)) { e.preventDefault(); onOpenConsole() } })}
+                   style={btn('#8d3621', 'white', '#7d3122')}>
                   Open the console to update the key
                 </a>
                 <button onClick={downloadLog} style={btn('white', '#8d3621', '#e8b89a')}>

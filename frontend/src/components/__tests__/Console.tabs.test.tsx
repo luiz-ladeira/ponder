@@ -4,7 +4,7 @@
  * reworked or added (AOP, KE).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('axios', () => {
@@ -75,7 +75,7 @@ beforeEach(() => {
 })
 
 const names = () => within(screen.getByRole('navigation', { name: 'Console sections' }))
-  .getAllByRole('button').map((b) => b.textContent)
+  .getAllByRole('link').map((b) => b.textContent)
 
 describe('the left panel', () => {
   it('lists the tabs in the owner\'s order, and Platform health, Users and Rights for an administrator only', () => {
@@ -91,7 +91,7 @@ describe('the left panel', () => {
   it('gives the abbreviations their full names on hover', () => {
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
-    const tab = (n: string) => screen.getByRole('button', { name: n })
+    const tab = (n: string) => screen.getByRole('link', { name: n })
     expect(tab('KERs').getAttribute('title')).toBe('Key Event Relationships')
     expect(tab('KEs').getAttribute('title')).toBe('Key Events')
     expect(tab('AOPs').getAttribute('title')).toBe('Adverse Outcome Pathways')
@@ -146,9 +146,9 @@ describe('the Settings tab', () => {
     const user = userEvent.setup()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
-    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await user.click(screen.getByRole('link', { name: 'Settings' }))
     expect(await screen.findByLabelText(/Anthropic API key/)).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Account' }))
+    await user.click(screen.getByRole('link', { name: 'Account' }))
     expect(screen.queryByText('Anthropic API key')).toBeNull()
   })
 })
@@ -159,7 +159,7 @@ describe('the AOP tab', () => {
     const user = userEvent.setup()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} onOpenAop={onOpenAop} />)
-    await user.click(screen.getByRole('button', { name: 'AOPs' }))
+    await user.click(screen.getByRole('link', { name: 'AOPs' }))
     expect(await screen.findByText('Liver project')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Table' }))
     await user.click(screen.getByRole('link', { name: /Open the AOP An AOP/ }))
@@ -172,7 +172,7 @@ describe('the KE tab', () => {
     const user = userEvent.setup()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} />)
-    await user.click(screen.getByRole('button', { name: 'KEs' }))
+    await user.click(screen.getByRole('link', { name: 'KEs' }))
     expect(await screen.findAllByTestId('ke-row')).toHaveLength(3)
     expect(screen.getByTestId('ke-row-count').textContent).toContain('3 assessments in 3 key events')
     expect(screen.getAllByText(/AOP 277, KER 2002/).length).toBeGreaterThan(0)
@@ -302,6 +302,28 @@ describe('the key event workspace', () => {
     expect(screen.getByText(/In vitro/)).toBeTruthy()
   })
 
+  it('a method link remembers the KE page as the way back', async () => {
+    mockKes()
+    sessionStorage.clear()
+    window.location.hash = '#/ke/398'
+    render(<KePage keId="398" section="methods" />)
+    const link = await screen.findByRole('link', { name: 'hCLAT assay' })
+    link.addEventListener('click', (e) => e.preventDefault())
+    await userEvent.setup().click(link)
+    expect(sessionStorage.getItem('ponder.origin')).toBe('#/ke/398')
+  })
+
+  it('a ctrl-click on a method link leaves the remembered origin alone', async () => {
+    mockKes()
+    sessionStorage.clear()
+    window.location.hash = '#/ke/398'
+    render(<KePage keId="398" section="methods" />)
+    const link = await screen.findByRole('link', { name: 'hCLAT assay' })
+    link.addEventListener('click', (e) => e.preventDefault())
+    fireEvent.click(link, { ctrlKey: true })
+    expect(sessionStorage.getItem('ponder.origin')).toBeNull()
+  })
+
   it('exports through the one menu, with the report beside it', async () => {
     const user = userEvent.setup()
     mockKes()
@@ -345,7 +367,7 @@ describe('the Prompt manager tab', () => {
           builder: 'build_q', topics: [], editable: false }] }) : base(url))
       render(<Console session={session(who)} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
       await user.click(within(screen.getByRole('navigation', { name: 'Console sections' }))
-        .getByRole('button', { name: 'Prompt manager' }))
+        .getByRole('link', { name: 'Prompt manager' }))
       expect(window.location.hash).toBe('#/console/prompts')
       expect(await screen.findByText('Query builder')).toBeTruthy()
       expect(screen.getByText(/read-only for everyone/)).toBeTruthy()
@@ -363,10 +385,10 @@ describe('the New buttons on the KER and AOP tabs', () => {
     const newKer = vi.fn(); const newAop = vi.fn()
     render(<Console session={session(MEMBER)} onOpenProject={() => undefined}
                     onOpenEvaluation={() => undefined} onNewKer={newKer} onNewAop={newAop} />)
-    await user.click(screen.getByRole('button', { name: 'KERs' }))
+    await user.click(screen.getByRole('link', { name: 'KERs' }))
     await user.click(screen.getByRole('button', { name: 'New KER assessment' }))
     expect(newKer).toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'AOPs' }))
+    await user.click(screen.getByRole('link', { name: 'AOPs' }))
     await user.click(screen.getByRole('button', { name: 'New AOP assessment' }))
     expect(newAop).toHaveBeenCalled()
   })
@@ -382,7 +404,7 @@ describe('the Settings tab', () => {
           is_configured: true, anthropic_api_key_set: true } }) : base(url))
     post.mockResolvedValue({ data: {} })
     render(<Console session={session(ADMIN)} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
-    await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('button', { name: 'Settings' }))
+    await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('link', { name: 'Settings' }))
     expect(await screen.findByRole('heading', { name: 'API Keys' })).toBeTruthy()
     expect(screen.queryByTitle('Go to AOP-Wiki')).toBeNull()
     expect(screen.queryByText('AOP-Wiki Snapshot')).toBeNull()

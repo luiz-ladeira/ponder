@@ -321,7 +321,7 @@ export default function AopEntry({ onOpen, canAssess, projects = [],
           A pathway composed here. Each key event is still reconciled against AOP-Wiki as it is
           entered, so an event that already exists is adopted rather than duplicated. A
           relationship with a key event authored here has no AOP-Wiki page: it cannot be
-          round-tripped to AOP-Wiki XML and is excluded from the benchmark. It is assessed by the
+          matched to an AOP-Wiki entry and is excluded from the benchmark. It is assessed by the
           same engine, against the same rubrics.
         </p>
         {projects.length > 0 && (

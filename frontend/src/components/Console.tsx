@@ -18,7 +18,8 @@ import { apiError, type Project, type Rights, type SessionState, type User } fro
 import { hashFor, navigate, useHashRoute } from '../useHashRoute'
 import ConfirmAction from './ConfirmAction'
 import SignOutButton from './SignOutButton'
-import ConsoleNav, { isAdminTab, isTab, type Tab } from './ConsoleNav'
+import ConsoleNav, { isAdminTab, isPlainClick, isTab, type Tab } from './ConsoleNav'
+import SkipLink from './SkipLink'
 import Footer from './Footer'
 import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
 import type { SummaryRow } from './ProjectConsole'
@@ -133,8 +134,10 @@ function Labeled({ label, width, hint, children }: {
   )
 }
 
-export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onNewKer, onNewAop, onAbout, onOpenJob }: {
+export default function Console({ session, page, onLeavePage, onOpenProject, onOpenEvaluation, onOpenAop, onNewKer, onNewAop, onAbout, onOpenJob, accountMenu }: {
   session: SessionState
+  /** The account menu the workspace header shows; it carries sign out, so the plain Logout button goes. */
+  accountMenu?: React.ReactNode
   /** A page that takes the Projects tab's place in the main area (a project's
    *  console, settings or the new-project form). The left panel stays. */
   page?: React.ReactNode
@@ -157,7 +160,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   // NU-04. The console's deep links live in the hash: `#/console/users/<id>`
   // opens that account's drawer. The drawer is therefore a place and not a
   // state variable — it can be linked to, reloaded into, and left with Back.
-  const [, , routeParams] = useHashRoute()
+  const [route, , routeParams] = useHashRoute()
   // The tab is in the address (`#/console/<tab>`), so a console that mounts again
   // after an item page (Back, reload) opens on the tab it was left on.
   const [tab, setTab] = useState<Tab>(isTab(routeParams[0]) ? routeParams[0] : 'projects')
@@ -175,9 +178,12 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
       pushedDrawer.current = false
       window.history.back()
     } else {
-      navigate('console')
+      // A bare #/console would now mean Projects, so say which tab the drawer sits on.
+      navigate('console', ['users'])
     }
   }
+  // Back can close the drawer without closeUser: the next drawer starts from nothing.
+  useEffect(() => { if (!editingUserId) pushedDrawer.current = false }, [editingUserId])
   // A link straight into an account opens the tab that account belongs to.
   useEffect(() => { if (editingUserId) setTab('users') }, [editingUserId])
   // `#/console/methods` and `#/console/methods/<public_id>` open the Methods tab,
@@ -190,14 +196,27 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
   useEffect(() => { if (inKes) setTab('ke') }, [inKes])
   // `#/console/<tab>` opens that tab: how the menu on the KER, KE and AOP pages lands here.
   const routeTab = routeParams[0]
-  useEffect(() => { if (isTab(routeTab)) setTab(routeTab) }, [routeTab])
+  // A bare `#/console` (Back from a tab) is Projects, not the tab last shown.
+  useEffect(() => {
+    if (isTab(routeTab)) setTab(routeTab)
+    else if (route === 'console' && !routeTab) setTab('projects')
+  }, [route, routeTab])
   // A member who types an administrator tab's address lands on Projects; the entry is replaced so Back does not return.
   // (The server already refuses the data; this keeps the screen honest.)
   const blocked = !isAdmin && isAdminTab(routeTab)
   useEffect(() => { if (blocked) window.location.replace(hashFor('console', ['projects'])) }, [blocked])
   // Arriving from the menu, focus lands on the page instead of dropping to the body.
   const main = useRef<HTMLElement>(null)
-  useEffect(() => { if (isTab(routeTab)) main.current?.focus({ preventScroll: true }) }, [routeTab])
+  // Not when the change came from a key press in the tab list: focus stays on the tab.
+  // Not on the first render either: a page that opens with focus in <main> puts the skip link behind the reader.
+  const shownTab = useRef(routeTab)
+  useEffect(() => {
+    if (shownTab.current === routeTab) return
+    shownTab.current = routeTab
+    if (!isTab(routeTab)) return
+    if (document.activeElement?.closest('nav[aria-label="Console sections"]')) return
+    main.current?.focus({ preventScroll: true })
+  }, [routeTab])
   const selectTab = (id: Tab) => {
     setTab(id)
     // A page (project, settings) closes; the tab goes into the address.
@@ -265,6 +284,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
     // underneath it (CP-01).
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column',
                   background: '#fcfcfb', paddingBottom: 33, boxSizing: 'border-box' }}>
+      <SkipLink />
       <header style={{
         background: INK, color: 'white', padding: narrow ? '0 14px' : '0 22px', height: 52,
         display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0,
@@ -273,18 +293,18 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
           onClick={(e) => { e.preventDefault(); selectTab('projects') }}
           style={{ color: 'inherit', textDecoration: 'none', fontSize: 16, fontWeight: 700,
                    letterSpacing: '-0.01em' }}>{APP_NAME}</a>
-        <nav aria-label="Site" style={{ marginLeft: 'auto', display: 'flex',
+        <div role="group" aria-label="Account and help" style={{ marginLeft: 'auto', display: 'flex',
                                          alignItems: 'center', gap: 8, minWidth: 0 }}>
           {onOpenJob && <PlatformStatus onOpenJob={onOpenJob} isAdmin={isAdmin} />}
           <button onClick={onAbout} style={HEADER_BTN}>About</button>
           <a href="/api/docs-page" target="_blank" rel="noreferrer"
              style={{ ...HEADER_BTN, textDecoration: 'none', display: 'inline-flex',
                       alignItems: 'center' }}>Docs<span style={srOnlyLabel}> (opens in a new tab)</span></a>
-          {session.user && (
+          {accountMenu ?? (session.user && (
             <SignOutButton signOut={session.signOut} label="Logout" style={HEADER_BTN}
                     title={`Signed in as ${session.user.name}${isAdmin ? ' (administrator)' : ''}`} />
-          )}
-        </nav>
+          ))}
+        </div>
       </header>
 
       <div style={{ flex: 1, display: 'flex', minHeight: 0,
@@ -296,7 +316,7 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
           onSelect={selectTab} />
 
         {/* ── the panel ───────────────────────────────────────────────── */}
-        <main ref={main} tabIndex={-1} style={{ flex: 1, minWidth: 0, overflowY: 'auto', outline: 'none',
+        <main ref={main} id="main" tabIndex={-1} aria-label="Console content" style={{ flex: 1, minWidth: 0, overflowY: 'auto', outline: 'none',
                        padding: narrow ? '18px 14px 32px' : '24px 28px 40px' }}>
           {/* Full width. There is no evidence panel on the right in the
               console, so capping the content leaves a dead margin and squeezes
@@ -476,9 +496,11 @@ function ProjectsTab({ projects, byProject, users, isAdmin, busy, act, meId, onR
               </span>
               <div style={{ marginLeft: narrow ? 0 : 'auto', display: 'flex', gap: 7,
                             flexWrap: 'wrap' }}>
-                <button style={primaryBtn} aria-label={`Open ${p.name}`} onClick={() => onOpenProject(p.id)}>
+                <a href={hashFor('project', [p.id])} aria-label={`Open ${p.name}`}
+                   onClick={(e) => { if (isPlainClick(e)) { e.preventDefault(); onOpenProject(p.id) } }}
+                   style={{ ...primaryBtn, textDecoration: 'none', display: 'inline-block' }}>
                   Open
-                </button>
+                </a>
                 <ProjectExportButton projectId={p.id} name={p.name} style={btn}
                   disabledReason={isAdmin || p.rights ? undefined : 'Only members may export.'} />
                 {(isAdmin || (!!meId && p.owner_id === meId)) && (

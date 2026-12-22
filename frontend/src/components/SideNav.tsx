@@ -78,7 +78,7 @@ export default function SideNav({
               title="Who can see this, and delete it"
               style={{
                 display: 'inline-block', marginTop: 6, marginRight: 6, fontSize: 11, color: '#3f464c',
-                border: '1px solid #c9ccc6', borderRadius: 6, padding: '2px 8px',
+                border: '1px solid #c9ccc6', borderRadius: 6, padding: '2px 8px', minHeight: 24,
                 background: 'white', cursor: 'pointer',
               }}>Edit</button>
           )}
@@ -92,7 +92,7 @@ export default function SideNav({
               style={{
                 display: 'inline-block', marginTop: 6, fontSize: 11, color: '#3f464c',
                 textDecoration: 'none', border: '1px solid #d7d9d3', borderRadius: 6,
-                padding: '2px 8px', background: '#f0f1ee',
+                padding: '2px 8px', minHeight: 24, boxSizing: 'border-box', background: '#f0f1ee',
               }}
             >Open in AOP-Wiki ↗</a>
           )}
@@ -116,6 +116,7 @@ export default function SideNav({
                 onSection(sec.key)
               }}
               disabled={!sectionsEnabled}
+              aria-current={sectionsEnabled && activeSection === sec.key ? 'true' : undefined}
               style={{
                 ...itemStyle(sectionsEnabled && activeSection === sec.key),
                 cursor: sectionsEnabled ? 'pointer' : 'default',
@@ -142,7 +143,7 @@ export default function SideNav({
                 ) : (
                   <button key={entry.key} onClick={() => onToc(entry.key)} style={{
                     width: '100%', textAlign: 'left', fontSize: 12, lineHeight: 1.4,
-                    padding: `4px 6px 4px ${entry.indent ? 16 : 6}px`, borderRadius: 5,
+                    padding: `4px 6px 4px ${entry.indent ? 16 : 6}px`, minHeight: 24, borderRadius: 5,
                     background: 'transparent', border: 'none', cursor: 'pointer', color: '#4b5157',
                     boxSizing: 'border-box', minWidth: 0, overflowWrap: 'anywhere',
                   }}>{entry.label}</button>

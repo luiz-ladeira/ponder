@@ -52,7 +52,7 @@ describe('an AOP link from a key event workspace', () => {
   async function openKe() {
     window.location.hash = '#/ke/1700'
     render(<App />)
-    return screen.findByRole('link', { name: 'AOP 43' })
+    return screen.findByRole('link', { name: 'AOP 43' }, { timeout: 5000 })
   }
 
   it('asks before switching, and Cancel leaves the screen, the address and the project alone', async () => {

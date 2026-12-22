@@ -63,6 +63,32 @@ export function registerAopSwitch(fn: (ask: AopSwitchAsk) => void): () => void {
   return () => { if (askSwitch === fn) askSwitch = null }
 }
 
+/** "KER 5, KER 6", each a link to the latest assessment of that relationship where the list holds one. */
+export function KerRefs({ kers }: { kers: string[] }) {
+  const [rows, setRows] = useState<{ id: string; ker_id: string; version: number }[]>([])
+  useEffect(() => {
+    if (!kers.length) return
+    let live = true
+    Promise.resolve(axios.get('/api/evaluations'))
+      .then((r) => { if (live) setRows(Array.isArray(r?.data) ? r.data : []) })
+      .catch(() => { /* no list: the KERs stay plain text */ })
+    return () => { live = false }
+  }, [kers.length])
+  return (
+    <>
+      {kers.map((k, i) => {
+        const rec = rows.filter((r) => String(r.ker_id) === String(k)).sort((a, b) => b.version - a.version)[0]
+        return (
+          <span key={k}>
+            {i > 0 && ', '}
+            {rec ? <a href={hashFor('ker', [rec.id])} title="Open the KER workspace">KER {k}</a> : `KER ${k}`}
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
 /** "AOP 42, AOP 43", each a link to its AOP workspace where one can be opened. */
 export function AopRefs({ aops }: { aops: string[] }) {
   const rows = useAopRows(aops.length > 0)

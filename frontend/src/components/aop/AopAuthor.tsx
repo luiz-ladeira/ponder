@@ -211,7 +211,7 @@ export default function AopAuthor({ onOpen, onCancel, canAssess }: {
           borderRadius: 6, padding: '9px 12px', marginBottom: 16, lineHeight: 1.6,
         }}>
           <strong>{ineligible.length} of {kerLinks.length} relationship
-          {kerLinks.length === 1 ? '' : 's'} cannot round-trip to AOP-Wiki.</strong>{' '}
+          {kerLinks.length === 1 ? '' : 's'} cannot be compared with AOP-Wiki.</strong>{' '}
           {WIKI_INELIGIBLE_NOTICE}
         </div>
       )}

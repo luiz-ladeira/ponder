@@ -1,15 +1,17 @@
 /**
  * The signed-in user's own corner: which project they are in, what they may
- * do in it, their key, their password, and the way out.
+ * do in it, and the way out.
  *
  * The rights line is shown rather than implied. A curator who finds the
  * re-assess button missing should be able to see why in one glance instead of
  * concluding the app is broken.
+ *
+ * The API key and the password are not edited here: they have one home each,
+ * the Settings and Account tabs of the console, and the buttons below go there.
  */
 import SignOutButton from './SignOutButton'
-import axios from 'axios'
 import { useId, useState } from 'react'
-import { apiError, type SessionState } from '../session'
+import type { SessionState } from '../session'
 import { navigate } from '../useHashRoute'
 import { useDialog } from './useDialog'
 
@@ -28,18 +30,13 @@ const field: React.CSSProperties = {
   border: '1px solid #c9ccc6', boxSizing: 'border-box',
 }
 
-export default function AccountMenu({ session, onAdmin }: {
+export default function AccountMenu({ session }: {
   session: SessionState
-  onAdmin: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const [panel, setPanel] = useState<'none' | 'key' | 'password'>('none')
-  const [apiKey, setApiKey] = useState('')
-  const [remember, setRemember] = useState(false)
-  const [current, setCurrent] = useState('')
-  const [next, setNext] = useState('')
-  const [msg, setMsg] = useState('')
-  const [busy, setBusy] = useState(false)
+  // The project picked in the list. Choosing is not opening: the arrow keys walk
+  // the list, and only the Open button leaves the page.
+  const [picked, setPicked] = useState('')
   const projectId = useId()
   // UX-08: the menu is a small modal popover. Escape closes it, focus moves in
   // and is trapped, and focus returns to the trigger. Closing it also unmounts
@@ -60,30 +57,14 @@ export default function AccountMenu({ session, onAdmin }: {
   }
   if (!user) return null
 
-  async function saveKey() {
-    setBusy(true); setMsg('')
-    try {
-      const r = await axios.post('/api/auth/api-key', { api_key: apiKey, remember })
-      setMsg(apiKey
-        ? (r.data?.stored ? 'Key saved for future sessions.' : 'Key set for this session.')
-        : 'Key cleared.')
-      setApiKey('')
-      await session.refresh()
-    } catch (e) { setMsg(apiError(e)) } finally { setBusy(false) }
-  }
-
-  async function savePassword() {
-    setBusy(true); setMsg('')
-    try {
-      await axios.post('/api/auth/password', { current_password: current, new_password: next })
-      setMsg('Password changed.'); setCurrent(''); setNext('')
-    } catch (e) { setMsg(apiError(e)) } finally { setBusy(false) }
-  }
+  const goTo = (tab: 'settings' | 'account') => { setOpen(false); navigate('console', [tab]) }
+  const selected = picked || activeProject?.id || ''
 
   return (
     <div style={{ position: 'relative' }}>
-      <button onClick={() => setOpen(!open)} style={btn}
+      <button onClick={() => { setPicked(''); setOpen(!open) }} style={btn}
               aria-haspopup="dialog" aria-expanded={open}
+              aria-label={`Account: ${user.name}${user.role === 'admin' ? ' · admin' : ''}`}
               title={rights ? RIGHTS_LABEL[rights] : 'No project selected'}>
         {user.name}{user.role === 'admin' ? ' · admin' : ''} ▾
       </button>
@@ -120,12 +101,20 @@ export default function AccountMenu({ session, onAdmin }: {
               </div>
             ) : (
               <>
-                <select id={projectId} value={activeProject?.id || ''} style={{ ...field, marginTop: 5 }}
-                        onChange={(e) => { session.setProject(e.target.value); navigate('project', [e.target.value]) }}>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
+                <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
+                  <select id={projectId} value={selected} style={field}
+                          onChange={(e) => setPicked(e.target.value)}>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  <button style={{ ...smallBtn, flexShrink: 0 }} disabled={!selected}
+                          onClick={() => {
+                            setOpen(false)
+                            session.setProject(selected)
+                            navigate('project', [selected])
+                          }}>Open</button>
+                </div>
                 <div style={{ fontSize: 11.5, color: '#4b5157', marginTop: 5, lineHeight: 1.5 }}>
                   {rights ? RIGHTS_LABEL[rights] : ''}
                 </div>
@@ -135,51 +124,13 @@ export default function AccountMenu({ session, onAdmin }: {
             <div style={{ borderTop: '1px solid #f6f7f4', margin: '11px 0 9px' }} />
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button style={smallBtn} onClick={() => { setPanel(panel === 'key' ? 'none' : 'key'); setMsg('') }}>
+              <button style={smallBtn} onClick={() => goTo('settings')}>
                 {user.has_saved_api_key ? 'Change API key' : 'Set API key'}
               </button>
-              <button style={smallBtn} onClick={() => { setPanel(panel === 'password' ? 'none' : 'password'); setMsg('') }}>
+              <button style={smallBtn} onClick={() => goTo('account')}>
                 Change password
               </button>
-              {user.role === 'admin' && (
-                <button style={smallBtn} onClick={() => { setOpen(false); onAdmin() }}>
-                  Projects
-                </button>
-              )}
             </div>
-
-            {panel === 'key' && (
-              <div style={{ marginTop: 10 }}>
-                <input style={field} type="password" placeholder="sk-ant-… (empty to clear)" aria-label="API key (empty to clear)"
-                       value={apiKey} autoComplete="off"
-                       onChange={(e) => setApiKey(e.target.value)} />
-                <label style={{ display: 'flex', gap: 6, alignItems: 'flex-start',
-                                fontSize: 11.5, color: '#4b5157', marginTop: 7, lineHeight: 1.5 }}>
-                  <input type="checkbox" checked={remember} style={{ marginTop: 2 }}
-                         onChange={(e) => setRemember(e.target.checked)} />
-                  <span>Keep it for next time. Unticked, it lasts this session only.</span>
-                </label>
-                <button style={{ ...smallBtn, marginTop: 8 }} disabled={busy} onClick={saveKey}>
-                  {busy ? 'Saving…' : 'Save key'}
-                </button>
-              </div>
-            )}
-
-            {panel === 'password' && (
-              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 7 }}>
-                <input style={field} type="password" placeholder="Current password" aria-label="Current password" autoComplete="current-password"
-                       value={current} onChange={(e) => setCurrent(e.target.value)} />
-                <input style={field} type="password" placeholder="New password (10+ characters)" aria-label="New password (10 or more characters)" autoComplete="new-password"
-                       value={next} onChange={(e) => setNext(e.target.value)} />
-                <button style={smallBtn} disabled={busy} onClick={savePassword}>
-                  {busy ? 'Saving…' : 'Change password'}
-                </button>
-              </div>
-            )}
-
-            {msg && (
-              <div role="status" style={{ fontSize: 12, color: '#3f464c', marginTop: 9 }}>{msg}</div>
-            )}
 
             <div style={{ borderTop: '1px solid #f6f7f4', margin: '11px 0 9px' }} />
             <SignOutButton signOut={session.signOut}

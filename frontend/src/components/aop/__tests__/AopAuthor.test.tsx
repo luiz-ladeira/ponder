@@ -264,7 +264,7 @@ describe('drawing a relationship', () => {
     expect(put.mock.calls[0][1].ker_links[0].adjacency).toBe('non-adjacent')
   })
 
-  it('says a relationship with an endpoint authored here cannot round-trip', async () => {
+  it('says a relationship with an endpoint authored here cannot be compared with AOP-Wiki', async () => {
     const user = userEvent.setup()
     renderAuthor()
     await createAop(user)
@@ -277,12 +277,12 @@ describe('drawing a relationship', () => {
     await user.click(screen.getAllByRole('radio')[0])
 
     const notice = await screen.findByTestId('pending-ker-ineligible')
-    expect(notice.textContent).toMatch(/cannot be round-tripped to AOP-Wiki XML/)
+    expect(notice.textContent).toMatch(/cannot be matched to an AOP-Wiki entry/)
     expect(notice.textContent).toMatch(/excluded from the benchmark/)
 
     await user.click(screen.getByText('Add relationship'))
     const saved = await screen.findByTestId('wiki-ineligible-notice')
-    expect(saved.textContent).toMatch(/1 of 1 relationship cannot round-trip/)
+    expect(saved.textContent).toMatch(/1 of 1 relationship cannot be compared with AOP-Wiki/)
   })
   it('asks before removing a key event, and saves only once it is confirmed', async () => {
     const user = userEvent.setup()

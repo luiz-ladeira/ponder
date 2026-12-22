@@ -11,9 +11,9 @@ import { useEffect, useState } from 'react'
  * relationships above the single relationship the rest of the app assesses.
  * 'run' is the progress page of one assessment run: #/run/<job id>.
  */
-export type Route = 'landing' | 'ker' | 'explorer' | 'aop' | 'console' | 'project' | 'ke' | 'run'
+export type Route = 'landing' | 'ker' | 'explorer' | 'aop' | 'console' | 'project' | 'ke' | 'run' | 'privacy'
 
-const ROUTES: Route[] = ['landing', 'ker', 'explorer', 'aop', 'console', 'project', 'ke', 'run']
+const ROUTES: Route[] = ['landing', 'ker', 'explorer', 'aop', 'console', 'project', 'ke', 'run', 'privacy']
 
 /**
  * NU-03 — a route is a known first segment plus the segments after it.

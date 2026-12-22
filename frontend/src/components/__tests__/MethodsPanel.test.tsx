@@ -247,7 +247,7 @@ describe('inside the console', () => {
     serve()
     const user = userEvent.setup()
     render(<Console session={session} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
-    await user.click(screen.getByRole('button', { name: 'Methods' }))
+    await user.click(screen.getByRole('link', { name: 'Methods' }))
     expect(await screen.findByTestId('method-row')).toBeTruthy()
   })
 
@@ -256,7 +256,7 @@ describe('inside the console', () => {
     window.location.hash = '#/console/methods/PM00001A'
     render(<Console session={session} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
     expect(await screen.findByRole('heading', { name: 'hCLAT assay' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Methods' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: 'Methods' }).getAttribute('aria-current')).toBe('page')
   })
 })
 

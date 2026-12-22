@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    // PrivacyPage imports docs/legal/PRIVACY_NOTICE.md, one level above the frontend.
+    fs: { allow: ['..'] },
     proxy: {
       '/api': { target: process.env.VITE_API_TARGET ?? 'http://127.0.0.1:8010', rewrite: (p) => p.replace(/^\/api/, '') },
     },

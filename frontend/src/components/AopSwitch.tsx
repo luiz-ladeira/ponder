@@ -28,7 +28,7 @@ export default function AopSwitch({ session }: { session: SessionState }) {
     }).catch(() => { /* the workspace reports a record it cannot read */ })
     // Leaving the address (Back, a link) drops an ask it raised: Cancel must not move a screen it no longer owns.
     return () => { live = false; setAsk((a) => (a?.fromAddress ? null : a)) }
-  }, [id])
+  }, [id, session.user?.id, session.activeProject?.id])   // asked again after sign-in or a project change
 
   useEffect(() => {
     const d = dialog.current

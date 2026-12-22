@@ -489,7 +489,7 @@ export function RelationshipSection({ keyEvents, kerLinks, onAdd, onRemove }: {
               <OriginMark origin={l.origin} />
               {!kerIsWikiEligible(l, keyEvents) && (
                 <span style={{ fontSize: 10.5, color: '#7d6212' }}>
-                  no AOP-Wiki round-trip, excluded from the benchmark
+                  not in AOP-Wiki, excluded from the benchmark
                 </span>
               )}
             </div>

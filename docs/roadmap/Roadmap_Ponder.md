@@ -22,6 +22,21 @@ Future work:
 - KEK custody with two people.
 - Recurring quarterly restore rehearsal.
 
+## Privacy notice and deployment requirements (future)
+
+Raised 2026-12-22. Not started; both wait for the owner.
+
+- Review [PRIVACY_NOTICE.md](../legal/PRIVACY_NOTICE.md) and settle every **[COUNSEL]** marker. Then link it
+  again from the footer. The page already exists at `#/privacy` and nothing links to it: the link is the
+  last step (`Footer.tsx`, after the Contact link; restore the first test in `PrivacyPage.test.tsx`
+  so it expects the link).
+- Document TLS and disk encryption as deployment requirements, with a Caddy example: HTTPS at a reverse
+  proxy in front of the loopback port, `PONDER_ENV=production` (which turns on HSTS and refuses a start
+  without `PONDER_ALLOWED_ORIGINS` and the KEK), an encrypted disk or volume for `data/` and `backups/`,
+  and the proxy's own log and retention. Today the repository carries no proxy or TLS configuration and no
+  disk-encryption note, and `compose.yaml` cites a `scripts/deploy.sh` that does not exist: write it or fix
+  the references. Related audit items: LS-06 and O-03 in `docs/audit/2026-12-02/DEPLOYMENT_SECURITY.md`.
+
 ## Console pages rework
 
 Started 2026-12-18. The project pages load inside the console and are redesigned, cancelling an

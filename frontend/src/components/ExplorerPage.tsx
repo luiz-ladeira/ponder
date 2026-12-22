@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Footer from './Footer'
+import SkipLink from './SkipLink'
 import { CONTACT_EMAIL } from '../appInfo'
 import { EXPLORER_CSS, EXPLORER_DATA_URL, mountExplorer } from '../explorer/engine'
 
@@ -54,15 +55,18 @@ export default function ExplorerPage() {
     <div className="px-wrap">
       <style>{CSS}</style>
       <style>{EXPLORER_CSS}</style>
+      <SkipLink />
 
-      {state === 'loading' && <div className="px-state">Loading the 2026-10-01 release…</div>}
-      {state === 'error' && (
-        <div className="px-state">
-          The explorer data could not be loaded ({detail}).<br />
-          Expected <code>{EXPLORER_DATA_URL}</code> to be served from the public folder.
-        </div>
-      )}
-      <div className="pex" ref={host} style={{ display: state === 'ready' ? 'flex' : 'none' }} />
+      <main id="main" tabIndex={-1} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, outline: 'none' }}>
+        {state === 'loading' && <div className="px-state" role="status">Loading the 2026-10-01 release…</div>}
+        {state === 'error' && (
+          <div className="px-state" role="alert">
+            The explorer data could not be loaded ({detail}).<br />
+            Expected <code>{EXPLORER_DATA_URL}</code> to be served from the public folder.
+          </div>
+        )}
+        <div className="pex" ref={host} style={{ display: state === 'ready' ? 'flex' : 'none' }} />
+      </main>
 
       <Footer position="static" />
     </div>

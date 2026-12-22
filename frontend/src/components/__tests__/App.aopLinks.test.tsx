@@ -118,7 +118,7 @@ describe('AOP workspace to KE workspace and back', () => {
     window.location.hash = '#/aop/aop-1/ker/7'
     render(<App />)
     fireEvent.click(await screen.findByTitle(/KE workspace for Event one/))
-    fireEvent.click(await screen.findByRole('button', { name: 'AOP workspace' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'AOP workspace' }))
     expect(await screen.findByText('ker-workspace-e7')).toBeTruthy()
     expect(window.location.hash).toBe('#/aop/aop-1/ker/7')
   })
@@ -129,7 +129,7 @@ describe('AOP workspace to KE workspace and back', () => {
     await waitFor(() => expect(sessionStorage.getItem('ponder.from')).toBe('#/console/ke'))
     window.location.hash = '#/ke/1'
     await screen.findByText('ke-workspace-1')   // the console, with its own KEs tab, has gone
-    fireEvent.click(await screen.findByRole('button', { name: 'KEs' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'KEs' }))
     await waitFor(() => expect(window.location.hash).toBe('#/console/ke'))
   })
 

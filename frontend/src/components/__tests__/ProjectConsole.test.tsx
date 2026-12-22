@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('axios', () => {
@@ -266,3 +266,25 @@ describe('a key event row', () => {
     expect(cb.onOpenEvaluation).not.toHaveBeenCalled()
   })
 })
+
+describe('a late reply for another project', () => {
+  it('is dropped when the project id has changed', async () => {
+    let answerP1: (v: unknown) => void = () => undefined
+    get.mockImplementation((url: string) => {
+      if (url.includes('/p1/summary')) return new Promise((res) => { answerP1 = res })
+      if (url.includes('/p2/summary')) {
+        return Promise.resolve({ data: summary({ project: { ...summary().project, id: 'p2', name: 'Kidney study' } }) })
+      }
+      return Promise.resolve({ data: { notes: [], terms: [] } })
+    })
+    const cb = { onBack: vi.fn(), onSettings: vi.fn(), onNewKer: vi.fn(), onAssembleAop: vi.fn(),
+      onOpenAop: vi.fn(), onOpenEvaluation: vi.fn() }
+    const { rerender } = render(<ProjectConsole projectId="p1" session={session()} {...cb} />)
+    rerender(<ProjectConsole projectId="p2" session={session()} {...cb} />)
+    await screen.findByRole('heading', { name: 'Kidney study' })
+    await act(async () => { answerP1({ data: summary() }) })
+    expect(screen.queryByRole('heading', { name: 'Liver study' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Kidney study' })).toBeTruthy()
+  })
+})
+
