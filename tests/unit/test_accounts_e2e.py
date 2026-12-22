@@ -1091,29 +1091,41 @@ def test_a_new_user_does_not_inherit_the_installation_or_another_users_key(clien
     assert client.get("/settings/status", headers=first).json()["key_ready"] is True
     seen = client.get("/settings/status", headers=second).json()
     assert seen["key_ready"] is False and seen["caller_key_set"] is False
-    # The administrator runs on the installation key and is told so.
-    assert client.get("/settings/status", headers=admin).json()["key_ready"] is True
+    # Nobody, the administrator included, runs on an installation key.
+    assert client.get("/settings/status", headers=admin).json()["key_ready"] is False
 
     assert "sk-" not in client.get("/settings/status", headers=second).text
 
 
-def test_a_run_is_refused_without_the_callers_own_key_unless_they_may_use_the_installation_key(monkeypatch):
+def test_a_run_is_refused_without_the_callers_own_key(monkeypatch):
     from fastapi import HTTPException
 
     from backend.api import caller_key as ck
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-installation")
-    assert ck.llm_key() == "sk-installation"           # single-user mode, unchanged
-    tok = ck.CURRENT_USE_INSTALLATION_KEY.set(False)
+    assert ck.llm_key() == ""
+    with pytest.raises(HTTPException) as exc:
+        ck.require_run_key()
+    assert exc.value.status_code == 409
+    k = ck.CURRENT_API_KEY.set("sk-own")
     try:
-        assert ck.llm_key() == ""
-        with pytest.raises(HTTPException) as exc:
-            ck.require_run_key()
-        assert exc.value.status_code == 409
-        k = ck.CURRENT_API_KEY.set("sk-own")
-        try:
-            assert ck.llm_key() == "sk-own"
-            ck.require_run_key()
-        finally:
-            ck.CURRENT_API_KEY.reset(k)
+        assert ck.llm_key() == "sk-own"
+        ck.require_run_key()
     finally:
-        ck.CURRENT_USE_INSTALLATION_KEY.reset(tok)
+        ck.CURRENT_API_KEY.reset(k)
+
+
+def test_with_sign_in_off_the_browsers_own_key_is_the_one_in_force(monkeypatch):
+    import importlib
+    import tempfile
+
+    monkeypatch.setenv("PONDER_AUTH", "off")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-installation")
+    with tempfile.TemporaryDirectory() as tmp:
+        monkeypatch.setenv("DB_PATH", os.path.join(tmp, "t.duckdb"))
+        monkeypatch.setenv("PONDER_DATA_DIR", tmp)
+        import backend.api.app as app_mod
+        importlib.reload(app_mod)
+        with TestClient(app_mod.app) as c:
+            assert c.get("/settings/status").json()["key_ready"] is False
+            r = c.get("/settings/status", headers={"X-Ponder-Api-Key": "sk-mine"})
+            assert r.json()["key_ready"] is True and "sk-mine" not in r.text

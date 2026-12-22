@@ -689,9 +689,8 @@ def _llm_api_key() -> str:
     """API key for the LLM provider (Anthropic Claude).
 
     The caller's own key when they supplied one — at sign-in for this session,
-    or saved to their account. The installation key is the fallback only for
-    the administrator and for single-user mode (see ``llm_key``): every other
-    user without a key gets none, so no one spends the administrator's quota.
+    or saved to their account. There is no installation key to fall back to
+    (see ``llm_key``): a user without a key cannot start a run.
     """
     from backend.api.caller_key import llm_key
     return llm_key()

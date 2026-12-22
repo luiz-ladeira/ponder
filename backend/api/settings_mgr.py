@@ -556,9 +556,8 @@ def settings_status() -> dict[str, Any]:
         # The caller's own key (this session's or saved) is in force, so
         # their runs do not need the installation key. Only the fact.
         "caller_key_set": bool(_caller_key()),
-        # A key is in force for THIS caller: their own, or the installation's
-        # where they may use it. The Platform notice reads this, not
-        # is_configured, which is about the installation alone.
+        # The caller has a key of their own. There is no installation key
+        # for runs, so the Platform notice reads this, not is_configured.
         "key_ready": bool(llm_key()),
         #: None when pysbd is missing; runs are refused in that state.
         "sentence_segmenter": _segmenter_version(),

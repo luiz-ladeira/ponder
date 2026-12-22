@@ -49,7 +49,12 @@ def world(monkeypatch):
             r = c.post("/auth/login", json={"email": "root@example.test",
                                             "password": "seededadminpassword"})
             assert r.status_code == 200, r.text
-            yield app_mod, c, {"Authorization": f"Bearer {r.json()['token']}"}
+            headers = {"Authorization": f"Bearer {r.json()['token']}"}
+            # No installation key exists: a run is charged to its caller's own.
+            k = c.post("/auth/api-key", headers=headers,
+                       json={"api_key": "sk-test-own", "remember": False})
+            assert k.status_code == 200, k.text
+            yield app_mod, c, headers
 
 
 class _Held:

@@ -23,7 +23,6 @@ from backend.api.caller_key import (
     CURRENT_MODEL,
     CURRENT_PRESET,
     CURRENT_SESSION_DIGEST,
-    CURRENT_USE_INSTALLATION_KEY,
     CURRENT_USER_ID,
     effective_api_key,
     effective_model,
@@ -797,9 +796,15 @@ def install_policy_middleware(app, store):
                 # disabled-auth paths do not diverge in what they record.
                 uid_token = CURRENT_USER_ID.set("local")
                 sid_token = CURRENT_SESSION_DIGEST.set("local")
+                # No accounts here, so no stored key: the browser sends the key
+                # it keeps for its own session, on every request. Nothing is
+                # written on the server.
+                key_token = CURRENT_API_KEY.set(
+                    (request.headers.get("x-ponder-api-key") or "").strip())
                 try:
                     return await call_next(request)
                 finally:
+                    CURRENT_API_KEY.reset(key_token)
                     CURRENT_USER_ID.reset(uid_token)
                     CURRENT_SESSION_DIGEST.reset(sid_token)
             path = request.url.path
@@ -839,7 +844,6 @@ def install_policy_middleware(app, store):
             # into the next request handled by the same worker.
             key_token = CURRENT_API_KEY.set(
                 effective_api_key(store, caller.user_id, caller.session_token))
-            install_token = CURRENT_USE_INSTALLATION_KEY.set(caller.is_admin)
             model_token = CURRENT_MODEL.set(
                 effective_model(store, caller.user_id))
             preset_token = CURRENT_PRESET.set(
@@ -854,7 +858,6 @@ def install_policy_middleware(app, store):
                                               capability, params, template)
             finally:
                 CURRENT_API_KEY.reset(key_token)
-                CURRENT_USE_INSTALLATION_KEY.reset(install_token)
                 CURRENT_MODEL.reset(model_token)
                 CURRENT_PRESET.reset(preset_token)
                 CURRENT_USER_ID.reset(user_token)
