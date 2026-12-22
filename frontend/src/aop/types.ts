@@ -45,7 +45,7 @@ export type TopicKind = 'STRUCTURAL' | 'PROSE' | 'SYNTHESIS' | 'RATED'
  *
  * It decides three things and so is never inferred from the presence of an
  * identifier: whether an AOP-Wiki page exists to link to, whether the
- * relationship can round-trip to AOP-Wiki XML, and whether it is in the
+ * relationship can be matched to an AOP-Wiki entry, and whether it is in the
  * benchmark.
  */
 export type EntityOrigin = 'aopwiki' | 'user'
@@ -353,7 +353,7 @@ export interface KeSearchCandidate {
 }
 
 /**
- * Whether a relationship can be exported as AOP-Wiki XML and counted in the
+ * Whether a relationship can be matched to an AOP-Wiki entry and counted in the
  * benchmark.
  *
  * The test is on the ENDPOINTS, not on who drew the relationship. An AOP-Wiki
@@ -377,5 +377,5 @@ export function kerIsWikiEligible(
 /** The sentence shown wherever an ineligible relationship appears. */
 export const WIKI_INELIGIBLE_NOTICE =
   'This relationship has a key event authored here, so it has no AOP-Wiki counterpart: it '
-  + 'cannot be round-tripped to AOP-Wiki XML and it is excluded from the benchmark. It is '
+  + 'cannot be matched to an AOP-Wiki entry and it is excluded from the benchmark. It is '
   + 'still assessed by the same engine, against the same rubrics.'

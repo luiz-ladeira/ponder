@@ -7,6 +7,15 @@
 ## Unreleased
 
 ### Changed
+- **Reviews no longer leak into research-only searches.** Europe PMC tags some reviews only as
+  `research-article` (measured at 2 to 3% of a research-only candidate list) and has an
+  `Evidence Synthesis` type the exclusion list did not know. A research-only search now also
+  excludes `Evidence Synthesis` and titles containing "review", "overview" or "meta-analysis", in the
+  query itself, so the result count still fills to the cap. The key event essentiality search
+  (AOP assessment) takes the same publication-type option: two checkboxes beside "Recompute AOP",
+  research articles by default; the subject extractor searches research articles only. A title with
+  "review" in it is dropped even when it is a research article; that exclusion is not counted in the
+  PRISMA flow.
 - **The three-file database layout is the default** (database separation, step 6). `PONDER_SPLIT_DB=0` is the
   one-release escape hatch to the single file; a legacy file is migrated once with `0`, then split on the next start.
   The data dictionary is generated per file, the privacy notice now matches the code (keys encrypted at rest,

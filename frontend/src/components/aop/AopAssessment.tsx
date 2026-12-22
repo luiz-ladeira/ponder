@@ -70,6 +70,9 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
 }) {
   const [recomputing, setRecomputing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Essentiality rests on perturbation experiments: research articles by default.
+  const [essReviews, setEssReviews] = useState(false)
+  const [essResearch, setEssResearch] = useState(true)
 
   const links = record.ker_links
   const nDone = links.filter((l) => l.status === 'done').length
@@ -79,7 +82,8 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
   const runRecompute = async () => {
     setRecomputing(true); setError(null)
     try {
-      const jobId = await assessAop(record.id)
+      const types = [...(essResearch ? ['Journal Article'] : []), ...(essReviews ? ['Review'] : [])]
+      const jobId = await assessAop(record.id, types.length > 0 ? types : null)
       if (jobId) onJobStarted(jobId)
       else setError('The re-derivation was accepted but no job id came back.')
     } catch (e) {
@@ -104,7 +108,19 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
               new Date(record.last_recomputed_at).toLocaleString()}`}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexShrink: 0, position: 'relative' }}>
+        <div style={{ display: 'flex', gap: 8, flexShrink: 0, position: 'relative', alignItems: 'center' }}>
+          <fieldset
+            title="Publication types searched for key event essentiality evidence (Europe PMC PUB_TYPE). With neither ticked, all types are searched."
+            style={{ border: 'none', margin: 0, padding: 0, fontSize: 12, color: '#4b5157', display: 'flex', gap: 10 }}
+          >
+            <legend style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+              Essentiality publication types
+            </legend>
+            <label><input type="checkbox" checked={essResearch}
+              onChange={(e) => setEssResearch(e.target.checked)} /> Research articles</label>
+            <label><input type="checkbox" checked={essReviews}
+              onChange={(e) => setEssReviews(e.target.checked)} /> Reviews</label>
+          </fieldset>
           <button
             onClick={() => void recompute()}
             disabled={recomputing || !canAssess}

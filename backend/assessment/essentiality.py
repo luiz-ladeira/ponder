@@ -287,6 +287,7 @@ def _uncertainties_floor(rows: list[KeEssentialityEvidence]) -> str:
     """
     no_data = [r.ke_title or r.ke_id for r in rows if r.has_no_data]
     discordant = [r.ke_title or r.ke_id for r in rows if r.discordant]
+    n_with = len(rows) - len(no_data)
     parts: list[str] = []
     if discordant:
         parts.append(
@@ -296,20 +297,17 @@ def _uncertainties_floor(rows: list[KeEssentialityEvidence]) -> str:
             "the adequacy of the experimental design and on the sensitivity of the "
             "methods used to detect the downstream change, which this assessment has "
             "not independently appraised.")
-    else:
+    elif n_with:
         parts.append(
-            "No retrieved study reported that blocking or modulating a key event "
-            "failed to affect the downstream events. Absence of such a report is not "
-            "evidence that none exists: studies finding no effect are less likely to "
-            "be published and less likely to be open access.")
+            "None found: no retrieved study reported that blocking or modulating a "
+            f"key event failed to affect the downstream events ({n_with} of "
+            f"{len(rows)} key events have a manipulation study).")
     if no_data:
         parts.append(
-            "No essentiality evidence was retrieved for: "
-            f"{', '.join(no_data)}. These key events are unassessed for essentiality, "
-            "which is different from being assessed and found non-essential.")
-    else:
-        parts.append("Every key event in this AOP has at least one manipulation study "
-                     "behind it.")
+            f"No essentiality evidence was retrieved for {len(no_data)} of "
+            f"{len(rows)} key events: {', '.join(no_data)}. These key events are "
+            "unassessed for essentiality, which is different from being assessed "
+            "and found non-essential.")
     return " ".join(parts)
 
 
@@ -331,9 +329,12 @@ class LiveEssentialityCollector:
 
     def __init__(self, *, store=None, client=None, model: str | None = None,
                  max_articles: int = 12, max_full_text: int = 6,
+                 article_types: list[str] | None = None,
                  progress_cb: Callable[[str], None] | None = None,
                  cancel_check: Callable[[], bool] | None = None,
                  cache=None) -> None:
+        #: The same Europe PMC publication-type options as the KER search; None = all types.
+        self.article_types = article_types
         self.cancel_check = cancel_check
         self.cache = cache      # the session's full-text workspace, or None
         self.store = store
@@ -374,7 +375,8 @@ class LiveEssentialityCollector:
                       f"{ke.title!r}…")
             try:
                 articles, _terms, _hits = search_articles(
-                    query, store=self.store, max_results=self.max_articles)
+                    query, store=self.store, max_results=self.max_articles,
+                    article_types=self.article_types)
             except Exception as exc:   # noqa: BLE001 — one KE must not end the pass
                 log.warning("essentiality search failed for KE %s: %s", ke.id, exc)
                 rows.append(KeEssentialityEvidence(

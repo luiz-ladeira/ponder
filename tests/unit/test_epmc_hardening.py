@@ -178,10 +178,21 @@ def test_research_only_uses_research_article_and_excludes_reviews(monkeypatch):
     assert "NOT SRC:PPR" in q                       # preprints excluded
 
 
+def test_research_only_also_drops_untagged_reviews_by_title(monkeypatch):
+    """Europe PMC tags some reviews only as research-article (about 2-3% of a
+    research-only list); the title terms and 'Evidence Synthesis' catch them in
+    the query itself, so the result count is still filled to the cap."""
+    q = _capture_query(monkeypatch, ["Journal Article"])
+    assert 'PUB_TYPE:"Evidence Synthesis"' in q
+    assert 'NOT (TITLE:"review" OR TITLE:"overview" OR TITLE:"meta-analysis")' in q
+    assert "perspective" not in q          # measured: removes research articles too
+
+
 def test_review_option_includes_reviews_and_no_exclusion(monkeypatch):
     q = _capture_query(monkeypatch, ["Review"])
     assert 'PUB_TYPE:"Review"' in q
     assert "NOT (PUB_TYPE:" not in q                # reviews NOT excluded when requested
+    assert "TITLE:" not in q
 
 
 def test_preprint_option_drops_not_src_ppr(monkeypatch):
@@ -275,6 +286,7 @@ def test_is_review_source_by_pubtypes():
     assert is_review_source(["Review"]) is True
     assert is_review_source(["Systematic Review"]) is True
     assert is_review_source(["Meta-Analysis"]) is True
+    assert is_review_source(["research-article", "Evidence Synthesis", "Journal Article"]) is True
     # genuine research / trial sources are NOT reviews
     assert is_review_source(["Randomized Controlled Trial"]) is False
     assert is_review_source(["Journal Article"]) is False      # generic → None → not review

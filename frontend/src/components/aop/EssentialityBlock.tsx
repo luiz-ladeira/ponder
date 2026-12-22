@@ -48,8 +48,7 @@ export default function EssentialityBlock({ essentiality, statementHref }: {
       <Narrative
         label="Uncertainties"
         text={essentiality.uncertainties}
-        missing="No uncertainties narrative was produced. Section 4B requires one; treat its absence
-                 as an incomplete assessment rather than as an absence of uncertainty."
+        missing="No uncertainties were reported."
       />
 
       <h4 style={{ fontSize: 13, margin: '16px 0 4px' }}>

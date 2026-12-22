@@ -135,7 +135,13 @@ _DATE_WINDOW_YEARS = 15  # cover established biology; most key mechanistic paper
 # Europe PMC PUB_TYPE values that denote a review (not primary/experimental research).
 # Used to EXCLUDE reviews when the user asks only for research articles — a review is
 # also tagged PUB_TYPE:"Journal Article", so inclusion alone cannot separate them.
-_REVIEW_PUB_TYPES = ("Review", "review-article", "Systematic Review", "Meta-Analysis")
+_REVIEW_PUB_TYPES = ("Review", "review-article", "Systematic Review", "Meta-Analysis",
+                     "Evidence Synthesis")
+# Europe PMC tags some reviews only as "research-article" (measured: about 2-3% of a
+# research-only candidate list), so the type tag alone cannot drop them. A title that
+# says "review", "overview" or "meta-analysis" is a review in practice; "perspective"
+# and abstract phrases were tried and removed research articles too.
+_REVIEW_TITLE_TERMS = ("review", "overview", "meta-analysis")
 
 # Europe PMC / MEDLINE publication types -> the fields they actually decide
 # (statement engine P4). Metadata is trusted for the record type of a paper and for
@@ -161,7 +167,8 @@ _PUBTYPE_FIELDS: list[tuple[frozenset[str], dict[str, str]]] = [
      {"record_type": "PRI", "system": "HUM", "design": "CAS"}),
     (frozenset({"observational study", "observational study, veterinary"}),
      {"record_type": "PRI"}),
-    (frozenset({"review", "review-article", "scoping review"}), {"record_type": "NAR"}),
+    (frozenset({"review", "review-article", "scoping review", "evidence synthesis"}),
+     {"record_type": "NAR"}),
     (frozenset({"editorial", "letter", "comment", "news", "published erratum",
                 "retraction of publication"}), {"record_type": "OTH"}),
 ]
@@ -512,7 +519,8 @@ class EpmcClient:
                 )
                 if research_only:
                     excl = " OR ".join(f'PUB_TYPE:"{t}"' for t in _REVIEW_PUB_TYPES)
-                    full_query = f"{full_query} NOT ({excl})"
+                    in_title = " OR ".join(f'TITLE:"{t}"' for t in _REVIEW_TITLE_TERMS)
+                    full_query = f"{full_query} NOT ({excl}) NOT ({in_title})"
             oa_filter_used = oa
         else:
             full_query = f"({query}) AND {_OA_FILTER}{date_filter}"

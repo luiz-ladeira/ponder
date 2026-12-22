@@ -184,8 +184,12 @@ export async function evaluateKer(aopEvalId: string, kerId: string): Promise<str
 }
 
 /** `POST /aop/{id}/assess` — (re)derive the AOP-level assessment. */
-export async function assessAop(aopEvalId: string): Promise<string> {
-  const r = await axios.post(`/api/aop/${encodeURIComponent(aopEvalId)}/assess`, {})
+export async function assessAop(
+  aopEvalId: string, articleTypes?: string[] | null,
+): Promise<string> {
+  // Omitted: the server default (research articles). null: all publication types.
+  const body = articleTypes === undefined ? {} : { article_types: articleTypes }
+  const r = await axios.post(`/api/aop/${encodeURIComponent(aopEvalId)}/assess`, body)
   return String(r.data?.job_id ?? '')
 }
 

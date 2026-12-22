@@ -110,8 +110,10 @@ class SubjectExtractor:
             self.queries[subject.id] = query
             self._log(f"  {self.topic_key}: searching for {subject.title!r}…")
             try:
+                # Primary research only, as in the main search (see essentiality.py).
                 articles, _terms, _hits = search_articles(
-                    query, store=self.store, max_results=self.max_articles)
+                    query, store=self.store, max_results=self.max_articles,
+                    article_types=["Journal Article"])
             except Exception as exc:  # noqa: BLE001 — one subject must not end the pass
                 log.warning("%s search failed for %s: %s",
                             self.topic_key, subject.id, exc)
