@@ -194,8 +194,8 @@ export default function LandingPage({ onSignedIn }: { onSignedIn: () => void }) 
               <div className="pl-lede">
                 <p>
                   Ponder is a platform to help you assess an Adverse Outcome Pathway, one
-                  relationship at a time. Our team of AI agents screens the primary literature
-                  in full and drafts the assessment a <strong>key event relationship</strong>{' '}
+                  relationship at a time. AI agents screen the primary literature
+                  and draft the assessment a <strong>key event relationship</strong>{' '}
                   needs — biological plausibility, empirical support, quantitative
                   understanding — with every claim traceable to the paper it came from.
                 </p>
