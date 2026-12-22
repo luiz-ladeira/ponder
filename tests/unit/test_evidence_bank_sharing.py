@@ -672,6 +672,9 @@ IDENTITY_JOIN_ALLOWED: dict[str, str] = {
     "api/app.py":
         "_vote_summary builds the vote list, and only for a member of the "
         "originating project (OD-P2-07 d)",
+    "platform_report.py":
+        "the dashboard counts validations and leaves out deleted users; it reads "
+        "no name and returns only totals",
 }
 
 

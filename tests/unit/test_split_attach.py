@@ -597,7 +597,8 @@ def test_the_base_ddl_splits_without_loss():
 
 #: The explicit transactions that exist today and the one file each writes.
 #: A new ``.begin(`` must be added here with its file, after checking it.
-_TRANSACTIONS = {"backend/api/admin.py": (3, cmap.USERS)}
+_TRANSACTIONS = {"backend/api/admin.py": (3, cmap.USERS),
+                 "backend/run_usage.py": (1, cmap.ASSESSMENTS)}      # run_llm_usage rows
 
 _WRITE = re.compile(
     r"(?:INSERT(?: OR \w+)? INTO|UPDATE|DELETE FROM)\s+([a-z_][a-z0-9_]*)")

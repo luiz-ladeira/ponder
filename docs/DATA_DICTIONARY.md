@@ -307,6 +307,13 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `visibility_confirmed_by` | VARCHAR | Who widened the level, since widening is never implicit. |
 | `visibility_confirmed_at` | TIMESTAMP WITH TIME ZONE | When the level was widened. |
 
+### `export_event`
+
+| column | type | description |
+|---|---|---|
+| `occurred_at` | TIMESTAMP WITH TIME ZONE | when the response was sent |
+| `route` | VARCHAR | the route template, never the path with ids |
+
 ### `item_notes`
 
 | column | type | description |
