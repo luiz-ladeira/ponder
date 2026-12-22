@@ -1,5 +1,4 @@
-# Sources register (NF-02), seeded from §7 of
-# docs/audit/2026-12-09/PONDER_REVISED_PLAN_2026-12-09.md.
+# Sources register (NF-02).
 #
 # One entry per source Ponder reads, cites, vendors or depends on for a rule it
 # applies. Every entry states a version, a licence, an access date, and a

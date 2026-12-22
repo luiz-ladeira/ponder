@@ -1,5 +1,5 @@
 """
-Methods catalogue, pass B (docs/roadmap/PLAN_methods_missing_information.md, steps 7 to 10).
+Methods catalogue, pass B, steps 7 to 10.
 
 * migration 51 and its field lists; the Methods2AOP Endpoint Relationship; the OBI or BAO term;
 * the ``sop`` reference row and what is validated in it;

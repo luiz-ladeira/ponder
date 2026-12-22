@@ -3,8 +3,7 @@
 **Status:** design / research track (forward-looking).
 **Scope:** the LLM/agentic pipeline that turns a KER structure + Open-Access
 literature into a grounded, qualitatively-rated AOP-Wiki KER-page evaluation.
-**Companion docs:** `ROADMAP.md` (product backlog), `docs/PHASES.md` (build
-history & design decisions), `ARCHITECTURE.md` (system diagrams).
+**Companion docs:** `docs/roadmap/Roadmap_Ponder.md` (product backlog), `ARCHITECTURE.md` (system diagrams).
 
 This document is written to be **paused and resumed**. Each phase is
 self-contained: goal → why (with literature) → checklist → codebase touchpoints

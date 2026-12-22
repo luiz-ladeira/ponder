@@ -1,6 +1,6 @@
 # Backup and restore runbook
 
-Rehearsed on 2026-12-22 (audit `O-01`), see the log at the end. Plan: [roadmap/PLAN_backup.md](roadmap/PLAN_backup.md).
+Rehearsed on 2026-12-22 (audit `O-01`), see the log at the end.
 
 ## What a backup holds
 

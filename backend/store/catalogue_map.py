@@ -1,7 +1,6 @@
 """Which database file every table lives in (database separation, rollout step 2).
 
-Ponder keeps one DuckDB file today. The separation plan
-(docs/roadmap/PLAN_database_separation.md) splits it by owner and lifecycle
+Ponder keeps one DuckDB file today. The database separation splits it by owner and lifecycle
 into three files that one process opens as ONE connection with two ATTACHed
 catalogues:
 

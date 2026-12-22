@@ -9,7 +9,7 @@ open-access literature.
 > nothing it produces has authoritative status. AI-generated drafts need expert review, and
 > exports are proposals for human submission. Full documentation will be written before the
 > first release. Until then, the plan of work is
-> [`docs/audit/2026-12-09/PONDER_REVISED_PLAN_2026-12-09.md`](docs/audit/2026-12-09/PONDER_REVISED_PLAN_2026-12-09.md).
+> [`docs/roadmap/Roadmap_Ponder.md`](docs/roadmap/Roadmap_Ponder.md).
 > See [`SECURITY.md`](SECURITY.md) before exposing an instance on a network.
 
 ## Quick start
@@ -68,7 +68,7 @@ files are shareable only through the filtered release export (`POST /admin/relea
   with the server stopped, plus the KEK file option (see `docs/BACKUP_RESTORE.md` for exact flags). Restore
   checks the KEK id against the manifest, merges the backup's erasure ledger with any ledger at the target,
   then replays erasures. Erasures made after the last backup are lost if the volume is lost.
-  Runbook: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md). Plan: [docs/roadmap/PLAN_backup.md](docs/roadmap/PLAN_backup.md).
+  Runbook: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
 - **Check:** `GET /admin/reconcile` (administrators) after a split or a restore.
 - **Escape hatch:** `PONDER_SPLIT_DB=0` selects the old single file for one release. It is refused once the split has run.
 - **Upgrading a legacy single file:** stop; copy `data/`; start once with `PONDER_SPLIT_DB=0`; stop; rehearse

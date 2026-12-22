@@ -65,7 +65,7 @@ describe('SideNav', () => {
   })
   it('gives Edit and the wiki link a 24px minimum height', () => {
     render(<SideNav {...props} onEdit={() => undefined}
-      header={{ title: 'T', wikiUrl: 'https://example.org' }} />)
+      header={{ title: 'T', wikiUrl: 'https://aopwiki.org/relationships/1' }} />)
     expect(screen.getByRole('button', { name: 'Edit' }).style.minHeight).toBe('24px')
     expect(screen.getByRole('link', { name: /Open AOP-Wiki version/ }).style.minHeight).toBe('24px')
   })

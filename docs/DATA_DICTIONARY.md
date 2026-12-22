@@ -396,6 +396,12 @@ Public-facing assessments, authored entities, ontology and catalogue data. Share
 | `confirmed_by` | VARCHAR | The person who confirmed it, when one did. |
 | `confirmed_at` | TIMESTAMP WITH TIME ZONE | When they confirmed it. |
 | `source_id` | VARCHAR | The source_record row this observation rests on. |
+| `fit_for_purpose` | VARCHAR | The user's note on whether the method is fit for purpose for this key event (Handbook v2.8). Blank until a person writes it. |
+| `direct_or_indirect` | VARCHAR | The user's note on whether the method measures the key event directly or indirectly (Handbook v2.8). Blank until a person writes it. |
+| `reproducible` | VARCHAR | The user's note on whether the method is reproducible (Handbook v2.8). Blank until a person writes it. |
+| `accepted` | VARCHAR | The user's note on whether the method is accepted in the scientific or regulatory community (Handbook v2.8). Blank until a person writes it. |
+| `confidence_by` | VARCHAR | The person who last wrote the confidence fields of this link. |
+| `confidence_at` | VARCHAR | When the user last wrote the confidence fields of this link. |
 
 ### `ontology_ancestor`
 

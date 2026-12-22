@@ -1,6 +1,6 @@
 /**
  * The kinds of study a method belongs to. `study_type` on a method and the
- * `study_type` filter use these exact strings (docs/roadmap/ker_workspace_contract.md).
+ * `study_type` filter use these exact strings.
  */
 export const STUDY_TYPES: { value: string; label: string }[] = [
   { value: 'in vitro', label: 'In vitro' },

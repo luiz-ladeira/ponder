@@ -19,6 +19,5 @@ acknowledgement within a few working days.
 
 Ponder is pre-release software. The open security work, including encryption of stored
 keys, session-token hashing, rate limiting, security headers and the default seed-admin
-credentials, is tracked in the revised plan
-(`docs/audit/2026-12-09/PONDER_REVISED_PLAN_2026-12-09.md`, Phase 2). Do not expose an
-instance on a public URL before that phase's gate passes.
+credentials, is tracked in `docs/roadmap/Roadmap_Ponder.md`. Do not expose an
+instance on a public URL before it is done.

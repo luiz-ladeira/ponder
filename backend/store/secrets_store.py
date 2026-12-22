@@ -1,7 +1,6 @@
 """The secrets store: saved per-user provider keys, kept out of the database files.
 
-Database separation, rollout step 3 (docs/roadmap/PLAN_database_separation.md,
-"Secrets store"). A saved key used to sit in ``users.api_key_encrypted``, so a
+Database separation, rollout step 3. A saved key used to sit in ``users.api_key_encrypted``, so a
 copy of the users file, a backup of it or a release export taken from it carried
 every user's wrapped key. It now lives in one small file of its own, backed up
 and permissioned separately from the DuckDB files, holding ``{user_id: blob}``.

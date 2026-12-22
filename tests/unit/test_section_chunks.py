@@ -5,7 +5,7 @@ Covers the JATS chunker's section-type tagging (Methods / Results / Discussion /
 Table), which the PassageStore indexes and the applicability full-text scan
 retrieves over. (The former per-paper "credibility addendum" — structural
 summaries + per-topic credibility judgement — was removed and deferred to a
-future version; see ROADMAP.md / docs/IMPLEMENTATION_PLAN.md.)
+future version.)
 """
 
 from __future__ import annotations
