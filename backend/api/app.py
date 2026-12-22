@@ -689,16 +689,12 @@ def _llm_api_key() -> str:
     """API key for the LLM provider (Anthropic Claude).
 
     The caller's own key when they supplied one — at sign-in for this session,
-    or saved to their account — and the installation key otherwise. Without
-    this every user would spend the administrator's quota, which is the one
-    thing per-user keys exist to prevent.
+    or saved to their account. The installation key is the fallback only for
+    the administrator and for single-user mode (see ``llm_key``): every other
+    user without a key gets none, so no one spends the administrator's quota.
     """
-    from backend.api.caller_key import CURRENT_API_KEY
-    own = CURRENT_API_KEY.get()
-    if own:
-        return own
-    from backend.llm_provider import api_key
-    return api_key()
+    from backend.api.caller_key import llm_key
+    return llm_key()
 
 
 @app.get("/settings/status")
@@ -1030,6 +1026,8 @@ async def start_evaluation(req: KerRequest, bg: BackgroundTasks, request: Reques
         # every later request quote the same one.
         req = req.model_copy(update={"ker_id": _custom_ker_id(req.custom_ker,
                                                               mint=True)})
+    from backend.api.caller_key import require_run_key
+    require_run_key()
     job_id = str(uuid.uuid4())
     _jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None, "error": None, "cancelled": False}
     # The key and the project are read HERE, while the request context still
@@ -3317,6 +3315,8 @@ async def reassess(eval_id: str, request: Request, bg: BackgroundTasks):
         project_id = _project_for_new_work(request)
     except HTTPException:
         project_id = None      # project unknown: the run reads no notes
+    from backend.api.caller_key import require_run_key
+    require_run_key()
     job_id = str(uuid.uuid4())
     _jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": eval_id, "error": None, "cancelled": False}
     bg.add_task(_run_reassess_job, job_id, eval_id, project_id)

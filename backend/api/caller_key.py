@@ -26,6 +26,36 @@ log = logging.getLogger(__name__)
 CURRENT_API_KEY: ContextVar[str] = ContextVar("ponder_caller_api_key", default="")
 
 
+#: Whether this caller may fall back to the installation key when they have no
+#: key of their own. True for the administrator and with sign-in disabled (the
+#: single-user case); False for every other signed-in user, so one person's
+#: runs are never charged to the key the administrator saved for the server.
+CURRENT_USE_INSTALLATION_KEY: ContextVar[bool] = ContextVar(
+    "ponder_use_installation_key", default=True)
+
+
+def llm_key() -> str:
+    """The key this caller's calls use: their own, else the installation key if allowed, else ""."""
+    own = CURRENT_API_KEY.get()
+    if own or not CURRENT_USE_INSTALLATION_KEY.get():
+        return own
+    from backend.llm_provider import api_key
+    return api_key()
+
+
+def require_run_key() -> None:
+    """Refuse to queue a run for a caller who has no key and may not use the installation's.
+
+    Checked where the job is queued, in the request context: the worker that
+    runs it later cannot see who asked.
+    """
+    if not CURRENT_API_KEY.get() and not CURRENT_USE_INSTALLATION_KEY.get():
+        from fastapi import HTTPException
+        raise HTTPException(
+            409, "No API key is set for your account. Add one in Settings "
+                 "before you start an assessment.")
+
+
 #: Who the request belongs to. Set by the policy middleware beside the key and
 #: read where a background job is registered: a job is created inside a request
 #: and finishes outside one, so the owner has to be captured while the context

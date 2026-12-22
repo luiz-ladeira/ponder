@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from backend.agent import aop_orchestrator as orch
 from backend.agent.cancellation import JobCancelled
+from backend.api.caller_key import require_run_key
 from backend.sources.aopwiki import AdjacencyMissing, AopStructureUnavailable, fetch_aop
 from backend.models.aop import AopEvaluationRecord, AuthoredOrigin, LinkStatus
 from backend.run_usage import metered_run
@@ -711,10 +712,13 @@ def make_aop_router(get_store: Callable[[], object],
         """Start the user-triggered extraction of essentiality statements from
         the KER assessments' papers. Nothing else ever runs it."""
         _record(aop_eval_id)
+        require_run_key()
         job_id = str(uuid.uuid4())
         jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
                         "aop_eval_id": aop_eval_id, "error": None, "cancelled": False}
-        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+        from backend.api.caller_key import (
+            CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET,
+        )
         jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
         jobs[job_id]["model"] = CURRENT_MODEL.get()
         jobs[job_id]["preset"] = CURRENT_PRESET.get()
@@ -739,6 +743,7 @@ def make_aop_router(get_store: Callable[[], object],
             project_id = project_for_new_item(_store(), request)
         from backend.api.source_preflight import preflight_sources
         source_notice = await preflight_sources()
+        require_run_key()
         job_id = str(uuid.uuid4())
         jobs[job_id] = {"status": "queued", "progress": [source_notice] if source_notice else [],
                         "evaluation_id": None,
@@ -747,7 +752,9 @@ def make_aop_router(get_store: Callable[[], object],
                         "error": None, "cancelled": False}
         # Read in the request context, as the KER route does: a background task
         # runs after the response, outside it.
-        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+        from backend.api.caller_key import (
+            CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET,
+        )
         jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
         jobs[job_id]["model"] = CURRENT_MODEL.get()
         jobs[job_id]["preset"] = CURRENT_PRESET.get()
@@ -759,10 +766,13 @@ def make_aop_router(get_store: Callable[[], object],
     @router.post("/aop/{aop_eval_id}/assess")
     async def assess_aop(aop_eval_id: str, bg: BackgroundTasks):
         _record(aop_eval_id)
+        require_run_key()
         job_id = str(uuid.uuid4())
         jobs[job_id] = {"status": "queued", "progress": [], "evaluation_id": None,
                         "aop_eval_id": aop_eval_id, "error": None, "cancelled": False}
-        from backend.api.caller_key import CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET
+        from backend.api.caller_key import (
+            CURRENT_API_KEY, CURRENT_MODEL, CURRENT_PRESET,
+        )
         jobs[job_id]["api_key"] = CURRENT_API_KEY.get()
         jobs[job_id]["model"] = CURRENT_MODEL.get()
         jobs[job_id]["preset"] = CURRENT_PRESET.get()
@@ -1168,11 +1178,10 @@ def _llm_client():
     outcome than a 500 that leaves the AOP with no §4 block at all.
     """
     try:
-        from backend.api.caller_key import CURRENT_API_KEY
-        from backend.llm_provider import api_key as provider_key
+        from backend.api.caller_key import llm_key
         from backend.llm_provider import make_client
 
-        key = CURRENT_API_KEY.get() or provider_key()
+        key = llm_key()
         return make_client(key) if key else None
     except Exception as exc:   # noqa: BLE001
         log.warning("AOP job: could not build an LLM client: %s", exc)
