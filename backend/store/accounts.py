@@ -392,6 +392,18 @@ def _data_dir() -> str:
     return os.path.abspath(os.getenv("PONDER_DATA_DIR", "data"))
 
 
+def inside_data_dir(path: str) -> bool:
+    """Whether ``path`` is the data directory or under it (the KEK must not be)."""
+    full, data = os.path.realpath(path), os.path.realpath(_data_dir())
+    return full == data or full.startswith(data + os.sep)
+
+
+def export_kek() -> bytes:
+    """The raw key material, for the admin's own download of it (the KEK is
+    never part of a backup). Raises KEKMissing when none is configured."""
+    return _raw_kek()
+
+
 def kek_file_path() -> str | None:
     """Where the KEK file is, if one is configured. Never inside ``data/``.
 
@@ -404,7 +416,7 @@ def kek_file_path() -> str | None:
         return None
     full = os.path.abspath(path)
     data = _data_dir()
-    if full == data or full.startswith(data + os.sep):
+    if inside_data_dir(full):
         raise RuntimeError(
             f"{_KEK_FILE_ENV}={path} is inside PONDER_DATA_DIR ({data}). The "
             f"key-encryption key must live outside the data directory, "

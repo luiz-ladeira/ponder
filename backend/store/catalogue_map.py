@@ -74,7 +74,7 @@ TABLE_FILE: dict[str, str] = {
         "m2a_field",
         "entity_aliases", "entity_xrefs", "entity_term", "stressor_xref",
         "retired_id", "item_notes", "snapshot_releases", "ponder_snapshots",
-        "public_id_seq", "split_state", "run_usage", "run_llm_usage",
+        "public_id_seq", "split_state", "run_usage", "run_llm_usage", "export_event",
     ), ASSESSMENTS),
     **dict.fromkeys((
         "statement_bank", "user_validations",

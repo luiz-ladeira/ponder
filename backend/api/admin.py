@@ -41,6 +41,64 @@ CREATION_RIGHTS = (acc.READ_ONLY, acc.CURATOR)
 NOT_SHARED = "Choose from people you share a project with."
 
 
+class _Sink:
+    """A write-only buffer the zip writer fills and the stream drains, so the
+    archive is produced chunk by chunk and never held whole."""
+
+    def __init__(self) -> None:
+        self._chunks: list[bytes] = []
+
+    def write(self, data: bytes) -> int:
+        self._chunks.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def drain(self) -> bytes:
+        out, self._chunks = b"".join(self._chunks), []
+        return out
+
+
+def _zip_stream(directory: str, top: str, names: list[str]):
+    """A zip of ``names`` from ``directory`` (entries under ``top/``), as an
+    iterator of chunks. Every file is checked (a plain name, a regular file, no
+    symlink) and OPENED here, before the response starts: a backup pruned
+    meanwhile fails as an error, not as a truncated 200. Raises ValueError."""
+    import stat
+    import zipfile
+    files = []
+    try:
+        for fname in names:
+            path = os.path.join(directory, fname)
+            if (fname != os.path.basename(fname) or os.path.islink(path)
+                    or not stat.S_ISREG(os.lstat(path).st_mode)):
+                raise ValueError(f"{fname} is not a plain backup file")
+            files.append((fname, open(path, "rb")))
+    except (OSError, ValueError):
+        for _n, fh in files:
+            fh.close()
+        raise
+
+    def chunks():
+        sink = _Sink()
+        try:
+            with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+                for fname, src in files:
+                    info = zipfile.ZipInfo(f"{top}/{fname}")
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = 0o600 << 16
+                    with zf.open(info, "w", force_zip64=True) as out:
+                        for chunk in iter(lambda: src.read(1 << 20), b""):
+                            out.write(chunk)
+                            yield sink.drain()
+            yield sink.drain()
+        finally:
+            for _n, fh in files:
+                fh.close()
+    return chunks()
+
+
 def make_admin(store, current_caller, require_admin, public_user, jobs=None):
     """Build the admin router plus the signed-in project listing."""
     router = APIRouter(prefix="/admin", tags=["admin"],
@@ -94,15 +152,25 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
                          "administrator. Only whether one is saved.")}
 
     @router.get("/performance")
-    async def performance(range: str = Query("7d", pattern="^(24h|7d|30d|all)$")):
-        """Platform performance: sources, signed-in users, live runs, time and spend.
+    async def performance(part: str = Query("period", pattern="^(status|period|indicators|usage|maintenance)$"),
+                          range: str = Query("7d", pattern="^(24h|7d|30d|all)$")):
+        """Platform health. ``part=status`` is the live part (sources, capacity,
+        queue, last 24 h, spend today, alerts); ``part=period`` is the aggregates
+        for ``range``; ``indicators`` (stored work, evidence, downloads), ``usage``
+        (accounts, sign-ins, runs, votes, projects) and ``maintenance`` (backups,
+        database size, reference data) are counts that ignore ``range``.
 
         Administrators only, by the router dependency and the policy table.
         Users appear by display name, never by address; no key or paper text
         is in the payload. Dollars are estimates from token counts.
         """
-        from backend.perf_report import build_payload
-        return await asyncio.to_thread(build_payload, store, jobs or {}, range)
+        from backend import platform_report
+        from backend.perf_report import build_period, build_status
+        if part == "status":
+            return await asyncio.to_thread(build_status, store, jobs or {})
+        if part in ("indicators", "usage", "maintenance"):
+            return await asyncio.to_thread(getattr(platform_report, f"build_{part}"), store)
+        return await asyncio.to_thread(build_period, store, range)
 
     # ── users ─────────────────────────────────────────────────────────────
 
@@ -1376,25 +1444,107 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
     @router.post("/backup")
     def backup_now(payload: dict | None = None,
                    caller: acc.Caller = Depends(current_caller)):
-        """Take a backup of the whole database set (all files, any .wal and the
-        secrets file) as one hashed set under one timestamp, with writers
-        blocked meanwhile (rollout step 4). Gated by the ``integrity`` tier.
-        A plain ``def``: the wait for the write gate must not block the event
-        loop. 409 when writers do not drain in time."""
+        """Take a backup of the whole database set (all files, any .wal, the
+        secrets file and the erasure ledger) as one hashed set under one
+        timestamp, with writers blocked meanwhile, verify it, prune backups
+        older than the retention and record the outcome (``backup_log``). Gated
+        by the ``integrity`` tier. A plain ``def``: the wait for the write gate
+        must not block the event loop. 409 when writers do not drain in time;
+        every failure has been recorded before it is returned."""
+        from backend.store import backup_log
         from backend.store import backup_set as bs
         body = payload or {}
         try:
-            res = bs.backup_set(store, dest_dir=None, label="manual",
-                                gate_timeout=float(body.get("timeout_s", 60)))
+            out = backup_log.take_backup(
+                store, caller.user_id, gate_timeout=float(body.get("timeout_s", 60)))
         except bs.BackupBusy as exc:
             raise HTTPException(409, str(exc)) from exc
         except bs.BackupError as exc:
             raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:    # noqa: BLE001 - already recorded as backup_failed
+            log.exception("admin %s: the backup failed", caller.user_id)
+            raise HTTPException(500, f"The backup failed: {type(exc).__name__}") from exc
         log.info("admin %s took a database backup (%d files)", caller.user_id,
-                 len(res.manifest["files"]))
-        return {"directory": os.path.basename(res.directory),
-                "files": [e["name"] for e in res.manifest["files"]],
-                "created_at": res.manifest.get("created_at")}
+                 len(out["files"]))
+        return out
+
+    def _reauth(request: Request, caller: acc.Caller, payload: dict | None,
+                dest: str | None) -> None:
+        """The admin's own password, asked again before a download that carries
+        the whole database or the key. 403 with a code otherwise."""
+        from backend.store import backup_log
+        throttle.guard("reauth", request=request, account=caller.email)
+        user = store.get_user(caller.user_id)
+        if not user or user["password_hash"] == acc.NO_PASSWORD:
+            raise HTTPException(403, {
+                "detail": "This account has no password, so it cannot confirm the "
+                          "download. Set a password first.",
+                "code": "reauth_unavailable"})
+        pw = str((payload or {}).get("password") or "")
+        if not acc.verify_password(pw, user["password_hash"], user["password_salt"],
+                                   user["password_params"]):
+            try:
+                backup_log.record(dest, "reauth_failed", caller.user_id)
+            except Exception:    # noqa: BLE001 - the refusal matters more
+                log.exception("could not record the failed re-authentication")
+            raise HTTPException(403, {"detail": "The password is incorrect.",
+                                      "code": "reauth_failed"})
+
+    @router.post("/backups/{name}/download")
+    def backup_download(name: str, request: Request, payload: dict | None = None,
+                        caller: acc.Caller = Depends(current_caller)):
+        """One backup as a zip, streamed (never held in memory). Needs the
+        admin's password in the body; the backup is verified first and the
+        download is recorded (who, when) before the first byte."""
+        from fastapi.responses import StreamingResponse
+
+        from backend.store import backup_log
+        from backend.store import backup_set as bs
+        dest = bs.backups_dir(store)
+        _reauth(request, caller, payload, dest)
+        # Only names the backups directory itself lists: no path is built from input.
+        if not dest or name not in {n for n, _m in bs.list_backup_dirs(dest)}:
+            raise HTTPException(404, "There is no such backup.")
+        directory = os.path.join(dest, name)
+        try:
+            manifest = bs.verify_backup(directory)
+        except (bs.BackupError, ValueError, KeyError) as exc:
+            raise HTTPException(409, f"This backup does not verify and is not offered: {exc}") from exc
+        names = [bs.MANIFEST] + [e["name"] for e in manifest["files"]]
+        try:
+            stream = _zip_stream(directory, name, names)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, f"This backup cannot be read now: {exc}") from exc
+        backup_log.record(dest, "download", caller.user_id, name)
+        log.info("admin %s downloaded backup %s", caller.user_id, name)
+        return StreamingResponse(
+            stream, media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{name}.zip"',
+                     "Cache-Control": "no-store"})
+
+    @router.post("/kek/download")
+    def kek_download(request: Request, payload: dict | None = None,
+                     caller: acc.Caller = Depends(current_caller)):
+        """The key-encryption key as a file (it is NOT in the backups). Needs the
+        admin's password; recorded as ``kek_download``."""
+        from backend.store import backup_log
+        from backend.store import backup_set as bs
+        dest = bs.backups_dir(store)
+        if not dest:
+            raise HTTPException(409, "An in-memory database has no backups folder "
+                                     "to keep the download record in.")
+        _reauth(request, caller, payload, dest)
+        try:
+            material = acc.export_kek()
+        except acc.KEKMissing as exc:
+            raise HTTPException(409, str(exc)) from exc
+        kid = acc.kek_id(material)
+        backup_log.record(dest, "kek_download", caller.user_id, detail=kid)
+        log.info("admin %s downloaded the KEK %s", caller.user_id, kid)
+        return Response(material, media_type="application/octet-stream",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="ponder-kek-{kid}.key"',
+                                 "Cache-Control": "no-store"})
 
     @router.post("/release")
     def release_now(caller: acc.Caller = Depends(current_caller)):

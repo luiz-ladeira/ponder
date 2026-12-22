@@ -32,6 +32,9 @@ LIMITS: dict[str, tuple[int, int]] = {
     # Password sign-in. Slow enough to make guessing useless, loose enough that
     # a person who mistypes twice is not locked out of their own tool.
     "login": (10, 300),
+    # An admin's password asked again before a backup or KEK download; kept apart
+    # from "login" so downloads and sign-in do not drain each other.
+    "reauth": (5, 300),
     # Starting an ORCID authorisation, and the code exchange that follows it.
     "orcid_start": (20, 300),
     "orcid_exchange": (20, 300),

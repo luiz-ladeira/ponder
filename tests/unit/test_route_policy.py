@@ -200,7 +200,7 @@ def test_a_curator_may_read_the_reports_too(app_and_client):
     """
     app, c = app_and_client
     _, tok = _seed(app, c)
-    for path in ("/evaluation/e1/report", "/evaluation/e1/xml",
+    for path in ("/evaluation/e1/report",
                  "/evaluation/e1/session-log", "/evaluation/e1/prompts"):
         assert c.get(path, headers=tok[acc.CURATOR]).status_code != 403, path
 

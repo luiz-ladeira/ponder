@@ -55,9 +55,20 @@ file `<name>.secrets` and the erasure ledger `<name>.erasures`. The assessments 
 files are shareable only through the filtered release export (`POST /admin/release`, written to
 `<data dir>/releases/<stamp>/`); the users file and everything else never leave the instance.
 
-- **Backup:** `POST /admin/backup` (administrators), or `backend.store.backup_set.backup_set`.
+- **Backup:** Platform health, Maintenance, "Back up now" (or `POST /admin/backup`, administrators). Manual only.
+  The set holds all three DuckDB files, any `.wal`, the secrets file and the erasure ledger. Backups older
+  than 90 days are pruned after each successful backup; the newest valid one is kept. A failed backup shows
+  a banner there and an alert in the platform status. History is in `backups/history.jsonl` (not restored).
+- **Download:** administrators can download a backup as a zip and the KEK as a separate file, each after
+  re-entering their own password (ORCID-only admins cannot). Each download is logged with the admin id.
+  The zip is not encrypted; a downloaded copy is outside the server's control.
+- **KEK:** it is not in the backup, so key and ciphertext never travel together. Export it with its own
+  button and keep it apart. The manifest records its `kek_id`.
 - **Verify and restore:** `python scripts/backup_set.py verify <dir>` and `restore <dir> <target> [--force]`,
-  with the server stopped. Restore replays the erasure ledger, so people deleted since the backup stay deleted.
+  with the server stopped, plus the KEK file option (see `docs/BACKUP_RESTORE.md` for exact flags). Restore
+  checks the KEK id against the manifest, merges the backup's erasure ledger with any ledger at the target,
+  then replays erasures. Erasures made after the last backup are lost if the volume is lost.
+  Runbook: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md). Plan: [docs/roadmap/PLAN_backup.md](docs/roadmap/PLAN_backup.md).
 - **Check:** `GET /admin/reconcile` (administrators) after a split or a restore.
 - **Escape hatch:** `PONDER_SPLIT_DB=0` selects the old single file for one release. It is refused once the split has run.
 - **Upgrading a legacy single file:** stop; copy `data/`; start once with `PONDER_SPLIT_DB=0`; stop; rehearse

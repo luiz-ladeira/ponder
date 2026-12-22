@@ -142,9 +142,12 @@ def _assemble(search: _Probe, ft: _Probe, ncbi: _Probe | None,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "europe_pmc": {"search": "up" if search[0] else "down",
                        "fulltext": ft_state,
-                       "detail": ft_detail if search[0] else f"search: {search[1]}; full text: {ft_detail}"},
+                       "detail": ft_detail if search[0] else f"search: {search[1]}; full text: {ft_detail}",
+                       "search_detail": search[1], "fulltext_detail": ft_detail},
         "ncbi_pmc": {"fulltext": ncbi_state, "detail": ncbi_detail},
         "fallback_enabled": fallback,
+        "probe_seconds": {"search": round(search[2], 1), "fulltext": round(ft[2], 1),
+                          "ncbi": round(ncbi[2], 1) if ncbi else None},
         "assessment_possible": possible,
         "message": message,
     }
@@ -190,6 +193,14 @@ def get_status(refresh: bool = False, max_age: float = CACHE_SECONDS) -> dict[st
         return _cached
     finally:
         _lock.release()
+
+
+def get_cached(max_age: float = CACHE_SECONDS) -> dict[str, Any] | None:
+    """The cached status without probing. When it is missing or older than
+    max_age and no probe is running, start one probe in the background."""
+    if (_cached is None or time.monotonic() - _probed_at >= max_age) and not _lock.locked():
+        threading.Thread(target=get_status, daemon=True, name="source-probe").start()
+    return _cached
 
 
 def clear_cache() -> None:

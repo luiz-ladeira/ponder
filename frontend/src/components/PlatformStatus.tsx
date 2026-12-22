@@ -12,6 +12,9 @@ import { usingFallback, type SourceState, type SourceStatus } from '../sources'
 import { useSourceStatus } from '../useSourceStatus'
 import { openStream } from '../session'
 import { formatDuration } from './formatDuration'
+import { normaliseMaintenance } from './dash/perfTypes'
+import { utcDateTime } from './dash/perfHelpers'
+import { useMenuDismiss } from './useDialog'
 
 export interface PlatformJob {
   id: string
@@ -235,16 +238,33 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
     } catch { /* the notice stays on "Checking" */ }
   }, [])
   useEffect(() => { void loadSnapshot() }, [loadSnapshot])
+  // An administrator is told when the last backup failed (the Maintenance tab has the detail).
+  const [backupFail, setBackupFail] = useState<{ at: string | null; error: string | null } | null>(null)
+  const loadBackup = useCallback(async () => {
+    if (!isAdmin) return
+    try {
+      const r = await axios.get('/api/admin/performance', { params: { part: 'maintenance' }, timeout: 4000 })
+      const a = normaliseMaintenance(r?.data)?.backup.last_attempt
+      setBackupFail(a && !a.ok ? { at: a.at, error: a.error } : null)
+    } catch { /* no notice when it cannot be read */ }
+  }, [isAdmin])
+  useEffect(() => { void loadBackup() }, [loadBackup])
   const [jobs, setJobs] = useState<PlatformJob[]>([])
   const [up, setUp] = useState(true)
   const [stats, setStats] = useState<{ avg_seconds: number | null, n_timed: number }>({ avg_seconds: null, n_timed: 0 })
   const [open, setOpen] = useState(false)
+  // Non-modal: Escape, an outside click or focus moving away closes it; focus enters on open.
+  const trigger = useRef<HTMLButtonElement>(null)
+  const popover = useRef<HTMLDivElement>(null)
+  useMenuDismiss(open, () => setOpen(false), { menu: popover, trigger })
+  useEffect(() => { if (open) popover.current?.focus() }, [open])
   const [seen, setSeen] = useState<string[]>(() => loadIds(SEEN_KEY))
   const [dismissed, setDismissed] = useState<string[]>(() => loadIds(DISMISSED_KEY))
   const timer = useRef<number | undefined>(undefined)
   const sources = useSourceStatus(open || jobs.some((j) => ACTIVE.includes(j.status)))
   const refreshSources = sources.refresh
   useEffect(() => { if (open) void refreshSources(true) }, [open, refreshSources])
+  useEffect(() => { if (open) void loadBackup() }, [open, loadBackup])
   // The badge means "an assessment cannot start". A working backup is not a warning.
   const sourceWarn = !!sources.status && !sources.status.assessment_possible
   const snapshotOld = snapshot?.outdated === true || snapshot?.exists === false
@@ -290,7 +310,7 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
 
   return (
     <div style={{ position: 'relative' }}>
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={open}
+      <button ref={trigger} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog"
               title="Platform status and your assessments" style={BTN}>
         <span aria-hidden style={{
           width: 8, height: 8, borderRadius: '50%', background: dot,
@@ -302,6 +322,11 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
                 style={{ width: 14, height: 14, borderRadius: '50%', background: '#f0ad4e', color: '#1f2328',
                          fontSize: 10, fontWeight: 700, lineHeight: '14px', textAlign: 'center' }}>!</span>
         )}
+        {backupFail && (
+          <span role="img" aria-label="The last backup failed" title="The last backup failed"
+                style={{ width: 14, height: 14, borderRadius: '50%', background: '#d9534f', color: 'white',
+                         fontSize: 10, fontWeight: 700, lineHeight: '14px', textAlign: 'center' }}>!</span>
+        )}
         {!sourceWarn && snapshotOld && (
           <span role="img" aria-label="A newer AOP-Wiki snapshot is available"
                 title="A newer AOP-Wiki snapshot is available"
@@ -310,7 +335,7 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
       </button>
       <style>{'@keyframes ponderPulse { 50% { opacity: 0.25 } }'}</style>
       {open && (
-        <div role="dialog" aria-label="Platform status" style={{
+        <div ref={popover} tabIndex={-1} role="dialog" aria-label="Platform status" style={{
           position: 'absolute', right: 0, top: 'calc(100% + 6px)', width: 340, zIndex: 1100,
           background: 'white', color: '#2b3136', border: '1px solid #c9ccc6', borderRadius: 8,
           boxShadow: '0 6px 20px rgba(0,0,0,.2)', padding: 12, fontSize: 12.5,
@@ -324,6 +349,12 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
               : 'No completed assessment has been timed yet.'}
           </div>
           <SourcesBlock status={sources.status} loaded={sources.loaded} />
+          {backupFail && (
+            <div role="alert" style={{ color: '#8d3621', marginBottom: 6 }}>
+              The last backup failed{backupFail.at ? ` (${utcDateTime(backupFail.at)})` : ''}: {backupFail.error ?? 'no reason given'}.
+              {' '}See Platform health, Maintenance.
+            </div>
+          )}
           <SnapshotBlock info={snapshot} isAdmin={isAdmin} onUpdated={() => void loadSnapshot()} />
           {shown.length === 0 && <div style={{ color: '#6b7178' }}>No assessments running.</div>}
           {clearable.length > 0 && (
@@ -345,7 +376,7 @@ export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
                 {!ACTIVE.includes(j.status) && (
                   <button aria-label={`Clear notification: ${jobLabel(j)}`} title="Clear this notification"
                           onClick={() => dismiss([j.id])}
-                          style={{ ...BTN, padding: '0 7px', color: '#6b7178', border: '1px solid #c9ccc6' }}>
+                          style={{ ...BTN, padding: '0 7px', minWidth: 24, minHeight: 24, color: '#6b7178', border: '1px solid #c9ccc6' }}>
                     ×
                   </button>
                 )}

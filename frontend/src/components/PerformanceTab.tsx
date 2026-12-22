@@ -1,347 +1,447 @@
 /**
- * The Performance tab of the administrator's console: whether the paper
- * sources answer, who is signed in, what is running, and what the runs of a
- * period took in time and tokens. One request fills it (GET
- * /api/admin/performance) and it repeats every 15 s while the tab is in view.
- * Dollars are estimates from a price table; billing is not available to it.
+ * Platform health, the administrator's console page: an inner tablist over five
+ * sections, each loading its own part of GET /api/admin/performance only while it
+ * is the open one.
+ *
+ *   Status       is the platform working now: `part=status`, polled every 15 s while visible.
+ *   Indicators   what is stored: `part=indicators`, on open and on Refresh.
+ *   Usage        who uses it: `part=usage`, on open and on Refresh.
+ *   Maintenance  backups, database size, reference data: `part=maintenance`.
+ *   Performance  period aggregates: `part=period&range=`, on open, range change and Refresh.
+ *
+ * The section is `#/console/performance/<id>`. A figure that is missing reads "unknown"
+ * or "too few", never 0. Dollars are estimates from a price table; billing is not available.
  */
 import axios from 'axios'
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiError } from '../session'
+import { hashFor, useHashRoute } from '../useHashRoute'
 import { useNarrow } from './DatabasePanel'
 import DataTable from './dash/DataTable'
-import { CostChart, DurationStrip, SourceSplit, TokenChart } from './dash/charts'
+import { DailyBars, LatencyLines } from './dash/charts'
+import IndicatorsPanel from './dash/IndicatorsPanel'
+import MaintenancePanel from './dash/MaintenancePanel'
 import {
-  clock, dateTime, deltaText, fmtSecs, formatInt, formatPct, formatTokens, formatUsd,
-  percentile, sampleKind, sampleLabel, showP90, statusWord, STATUS_COLOUR, type StatusWord,
+  ago, clock, dateTime, deltaText, fmtSecs, formatInt, formatPct, formatTokens, formatUsd,
+  LEVEL_COLOUR, sampleKind, showP90, sourceLevel, successLevel, type Level,
 } from './dash/perfHelpers'
-import { normalise, type PerfPayload, type PerfRange } from './dash/perfTypes'
+import {
+  normalisePeriod, normaliseStatus, type Attention, type PerfRange, type PeriodPayload, type SourcesStatus,
+  type StatusPayload,
+} from './dash/perfTypes'
+import TabList, { PANEL_ID, tabId } from './dash/TabList'
+import { FS } from './dash/typeScale'
+import UsagePanel from './dash/UsagePanel'
 import { usePolling } from './dash/usePolling'
+import { Alert, BANNER, column, grid, INK, Loading, Marked, note, Section, Tile, Toolbar } from './dash/ui'
 import PageHeading from './PageHeading'
 
 const POLL_MS = 15000
-const INK = '#1f2328'
-const MUTED = '#6b7178'
+const STALE_SOURCES_S = 300
 const RANGES: { value: PerfRange; label: string }[] = [
   { value: '24h', label: 'Last 24 hours' }, { value: '7d', label: 'Last 7 days' },
   { value: '30d', label: 'Last 30 days' }, { value: 'all', label: 'All time' },
 ]
-const ALERT = {
-  critical: { bg: '#f3d0c3', fg: '#8d3621', border: '#e8b89a' },
-  warning: { bg: '#f8eabe', fg: '#2b3136', border: '#e0b73f' },
-}
-const srOnly: React.CSSProperties = {
-  position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap',
-}
-const btn: React.CSSProperties = {
-  fontSize: 12.5, padding: '5px 11px', borderRadius: 7, border: '1px solid #c9ccc6',
-  background: 'white', color: '#3f464c', cursor: 'pointer',
-}
-const SHOWN_ROWS = 100
+const rangeLabel = (r: PerfRange | null) => RANGES.find((x) => x.value === r)?.label ?? 'this period'
+const usd = (v: number | null) => (v == null ? 'cost unknown' : `${formatUsd(v)} est.`)
+const mins = (s: number | null) => (s == null ? '-' : fmtSecs(s))
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId()
-  return (
-    <section aria-labelledby={id} style={{ marginTop: 28 }}>
-      <h2 id={id} style={{ fontSize: 16, margin: '0 0 10px', color: INK }}>{title}</h2>
-      {children}
-    </section>
-  )
-}
+// ---- status banner -------------------------------------------------------
 
-function Segmented<T extends string>({ label, value, options, onChange }: {
-  label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void
-}) {
+function StatusBanner({ status, failed }: { status: StatusPayload | null; failed: boolean }) {
+  let level: Level
+  let word: string
+  if (!status) {
+    level = 'unknown'
+    word = failed ? 'Unknown: status not loaded' : 'Loading the status.'
+  } else {
+    const crit = status.attention.filter((a) => a.severity === 'critical').length
+    const warn = status.attention.length - crit
+    const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+    level = crit ? 'bad' : warn ? 'warn' : 'ok'
+    word = crit ? `${plural(crit, 'problem')}${warn ? `, ${plural(warn, 'warning')}` : ''}`
+      : warn ? plural(warn, 'warning') : 'All clear'
+  }
+  const t = BANNER[level]
   return (
-    <div role="group" aria-label={label} style={{ display: 'inline-flex', marginBottom: 10 }}>
-      {options.map((o, i) => (
-        <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}
-                style={{ ...btn, borderRadius: i === 0 ? '7px 0 0 7px' : i === options.length - 1 ? '0 7px 7px 0' : 0,
-                         marginLeft: i ? -1 : 0, fontWeight: value === o.value ? 700 : 400,
-                         background: value === o.value ? '#3f464c' : 'white',
-                         color: value === o.value ? 'white' : '#3f464c' }}>{o.label}</button>
-      ))}
+    <div aria-live="polite" style={{ background: t.bg, border: `1px solid ${t.border}`, borderRadius: 8, padding: '8px 12px' }}>
+      <div style={{ fontSize: FS.heading, fontWeight: 600, color: INK }}><Marked level={level} word={word} /></div>
+      {status && status.attention.length > 0 && (
+        <ul style={{ listStyle: 'none', padding: 0, margin: '6px 0 0', display: 'grid', gap: 4 }}>
+          {status.attention.map((a: Attention) => (
+            <li key={a.code} style={{ fontSize: FS.body, color: INK }}>
+              <Marked level={a.severity === 'critical' ? 'bad' : 'warn'} word={a.severity === 'critical' ? 'Critical' : 'Warning'} />
+              {': '}{a.label}
+              {a.link && <> <a href={a.link} style={{ color: 'inherit' }}>Open</a></>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {status && status.not_evaluated.length > 0 && (
+        <p style={{ ...note, marginTop: 6 }}>Not judged: {status.not_evaluated.join('; ')}.</p>
+      )}
     </div>
   )
 }
 
-/** A status dot: a distinct shape per state, and always its word beside it. */
-function StatusMark({ word }: { word: StatusWord }) {
-  const c = STATUS_COLOUR[word]
+// ---- can work start ------------------------------------------------------
+
+function SourceTile({ name, state, detail, seconds, sources, nowMs }: {
+  name: string; state: string | null; detail: string; seconds: number | null
+  sources: SourcesStatus | null; nowMs: number
+}) {
+  if (!sources) {
+    return <Tile label={name} mark={sourceLevel(null)} value="Not checked yet" />
+  }
+  const checked = sources.checked_at ? Date.parse(sources.checked_at) : NaN
+  const age = Number.isNaN(checked) ? null : Math.max(0, (nowMs - checked) / 1000)
+  const old = state !== 'disabled' && (age == null || age > STALE_SOURCES_S)
+  const mark = old ? sourceLevel(null) : sourceLevel(state)
   return (
-    <svg width={14} height={14} viewBox="0 0 14 14" aria-hidden style={{ flexShrink: 0 }}>
-      {word === 'Up' && <circle cx={7} cy={7} r={5.5} fill={c} />}
-      {word === 'Slow' && <polygon points="7,1.5 13,12 1,12" fill={c} />}
-      {word === 'Down' && <rect x={1.5} y={1.5} width={11} height={11} fill={c} />}
-      {word === 'Disabled' && <circle cx={7} cy={7} r={4.5} fill="none" stroke={c} strokeWidth={2} />}
-      {word === 'Unknown' && <path d="M2 7h10" stroke={c} strokeWidth={2.5} />}
-    </svg>
+    <Tile label={name} mark={mark}
+          value={old ? (age == null ? 'Not checked yet' : `Last checked ${Math.floor(age / 60)} min ago`) : detail}
+          lines={[!old && seconds != null ? `probe took ${seconds} s` : null,
+                  !old && sources.checked_at ? `checked ${ago(sources.checked_at, nowMs)}` : null]} />
   )
 }
 
-function SourceTile({ name, word, detail }: { name: string; word: StatusWord; detail: string }) {
+function CapacityTile({ limiter }: { limiter: StatusPayload['limiter'] }) {
+  if (!limiter) return <Tile label="Model capacity" mark={sourceLevel(null)} value="Capacity not reported" />
+  const use = limiter.budget_use
+  const throttled = limiter.blocked > 0 || (use != null && use >= 0.8)
+  const pct = use == null ? null : Math.round(use * 100)
   return (
-    <li style={{ border: '1px solid #eceee9', borderRadius: 10, padding: '10px 14px', background: 'white', listStyle: 'none' }}>
-      <div style={{ fontSize: 12.5, color: MUTED }}>{name}</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 16, color: INK }}>
-        <StatusMark word={word} />{word}
-      </div>
-      <div style={{ fontSize: 12.5, color: '#4b5157', minHeight: 18 }}>{detail}</div>
-    </li>
-  )
-}
-
-function Tile({ label, value, lines = [] }: { label: string; value: string; lines?: (string | null)[] }) {
-  return (
-    <li style={{ border: '1px solid #eceee9', borderRadius: 10, padding: '10px 14px', background: 'white', listStyle: 'none' }}>
-      <div style={{ fontSize: 12.5, color: MUTED }}>{label}</div>
-      <div style={{ fontSize: 22, fontWeight: 700, color: INK, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      {lines.filter(Boolean).map((l) => <div key={l} style={{ fontSize: 12, color: MUTED }}>{l}</div>)}
-    </li>
-  )
-}
-
-const grid = (min: number): React.CSSProperties => ({
-  display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))`, gap: 12, padding: 0, margin: 0,
-})
-
-type CostView = 'model' | 'day' | 'run'
-type TimeView = 'stage' | 'ker'
-
-export default function PerformanceTab() {
-  const narrow = useNarrow()
-  const [range, setRange] = useState<PerfRange>('7d')
-  const [data, setData] = useState<PerfPayload | null>(null)
-  const [error, setError] = useState('')
-  const [lastOk, setLastOk] = useState<Date | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [costView, setCostView] = useState<CostView>('model')
-  const [timeView, setTimeView] = useState<TimeView>('stage')
-  const latest = useRef(0)
-
-  const load = useCallback(async () => {
-    const mine = ++latest.current
-    setBusy(true)
-    try {
-      const r = await axios.get('/api/admin/performance', { params: { range }, timeout: 10000 })
-      if (mine !== latest.current) return
-      setData(normalise(r.data, range))
-      setLastOk(new Date())
-      setError('')
-    } catch (e) {
-      if (mine !== latest.current) return
-      setError(apiError(e, 'Could not load. Retrying.'))
-    } finally {
-      if (mine === latest.current) setBusy(false)
-    }
-  }, [range])
-
-  useEffect(() => { void load(); return () => { latest.current += 1 } }, [load])
-  usePolling(() => void load(), POLL_MS)
-
-  const k = data?.kpis
-  const prev = k?.previous
-  const unit = (data?.price_table.as_of ?? '')
-  const stale = !!error && !!data
-
-  return (
-    <div style={{ maxWidth: 1100 }}>
-      <PageHeading title="Platform health" actions={<>
-        <label style={{ fontSize: 13, color: '#3f464c', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          Period
-          <select value={range} onChange={(e) => setRange(e.target.value as PerfRange)}
-                  style={{ fontSize: 13, padding: '6px 8px', borderRadius: 8, border: '1px solid #c9ccc6', background: 'white' }}>
-            {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-          </select>
-        </label>
-        <button type="button" style={btn} onClick={() => void load()} aria-busy={busy}>Refresh now</button>
-        <span style={{ fontSize: 12.5, color: MUTED }}>
-          {lastOk ? `Updated ${clock(lastOk, true)}` : busy ? 'Loading.' : ''}
-          {stale && lastOk ? `, stale since ${clock(lastOk)}` : ''}
-        </span>
-      </>} />
-
-      {error && (
-        <div role="alert" style={{ marginBottom: 12, padding: '8px 12px', background: ALERT.critical.bg,
-                                   border: `1px solid ${ALERT.critical.border}`, borderRadius: 8,
-                                   color: ALERT.critical.fg, fontSize: 12.5 }}>
-          {stale ? 'Could not load. Retrying.' : error}
+    <Tile label="Model capacity" mark={throttled ? { level: 'warn', word: 'Throttled' } : { level: 'ok', word: 'Free' }}
+          value={`${limiter.inflight} / ${limiter.max_concurrent} in flight`}
+          lines={[`${limiter.blocked} waiting for rate budget`,
+                  pct == null ? 'rate budget unused' : `budget ${pct}%`]}>
+      {pct != null && (
+        <div aria-hidden style={{ height: 5, background: '#eceee9', borderRadius: 3, marginTop: 4 }}>
+          <div style={{ height: 5, width: `${Math.min(100, pct)}%`, background: throttled ? LEVEL_COLOUR.warn : LEVEL_COLOUR.ok, borderRadius: 3 }} />
         </div>
       )}
+    </Tile>
+  )
+}
 
-      {!data && !error && <p role="status" style={{ color: MUTED }}>Loading the performance figures.</p>}
+// ---- is work getting done ------------------------------------------------
 
-      {data && k && prev && (
+function WorkTiles({ s }: { s: StatusPayload }) {
+  const f = s.last_24h
+  const judged = f.done + f.failed + f.interrupted
+  const lat = s.latency
+  return (
+    <ul aria-label="Is work getting done" style={grid()}>
+      <Tile label="Assessments" value={`${s.running.running} running, ${s.running.queued} queued`}
+            lines={[s.running.oldest_queued_s != null ? `oldest wait ${fmtSecs(s.running.oldest_queued_s)}` : null,
+                    s.running.since ? `counted since restart ${clock(s.running.since)}` : null]} />
+      <Tile label="Failure rate, last 24 h"
+            value={f.failure_rate == null ? `Too few runs to judge (${judged})` : formatPct(f.failure_rate)}
+            lines={[f.failure_rate == null ? null : `${f.failed + f.interrupted} failed of ${judged}, last 24 h`,
+                    `done ${f.done} · failed ${f.failed} · interrupted ${f.interrupted} · cancelled ${f.cancelled}`]} />
+      <Tile label="KER assessment time"
+            value={lat.p50_s == null || lat.n < 5 ? `Too few runs (n = ${lat.n})`
+              : `p50 ${fmtSecs(lat.p50_s)} · p90 ${fmtSecs(lat.p90_s)}`}
+            lines={[lat.ratio == null || lat.n < 5 ? null : `${Math.round(lat.ratio * 10) / 10}x usual (30-day)`,
+                    lat.n >= 5 ? `n = ${lat.n}, last 7 days` : null]} />
+      <Tile label="Last successful run"
+            value={s.last_success ? ago(s.last_success.ended_at, Date.parse(s.generated_at ?? '') || Date.now()) : 'No completed run on record'}
+            lines={[s.last_success?.label ?? null]} />
+    </ul>
+  )
+}
+
+function RunningTable({ rows }: { rows: StatusPayload['running']['rows'] }) {
+  if (rows.length === 0) return <p style={{ ...note, fontSize: FS.body }}>No assessments are running.</p>
+  return (
+    <DataTable caption="Running and queued assessments"
+               head={['Project', 'Run by', 'Kind', 'Status', 'Stage', 'Running for', 'Queue wait', 'Tokens', 'Est. USD']}
+               right={[5, 6, 7, 8]}
+               rows={rows.map((r) => [
+                 r.project_name ?? '-', r.run_by ?? '-', r.label || r.kind,
+                 r.status === 'running' ? 'Running' : 'Queued', r.stage ?? '-',
+                 fmtSecs(r.running_for_s), fmtSecs(r.queue_wait_s), formatTokens(r.tokens_total), usd(r.est_usd),
+               ])} />
+  )
+}
+
+// ---- what is it costing --------------------------------------------------
+
+function SpendBlock({ s }: { s: StatusPayload }) {
+  const sp = s.spend
+  const m = s.metering
+  const lost = [
+    m.runs_not_recorded > 0 && `${m.runs_not_recorded} runs not recorded`,
+    m.calls_not_counted > 0 && `${m.calls_not_counted} calls not counted`,
+    m.calls_unattributed > 0 && `${m.calls_unattributed} calls unattributed`,
+    m.lost_runs > 0 && `${m.lost_runs} lost runs`,
+  ].filter(Boolean)
+  const value = sp.today_usd != null
+    ? `${sp.today_unpriced_tokens > 0 ? 'at least ' : ''}${formatUsd(sp.today_usd)} est.`
+    : sp.today_unpriced_tokens > 0 ? 'cost unknown' : 'Nothing metered today'
+  return (
+    <>
+      <ul aria-label="Spend" style={grid()}>
+        <Tile label="Spend today (UTC)" value={value}
+              lines={[sp.today_usd != null ? 'including running assessments' : null,
+                      sp.today_unpriced_tokens > 0 ? `${formatInt(sp.today_unpriced_tokens)} tokens on unpriced models` : null,
+                      sp.usual_day_usd != null ? `usual day ${formatUsd(sp.usual_day_usd)}` : null]} />
+      </ul>
+      {lost.length > 0 && (
+        <p style={{ ...note, fontSize: FS.body, color: INK }}>
+          <Marked level="warn" word={`Metering lost data since restart ${clock(m.since)}: ${lost.join(', ')}.`} />
+        </p>
+      )}
+      <p style={note}>
+        Dollar figures are estimates from the price table{s.price_table.as_of ? ` of ${s.price_table.as_of}` : ''}. Billing not available.
+        {s.price_table.stale && <> <Marked level="warn" word="The price table is old; estimates may be off." /></>}
+      </p>
+    </>
+  )
+}
+
+// ---- this period ---------------------------------------------------------
+
+function PeriodBody({ p }: { p: PeriodPayload }) {
+  const label = rangeLabel(p.range)
+  const ft = p.fulltext
+  const ftTotal = ft.europepmc + ft.pmc + ft.other + ft.failed
+  const cost = p.costliest
+  const shown = cost.rows.reduce((t, r) => t + (r.est_usd ?? 0), 0)
+  const delta = deltaText(p.spend.est_usd, p.spend.previous_est_usd)
+  return (
+    <>
+      <DataTable caption="Outcomes per kind"
+                 head={['Kind', 'Done', 'Failed', 'Interrupted', 'Cancelled', 'Success', 'Median time']} right={[1, 2, 3, 4, 5, 6]}
+                 empty="No runs in this period."
+                 rows={p.outcomes.map((o) => [
+                   o.label || o.kind, formatInt(o.done), formatInt(o.failed), formatInt(o.interrupted), formatInt(o.cancelled),
+                   o.success_rate == null ? 'n < 5'
+                     : <Marked level={successLevel(o.success_rate)} word={formatPct(o.success_rate)} />,
+                   mins(o.p50_s),
+                 ])} />
+      <DailyBars days={p.daily} mode="outcomes" />
+      <LatencyLines days={p.daily} />
+      <p style={{ ...note, fontSize: FS.body, color: '#3f464c' }}>
+        {p.spend.est_usd == null
+          ? `${label}: nothing priced.`
+          : `${label}: ${p.spend.unpriced_tokens > 0 ? 'at least ' : ''}${formatUsd(p.spend.est_usd)} est.`}
+        {delta ? ` ${delta}.` : ''}
+        {p.spend.unpriced_tokens > 0 ? ` ${formatInt(p.spend.unpriced_tokens)} tokens on unpriced models.` : ''}
+      </p>
+      <DailyBars days={p.daily} mode="usd" />
+      <p style={{ ...note, fontSize: FS.body, color: '#3f464c' }}>
+        {ftTotal === 0 ? 'No full texts were requested by KER assessments in this period.'
+          : `Europe PMC ${ft.europepmc}, NCBI PMC ${ft.pmc}, other ${ft.other}, failed ${ft.failed} `
+            + (ft.success_rate == null ? '(too few to judge, under 10 papers)'
+              : `(${formatPct(ft.success_rate)} retrieved, KER assessments in this period)`)}
+      </p>
+
+      <DataTable caption="Time by stage" head={['Stage', 'Runs', 'p50', 'p90', 'Max']} right={[1, 2, 3, 4]}
+                 empty="No finished runs in this period."
+                 rows={p.by_stage.map((r) => [
+                   r.stage,
+                   sampleKind(r.runs) === 'indicative' ? `${r.runs}, indicative` : r.runs,
+                   r.runs >= 5 ? mins(r.p50_s) : '-', showP90(r.runs) ? mins(r.p90_s) : '-', r.runs >= 5 ? mins(r.max_s) : '-',
+                 ])} />
+      <p style={note}>
+        Done runs only. Stages run in parallel, so they can add up to more than the run time.
+        {p.stage_rows_skipped > 0 && ` ${p.stage_rows_skipped} runs had no stage timing.`}
+      </p>
+      <DataTable caption="Calls, tokens and cost by model"
+                 head={['Model', 'Calls', 'Retried %', 'Errors', 'Input', 'Output', 'Total tokens', 'Est. USD']} right={[1, 2, 3, 4, 5, 6, 7]}
+                 empty="No model calls in this period."
+                 rows={p.by_model.map((r) => [
+                   r.model, formatInt(r.calls), r.calls > 0 ? formatPct(r.retries / r.calls) : '-', formatInt(r.errors),
+                   formatInt(r.input_tokens), formatInt(r.output_tokens), formatInt(r.total_tokens), usd(r.est_usd),
+                 ])} />
+      <p style={note}>{p.price_table.note || 'Dollar figures are estimates from the price table.'}</p>
+      <DataTable caption="Costliest runs"
+                 head={['Run', 'Kind', 'Status', 'Model', 'Started', 'Tokens', 'Est. USD']} right={[5, 6]}
+                 empty="No finished runs in this period."
+                 rows={cost.rows.map((r) => [
+                   r.label || r.run_id, r.kind, r.status, r.model ? r.model.replace(/^claude-/, '') : '-',
+                   dateTime(r.started_at), formatTokens(r.total_tokens), usd(r.est_usd),
+                 ])} />
+      {cost.rows.length > 0 && (
+        <p style={note}>
+          Top {cost.rows.length} of {cost.total_runs} runs{cost.total_usd != null ? `: ${formatUsd(shown)} of ${formatUsd(cost.total_usd)}` : ''}.
+        </p>
+      )}
+    </>
+  )
+}
+
+// ---- the page ------------------------------------------------------------
+
+const httpStatus = (e: unknown) => (e as { response?: { status?: number } })?.response?.status
+
+/** Status: live, polled every 15 s while this panel is mounted and the page is visible. */
+function StatusPanel() {
+  const narrow = useNarrow()
+  const [status, setStatus] = useState<StatusPayload | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ctl = useRef<AbortController | null>(null)
+  const forbidden = useRef(false)
+
+  /** A tick skips while a request is in flight. A manual load aborts the one in flight and starts over. */
+  const load = useCallback(async (manual: boolean) => {
+    if (!manual && (ctl.current || forbidden.current)) return
+    ctl.current?.abort()
+    const mine = new AbortController()
+    ctl.current = mine
+    if (manual) setBusy(true)
+    try {
+      const r = await axios.get('/api/admin/performance', { params: { part: 'status' }, timeout: 10000, signal: mine.signal })
+      if (mine.signal.aborted) return
+      const next = normaliseStatus(r.data)
+      if (!next) throw new Error('The answer could not be read.')
+      forbidden.current = false
+      setStatus(next)
+      setError('')
+    } catch (e) {
+      if (mine.signal.aborted) return
+      const code = httpStatus(e)
+      if (code === 403) forbidden.current = true
+      const retrying = !forbidden.current && (code == null || code >= 500)
+      setError(`${apiError(e, 'Could not load the status.')}${retrying ? ' Retrying.' : ''}`)
+    } finally {
+      if (ctl.current === mine) { ctl.current = null; setBusy(false) }
+    }
+  }, [])
+
+  useEffect(() => {
+    void load(true)
+    return () => { ctl.current?.abort(); ctl.current = null }
+  }, [load])
+  usePolling(() => void load(false), POLL_MS)
+
+  const nowMs = Date.parse(status?.generated_at ?? '') || Date.now()
+
+  return (
+    <>
+      <Toolbar busy={busy} asOf={status?.generated_at} onRefresh={() => void load(true)} />
+      <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+        {error && <Alert>{error}</Alert>}
+        <StatusBanner status={status} failed={!!error} />
+      </div>
+
+      {status && (
         <>
-          <div aria-live="polite" style={srOnly}>
-            {data.attention.length ? `${data.attention.length} item${data.attention.length === 1 ? '' : 's'} need attention` : ''}
-          </div>
-
-          <Section title="Paper sources">
-            <ul aria-label="Paper sources" style={grid(narrow ? 200 : 240)}>
-              <SourceTile name="Europe PMC search" word={statusWord(data.sources?.europe_pmc.search)}
-                          detail={data.sources ? data.sources.europe_pmc.detail : 'Status unavailable.'} />
-              <SourceTile name="Europe PMC full text" word={statusWord(data.sources?.europe_pmc.fulltext)}
-                          detail={data.sources ? data.sources.europe_pmc.detail : 'Status unavailable.'} />
-              <SourceTile name="NCBI PMC fallback" word={statusWord(data.sources?.ncbi_pmc.fulltext)}
-                          detail={data.sources ? data.sources.ncbi_pmc.detail : 'Status unavailable.'} />
+          <Section title="Can work start?">
+            <ul aria-label="Paper sources" style={grid(narrow ? 150 : 170)}>
+              <SourceTile name="Europe PMC search" state={status.sources?.europe_pmc.search ?? null}
+                          detail={status.sources?.europe_pmc.search_detail ?? ''}
+                          seconds={status.sources?.probe_seconds.search ?? null} sources={status.sources} nowMs={nowMs} />
+              <SourceTile name="Europe PMC full text" state={status.sources?.europe_pmc.fulltext ?? null}
+                          detail={status.sources?.europe_pmc.fulltext_detail ?? ''}
+                          seconds={status.sources?.probe_seconds.fulltext ?? null} sources={status.sources} nowMs={nowMs} />
+              <SourceTile name="NCBI PMC fallback" state={status.sources?.ncbi_pmc.fulltext ?? null}
+                          detail={status.sources?.ncbi_pmc.detail ?? ''}
+                          seconds={status.sources?.probe_seconds.ncbi ?? null} sources={status.sources} nowMs={nowMs} />
+              <CapacityTile limiter={status.limiter} />
             </ul>
-            {data.sources?.message && (
-              <p style={{ margin: '8px 0 0', fontSize: 12.5, color: '#4b5157' }}>{data.sources.message}</p>
-            )}
+            {status.sources?.message && <p style={{ ...note, color: '#4b5157' }}>{status.sources.message}</p>}
+            <p style={note}>Throttling explains slow runs; it is not a fault.</p>
           </Section>
 
-          <Section title="At a glance">
-            <ul aria-label="Key figures" style={grid(180)}>
-              <Tile label="Users signed in now" value={formatInt(data.users.signed_in_now)} />
-              <Tile label="Assessments running" value={formatInt(data.running.running)}
-                    lines={[`${formatInt(data.running.queued)} queued`]} />
-              <Tile label="Runs in range" value={formatInt(k.runs)} lines={[deltaText(k.runs, prev.runs)]} />
-              <Tile label="Failed" value={formatInt(k.failed)}
-                    lines={[k.error_rate == null ? null : `${formatPct(k.error_rate)} error rate`,
-                            deltaText(k.error_rate, prev.error_rate)]} />
-              <Tile label="Tokens" value={formatTokens(k.tokens_total)}
-                    lines={[deltaText(k.tokens_total, prev.tokens_total)]} />
-              <Tile label="Estimated cost" value={k.est_usd == null ? 'cost unknown' : `${formatUsd(k.est_usd)} est.`}
-                    lines={[deltaText(k.est_usd, prev.est_usd)]} />
-              <Tile label="Median time per run" value={k.runs === 0 ? '-' : fmtSecs(k.median_duration_s)}
-                    lines={[k.runs === 0 ? 'No runs in this period' : sampleLabel(k.runs),
-                            deltaText(k.median_duration_s, prev.median_duration_s)]} />
-            </ul>
-            <p style={{ margin: '8px 0 0', fontSize: 12, color: MUTED }}>
-              Dollar figures are estimates from the price table{unit ? ` of ${unit}` : ''}. Billing not available.
-            </p>
+          <Section title="Is work getting done?">
+            <WorkTiles s={status} />
+            <RunningTable rows={status.running.rows} />
           </Section>
 
-          {data.attention.length > 0 && (
-            <Section title="Needs attention">
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
-                {data.attention.map((a) => {
-                  const t = ALERT[a.severity] ?? ALERT.warning
-                  return (
-                    <li key={a.code} style={{ background: t.bg, border: `1px solid ${t.border}`, color: t.fg,
-                                              borderRadius: 8, padding: '7px 12px', fontSize: 13 }}>
-                      <strong>{a.severity === 'critical' ? 'Critical' : 'Warning'}</strong>
-                      {': '}{a.label}
-                      {a.link && <> <a href={a.link} style={{ color: 'inherit' }}>Open</a></>}
-                    </li>
-                  )
-                })}
-              </ul>
-            </Section>
-          )}
-
-          <Section title="Running assessments">
-            <DataTable caption="Running and queued assessments"
-                       head={['Project', 'Run by', 'Kind', 'Status', 'Stage', 'Progress', 'Running for', 'Queue wait', 'Tokens', 'Est. USD']}
-                       right={[5, 6, 7, 8, 9]} empty="No assessments are running."
-                       rows={data.running.rows.map((r) => [
-                         r.project_name ?? '-', r.run_by ?? '-', r.label || r.kind,
-                         r.status === 'running' ? 'Running' : 'Queued', r.stage ?? '-',
-                         r.progress_total ? `${r.progress_done ?? 0} of ${r.progress_total}` : '-',
-                         fmtSecs(r.running_for_s), fmtSecs(r.queue_wait_s),
-                         formatTokens(r.tokens_input + r.tokens_output),
-                         r.est_usd == null ? 'cost unknown' : `${formatUsd(r.est_usd)} est.`,
-                       ])} />
-          </Section>
-
-          <Section title="Charts">
-            <div style={{ display: 'grid', gap: 14 }}>
-              <TokenChart days={data.cost.by_day} runs={k.runs} />
-              <CostChart runs={data.cost.by_run} />
-              <SourceSplit rows={data.sources_usage.rows} />
-            </div>
-          </Section>
-
-          <Section title="Time">
-            <Segmented label="Time grouped by" value={timeView} onChange={setTimeView}
-                       options={[{ value: 'stage', label: 'By stage' }, { value: 'ker', label: 'By KER' }]} />
-            <DataTable caption={timeView === 'stage' ? 'Time by stage' : 'Time by KER'}
-                       head={[timeView === 'stage' ? 'Stage' : 'KER', 'Runs', 'Mean', 'p50', 'p90', 'Max']}
-                       right={[1, 2, 3, 4, 5]} empty="No runs in this period."
-                       rows={(timeView === 'stage'
-                         ? data.time.by_stage.map((r) => ({ key: r.stage, r }))
-                         : data.time.by_ker.map((r) => ({ key: r.ker_id, r }))
-                       ).map(({ key, r }) => [
-                         key,
-                         sampleKind(r.runs) === 'indicative' ? `${r.runs}, indicative` : r.runs,
-                         fmtSecs(r.mean_s), fmtSecs(r.p50_s),
-                         showP90(r.runs) ? fmtSecs(r.p90_s) : '-', fmtSecs(r.max_s),
-                       ])} />
-            <p style={{ margin: '6px 0 14px', fontSize: 12, color: MUTED }}>
-              p90 needs at least 5 runs, and under 20 runs a figure is indicative.
-            </p>
-            <DurationStrip durations={data.time.run_durations_s}
-                           p50={percentile(data.time.run_durations_s, 0.5)} />
-          </Section>
-
-          <Section title="Cost and tokens">
-            <Segmented label="Cost grouped by" value={costView} onChange={setCostView}
-                       options={[{ value: 'model', label: 'Model' }, { value: 'day', label: 'Day' }, { value: 'run', label: 'Run' }]} />
-            <CostTable data={data} view={costView} />
-            {data.unattributed.calls > 0 && (
-              <p style={{ margin: '8px 0 0', fontSize: 12.5, color: MUTED }}>
-                {formatInt(data.unattributed.calls)} model calls could not be attributed to a run.
-              </p>
-            )}
-            <p style={{ margin: '8px 0 0', fontSize: 12, color: MUTED }}>
-              {data.price_table.note || 'Dollar figures are estimates from the price table.'}
-              {data.price_table.as_of ? ` Price table of ${data.price_table.as_of}.` : ''}
-            </p>
-          </Section>
-
-          <Section title="Sources and papers">
-            <DataTable caption="Full texts by source" head={['Source', 'Full texts', 'Share', 'Failures']} right={[1, 2, 3]}
-                       empty="No full texts were downloaded in this period."
-                       rows={data.sources_usage.rows.map((r) => [
-                         r.source === 'europepmc' ? 'Europe PMC' : 'PMC', formatInt(r.fulltexts),
-                         formatPct(r.share), formatInt(r.failures),
-                       ])} />
-            <p style={{ margin: '8px 0 0', fontSize: 13, color: '#3f464c' }}>
-              Median papers read per KER: {k.median_papers_per_ker == null ? '-' : k.median_papers_per_ker}
-            </p>
-          </Section>
-
-          <Section title="Signed-in users">
-            <DataTable caption="Signed-in users" head={['Display name', 'Role', 'Signed in since', 'Last active']}
-                       empty="Nobody is signed in."
-                       rows={data.users.rows.map((u) => [
-                         u.display_name, u.role, dateTime(u.signed_in_since), dateTime(u.last_active),
-                       ])} />
+          <Section title="What is it costing?">
+            <SpendBlock s={status} />
           </Section>
         </>
       )}
-    </div>
+    </>
   )
 }
 
-function CostTable({ data, view }: { data: PerfPayload; view: CostView }) {
-  const usd = (v: number | null) => (v == null ? 'cost unknown' : `${formatUsd(v)} est.`)
-  const tail = (r: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; total_tokens: number; est_usd: number | null }) => [
-    formatInt(r.input_tokens), formatInt(r.output_tokens), formatInt(r.cache_read_tokens),
-    formatInt(r.cache_write_tokens), formatInt(r.total_tokens), usd(r.est_usd),
-  ]
-  const common = ['Input', 'Output', 'Cache read', 'Cache write', 'Total tokens', 'Est. USD']
-  const right = [1, 2, 3, 4, 5, 6]
-  if (view === 'day') {
-    return <DataTable caption="Tokens and estimated cost by day" head={['Day', ...common]} right={right}
-                      empty="No runs in this period." rows={data.cost.by_day.map((r) => [r.day, ...tail(r)])} />
-  }
-  if (view === 'run') {
-    const rows = data.cost.by_run.slice(0, SHOWN_ROWS)
-    return (
-      <>
-        <DataTable caption="Tokens and estimated cost by run" head={['Run', ...common]} right={right}
-                   empty="No runs in this period."
-                   rows={rows.map((r) => [`${r.label || r.kind}${r.model ? ` (${r.model.replace(/^claude-/, '')})` : ''}`, ...tail(r)])} />
-        {data.cost.by_run.length > SHOWN_ROWS && (
-          <p style={{ margin: '6px 0 0', fontSize: 12, color: MUTED }}>
-            Showing the first {SHOWN_ROWS} of {data.cost.by_run.length} runs.
-          </p>
+/** Performance: the period aggregates. Loads on open, on a Period change and on Refresh. */
+function PerformancePanel() {
+  const [range, setRange] = useState<PerfRange>('7d')
+  const [period, setPeriod] = useState<PeriodPayload | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ctl = useRef<AbortController | null>(null)
+
+  const load = useCallback(async () => {
+    ctl.current?.abort()
+    const mine = new AbortController()
+    ctl.current = mine
+    setBusy(true)
+    try {
+      const r = await axios.get('/api/admin/performance', { params: { part: 'period', range }, timeout: 20000, signal: mine.signal })
+      if (mine.signal.aborted) return
+      const next = normalisePeriod(r.data)
+      if (!next) throw new Error('The answer could not be read.')
+      setPeriod(next)
+      setError('')
+    } catch (e) {
+      if (mine.signal.aborted) return
+      setError(apiError(e, 'Could not load this period.'))
+    } finally {
+      if (ctl.current === mine) { ctl.current = null; setBusy(false) }
+    }
+  }, [range])
+
+  useEffect(() => {
+    void load()
+    return () => { ctl.current?.abort(); ctl.current = null }
+  }, [load])
+
+  const current = period && period.range === range
+
+  return (
+    <>
+      <Toolbar busy={busy} asOf={period?.generated_at} onRefresh={() => void load()}>
+        <label style={{ fontSize: FS.body, color: '#3f464c', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          Period
+          <select value={range} onChange={(e) => setRange(e.target.value as PerfRange)}
+                  style={{ fontSize: FS.body, padding: '4px 8px', borderRadius: 8, border: '1px solid #c9ccc6', background: 'white' }}>
+            {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </select>
+        </label>
+      </Toolbar>
+      <div style={{ ...column, marginTop: 8 }}>
+        <p style={note}>Days are UTC.</p>
+        {error && <Alert>{error}</Alert>}
+        {!current && !error && <Loading what={rangeLabel(range)} />}
+        {period && (
+          <div aria-busy={!current} style={{ ...column, opacity: current ? 1 : 0.5 }}>
+            <PeriodBody p={period} />
+          </div>
         )}
-      </>
-    )
-  }
-  return <DataTable caption="Tokens and estimated cost by model" head={['Model', ...common]} right={right}
-                    empty="No runs in this period." rows={data.cost.by_model.map((r) => [r.model, ...tail(r)])} />
+      </div>
+    </>
+  )
+}
+
+const TABS = [
+  { id: 'status', label: 'Status' }, { id: 'indicators', label: 'Indicators' }, { id: 'usage', label: 'Usage' },
+  { id: 'maintenance', label: 'Maintenance' }, { id: 'performance', label: 'Performance' },
+]
+
+export default function PerformanceTab() {
+  const [, , params] = useHashRoute()
+  const wanted = params[0] === 'performance' ? params[1] : undefined
+  const active = TABS.find((t) => t.id === wanted)?.id ?? 'status'
+  // replace, not push: moving between sections never adds a history entry.
+  const select = (id: string) => window.location.replace(hashFor('console', ['performance', id]))
+  return (
+    <div style={{ maxWidth: 1100, fontSize: FS.body }}>
+      <PageHeading title="Platform health" />
+      <TabList tabs={TABS} active={active} onSelect={select} />
+      <div role="tabpanel" id={PANEL_ID} aria-labelledby={tabId(active)} tabIndex={0}>
+        {active === 'status' && <StatusPanel />}
+        {active === 'indicators' && <IndicatorsPanel />}
+        {active === 'usage' && <UsagePanel />}
+        {active === 'maintenance' && <MaintenancePanel />}
+        {active === 'performance' && <PerformancePanel />}
+      </div>
+    </div>
+  )
 }

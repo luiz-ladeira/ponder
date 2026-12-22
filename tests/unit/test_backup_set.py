@@ -252,7 +252,9 @@ def test_a_registered_erasure_hook_runs_on_restore(store, tmp_path, monkeypatch)
     out = bs.restore_set(res.directory, os.path.dirname(main), force=True,
                          check=False)
     assert len(seen) == 1 and out.replay_hooks_run == 1
-    assert not out.notes
+    # The hook added no note. The only one is the loud "no KEK supplied".
+    assert [n for n in out.notes if "KEK" not in n] == []
+    assert any("No KEK was supplied" in n for n in out.notes)
 
 
 def test_restore_leaves_private_files_in_a_private_directory(store, tmp_path):

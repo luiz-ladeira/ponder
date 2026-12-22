@@ -212,12 +212,36 @@ class RunMeter:
 
 # ── calls with no meter ───────────────────────────────────────────────────────
 
+STARTED_AT = datetime.now(timezone.utc)
 _unattributed = 0
 _unattributed_lock = threading.Lock()
+#: run_ids metered by this process; a 'running' row outside it is a lost run.
+_active: set[str] = set()
+_faults = {"runs_not_recorded": 0, "calls_not_counted": 0}
 
 
 def unattributed_calls() -> int:
     return _unattributed
+
+
+def _fault(name: str) -> int:
+    with _unattributed_lock:
+        _faults[name] += 1
+        return _faults[name]
+
+
+def metering_counts() -> dict[str, Any]:
+    """What metering has lost since this process started."""
+    with _unattributed_lock:
+        return {"since": STARTED_AT.isoformat(), "calls_unattributed": _unattributed,
+                **_faults}
+
+
+def lost_runs(conn: Any) -> int:
+    """Rows still 'running' that no run in this process is metering."""
+    ids = [r[0] for r in conn.execute(
+        "SELECT run_id FROM run_usage WHERE status='running'").fetchall()]
+    return sum(1 for i in ids if i not in _active)
 
 
 def _note_unattributed() -> None:
@@ -250,7 +274,8 @@ def call_made(client: Any, stage: str | None, resp: Any, model: str | None) -> N
         else:
             meter.add_call(stage, resp, model)
     except Exception as exc:    # noqa: BLE001 - accounting never fails a call
-        log.debug("run meter add_call failed: %s", exc)
+        if _fault("calls_not_counted") == 1:
+            log.warning("run meter add_call failed (first fault): %s", exc)
 
 
 def call_retried(client: Any, stage: str | None, model: str | None) -> None:
@@ -277,22 +302,29 @@ def _write_start(store: Any, meter: RunMeter) -> None:
 
 
 def _write_end(store: Any, meter: RunMeter, status: str) -> None:
+    """Close the run's rows in one transaction: all of them or none."""
     meter.close()
     conn = store.conn
-    conn.execute(
-        "UPDATE run_usage SET status=?, ended_at=?, duration_s=?, stage_seconds=?, "
-        "model=?, evaluation_id=?, aop_eval_id=?, ker_id=?, queue_wait_s=? WHERE run_id=?",
-        [status, datetime.now(timezone.utc), round(meter.elapsed_s(), 2),
-         json.dumps(meter.stage_seconds()), meter.dominant_model(),
-         meter.evaluation_id, meter.aop_eval_id, meter.ker_id, meter.queue_wait_s,
-         meter.run_id])
-    conn.execute("DELETE FROM run_llm_usage WHERE run_id=?", [meter.run_id])
-    for r in meter.rows():
+    conn.begin()
+    try:
+        conn.execute("DELETE FROM run_llm_usage WHERE run_id=?", [meter.run_id])
+        for r in meter.rows():
+            conn.execute(
+                "INSERT INTO run_llm_usage (run_id, model, stage, calls, input_tokens, "
+                "output_tokens, cache_read_tokens, cache_write_tokens, retries, errors) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                [meter.run_id, r["model"], r["stage"], *(r[k] for k in _TOKEN_KEYS)])
         conn.execute(
-            "INSERT INTO run_llm_usage (run_id, model, stage, calls, input_tokens, "
-            "output_tokens, cache_read_tokens, cache_write_tokens, retries, errors) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            [meter.run_id, r["model"], r["stage"], *(r[k] for k in _TOKEN_KEYS)])
+            "UPDATE run_usage SET status=?, ended_at=?, duration_s=?, stage_seconds=?, "
+            "model=?, evaluation_id=?, aop_eval_id=?, ker_id=?, queue_wait_s=? WHERE run_id=?",
+            [status, datetime.now(timezone.utc), round(meter.elapsed_s(), 2),
+             json.dumps(meter.stage_seconds()), meter.dominant_model(),
+             meter.evaluation_id, meter.aop_eval_id, meter.ker_id, meter.queue_wait_s,
+             meter.run_id])
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _status_for(exc: BaseException | None, meter: RunMeter) -> str:
@@ -323,7 +355,9 @@ def metered_run(kind: str, user_id: str | None = None, *, store: Any = None,
         try:
             _write_start(store, meter)
             stored = True
+            _active.add(meter.run_id)
         except Exception as exc:    # noqa: BLE001
+            _fault("runs_not_recorded")
             log.warning("could not record the start of run %s: %s", meter.run_id, exc)
     token = CURRENT_RUN.set(meter)
     failure: BaseException | None = None
@@ -338,7 +372,10 @@ def metered_run(kind: str, user_id: str | None = None, *, store: Any = None,
             try:
                 _write_end(store, meter, _status_for(failure, meter))
             except Exception as exc:    # noqa: BLE001
+                _fault("runs_not_recorded")
                 log.warning("could not record the end of run %s: %s", meter.run_id, exc)
+            finally:
+                _active.discard(meter.run_id)
 
 
 def sweep_interrupted(conn: Any) -> int:

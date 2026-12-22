@@ -755,7 +755,8 @@ def install_policy_middleware(app, store):
     from fastapi.responses import JSONResponse
     from starlette.middleware.base import BaseHTTPMiddleware
 
-    from backend.api.policy import is_exempt, policy_for, resolve_route
+    from backend.api.policy import EXPORT_ROUTES, is_exempt, policy_for, resolve_route
+    from backend.store import export_events
 
     # Single-user escape hatch, OFF by default. The frontend has no sign-in
     # screen yet, so enforcing would lock the only operator out of their own
@@ -1036,4 +1037,26 @@ def install_policy_middleware(app, store):
         )
 
     app.add_middleware(PolicyMiddleware)
+
+    # Added after the policy middleware, so it wraps it: a refused request
+    # (403) never reaches the count, which keeps only 2xx responses.
+    class ExportCountMiddleware(BaseHTTPMiddleware):
+        """Counts downloads served (EXPORT_ROUTES) for the platform dashboard."""
+
+        _LAST_SEGMENTS = frozenset({"report", "report.pdf", "export.zip",
+                                    "prov.jsonld", "export", "release"})
+
+        async def dispatch(self, request, call_next):
+            response = await call_next(request)
+            try:
+                if (200 <= response.status_code < 300
+                        and request.url.path.rsplit("/", 1)[-1] in self._LAST_SEGMENTS):
+                    template, _params = resolve_route(app, request.scope)
+                    if (request.method, template) in EXPORT_ROUTES:
+                        await asyncio.to_thread(export_events.record, store, template)
+            except Exception:   # noqa: BLE001 - a count must never fail a download
+                log.warning("A download could not be counted.", exc_info=True)
+            return response
+
+    app.add_middleware(ExportCountMiddleware)
     return current_caller_from

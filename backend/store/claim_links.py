@@ -284,6 +284,17 @@ def undo(conn, link_id: str, user_id: str) -> dict:
 
 # ── reading ──────────────────────────────────────────────────────────────────
 
+def count_queue(conn) -> tuple[int, float | None]:
+    """How many ``same`` pairs wait in the review queue, and when the oldest was
+    logged (epoch seconds). The rows ``queue()`` starts from, for every project."""
+    n, oldest = conn.execute(
+        "SELECT count(*), min(epoch(l.created_at)) FROM claim_links l "
+        "JOIN evidence_item i ON i.id = l.item_id "
+        "WHERE l.kind = 'same' AND l.decided_at IS NULL AND l.undone_at IS NULL"
+    ).fetchone()
+    return int(n), oldest
+
+
 def queue(conn, project_ids: list[str] | None) -> list[dict]:
     """Pending ``same`` pairs for the projects a viewer works in, oldest first. The
     new quote must come from one of those projects (it is their work list); the

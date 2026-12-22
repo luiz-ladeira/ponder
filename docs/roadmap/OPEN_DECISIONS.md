@@ -96,3 +96,10 @@ queued on the `dev` branch.
   OECD guidance documents that predate 1 July 2024 (older OECD terms, said to be similar to CC BY 4.0, not
   read). Until counsel or the owner of each source answers, cite and paraphrase headings only, quote nothing
   long, and store a DB-ALM protocol as a number with the JRC dataset PID, not as a copy of its text.
+
+## Decided: backup (2026-12-22)
+
+- **BK-1 Backups.** Manual trigger, 90-day retention, all databases and the erasure ledger in the set, KEK
+  exported as a separate file, zip and KEK downloads need the admin's password. Backup encryption, scheduler,
+  e-mail notices and off-server copy are future work. Plan: [PLAN_backup.md](PLAN_backup.md).
+  *Counsel still to confirm* the remaining `[COUNSEL]` items in the privacy notice before public opening.

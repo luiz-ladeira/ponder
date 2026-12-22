@@ -442,7 +442,7 @@ def test_status_all_up(monkeypatch):
     assert st["ncbi_pmc"]["fulltext"] == "up"
     assert st["fallback_enabled"] and st["assessment_possible"]
     assert set(st) == {"checked_at", "europe_pmc", "ncbi_pmc", "fallback_enabled",
-                       "assessment_possible", "message"}
+                       "probe_seconds", "assessment_possible", "message"}
 
 
 def test_status_europe_pmc_full_text_down_with_the_fallback(monkeypatch):

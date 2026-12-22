@@ -1004,7 +1004,7 @@ are from `LEGAL_US_EU.md` and are repeated here so this is one list.
 
 ### F. Data, recovery and spend
 
-- [ ] `make backup` produces a verifiable export, and a restore from it has been executed once
+- [x] `make backup` produces a verifiable export, and a restore from it has been executed once (2026-12-22: the backup is the admin route `POST /admin/backup`, not a make target; restore rehearsed, see `docs/BACKUP_RESTORE.md`)
       against a copy, with the date recorded.
 - [ ] A non-administrator with no caller key cannot start a run.
 - [ ] A per-user spend cap exists and refuses with a message naming the cap.

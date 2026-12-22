@@ -7,12 +7,15 @@ or deleted.
 
 THE LEDGER. A restore brings back the people who were erased since the backup,
 and the restored files cannot say who was erased. So each erasure is appended
-(id and time only, no personal data) to ``<main database file>.erasures``,
-which is deliberately NOT part of the backup set: a restore must not erase the
-knowledge of what was erased. ``replay_erasures`` re-applies it after a restore
+(id and time only, no personal data) to ``<main database file>.erasures``.
+The ledger is part of the backup set (manifest role ``erasures``): if the
+volume is lost, the backup still knows who had been erased when it was taken.
+On restore ``merge_ledgers`` unites the backup's ledger with any ledger already
+at the target (de-duplicated by user id) and ``replay_erasures`` re-applies it
 (registered with ``backup_set.ERASURE_REPLAY_HOOKS``). Limits, stated plainly:
-the ledger is found beside the restored main file, so a restore into another
-directory replays nothing; and copies taken before the erasure (backups,
+erasures made AFTER the last backup are lost with the volume, so the people
+erased since then come back and must be erased again; the ledger is found
+beside the restored main file; and copies taken before an erasure (backups,
 pre-migration copies) still hold the person until they are destroyed.
 """
 from __future__ import annotations
@@ -20,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
@@ -83,6 +87,60 @@ def _append_ledger(main_path: str, user_id: str) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def _read_ledger(path: str) -> tuple[list[dict], int]:
+    """The valid lines of a ledger and the number of lines that were skipped."""
+    out: list[dict] = []
+    skipped = 0
+    try:
+        fh = open(path, encoding="utf-8")
+    except OSError:
+        return out, skipped
+    with fh:
+        for raw in fh:
+            if not raw.strip():
+                continue
+            try:
+                row = json.loads(raw)
+                if isinstance(row, dict) and isinstance(row["user_id"], str):
+                    out.append(row)
+                    continue
+            except (ValueError, KeyError):
+                pass
+            skipped += 1
+    return out, skipped
+
+
+def merge_ledgers(sources: list[str], dest: str) -> tuple[int, int]:
+    """Union the ledgers at ``sources`` (missing ones are skipped) into ``dest``,
+    de-duplicated by user id, the earliest line of an id winning. Written to a
+    temp file, fsynced and renamed, mode 0600. Returns ``(ids, skipped lines)``.
+    When a line was skipped as unreadable, the old ``dest`` is kept as
+    ``<dest>.premerge`` so nothing the merge dropped is lost for good."""
+    seen: dict[str, dict] = {}
+    skipped = 0
+    for path in sources:
+        rows, bad = _read_ledger(path)
+        skipped += bad
+        for row in rows:
+            seen.setdefault(row["user_id"], row)
+    if skipped:
+        log.warning("the erasure ledger merge skipped %d unreadable line(s) in %s",
+                    skipped, ", ".join(sources))
+        if os.path.exists(dest):
+            shutil.copy2(dest, dest + ".premerge")
+    if not seen:
+        return 0, skipped
+    tmp = dest + ".merging"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        for row in seen.values():
+            fh.write(json.dumps(row) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, dest)
+    return len(seen), skipped
 
 
 def _main_path(store) -> str:

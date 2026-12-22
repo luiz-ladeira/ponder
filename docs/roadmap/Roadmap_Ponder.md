@@ -8,6 +8,20 @@ Status update and checklist of 2026-12-21, one line per gap with status, evidenc
 [PONDER_vs_AOP_Handbook_FAIR_gap_checklist.md](PONDER_vs_AOP_Handbook_FAIR_gap_checklist.md)
 (PDF: [PONDER_vs_AOP_Handbook_FAIR_gap_checklist.pdf](PONDER_vs_AOP_Handbook_FAIR_gap_checklist.pdf)).
 
+## Backup, download and restore
+
+Decided 2026-12-22. Manual backups with 90-day retention, all databases and the erasure ledger in the set,
+zip and KEK download behind password re-authentication, a history file, failure alerts, and a restore
+rehearsal (audit O-01). Full plan: [PLAN_backup.md](PLAN_backup.md). Runbook: [../BACKUP_RESTORE.md](../BACKUP_RESTORE.md).
+
+Future work:
+- Backup encryption (the zip and at rest).
+- Automatic backup scheduler.
+- E-mail notification of backup failure and of scheduled backups.
+- Off-server copy (restic, S3-compatible), encrypted.
+- KEK custody with two people.
+- Recurring quarterly restore rehearsal.
+
 ## Console pages rework
 
 Started 2026-12-18. The project pages load inside the console and are redesigned, cancelling an

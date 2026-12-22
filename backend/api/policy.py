@@ -153,7 +153,6 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/evaluation/{eval_id}/report.pdf"): "export",
     ("GET", "/evaluation/{eval_id}/export.zip"): "export",
     ("GET", "/evaluation/{eval_id}/session-log"): "export",
-    ("GET", "/evaluation/{eval_id}/xml"): "export",
     ("GET", "/evaluation/{eval_id}/graph"): "export",
     # Non-mutating by contract — the endpoint hashes the record before and
     # after and refuses to store a review that moved anything.
@@ -234,6 +233,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/admin/reconcile"): "integrity",
     ("POST", "/admin/reconcile/repair"): "integrity",
     ("POST", "/admin/backup"): "integrity",
+    ("POST", "/admin/backups/{name}/download"): "integrity",
+    ("POST", "/admin/kek/download"): "integrity",
     ("POST", "/admin/release"): "integrity",
     ("POST", "/admin/users"): "admin",
     # P4: the study-design review list and its one-click confirmation.
@@ -364,6 +365,29 @@ ROUTE_POLICY.update(AOP_ROUTE_POLICY)
 from backend.api.authored_policy import AUTHORED_ROUTE_POLICY
 
 ROUTE_POLICY.update(AUTHORED_ROUTE_POLICY)
+
+#: The routes whose successful response counts as one download on the platform
+#: dashboard: ``{(method, template): format label}``. A page view (report.html)
+#: and a check (completeness, export-fitness) are not downloads. Every key must
+#: also be in ROUTE_POLICY; a test fails when a route is renamed.
+EXPORT_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/evaluation/{eval_id}/report"): "KER report (text)",
+    ("GET", "/evaluation/{eval_id}/report.pdf"): "KER report (PDF)",
+    ("GET", "/evaluation/{eval_id}/export.zip"): "KER zip",
+    ("GET", "/ke-eval/{eval_id}/report"): "KE report (text/md)",
+    ("GET", "/ke-eval/{eval_id}/report.pdf"): "KE report (PDF)",
+    ("GET", "/ke-eval/{eval_id}/export.zip"): "KE zip",
+    ("GET", "/ke-eval/{eval_id}/prov.jsonld"): "KE provenance (JSON-LD)",
+    ("GET", "/ke/{ke_id}/report"): "KE report (text/md)",
+    ("GET", "/ke/{ke_id}/report.pdf"): "KE report (PDF)",
+    ("GET", "/ke/{ke_id}/export.zip"): "KE zip",
+    ("GET", "/aop/{aop_eval_id}/report"): "AOP report (text)",
+    ("GET", "/aop/{aop_eval_id}/report.pdf"): "AOP report (PDF)",
+    ("GET", "/aop/{aop_eval_id}/export.zip"): "AOP zip",
+    ("GET", "/projects/{project_id}/export.zip"): "Project zip",
+    ("GET", "/catalogue/projects/{project_id}/export"): "Catalogue export",
+    ("POST", "/admin/release"): "AOP-Wiki release deposit",
+}
 
 #: Paths the middleware ignores entirely: FastAPI's own docs and the SPA.
 #: Matched EXACTLY or as a directory prefix, never as a bare string prefix —

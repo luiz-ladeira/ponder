@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import DataTable from './DataTable'
+import { FS } from './typeScale'
 
 /**
  * A tooltip shared by the marks of one chart. Each mark gets tabIndex 0 and an
@@ -19,7 +20,7 @@ export function useTip(width: number, height: number) {
       position: 'absolute', pointerEvents: 'none', zIndex: 5, maxWidth: 260,
       left: `${Math.min(Math.max(tip.x / width, 0.12), 0.88) * 100}%`, top: `${(tip.y / height) * 100}%`,
       transform: 'translate(-50%, calc(-100% - 6px))', background: '#2b3136', color: 'white',
-      padding: '5px 9px', borderRadius: 6, fontSize: 12, lineHeight: 1.4,
+      padding: '5px 9px', borderRadius: 6, fontSize: FS.small, lineHeight: 1.4,
     }}>{tip.text}</div>
   )
   const onKeyDown = (e: React.KeyboardEvent) => { if (e.key === 'Escape') setTip(null) }
@@ -29,7 +30,7 @@ export function useTip(width: number, height: number) {
 export function Legend({ items }: { items: { label: string; colour: string }[] }) {
   return (
     <ul aria-label="Legend" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', listStyle: 'none',
-                                      padding: 0, margin: '6px 0 0', fontSize: 12.5, color: '#3f464c' }}>
+                                      padding: 0, margin: '6px 0 0', fontSize: FS.small, color: '#3f464c' }}>
       {items.map((i) => (
         <li key={i.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <span aria-hidden style={{ width: 11, height: 11, background: i.colour, display: 'inline-block', borderRadius: 2 }} />
@@ -56,23 +57,23 @@ export default function ChartFrame({ title, n, est, note, empty, table, children
 }) {
   const [asTable, setAsTable] = useState(false)
   return (
-    <figure style={{ margin: 0, border: '1px solid #eceee9', borderRadius: 10, padding: '12px 14px', background: 'white' }}>
+    <figure style={{ margin: 0, border: '1px solid #eceee9', borderRadius: 8, padding: '8px 12px', background: 'white' }}>
       <figcaption style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 10px', marginBottom: 8 }}>
-        <strong style={{ fontSize: 14, color: '#1f2328' }}>{title}</strong>
-        <span style={{ fontSize: 12, color: '#6b7178' }}>{n}</span>
-        {est && <span style={{ fontSize: 12, color: '#6b7178' }}>est.</span>}
+        <strong style={{ fontSize: FS.body, fontWeight: 600, color: '#1f2328' }}>{title}</strong>
+        <span style={{ fontSize: FS.small, color: '#6b7178' }}>{n}</span>
+        {est && <span style={{ fontSize: FS.small, color: '#6b7178' }}>est.</span>}
         {!empty && (
           <button type="button" aria-pressed={asTable} onClick={() => setAsTable((v) => !v)}
-                  style={{ marginLeft: 'auto', fontSize: 12, padding: '3px 9px', borderRadius: 6,
+                  style={{ marginLeft: 'auto', fontSize: FS.small, padding: '3px 9px', borderRadius: 6,
                            border: '1px solid #c9ccc6', background: 'white', color: '#3f464c', cursor: 'pointer' }}>
             {asTable ? 'View as chart' : 'View as table'}
           </button>
         )}
       </figcaption>
-      {empty ? <p style={{ color: '#6b7178', fontSize: 13, margin: '10px 0' }}>{empty}</p>
+      {empty ? <p style={{ color: '#6b7178', fontSize: FS.body, margin: '10px 0' }}>{empty}</p>
         : asTable ? <DataTable caption={`${title} (table)`} head={table.head} rows={table.rows} right={table.right} />
         : children}
-      {note && !empty && <p style={{ color: '#6b7178', fontSize: 12, margin: '6px 0 0' }}>{note}</p>}
+      {note && !empty && <p style={{ color: '#6b7178', fontSize: FS.small, margin: '6px 0 0' }}>{note}</p>}
     </figure>
   )
 }

@@ -27,6 +27,46 @@ describe('PlatformStatus', () => {
     expect(await screen.findByText('Platform: ready')).toBeTruthy()
   })
 
+  describe('the popover', () => {
+    const open = async () => {
+      get.mockResolvedValue({ data: { jobs: [] } })
+      render(<div><PlatformStatus onOpenJob={() => {}} /><button>elsewhere</button></div>)
+      const trigger = (await screen.findByText('Platform: ready')).closest('button') as HTMLButtonElement
+      fireEvent.click(trigger)
+      return trigger
+    }
+
+    it('takes focus on open and announces itself on the trigger', async () => {
+      const trigger = await open()
+      expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+      expect(document.activeElement).toBe(screen.getByRole('dialog'))
+    })
+
+    it('closes on Escape and returns focus to the trigger', async () => {
+      const trigger = await open()
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+    })
+
+    it('closes on a click outside, and stays open for a click inside', async () => {
+      await open()
+      fireEvent.mouseDown(screen.getByRole('dialog'))
+      expect(screen.getByRole('dialog')).toBeTruthy()
+      fireEvent.mouseDown(screen.getByText('elsewhere'))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('gives the clear button a 24px target', async () => {
+      get.mockResolvedValue({ data: { jobs: [{ id: 'j1', kind: 'reassess', status: 'done', started_at: 1, mine: true }] } })
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      fireEvent.click(await screen.findByText(/^Platform: /))
+      const x = await screen.findByRole('button', { name: /Clear notification/ })
+      expect(x.style.minWidth).toBe('24px')
+      expect(x.style.minHeight).toBe('24px')
+    })
+  })
+
   describe('the AOP-Wiki snapshot notice', () => {
     const latest = (over: Record<string, unknown>) => get.mockImplementation((url: string) =>
       Promise.resolve({ data: url === '/api/aopwiki/latest'
@@ -216,6 +256,34 @@ describe('PlatformStatus', () => {
       render(<PlatformStatus onOpenJob={() => {}} />)
       await open()
       expect(await screen.findByText('off')).toBeTruthy()
+    })
+  })
+
+  describe('backup failure notice', () => {
+    const MAINT = (ok: boolean) => ({ generated_at: null, database: null, snapshot: null, price_table: {},
+      backup: { last: null, count: 1, level: 'bad', last_attempt: { at: '2026-12-22T01:00:00Z', ok, error: 'disk full', trigger: 'manual', actor: null } } })
+    const serve = (ok: boolean) => get.mockImplementation((url: string) =>
+      url === '/api/admin/performance' ? Promise.resolve({ data: MAINT(ok) }) : Promise.resolve({ data: { jobs: [] } }))
+
+    it('tells an administrator, with the error, and flags the button', async () => {
+      serve(false)
+      render(<PlatformStatus onOpenJob={() => {}} isAdmin />)
+      expect(await screen.findByLabelText('The last backup failed')).toBeTruthy()
+      fireEvent.click(await screen.findByText(/^Platform:/))
+      expect((await screen.findByRole('alert')).textContent).toContain('disk full')
+    })
+
+    it('says nothing when the last backup worked, and never asks a non-admin', async () => {
+      serve(true)
+      const { unmount } = render(<PlatformStatus onOpenJob={() => {}} isAdmin />)
+      await screen.findByText(/^Platform:/)
+      expect(screen.queryByLabelText('The last backup failed')).toBeNull()
+      unmount()
+      get.mockClear()
+      serve(false)
+      render(<PlatformStatus onOpenJob={() => {}} />)
+      await screen.findByText(/^Platform:/)
+      expect(get.mock.calls.some((c) => c[0] === '/api/admin/performance')).toBe(false)
     })
   })
 })
