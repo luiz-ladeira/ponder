@@ -17,7 +17,7 @@ vi.mock('axios', () => ({
       }
       return Promise.resolve({
         data: url === '/api/jobs' ? { jobs: jobs.list }
-          : { is_configured: true, caller_key_set: true, ncbi_api_key_set: false },
+          : { key_ready: true, ncbi_api_key_set: false },
       })
     }),
     post: vi.fn(() => Promise.resolve({ data: { job_id: 'job-2' } })), put: vi.fn(),

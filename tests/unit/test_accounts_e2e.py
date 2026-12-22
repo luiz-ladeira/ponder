@@ -1129,3 +1129,15 @@ def test_with_sign_in_off_the_browsers_own_key_is_the_one_in_force(monkeypatch):
             assert c.get("/settings/status").json()["key_ready"] is False
             r = c.get("/settings/status", headers={"X-Ponder-Api-Key": "sk-mine"})
             assert r.json()["key_ready"] is True and "sk-mine" not in r.text
+
+
+def test_settings_no_longer_stores_an_installation_key(client, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    admin = _admin(client)
+    # The field no longer exists, so a payload with only it saves nothing.
+    r = client.post("/settings", headers=admin, json={"anthropic_api_key": "sk-ignored"})
+    assert r.status_code == 400, r.text
+    from backend.api.settings_mgr import load_settings
+    assert not load_settings().get("ANTHROPIC_API_KEY")
+    status = client.get("/settings/status", headers=admin).json()
+    assert "anthropic_api_key_set" not in status and "is_configured" not in status

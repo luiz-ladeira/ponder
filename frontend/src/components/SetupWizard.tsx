@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import axios from 'axios'
 import { openStream } from '../session'
 
@@ -26,9 +26,6 @@ const PROVIDERS = {
     label: "Anthropic Claude",
     models: CLAUDE_MODELS,
     heavyModelId: "claude-opus-5-5",
-    keyLabel: "Anthropic API Key",
-    keyPlaceholder: "sk-ant-…",
-    keyUrl: "https://platform.claude.com/settings/keys",
   },
 } as const
 
@@ -36,7 +33,6 @@ type ProviderId = keyof typeof PROVIDERS
 
 interface Status {
   llm_provider?: ProviderId
-  anthropic_api_key_set?: boolean
   anthropic_model?: string
   extraction_model?: string
   verdict_model?: string
@@ -47,7 +43,6 @@ interface Status {
   aopwiki_snapshot_size_mb: number | null
   aopwiki_snapshot_mtime: string | null
   aopwiki_snapshot_release: string | null
-  is_configured: boolean
   cap_max_articles?: number
   cap_max_full_text?: number
   cap_max_stmts_per_key?: number
@@ -77,7 +72,6 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
   // Always start at 'keys' so users can review / change everything
   const [step, setStep] = useState<Step>('keys')
   const provider: ProviderId = 'anthropic'
-  const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState(
     status.anthropic_model || PROVIDERS.anthropic.models[0].id,
   )
@@ -104,19 +98,12 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
   const recs = status.recommended_caps
 
   async function saveKeys() {
-    const keyAlreadySet = !!status.anthropic_api_key_set
-    // Key field left blank → keep existing saved key
-    if (!apiKey.trim() && !keyAlreadySet) {
-      setSaveError(`${PROVIDERS[provider].keyLabel} is required.`)
-      return
-    }
     setSaving(true); setSaveError(null); setSaved(false)
     try {
       const payload: Record<string, string | number | boolean> = { llm_provider: provider }
       payload.anthropic_model = model
       payload.extraction_model = extractionModel
       payload.verdict_model = verdictModel
-      if (apiKey.trim()) payload.anthropic_api_key = apiKey.trim()
       if (ncbiKey.trim()) payload.ncbi_api_key = ncbiKey.trim()
       if (ncbiEmail.trim()) payload.ncbi_email = ncbiEmail.trim()
       if (pmcTouched) payload.pmc_fallback = pmcFallback
@@ -128,7 +115,7 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
       if (capMaxIter.trim()) payload.max_iter = parseInt(capMaxIter, 10)
       await axios.post('/api/settings', payload)
       // In Settings the keys are the whole page: say it is saved and stay.
-      if (embedded) { setSaved(true); setApiKey('') } else setStep('aopwiki')
+      if (embedded) { setSaved(true) } else setStep('aopwiki')
     } catch (e: any) {
       setSaveError(e?.response?.data?.detail || 'Failed to save settings.')
     } finally {
@@ -196,14 +183,12 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
         </div>}
 
         {/* Clickable step indicators */}
-        {!embedded && <StepIndicator step={step} onNavigate={setStep}
-          keySet={!!status.anthropic_api_key_set} />}
+        {!embedded && <StepIndicator step={step} onNavigate={setStep} />}
 
         {step === 'keys' && (
           <KeysStep
             embedded={embedded} saved={saved}
             provider={provider}
-            apiKey={apiKey} setApiKey={setApiKey}
             model={model} setModel={setModel}
             extractionModel={extractionModel} setExtractionModel={setExtractionModel}
             verdictModel={verdictModel} setVerdictModel={setVerdictModel}
@@ -212,7 +197,6 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
             ncbiEmail={ncbiEmail} setNcbiEmail={setNcbiEmail} emailAlreadySet={!!status.ncbi_email_set}
             pmcFallback={pmcFallback} setPmcFallback={(v) => { setPmcFallback(v); setPmcTouched(true) }}
             saving={saving} error={saveError}
-            keyAlreadySet={!!status.anthropic_api_key_set}
             onSave={saveKeys}
             capMaxArticles={capMaxArticles} setCapMaxArticles={setCapMaxArticles}
             capMaxFullText={capMaxFullText} setCapMaxFullText={setCapMaxFullText}
@@ -245,24 +229,22 @@ export default function SetupWizard({ status, onComplete, isReopen = false, embe
 // ── Step indicator (clickable) ─────────────────────────────────────────────
 
 function StepIndicator({
-  step, onNavigate, keySet,
+  step, onNavigate,
 }: {
   step: Step
   onNavigate: (s: Step) => void
-  keySet: boolean
 }) {
   const steps: { key: Step; label: string }[] = [
-    { key: 'keys', label: 'API Keys' },
+    { key: 'keys', label: 'Models and sources' },
     { key: 'aopwiki', label: 'AOP-Wiki' },
     { key: 'done', label: 'Ready' },
   ]
   const idx = STEPS.indexOf(step)
 
   function canNavigateTo(targetStep: Step) {
-    // Can always go back; can go forward only if key is set
+    // Can always go back; forward only through the steps in order
     const targetIdx = STEPS.indexOf(targetStep)
     if (targetIdx <= idx) return true
-    if (targetStep === 'aopwiki' && keySet) return true
     return false
   }
 
@@ -349,10 +331,10 @@ function Tooltip({ text }: { text: string }) {
   )
 }
 
-function KeysStep({ embedded, saved, provider, apiKey, setApiKey, model, setModel,
+function KeysStep({ embedded, saved, provider, model, setModel,
   extractionModel, setExtractionModel, verdictModel, setVerdictModel, preset, setPreset, ncbiKey, setNcbiKey,
   ncbiEmail, setNcbiEmail, emailAlreadySet, pmcFallback, setPmcFallback,
-  saving, error, keyAlreadySet, onSave,
+  saving, error, onSave,
   capMaxArticles, setCapMaxArticles, capMaxFullText, setCapMaxFullText,
   capMaxStmts, setCapMaxStmts, capMaxIter, setCapMaxIter,
   recommendedCaps }: {
@@ -360,7 +342,6 @@ function KeysStep({ embedded, saved, provider, apiKey, setApiKey, model, setMode
   embedded: boolean
   saved: boolean
   provider: ProviderId
-  apiKey: string; setApiKey: (v: string) => void
   model: string; setModel: (v: string) => void
   extractionModel: string; setExtractionModel: (v: string) => void
   verdictModel: string; setVerdictModel: (v: string) => void
@@ -369,7 +350,6 @@ function KeysStep({ embedded, saved, provider, apiKey, setApiKey, model, setMode
   ncbiEmail: string; setNcbiEmail: (v: string) => void; emailAlreadySet: boolean
   pmcFallback: boolean; setPmcFallback: (v: boolean) => void
   saving: boolean; error: string | null
-  keyAlreadySet: boolean
   onSave: () => void
   capMaxArticles: string; setCapMaxArticles: (v: string) => void
   capMaxFullText: string; setCapMaxFullText: (v: string) => void
@@ -377,32 +357,12 @@ function KeysStep({ embedded, saved, provider, apiKey, setApiKey, model, setMode
   capMaxIter: string; setCapMaxIter: (v: string) => void
   recommendedCaps?: { MAX_ARTICLES: number; MAX_FULL_TEXT: number; MAX_STMTS_PER_KEY: number; MAX_ITER: number } | undefined
 }) {
-  // Focus the key field once, without scrolling the window (the top bar must stay in view).
-  const keyInput = useRef<HTMLInputElement>(null)
-  useEffect(() => { keyInput.current?.focus({ preventScroll: true }) }, [])
   return (
     <div>
-      <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>API Keys</h2>
+      <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>Models and sources</h2>
       <p style={{ fontSize: 13, color: '#6b7178', marginBottom: '1.5rem' }}>
-        These are the installation&apos;s keys, shared by everyone who has none of their own. They are stored encrypted in <code>data/settings.json</code> on this server and sent only to the respective APIs. A key you set for yourself from the account menu is kept separately, in the encrypted secrets store.
+        The installation has no language-model API key: each person adds their own, from the account menu or when they start an assessment. These settings apply to every user.
       </p>
-
-      <label style={{ ...labelStyle, marginTop: '1rem' }}>
-        {PROVIDERS[provider].keyLabel} <span style={{ color: '#8d3621' }}>*</span>
-        <a href={PROVIDERS[provider].keyUrl} target="_blank" rel="noreferrer"
-          style={{ fontSize: 11, color: '#3f464c', marginLeft: 8, fontWeight: 400 }}>
-          Get key →
-        </a>
-      </label>
-      <input
-        type="password"
-        value={apiKey}
-        onChange={(e) => setApiKey(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && onSave()}
-        placeholder={keyAlreadySet ? '(saved — enter new key to replace)' : PROVIDERS[provider].keyPlaceholder}
-        style={inputStyle}
-        ref={keyInput}
-      />
 
       <label style={{ ...labelStyle, marginTop: '1rem' }}>Model</label>
       <select value={model} onChange={(e) => setModel(e.target.value)}
@@ -586,7 +546,7 @@ function KeysStep({ embedded, saved, provider, apiKey, setApiKey, model, setMode
 
       <button
         onClick={onSave}
-        disabled={saving || (!apiKey.trim() && !keyAlreadySet)}
+        disabled={saving}
         style={{ ...btnPrimary, marginTop: '1.5rem', width: '100%' }}
       >
         {saving ? 'Saving…' : embedded ? 'Save' : 'Save & Continue →'}

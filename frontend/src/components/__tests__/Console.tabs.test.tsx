@@ -413,17 +413,17 @@ describe('the New buttons on the KER and AOP tabs', () => {
 })
 
 describe('the Settings tab', () => {
-  it('holds the API keys panel only: no steps, no AOP-Wiki snapshot', async () => {
+  it('holds the key step and the models and sources: no steps, no AOP-Wiki snapshot', async () => {
     const user = userEvent.setup()
     const base = get.getMockImplementation()!
     get.mockImplementation((url: string) => url === '/api/settings/status'
       ? Promise.resolve({ data: { ncbi_api_key_set: false, aopwiki_snapshot_exists: true,
           aopwiki_snapshot_size_mb: 1, aopwiki_snapshot_mtime: null, aopwiki_snapshot_release: null,
-          is_configured: true, anthropic_api_key_set: true } }) : base(url))
+          key_ready: true } }) : base(url))
     post.mockResolvedValue({ data: {} })
     render(<Console session={session(ADMIN)} onOpenProject={() => undefined} onOpenEvaluation={() => undefined} />)
     await user.click(within(screen.getByRole('navigation', { name: 'Console sections' })).getByRole('link', { name: 'Settings' }))
-    expect(await screen.findByRole('heading', { name: 'API Keys' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Models and sources' })).toBeTruthy()
     expect(screen.queryByTitle('Go to AOP-Wiki')).toBeNull()
     expect(screen.queryByText('AOP-Wiki Snapshot')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save' }))

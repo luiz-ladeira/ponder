@@ -11,7 +11,7 @@ const session = vi.hoisted(() => ({
 
 vi.mock('axios', () => ({
   default: {
-    get: vi.fn(() => Promise.resolve({ data: { is_configured: true } })),
+    get: vi.fn(() => Promise.resolve({ data: { key_ready: true } })),
     post: vi.fn(), put: vi.fn(),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },

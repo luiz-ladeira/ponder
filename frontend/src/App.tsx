@@ -119,7 +119,6 @@ function screenTitle(route: Route, params: string[], itemName?: string): string 
 
 interface SettingsStatus {
   llm_provider?: 'anthropic'
-  anthropic_api_key_set?: boolean
   anthropic_model?: string
   ncbi_api_key_set: boolean
   ncbi_email_set?: boolean
@@ -128,7 +127,6 @@ interface SettingsStatus {
   aopwiki_snapshot_size_mb: number | null
   aopwiki_snapshot_mtime: string | null
   aopwiki_snapshot_release: string | null
-  is_configured: boolean
   /** The caller's own key (session or saved) is in force. */
   caller_key_set?: boolean
   /** A key is in force for this caller: their own. There is no installation key. */

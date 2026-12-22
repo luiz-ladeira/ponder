@@ -40,7 +40,6 @@ from backend.api.settings_mgr import (
     snapshot_currency,
     get_cap,
     get_flag,
-    is_configured,
     save_settings,
     settings_status,
     RECOMMENDED_CAPS,
@@ -669,7 +668,6 @@ async def get_evaluation_prompts(eval_id: str):
 
 class SettingsPayload(BaseModel):
     llm_provider: str | None = None          # "anthropic" (the only provider)
-    anthropic_api_key: str | None = None
     anthropic_model: str | None = None
     extraction_model: str | None = None
     verdict_model: str | None = None
@@ -710,8 +708,6 @@ async def post_settings(payload: SettingsPayload):
         if prov not in PROVIDERS:
             raise HTTPException(400, f"Unknown llm_provider: {payload.llm_provider!r}")
         to_save["LLM_PROVIDER"] = prov
-    if payload.anthropic_api_key:
-        to_save["ANTHROPIC_API_KEY"] = payload.anthropic_api_key
     if payload.anthropic_model:
         to_save["ANTHROPIC_MODEL"] = payload.anthropic_model
     if payload.extraction_model is not None:
