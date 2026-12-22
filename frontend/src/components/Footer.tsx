@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { srOnly } from './ExportMenu'
 import { APP_NAME, APP_VERSION, GITHUB_URL, CONTACT_EMAIL } from '../appInfo'
 
 // App-wide footer: version, GitHub repo, and contact. Rendered on every view.
@@ -35,6 +36,10 @@ export default function Footer({ position = 'fixed' }: {
       <span style={{ color: '#3f464c' }}>·</span>
       <a className="pf-link" href={GITHUB_URL} target="_blank" rel="noopener noreferrer" style={linkStyle}>
         GitHub ↗
+      </a>
+      <span style={{ color: '#3f464c' }}>·</span>
+      <a className="pf-link" href="/api/docs-page" target="_blank" rel="noreferrer" style={linkStyle}>
+        Docs<span style={srOnly}> (opens in a new tab)</span>
       </a>
       <span style={{ color: '#3f464c' }}>·</span>
       <a className="pf-link" href={`mailto:${CONTACT_EMAIL}`} style={linkStyle}>

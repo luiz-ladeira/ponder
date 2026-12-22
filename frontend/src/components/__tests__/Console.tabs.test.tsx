@@ -105,7 +105,7 @@ describe('the left panel', () => {
 })
 
 describe('the header', () => {
-  it('holds Ponder, About, Docs and Logout', async () => {
+  it('holds Ponder, About and Logout, and no Docs link', async () => {
     const onAbout = vi.fn()
     const signOut = vi.fn(async () => undefined)
     const user = userEvent.setup()
@@ -113,7 +113,7 @@ describe('the header', () => {
                     onOpenEvaluation={() => undefined} onAbout={onAbout} />)
     const header = within(screen.getByRole('banner'))
     expect(header.getByText('Ponder')).toBeTruthy()
-    expect(header.getByRole('link', { name: /^Docs/ }).getAttribute('href')).toBe('/api/docs-page')
+    expect(header.queryByRole('link', { name: /^Docs/ })).toBeNull()
     await user.click(header.getByRole('button', { name: 'About' }))
     expect(onAbout).toHaveBeenCalled()
     await user.click(header.getByRole('button', { name: 'Logout' }))

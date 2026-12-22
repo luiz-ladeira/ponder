@@ -39,7 +39,7 @@ import RunPage from './components/RunPage'
 import AopSwitch from './components/AopSwitch'
 import AopWorkspace from './components/aop/AopWorkspace'
 import { guardedStart } from './sources'
-import { srOnly } from './components/ExportMenu'
+import { HEADER_BUTTON } from './components/headerButton'
 import BackLabel from './components/BackLabel'
 import PlatformStatus, { type PlatformJob } from './components/PlatformStatus'
 import AccountMenu from './components/AccountMenu'
@@ -524,14 +524,9 @@ function Screens({ session }: { session: SessionState }) {
         )}
         <PlatformStatus onOpenJob={openJob} isAdmin={isAdmin} />
         {accountMenu}
-        <button onClick={() => setShowAbout(true)}
-          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer' }}>
+        <button onClick={() => setShowAbout(true)} style={HEADER_BUTTON}>
           About
         </button>
-        <a href="/api/docs-page" target="_blank" rel="noreferrer"
-          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent', border: '1px solid #3f464c', color: '#9aa0a6', cursor: 'pointer', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-          Docs<span style={srOnly}> (opens in a new tab)</span>
-        </a>
       </div>
     </header>
   )

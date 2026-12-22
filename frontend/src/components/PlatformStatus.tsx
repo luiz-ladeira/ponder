@@ -16,6 +16,7 @@ import { formatDuration } from './formatDuration'
 import { normaliseMaintenance } from './dash/perfTypes'
 import { utcDateTime } from './dash/perfHelpers'
 import { useMenuDismiss } from './useDialog'
+import { HEADER_BUTTON } from './headerButton'
 
 export interface PlatformJob {
   id: string
@@ -220,13 +221,13 @@ function SnapshotBlock({ info, isAdmin, onUpdated }: {
   )
 }
 
-/** 'ready' when a key is in force (the caller's own or the installation's), 'missing' when none is, null while unknown. */
+/** 'ready' when a key is in force for this caller (their own, or the installation's where they may use it), 'missing' when none is, null while unknown. */
 export type KeyState = 'ready' | 'missing' | null
 
 export function keyStateOf(data: unknown): KeyState {
-  const d = data as { is_configured?: unknown, caller_key_set?: unknown } | null
-  if (!d || (typeof d.is_configured !== 'boolean' && typeof d.caller_key_set !== 'boolean')) return null
-  return d.is_configured || d.caller_key_set ? 'ready' : 'missing'
+  const d = data as { key_ready?: unknown } | null
+  if (!d || typeof d.key_ready !== 'boolean') return null
+  return d.key_ready ? 'ready' : 'missing'
 }
 
 /**
@@ -257,11 +258,7 @@ function KeyBlock({ state, onSettings }: { state: KeyState, onSettings: () => vo
   )
 }
 
-const BTN: React.CSSProperties = {
-  fontSize: 12, padding: '4px 10px', borderRadius: 6, background: 'transparent',
-  border: '1px solid #3f464c', color: '#c9ccc6', cursor: 'pointer', whiteSpace: 'nowrap',
-  display: 'inline-flex', alignItems: 'center', gap: 6,
-}
+const BTN: React.CSSProperties = { ...HEADER_BUTTON, gap: 6 }
 
 export default function PlatformStatus({ onOpenJob, isAdmin = false }: {
   onOpenJob: (job: PlatformJob) => void

@@ -21,6 +21,7 @@ import SignOutButton from './SignOutButton'
 import ConsoleNav, { isAdminTab, isPlainClick, isTab, type Tab } from './ConsoleNav'
 import SkipLink from './SkipLink'
 import Footer from './Footer'
+import { HEADER_BUTTON } from './headerButton'
 import AopAssessmentsPanel, { type AopRow } from './AopAssessmentsPanel'
 import type { SummaryRow } from './ProjectConsole'
 import KeTab from './KeTab'
@@ -89,10 +90,7 @@ export const primaryBtn: React.CSSProperties = {
   ...btn, background: PRIMARY, color: 'white', borderColor: PRIMARY, fontWeight: 600,
 }
 /** A header button: quiet on the dark bar, the same as the app's own header. */
-const HEADER_BTN: React.CSSProperties = {
-  ...btn, background: 'transparent', color: '#c9ccc6', borderColor: '#9aa0a6',
-  whiteSpace: 'nowrap', flexShrink: 0,
-}
+const HEADER_BTN: React.CSSProperties = { ...HEADER_BUTTON, borderColor: '#9aa0a6', flexShrink: 0 }
 const field: React.CSSProperties = {
   fontSize: 13, padding: '8px 10px', borderRadius: 8, border: '1px solid #c9ccc6',
   boxSizing: 'border-box', background: 'white',
@@ -297,9 +295,6 @@ export default function Console({ session, page, onLeavePage, onOpenProject, onO
                                          alignItems: 'center', gap: 8, minWidth: 0 }}>
           {onOpenJob && <PlatformStatus onOpenJob={onOpenJob} isAdmin={isAdmin} />}
           <button onClick={onAbout} style={HEADER_BTN}>About</button>
-          <a href="/api/docs-page" target="_blank" rel="noreferrer"
-             style={{ ...HEADER_BTN, textDecoration: 'none', display: 'inline-flex',
-                      alignItems: 'center' }}>Docs<span style={srOnlyLabel}> (opens in a new tab)</span></a>
           {accountMenu ?? (session.user && (
             <SignOutButton signOut={session.signOut} label="Logout" style={HEADER_BTN}
                     title={`Signed in as ${session.user.name}${isAdmin ? ' (administrator)' : ''}`} />
