@@ -9,7 +9,7 @@ key events at the ends of the relationship, and proposes the smallest additions 
 complete.
 
 Sources for the KE page section list: the AOP-Wiki XML schema in this repository
-(`schema/aop-wiki.xsd`, the `key-event` element, lines 294-345), the Developers' Handbook section letters
+(`reference/aop-wiki.xsd`, the `key-event` element, lines 294-345), the Developers' Handbook section letters
 already recorded in `backend/assessment/ke_topics.py` (§2A-§2K), and the live KE page layout.
 
 ## The short version

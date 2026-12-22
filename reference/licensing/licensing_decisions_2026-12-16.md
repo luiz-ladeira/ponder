@@ -162,7 +162,7 @@ the form `A1`, `B4` and `C6` belong to this document.
 | WoE | Weight of Evidence | The assessment Ponder performs |
 | WSL | Windows Subsystem for Linux | The owner's development environment |
 | XML | Extensible Markup Language | The format of the AOP-Wiki export and of Europe PMC full texts |
-| XSD | XML Schema Definition | `schema/aop-wiki.xsd`, which validates the AOP-Wiki export |
+| XSD | XML Schema Definition | `reference/aop-wiki.xsd`, which validates the AOP-Wiki export |
 | Zenodo | The Zenodo repository | Where a version DOI for software or data is minted |
 
 ---
@@ -831,13 +831,13 @@ _________________________________________________________________________
 
 ## B3 · The AOP-Wiki XML snapshot and the XSD schema file
 
-**What it is.** The quarterly AOP-Wiki XML export that Ponder ingests, and `schema/aop-wiki.xsd`,
+**What it is.** The quarterly AOP-Wiki XML export that Ponder ingests, and `reference/aop-wiki.xsd`,
 which validates it.
 
 **Who owns it.** AOP-Wiki, with the content under CC BY-SA 4.0 per the Handbook p.9 as recorded in
 the plan's sources register.
 
-**Current status at `c74c6b7`.** `schema/aop-wiki.xsd` is committed. The XML export itself is not in
+**Current status at `c74c6b7`.** `reference/aop-wiki.xsd` is committed. The XML export itself is not in
 the repository; the sources register records the 2026-10-01 release with the gz and XML sha256
 checksums. NA-27 specifies that the snapshot is mounted read-only from the host and is not baked into
 the image, with the stated reason that CC BY-SA content is then not redistributed inside the image.
@@ -2344,7 +2344,7 @@ are ordered so that the ones that unblock others come first.
 - [ ] **B4** Rule for a verbatim span stored in a shared, reusable bank
       `_____________________________________________________________________`
 - [ ] **B4** Is the quotation exception relied on? yes / no `_____________________`
-- [ ] **B3** Terms of `schema/aop-wiki.xsd` recorded: `__________________________`
+- [ ] **B3** Terms of `reference/aop-wiki.xsd` recorded: `__________________________`
 - [ ] **D4** Container image treated as an aggregation? yes / no `________________`
 - [ ] **B7** GD 184 and No. 344 included in the OECD letter? yes / no `___________`
 

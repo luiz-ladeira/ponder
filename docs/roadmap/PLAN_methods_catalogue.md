@@ -36,7 +36,7 @@ curation screen. 4: extraction from papers in the assessment run. 5: KE coverage
 | D8 | **A** | Rows built from Methods2AOP carry a second line, "Adapted by Ponder", that states the changes. |
 | D9 | **A** | Two licence fields per row: `source_licence` and `contribution_licence`. |
 | D10 | **C** | The VERIFY items in Part B wait for counsel. No fetch pass now. |
-| D11 | **A** | The ten counsel questions in B.10 go into `docs/licensing_decisions_2026-12-16.md` as section 10. |
+| D11 | **A** | The ten counsel questions in B.10 go into `reference/licensing/licensing_decisions_2026-12-16.md` as section 10. |
 | D12 | **C** | Build all five phases in order. |
 
 #### Owner answers of 2026-12-17
@@ -61,7 +61,7 @@ Each row gives the options and my recommendation (**Rec**). Defaults apply if yo
 | D8 | Attribution for adapted rows | **A.** Add a second line "Adapted by Ponder" stating the changes (cells mapped to columns, spacing normalised, a PMID moved, Direction mapped to a closed value). **B.** Keep "content unchanged" only | A. CC BY 4.0 requires stating changes; B would be wrong for catalogue rows |
 | D9 | Licence fields per row | **A.** Two fields: `source_licence` (the paper or dataset) and `contribution_licence` (Ponder's own row). **B.** One field | A. Overlaps with the licence items B4-i and C1-i in the counsel document |
 | D10 | Unverified licence statements (the VERIFY marks in Part B) | **A.** Authorise a fetch pass to check Zenodo, the article page, ontology licences and the CAMERA and CEBS terms. **B.** Check by hand. **C.** Wait for counsel | A |
-| D11 | Counsel questions on the catalogue (ten, in B.10) | **A.** Add them to `docs/licensing_decisions_2026-12-16.md` as section 10. **B.** Keep them in this plan until the meeting | A |
+| D11 | Counsel questions on the catalogue (ten, in B.10) | **A.** Add them to `reference/licensing/licensing_decisions_2026-12-16.md` as section 10. **B.** Keep them in this plan until the meeting | A |
 | D12 | When to build | **A.** Phases 1 and 2 now on `dev`; extraction (phase 4) when the first new assessment runs. **B.** Wait until phase 3 is approved. **C.** Build everything in order | A |
 
 
@@ -139,7 +139,7 @@ Built in phases 5 and 7F and in the KE-topic work; this plan extends it rather t
 | Methods2AOP seed (58 fields, 4 worked examples) | `backend/catalogue/seed_methods2aop.py`, `docs/data/methods2aop/` |
 | Read-only API, one write route | `backend/api/catalogue_routes.py`, policy rows `backend/api/policy.py:37-51` |
 | Per-end measurement extraction inside the KER run | `backend/assessment/ke_content.py` (assay, endpoint, test system, quote) |
-| Framework reference pass | `docs/methods2aop/METHOD_REPORTING_FRAMEWORKS.md` |
+| Framework reference pass | `reference/METHOD_REPORTING_FRAMEWORKS.md` |
 
 Two defects were found.
 
@@ -470,8 +470,8 @@ which record their own fetch dates.
 |---|---|
 | `docs/data/methods2aop/README.md`, `MANIFEST.json`, `ontology_sources.tsv`, head of `fields.tsv`, matches in `examples.tsv` | Read |
 | `backend/catalogue/seed_methods2aop.py`, grep of `store.py` | Read |
-| `docs/methods2aop/METHOD_REPORTING_FRAMEWORKS.md`, `docs/SOURCES.yaml` Methods2AOP entries | Read |
-| `docs/licensing_decisions_2026-12-16.md` (to line 2239 of 2718; B4, B6, C1, C4 relevant), `docs/licensing_inventory_2026-12-10.md` (to line 130), `docs/roadmap/DECISIONS_quote_licence.md` (head), `PLAN_fulltext_cache.md` (head) | Read |
+| `reference/METHOD_REPORTING_FRAMEWORKS.md`, `docs/SOURCES.yaml` Methods2AOP entries | Read |
+| `reference/licensing/licensing_decisions_2026-12-16.md` (to line 2239 of 2718; B4, B6, C1, C4 relevant), `reference/licensing/licensing_inventory_2026-12-10.md` (to line 130), `docs/roadmap/DECISIONS_quote_licence.md` (head), `PLAN_fulltext_cache.md` (head) | Read |
 | `scripts/convert_methods2aop_seed.py` | Not opened; its behaviour is taken from the README that describes it |
 | Zenodo record, F1000Research page, any Methods2AOP repository, ontology licences | Not fetched. VERIFY |
 | Test suite, `make seed-verify`, the seed | Not run |

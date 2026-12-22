@@ -300,7 +300,7 @@ def test_every_overall_assessment_child_has_a_producing_topic():
 
 def test_the_prose_children_are_the_schema_s_own():
     """The list is checked against the XSD so it cannot drift from it."""
-    schema = etree.parse(str(Path(__file__).parent.parent.parent / "schema" / "aop-wiki.xsd"))
+    schema = etree.parse(str(Path(__file__).parent.parent.parent / "reference" / "aop-wiki.xsd"))
     ns = {"xs": "http://www.w3.org/2001/XMLSchema"}
     names = []
     for el in schema.iter("{http://www.w3.org/2001/XMLSchema}element"):

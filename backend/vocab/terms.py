@@ -12,7 +12,7 @@ Two rules the data encodes:
 
 * A scheme whose source is the AOP-Wiki XSD is CLOSED and ordered. Its concepts
   are the XSD enumeration, in the XSD's order, and nothing may extend it. The
-  test suite compares the scheme against ``schema/aop-wiki.xsd`` itself.
+  test suite compares the scheme against ``reference/aop-wiki.xsd`` itself.
 * Two confidence schemes exist and stay separate. ``confidence`` is the
   Handbook rating (High / Moderate / Low / Not Specified); ``evidence_confidence``
   describes the evidence base behind a call (High / Moderate / Low /
@@ -49,7 +49,7 @@ class Scheme:
         return tuple(c.notation for c in self.concepts)
 
 
-XSD = "schema/aop-wiki.xsd"
+XSD = "reference/aop-wiki.xsd"
 PONDER = "Ponder, this module"
 #: The Methods2AOP supplementary table, pinned at doi:10.5281/zenodo.18400991
 #: (CC BY 4.0). The study types below are the ones that record itself uses.

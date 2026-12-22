@@ -49,7 +49,7 @@ dependencies = [
     # of "the same" Ponder is a reproducibility defect, not a cosmetic one.
     # 70.0 is the version this merge rendered and measured against.
     #
-    # The wheel is pure Python. Its renderer is not: see SUBPROCESSORS.md for
+    # The wheel is pure Python. Its renderer is not: see docs/legal/IMAGE_COMPONENTS.md for
     # the system libraries the image must carry, and backend/synthesis/pdf.py
     # SYSTEM_PACKAGES for the list in code. A test holds the two in agreement.
     "weasyprint==70.0",

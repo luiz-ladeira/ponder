@@ -7,7 +7,7 @@
   <biological-events>/<biological-event>.
 
   It exists so the component rules can be exercised offline against the
-  element names the XSD defines (schema/aop-wiki.xsd, lines 224-317) rather
+  element names the XSD defines (reference/aop-wiki.xsd, lines 224-317) rather
   than against a list written out in Python, which is the thing the rule
   exists to avoid.
 -->

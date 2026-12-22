@@ -82,5 +82,5 @@ def test_the_vendored_xsd_digest_matches_the_file():
     import hashlib
 
     row = next(e for e in register.entries() if e["name"] == "AOP-Wiki XML schema")
-    actual = hashlib.sha256((ROOT / "schema" / "aop-wiki.xsd").read_bytes()).hexdigest()
+    actual = hashlib.sha256((ROOT / "reference" / "aop-wiki.xsd").read_bytes()).hexdigest()
     assert row["checksum"] == f"sha256:{actual}"

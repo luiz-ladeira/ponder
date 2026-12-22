@@ -34,7 +34,7 @@ not committed; committing it would itself be the decision.
 | 10 | AOP-Wiki nightly tables | CC BY-SA 4.0 | Now committed at `docs/data/aop_ke_*.tsv`. These **are** in the repository, so they are redistributed. Attribution and the share-alike term apply to them |
 | 11 | OECD AOP Developers' Handbook v2.8 | OECD terms, recorded in the plan's sources register as "to record" | The rubric, Annex 1 and Annex 2 wording shape the method. Quoting it in code comments, prompts and exports needs the OECD's terms checked. This is the single most important item on this page |
 | 12 | ENV/JM/MONO documents | OECD terms | Same question, smaller surface |
-| 13 | AOP-Wiki XSD | AOP-Wiki's | `schema/aop-wiki.xsd` is committed |
+| 13 | AOP-Wiki XSD | AOP-Wiki's | `reference/aop-wiki.xsd` is committed |
 | 14 | Test fixtures derived from AOP-Wiki | Derived content | `tests/fixtures/aop/*.xml` carry AOP-Wiki-shaped records |
 | 15 | Europe PMC full texts and the verbatim spans quoted from them | **Per paper**, and heterogeneous: CC BY, CC BY-NC, CC0, and publisher-specific open-access terms | The Evidence bank stores and reuses **verbatim quoted spans**. The licence that governs a quote is the licence of its source paper, which varies row by row. This needs a rule, and the rule has to be enforceable per row |
 | 16 | Methods2AOP | Paper and any associated data licence | Feeds the methods catalogue under your OD-12 answer |

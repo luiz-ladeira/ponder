@@ -151,30 +151,30 @@ def test_the_engine_is_reported_as_expected_whether_or_not_it_is_present():
 
 
 def test_the_system_library_list_and_the_register_agree():
-    """SUBPROCESSORS.md and pdf.SYSTEM_PACKAGES cannot drift apart.
+    """docs/legal/IMAGE_COMPONENTS.md and pdf.SYSTEM_PACKAGES cannot drift apart.
 
     This repository has no image build, so nothing else holds the two
     together: the register is where the image build will read the list from,
     and the code is where the refusal message reads it from.
     """
     root = Path(__file__).resolve().parents[2]
-    register = root / "SUBPROCESSORS.md"
-    assert register.exists(), "SUBPROCESSORS.md is missing (OD7E-06)"
+    register = root / "docs/legal/IMAGE_COMPONENTS.md"
+    assert register.exists(), "docs/legal/IMAGE_COMPONENTS.md is missing (OD7E-06)"
     text = register.read_text(encoding="utf-8")
     missing = [pkg for pkg in pdf.SYSTEM_PACKAGES if pkg not in text]
     assert missing == [], (
         f"these system packages are in pdf.SYSTEM_PACKAGES but not recorded "
-        f"in SUBPROCESSORS.md: {missing}")
+        f"in docs/legal/IMAGE_COMPONENTS.md: {missing}")
 
 
 def test_the_register_names_a_licence_for_every_component_it_lists():
     """No blank cells, and NOASSERTION only where nothing is declared."""
     root = Path(__file__).resolve().parents[2]
-    text = (root / "SUBPROCESSORS.md").read_text(encoding="utf-8")
+    text = (root / "docs/legal/IMAGE_COMPONENTS.md").read_text(encoding="utf-8")
     rows = [ln for ln in text.splitlines()
             if ln.startswith("|") and ln.count("|") >= 5
             and not ln.startswith("|---") and "Declared licence" not in ln]
-    assert rows, "no component rows found in SUBPROCESSORS.md"
+    assert rows, "no component rows found in docs/legal/IMAGE_COMPONENTS.md"
     for row in rows:
         cells = [c.strip() for c in row.strip("|").split("|")]
         licence = cells[2]
@@ -205,7 +205,7 @@ def test_the_engine_renders_a_pdf_where_it_is_installed():
         pytest.skip(
             "no PDF engine in this environment: "
             f"{status.get('missing_system_library') or status.get('reason')}. "
-            "Install SUBPROCESSORS.md §2 to exercise the in-image path.")
+            "Install docs/legal/IMAGE_COMPONENTS.md §2 to exercise the in-image path.")
     out = pdf.render_pdf("<html><body><h1>Ponder</h1></body></html>")
     assert out[:5] == b"%PDF-", f"not a PDF: first bytes were {out[:8]!r}"
     assert len(out) > 500

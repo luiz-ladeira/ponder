@@ -40,11 +40,11 @@ and OpenAI adapters are planned for after the first release (the NL- tasks in th
 ```
 backend/    FastAPI app, assessment engine, PonderDB (DuckDB) store
 frontend/   React + Vite + TypeScript interface
-schema/     AOP-Wiki XML schema
-scripts/    maintenance scripts
+reference/  material for developers only: AOP-Wiki schema, reporting frameworks, licensing decisions
+scripts/    maintenance and measurement scripts
 tests/      unit and integration tests
-docs/       plan, audits, roadmap, architecture, methodology
-design/     design prototypes and brand assets (not used by the app)
+docs/       roadmap, architecture, data dictionary, exports, legal texts
+design/     brand assets (favicons) and the coverage-chart generator
 ```
 
 ## Data files, backup, restore and erasure replay

@@ -19,7 +19,7 @@
 # file is generated from docs/SOURCES.yaml, which is the knowledge-source
 # register (NF-02), and tests/unit/test_sources_register.py refuses any name
 # in this file that the register does not hold. Software that runs inside the
-# image is recorded in SUBPROCESSORS.md instead, with the licence each
+# image is recorded in docs/legal/IMAGE_COMPONENTS.md instead, with the licence each
 # component declares.
 #
 # Third-party sources:

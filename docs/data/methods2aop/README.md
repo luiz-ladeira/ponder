@@ -26,7 +26,7 @@ Maria; Wittwehr, Clemens; Hogberg, Helena.
 The accompanying paper is Karmaus *et al.*, *Methods2AOP*, F1000Research
 2026;14:1375, v2, [10.12688/f1000research.172881.2](https://doi.org/10.12688/f1000research.172881.2)
 (CC BY 4.0). The paper is **not** in this repository and the files here are
-not derived from it; see `docs/methods2aop/METHOD_REPORTING_FRAMEWORKS.md` for
+not derived from it; see `reference/METHOD_REPORTING_FRAMEWORKS.md` for
 what the paper contains that this workbook does not.
 
 **Attribution string** — the one `MANIFEST.json` carries and every export

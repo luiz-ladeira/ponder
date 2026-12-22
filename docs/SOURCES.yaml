@@ -99,7 +99,7 @@ sources:
     verified: partial
 
   - name: AOP-Wiki XML schema
-    identifier: "schema/aop-wiki.xsd (in repository)"
+    identifier: "reference/aop-wiki.xsd (in repository)"
     version: "as vendored"
     licence: "AOP-Wiki content CC BY-SA 4.0 (Handbook p.9)"
     access_date: "2026-12-09"

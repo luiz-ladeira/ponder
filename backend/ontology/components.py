@@ -1,7 +1,7 @@
 """
 NO-03: key-event components, resolved to ontology IRIs, and searchable by parent.
 
-A key event's ``<biological-events>`` (``schema/aop-wiki.xsd:308-320``) is an
+A key event's ``<biological-events>`` (``reference/aop-wiki.xsd:308-320``) is an
 action plus an object term plus a process term. The parser read them and threw
 them away, so "which key events are annotated with a child of GO:0008150" could
 not be asked at all.

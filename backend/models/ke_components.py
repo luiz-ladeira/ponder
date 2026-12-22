@@ -2,7 +2,7 @@
 
 The AOP-Wiki XSD is the authority here and it is in this repository. Under
 ``key-event`` it defines ``biological-events/biological-event`` with three
-attributes (``schema/aop-wiki.xsd``, lines 304-317)::
+attributes (``reference/aop-wiki.xsd``, lines 304-317)::
 
     <xs:attribute name="object-id"  type="guid" use="optional" />
     <xs:attribute name="process-id" type="guid" use="optional" />
@@ -197,7 +197,7 @@ def validate_component(raw: dict, vocabulary: ComponentVocabulary) -> EventCompo
     if not action_in or not str(action_in).strip():
         raise ComponentRejected(
             "This component has no action. The AOP-Wiki schema requires one "
-            "on every key event component (schema/aop-wiki.xsd, "
+            "on every key event component (reference/aop-wiki.xsd, "
             "biological-event/@action-id): without it the component does not "
             "say what happened to the object or process.")
     action = vocabulary.resolve("action", action_in)

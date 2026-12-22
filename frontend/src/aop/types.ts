@@ -6,7 +6,7 @@
  * place it is written down in the frontend:
  *
  *   BIOLOGICAL_LEVELS  — `biological-organization-level-type` from
- *                        schema/aop-wiki.xsd, in the schema's own order. The
+ *                        reference/aop-wiki.xsd, in the schema's own order. The
  *                        order is the whole point: it is what makes a lane
  *                        layout, a level span and a "cross-level" KER mean
  *                        anything.

@@ -1,7 +1,7 @@
 /**
  * Screen 2 — the pathway stratified by biological level.
  *
- * The ladder from schema/aop-wiki.xsd is the vertical axis: one lane per
+ * The ladder from reference/aop-wiki.xsd is the vertical axis: one lane per
  * level, in the schema's own order, and a key event sits in the lane of its
  * level. Relationships are drawn as edges between the lanes, which is the
  * whole reason for the layout — a relationship that crosses levels is a

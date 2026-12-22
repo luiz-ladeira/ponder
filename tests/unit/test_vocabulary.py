@@ -19,7 +19,7 @@ from backend.vocab import generate
 from backend.vocab.terms import CONFIDENCE_CROSSWALK, SCHEMES, as_confidence, notations
 
 ROOT = Path(__file__).resolve().parents[2]
-XSD = ROOT / "schema" / "aop-wiki.xsd"
+XSD = ROOT / "reference" / "aop-wiki.xsd"
 NS = {"xs": "http://www.w3.org/2001/XMLSchema"}
 
 

@@ -9,7 +9,7 @@ from enum import Enum
 
 
 class ConfidenceLevel(str, Enum):
-    """Confidence level — source: schema/aop-wiki.xsd; closed vocabulary."""
+    """Confidence level — source: reference/aop-wiki.xsd; closed vocabulary."""
     HIGH = "High"
     MODERATE = "Moderate"
     LOW = "Low"
@@ -25,7 +25,7 @@ class EvidenceConfidence(str, Enum):
 
 
 class BiologicalOrganizationLevel(str, Enum):
-    """Biological organization level — source: schema/aop-wiki.xsd; closed vocabulary."""
+    """Biological organization level — source: reference/aop-wiki.xsd; closed vocabulary."""
     MOLECULAR = "Molecular"
     ORGANELLE = "Organelle"
     CELLULAR = "Cellular"
@@ -41,7 +41,7 @@ class BiologicalOrganizationLevel(str, Enum):
 
 
 class KERDetailLevel(str, Enum):
-    """Relationship detail level — source: schema/aop-wiki.xsd; closed vocabulary."""
+    """Relationship detail level — source: reference/aop-wiki.xsd; closed vocabulary."""
     HYPOTHETICAL = "Hypothetical"
     ONE_TO_ONE = "One to One"
     PROPORTIONAL = "Proportional"
@@ -50,14 +50,14 @@ class KERDetailLevel(str, Enum):
 
 
 class KeyEventRole(str, Enum):
-    """Key event role — source: schema/aop-wiki.xsd; closed vocabulary."""
+    """Key event role — source: reference/aop-wiki.xsd; closed vocabulary."""
     MIE = "MIE"
     KE = "KE"
     AO = "AO"
 
 
 class Adjacency(str, Enum):
-    """Adjacency — source: schema/aop-wiki.xsd; closed vocabulary."""
+    """Adjacency — source: reference/aop-wiki.xsd; closed vocabulary."""
     ADJACENT = "adjacent"
     NON_ADJACENT = "non-adjacent"
 

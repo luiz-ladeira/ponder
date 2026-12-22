@@ -3,7 +3,7 @@
 Four decisions are made here once, so no caller re-decides them:
 
 **``Not Specified`` has no ordinal position.** ``confidence-level-type`` enumerates
-High, Moderate, Low and Not Specified (`schema/aop-wiki.xsd:181-188`), and Ponder's
+High, Moderate, Low and Not Specified (`reference/aop-wiki.xsd:181-188`), and Ponder's
 own vote module ranks only the first three (`rating_vote.py:36`). A weighted
 coefficient needs a distance between every pair of categories, and there is no
 defensible distance from Not Specified to Low. Every ordinal statistic here is

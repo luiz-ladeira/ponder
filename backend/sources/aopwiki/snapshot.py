@@ -351,7 +351,7 @@ class AopWikiSnapshot:
                 "url": f"https://aopwiki.org/aops/{aop_num}" if aop_num else f"https://aopwiki.org/aops/{aop_guid}",
                 "adjacency": _text(rel, "adjacency") or "—",
                 # The XML <status> block carries ONLY wiki-license and oecd-status
-                # (schema/aop-wiki.xsd). The AOP-Wiki page's "Author Status" column
+                # (reference/aop-wiki.xsd). The AOP-Wiki page's "Author Status" column
                 # ("Open for citation & comment") is NOT in the export, so it cannot
                 # be populated from the snapshot — this is the licence, labelled as such.
                 "wiki_license": (_text(status, "wiki-license") if status is not None else None) or "—",

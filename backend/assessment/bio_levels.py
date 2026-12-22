@@ -4,7 +4,7 @@ The biological-organisation ladder, and what evidence typically speaks at each r
 Two different kinds of constant live here, and the difference matters:
 
 * **The ladder itself** is the XSD enumeration
-  (``schema/aop-wiki.xsd``, ``biological-organization-level-type``), in order.
+  (``reference/aop-wiki.xsd``, ``biological-organization-level-type``), in order.
   It is a controlled vocabulary, not a judgement, and nothing may extend it.
 
 * **The evidence-type map** is ADVISORY. It says which experimental approaches
@@ -26,7 +26,7 @@ from __future__ import annotations
 from backend.models.xsd_types import BiologicalOrganizationLevel as _Level
 from backend.vocab.terms import scheme as _vocab_scheme
 
-#: The ladder, in order, from ``schema/aop-wiki.xsd``.
+#: The ladder, in order, from ``reference/aop-wiki.xsd``.
 #:
 #: Read from the one vocabulary (``backend.vocab.terms``) rather than retyped:
 #: the enumeration lived here as a literal tuple AND in

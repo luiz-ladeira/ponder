@@ -13,7 +13,7 @@ three.
    and every interval resamples clusters.
 2. **Only two fields have a graded counterpart.** ``evidence`` and
    ``quantitative-understanding-value`` are typed ``confidence-level-type``
-   (`schema/aop-wiki.xsd:507-508`); biological plausibility and empirical support
+   (`reference/aop-wiki.xsd:507-508`); biological plausibility and empirical support
    are ``xs:string`` prose (`:385-386`). Those two axes need a human arm and this
    script refuses to pretend otherwise.
 3. **The integrated indicator is a Ponder construct.** Comparing Ponder's roll-up

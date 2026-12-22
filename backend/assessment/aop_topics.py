@@ -58,7 +58,7 @@ class AopTopic:
 
 
 #: The ``aop/overall-assessment`` children that carry PROSE, from
-#: ``schema/aop-wiki.xsd``. ``uri`` is excluded deliberately: it is an unbounded
+#: ``reference/aop-wiki.xsd``. ``uri`` is excluded deliberately: it is an unbounded
 #: list of links, not a narrative, so no topic produces it.
 OVERALL_ASSESSMENT_PROSE_CHILDREN: tuple[str, ...] = (
     "description",

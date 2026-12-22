@@ -1,7 +1,7 @@
 """Read the graded reference out of the pinned AOP-Wiki snapshot.
 
 What the AOP-Wiki publishes as a GRADE, and what it publishes as prose, is the
-fact this module exists to enforce. `schema/aop-wiki.xsd:385-386` types
+fact this module exists to enforce. `reference/aop-wiki.xsd:385-386` types
 ``biological-plausibility`` and ``emperical-support-linkage`` as ``xs:string``;
 `:507-508` types ``evidence`` and ``quantitative-understanding-value`` as
 ``confidence-level-type``. So a graded reference exists for the integrated

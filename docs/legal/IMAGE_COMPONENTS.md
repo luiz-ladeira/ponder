@@ -1,4 +1,4 @@
-# SUBPROCESSORS.md
+# IMAGE_COMPONENTS.md
 
 Components that enter the Ponder **image** and run inside it, with the licence
 each one declares. Created 2026-12-11 for owner decision **OD7E-06**, answered

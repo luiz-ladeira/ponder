@@ -27,7 +27,7 @@ state. :data:`ENGINE_IS_EXPECTED` is what distinguishes the two, and
 ``status["expected"]`` carries it to every caller.
 
 The system libraries are listed in :data:`SYSTEM_PACKAGES` and recorded, with
-the licence each package declares, in ``SUBPROCESSORS.md``. A test holds those
+the licence each package declares, in ``docs/legal/IMAGE_COMPONENTS.md``. A test holds those
 two in agreement, because this repository has no image build for them to drift
 from: see the note that accompanied this change.
 """
@@ -46,7 +46,7 @@ ENGINE_IS_EXPECTED: bool = True
 
 #: What a Debian-family image needs for WeasyPrint to import. Named here so the
 #: refusal, the documentation and the image build cannot drift apart;
-#: ``SUBPROCESSORS.md`` carries the same list with each package's declared
+#: ``docs/legal/IMAGE_COMPONENTS.md`` carries the same list with each package's declared
 #: licence, and a test asserts the two agree.
 #:
 #: ``libharfbuzz0b`` is listed explicitly even though Pango depends on it:
