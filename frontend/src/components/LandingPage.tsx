@@ -21,7 +21,7 @@
 import axios from 'axios'
 import { useEffect, useId, useRef, useState } from 'react'
 import { APP_NAME, CONTACT_EMAIL } from '../appInfo'
-import { NOTE, NOTE_TONE } from './callout'
+import { NOTE } from './callout'
 import { apiError, clearToken, setToken, type User } from '../session'
 import { navigate } from '../useHashRoute'
 import Footer from './Footer'
@@ -405,7 +405,7 @@ function SignInCard({ onSignedIn }: { onSignedIn: () => void }) {
         <h2 style={{ fontSize: 18, margin: '0 0 4px' }}>Sign in</h2>
         <p style={{
           fontSize: 12.5, lineHeight: 1.55, color: '#4b5157', margin: '10px 0 20px',
-          ...NOTE, padding: '11px 13px', borderColor: NOTE_TONE.warn.borderColor,
+          ...NOTE, padding: '11px 13px', borderColor: '#d3d6cf',
         }}>
           {APP_NAME} is under development. At this stage we are testing it to get it ready for
           the community, and testing access is by invitation.
