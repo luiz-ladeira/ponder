@@ -70,8 +70,8 @@ def run_ker_assessment(
     def _stop() -> None:
         raise_if_cancelled(cancel_check)
 
-    # A caller that already holds the process store passes it in: with
-    # PONDER_SPLIT_DB a second store on the same files cannot ATTACH them
+    # A caller that already holds the process store passes it in: a
+    # second store on the same files cannot ATTACH them
     # (rollout step 2 review). A store passed in is the caller's to close.
     owns_store = store is None
     if owns_store:

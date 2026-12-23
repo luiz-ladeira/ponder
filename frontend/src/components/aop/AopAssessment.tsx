@@ -12,9 +12,9 @@ import { useState } from 'react'
 import { apiError } from '../../session'
 import { assessAop } from '../../aop/api'
 import { type AopEvaluationRecord } from '../../aop/types'
-import { ConfidencePill, StatusPill } from './pills'
 import EssentialityBlock from './EssentialityBlock'
 import HandbookAssessment from './HandbookAssessment'
+import { statusLabel } from './pills'
 
 export default function AopAssessment({ record, onJobStarted, onOpenKer, canAssess, beforeStart }: {
   record: AopEvaluationRecord
@@ -84,7 +84,7 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
       )}
 
       {/* The per-KER strip: what this account is composed from, as it stands. */}
-      <section aria-label="Per-relationship status" style={{
+      <section aria-label="Relationships this assessment is composed from" style={{
         border: '1px solid #e4e5e0', borderRadius: 8, padding: '10px 12px', margin: '12px 0 18px',
         background: '#fcfcfb',
       }}>
@@ -96,7 +96,7 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
             <button
               key={l.ker_id}
               onClick={() => onOpenKer(l.ker_id)}
-              title={l.title || `KER ${l.ker_id}`}
+              title={`${statusLabel(l.status, l.status_raw)}: ${l.title || `KER ${l.ker_id}`}`}
               style={{
                 display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5,
                 padding: '4px 8px', borderRadius: 7, cursor: 'pointer',
@@ -104,20 +104,6 @@ export default function AopAssessment({ record, onJobStarted, onOpenKer, canAsse
               }}
             >
               <span style={{ fontFamily: 'ui-monospace, monospace' }}>KER {l.ker_id}</span>
-              <StatusPill status={l.status} raw={l.status_raw} />
-              {/* All three Handbook considerations, each with its abbreviation spelled out in the
-                  title: the strip used to show two, so a reader could not tell that the third had
-                  been rated or left out. A snapshot with no quantitative call reads "Not assessed". */}
-              {l.ratings && ([
-                ['BP', 'Biological plausibility', l.ratings.biological_plausibility],
-                ['ES', 'Empirical support', l.ratings.empirical_support],
-                ['QU', 'Quantitative understanding', l.ratings.quantitative_understanding],
-              ] as const).map(([abbr, name, value]) => (
-                <span key={abbr} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                  <abbr title={name} style={{ fontSize: 10, color: '#4b5157', textDecoration: 'none' }}>{abbr}</abbr>
-                  <ConfidencePill rating={value} title={name} />
-                </span>
-              ))}
               {l.adjacency === 'non-adjacent' && (
                 <span style={{ fontSize: 10.5, color: '#7d6212' }}>non-adjacent</span>
               )}

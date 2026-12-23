@@ -43,7 +43,6 @@ NAV_LINKS: tuple[tuple[str, str], ...] = (
     (f"{BASE}/relationships", "KE Relationships"),
     (f"{BASE}/stressors", "Prototypical Stressors"),
     (f"{BASE}/sub_events", "Event Components"),
-    (f"{BASE}/handbooks/6", "Developers' Handbook"),
 )
 
 #: Namespace for the GUIDs the XSD export mints, seeded on the wiki's own URL so

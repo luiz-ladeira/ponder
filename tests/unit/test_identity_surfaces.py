@@ -31,12 +31,11 @@ SEED_EMAIL = "zed.seeded@lab.example"
 SEED_ORCID = "0000-0002-1825-0097"
 
 
-def _make_client(monkeypatch, split):
+def _make_client(monkeypatch):
     tmp = tempfile.TemporaryDirectory()
     monkeypatch.setenv("DB_PATH", os.path.join(tmp.name, "t.duckdb"))
     monkeypatch.setenv("PONDER_DATA_DIR", tmp.name)
     monkeypatch.setenv("PONDER_AUTH", "on")
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1" if split else "0")
     import importlib
 
     import backend.api.app as app_mod
@@ -44,9 +43,9 @@ def _make_client(monkeypatch, split):
     return tmp, app_mod
 
 
-@pytest.fixture(params=["single", "split"])
-def client(request, monkeypatch):
-    tmp, app_mod = _make_client(monkeypatch, request.param == "split")
+@pytest.fixture
+def client(monkeypatch):
+    tmp, app_mod = _make_client(monkeypatch)
     with TestClient(app_mod.app) as c:
         c.store = app_mod._store        # type: ignore[attr-defined]
         c.app_mod = app_mod             # type: ignore[attr-defined]
@@ -236,7 +235,7 @@ def test_tombstone_semantics_and_reregistration(client):
     uid2, _h = _make_user(client, admin, SEED_EMAIL, "Zed Again")
     assert uid2 != uid
     # a ledger line was written, without personal data
-    ledger = (s._paths.assessments if getattr(s, "_split", False) else s._path) + ".erasures"
+    ledger = s._paths.assessments + ".erasures"
     text = open(ledger, encoding="utf-8").read()
     assert uid in text and SEED_NAME not in text and SEED_EMAIL not in text
 
@@ -247,7 +246,7 @@ def test_restore_replays_the_erasure(client):
     s = client.store
     bk = bs.backup_set(s, os.path.join(client.tmp, "bk"))
     assert client.delete(f"/admin/users/{uid}", headers=admin).status_code == 200
-    main = s._paths.assessments if getattr(s, "_split", False) else s._path
+    main = s._paths.assessments
     s.close()
     out = bs.restore_set(bk.directory, os.path.dirname(main), force=True, check=False)
     import duckdb

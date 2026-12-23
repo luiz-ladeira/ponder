@@ -15,6 +15,8 @@
  * and names the bank in its own words.
  */
 
+import { NOTE } from './callout'
+
 const MUTED = '#6b7178'
 
 export const EVIDENCE_BANK_NOTICE_TESTID = 'evidence-bank-notice'
@@ -36,8 +38,7 @@ export default function EvidenceBankNotice() {
       role="note"
       data-testid={EVIDENCE_BANK_NOTICE_TESTID}
       style={{
-        border: '1px solid #e4e5e0', borderLeft: '3px solid #3f464c', borderRadius: 8,
-        background: '#fcfcfb', padding: '11px 13px',
+        ...NOTE, background: '#fcfcfb', padding: '11px 13px',
         fontSize: 12, color: '#3f464c', lineHeight: 1.6, maxWidth: 620,
       }}
     >

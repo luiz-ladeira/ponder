@@ -66,7 +66,7 @@ export function WoeModeSwitch({ mode, onChange }: { mode: RollupMode; onChange: 
           key={m}
           onClick={() => onChange(m)}
           title={m === 'handbook'
-            ? 'Report the three Handbook calls separately, with no combined per-KER value'
+            ? 'Report the three calls separately, with no combined per-KER value'
             : "Show Ponder's BP×empirical convenience indicator"}
           style={{
             fontSize: 11.5, padding: '4px 10px', border: 'none', cursor: 'pointer',
@@ -74,7 +74,7 @@ export function WoeModeSwitch({ mode, onChange }: { mode: RollupMode; onChange: 
             color: mode === m ? '#1f2328' : '#4b5157',
             fontWeight: mode === m ? 600 : 400,
           }}
-        >{m === 'handbook' ? 'Handbook' : 'Ponder matrix'}</button>
+        >{m === 'handbook' ? 'Separate calls' : 'Ponder matrix'}</button>
       ))}
     </div>
   )
@@ -146,7 +146,7 @@ export function WoeExplainerCard({ mode, bp, empirical, qu, overall, onClose, on
 
         <h3 style={{ margin: '0 0 4px', fontSize: '1.05rem' }}>How the overall call is formed</h3>
         <p style={{ fontSize: 12.5, color: '#6b7178', margin: '0 0 14px' }}>
-          Two modes. The Handbook keeps the three calls apart; Ponder's matrix combines two of
+          Two modes. One keeps the three calls apart; Ponder's matrix combines two of
           them because the AOP-Wiki schema requires a single value.
         </p>
 
@@ -168,7 +168,7 @@ export function WoeExplainerCard({ mode, bp, empirical, qu, overall, onClose, on
           borderRadius: 10, padding: '12px 14px', marginBottom: 12,
         }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
-            Handbook {mode === 'handbook' && <span style={{ fontSize: 10.5, color: '#1f2328' }}>· in use</span>}
+            Separate calls {mode === 'handbook' && <span style={{ fontSize: 10.5, color: '#1f2328' }}>· in use</span>}
           </div>
           <div style={{ fontSize: 12, color: '#3f464c', marginBottom: 8 }}>{hb?.headline}</div>
           <p style={{ fontSize: 12.5, color: '#4b5157', lineHeight: 1.6, margin: '0 0 10px' }}>{hb?.summary}</p>

@@ -144,7 +144,7 @@ def merge_ledgers(sources: list[str], dest: str) -> tuple[int, int]:
 
 
 def _main_path(store) -> str:
-    return store._paths.assessments if getattr(store, "_split", False) else store._path
+    return store._paths.assessments
 
 
 def tombstone_user(store, user_id: str) -> None:

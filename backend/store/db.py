@@ -177,17 +177,10 @@ class MigrationError(RuntimeError):
 
 
 class SplitSetIncomplete(RuntimeError):
-    """A split store (PONDER_SPLIT_DB) found the three files in a state it
+    """The store found the three files in a state it
     will not open: a file missing next to existing data, or a legacy
     single-file database. Opening would silently create an empty file beside
     real data, so it refuses instead (fail closed)."""
-
-
-class SplitAlreadyDone(RuntimeError):
-    """The main file belongs to a split set (it carries ``split_state``) but
-    PONDER_SPLIT_DB is off. Opening it as a single file would silently create
-    an empty ``users`` table beside the assessments and seed a second admin
-    (a fork), so it refuses (rollout step 4)."""
 
 
 @dataclass(frozen=True)
@@ -692,97 +685,21 @@ class CausalityStore:
     on_session_ended = None
 
     def __init__(self, db_path: str | None = None) -> None:
-        # Database separation, step 2: PONDER_SPLIT_DB selects the three-file
-        # layout (the default). 0 takes the single-file path below, unchanged.
-        self._split = False
+        # The three-file layout: the assessments file with statements (``stm``)
+        # and users (``usr``) attached; see ``_init_split``.
         self._search_path_sql: str | None = None
         #: Taken (exclusive) by backup_set so no writer runs while the files
         #: are checkpointed and copied; the cursors handed out take its shared
         #: side around every write.
         self._gate = WriteGate()
-        if cmap.split_enabled():
-            self._init_split(db_path)
-            return
-        path = db_path or cmap.primary_db_path()
-        #: The database file, kept so the pre-migration copy knows what to copy.
-        self._path = path
-        self._init_secrets(path)
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        # Set before the first ``self.conn`` access below: the property reads them.
-        self._local = threading.local()
-        self._cursors: weakref.WeakSet = weakref.WeakSet()
-        self._cursor_lock = threading.Lock()
-        import time
-        last_exc = None
-        for attempt in range(5):
-            try:
-                self._conn = duckdb.connect(path)
-                break
-            except Exception as exc:
-                last_exc = exc
-                log.warning(
-                    "DuckDB open failed (attempt %d/5): %s — "
-                    "another process may have the file locked. Retrying in 2 s…",
-                    attempt + 1, exc,
-                )
-                time.sleep(2)
-        else:
-            raise RuntimeError(
-                f"Cannot open DuckDB at '{path}' after 5 attempts.\n"
-                f"Last error: {last_exc}\n"
-                "Fix: close any process that has the file open "
-                "(check Task Manager for file-indexers, document viewers, or a previous server instance). "
-                "Or set DB_PATH env var to a path outside your project folder "
-                "(e.g. DB_PATH=%USERPROFILE%\\AppData\\Local\\bh_agents\\assessments.duckdb)."
-            ) from last_exc
-        try:
-            # A main file that belongs to a split set must not be opened as a
-            # single file: it would grow an empty users table beside the
-            # assessments (rollout step 4).
-            # (A short-lived cursor, closed at once: a result left half-read
-            # on the OWNING connection keeps a transaction open and makes
-            # every later CHECKPOINT refuse.)
-            probe = self._conn.cursor()
-            try:
-                is_split_file = probe.execute(
-                    "SELECT count(*) FROM duckdb_tables() WHERE "
-                    "database_name = current_database() AND "
-                    "table_name = 'split_state'").fetchone()[0]
-            finally:
-                probe.close()
-            if is_split_file:
-                raise SplitAlreadyDone(
-                    f"{path} belongs to a split database (three files). Unset "
-                    "PONDER_SPLIT_DB (or set it to 1), or restore the pre-split backup "
-                    "(assessments.duckdb.pre-split-*) to go back to one file.")
-            # Before any DDL: a database ahead of this code may have re-keyed or
-            # dropped something the statements below still assume.
-            check_schema_version(self.conn)
-            self.conn.execute(DDL)
-            from backend.store.accounts import ACCOUNTS_DDL
-            self.conn.execute(ACCOUNTS_DDL)
-            self._migrate()
-            self._seed_admin()
-            self._migrate_user_keys_to_secrets_store()
-        except Exception:
-            # Do not hold the file open behind a refused or failed open — the
-            # next process would then fail for a second, unrelated reason.
-            # Close the OWNING connection, not this thread's cursor: closing a
-            # cursor would leave the file lock held.
-            try:
-                self._conn.close()
-            except Exception as close_exc:   # noqa: BLE001 — the open error is the one to report
-                log.debug("closing the connection after a failed open: %s", close_exc)
-            raise
-        log.info("CausalityStore opened at %s", path)
+        self._init_split(db_path)
 
-    # ── the split layout (PONDER_SPLIT_DB) ────────────────────────────────────
+    # ── the three-file layout ─────────────────────────────────────────────────
 
     def _init_split(self, db_path: str | None) -> None:
         """Open the assessments file and ATTACH statements (``stm``) and users
         (``usr``): one connection, per-thread cursors, three catalogues."""
         paths = cmap.resolve_paths(db_path)
-        self._split = True
         self._paths = paths
         self._path = paths.assessments
         self._init_secrets(paths.assessments)
@@ -883,8 +800,6 @@ class CausalityStore:
     def checkpoint_all(self) -> None:
         """CHECKPOINT every catalogue by name. A bare CHECKPOINT covers only
         the default one and would leave the other files' WALs behind."""
-        if not self._split:
-            return
         cur = self._conn.cursor()
         try:
             for catalog in self._catalog.values():
@@ -908,10 +823,9 @@ class CausalityStore:
         if cur is None:
             with self._cursor_lock:
                 raw = self._conn.cursor()
-            if self._split:
-                # A cursor starts with no search path and it does not carry
-                # across cursors, so every one is given it here.
-                raw.execute(self._search_path_sql)
+            # A cursor starts with no search path and it does not carry
+            # across cursors, so every one is given it here.
+            raw.execute(self._search_path_sql)
             # The write gate (rollout step 4): a thin proxy that holds the
             # gate's shared side around every writing statement, so a backup
             # can wait for writers. Everything else passes straight through.
@@ -942,79 +856,32 @@ class CausalityStore:
         pending = self._pending_versions()
         if pending:
             self._pre_migration_copy(pending)
-        applied = (run_split_migrations(self) if self._split
-                   else run_migrations(self.conn))
+        applied = run_split_migrations(self)
         if applied:
             log.info("Applied schema migration(s): %s",
                      ", ".join(str(v) for v in applied))
 
     def _pending_versions(self) -> list[int]:
         """Migration versions this database has not recorded."""
-        if self._split:
-            cur = self._cursor_for(cmap.ASSESSMENTS)
-            try:
-                pending: set[int] = set()
-                for logical in cmap.ALL_DBS:
-                    have = {int(r[0]) for r in cur.execute(
-                        f"SELECT version FROM {_q(self._catalog[logical])}"
-                        ".main.schema_meta").fetchall()}
-                    pending |= {m.version for m in _MIGRATIONS
-                                if logical in m.dbs and m.version not in have}
-            finally:
-                cur.close()
-            return sorted(pending)
-        recorded = {int(r[0]) for r in
-                    self.conn.execute("SELECT version FROM schema_meta").fetchall()}
-        return sorted(m.version for m in _MIGRATIONS if m.version not in recorded)
+        cur = self._cursor_for(cmap.ASSESSMENTS)
+        try:
+            pending: set[int] = set()
+            for logical in cmap.ALL_DBS:
+                have = {int(r[0]) for r in cur.execute(
+                    f"SELECT version FROM {_q(self._catalog[logical])}"
+                    ".main.schema_meta").fetchall()}
+                pending |= {m.version for m in _MIGRATIONS
+                            if logical in m.dbs and m.version not in have}
+        finally:
+            cur.close()
+        return sorted(pending)
 
     def _pre_migration_copy(self, pending: list[int]) -> Path | None:
-        """Copy the database file before migrating it. Never blocks the open.
-
-        The copy sits beside the database, named for the schema version it was
-        taken at, so a restore is a rename and not a guess. An in-memory
-        database has no file and is skipped. A failure to copy is logged and
-        the migration proceeds: refusing to start because a backup could not be
-        written would make a full disk an outage rather than a warning, and the
-        deploy script has already taken its own backup by this point.
-        """
-        import shutil
-
-        if self._split:
-            return self._pre_migration_copy_split(pending)
-        path = Path(self._path)
-        if not path.exists() or str(path) == ":memory:":
-            return None
-        current = schema_version(self.conn)
-        target = path.with_name(
-            f"{path.name}.pre-migration-v{current}-"
-            f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}")
-        try:
-            shutil.copy2(path, target)
-            # DuckDB's write-ahead log holds writes not yet checkpointed into
-            # the file; a copy without it can be missing the most recent ones.
-            wal = path.with_name(path.name + ".wal")
-            if wal.exists():
-                shutil.copy2(wal, target.with_name(target.name + ".wal"))
-            # The saved keys are part of the same set (rollout step 3).
-            from backend.store.secrets_store import copy_beside
-            copy_beside(self.secrets, str(target) + ".secrets")
-        except Exception as exc:   # noqa: BLE001 — a backup failure is not an outage
-            log.warning(
-                "Could not copy %s before applying migration(s) %s: %s. "
-                "Proceeding; the deploy script's own backup is the first net.",
-                path, pending, exc)
-            return None
-        log.info("Copied %s to %s before applying migration(s) %s",
-                 path, target.name, pending)
-        return target
-
-    def _pre_migration_copy_split(self, pending: list[int]) -> Path | None:
-        """The same safety net for a split store: all three files, each with
+        """Copy the database before migrating it: all three files, each with
         its ``.wal``, as ONE set under ONE timestamp, after a CHECKPOINT of
         every catalogue. A set that could not be completed is removed again, so
         a partial copy can never be mistaken for a backup. Never blocks the
-        open. (Taking the copy before ``duckdb.connect`` is a deliberate deferral to
-        rollout step 6, when the flag becomes the default; see the plan.)"""
+        open. An in-memory database has no file and is skipped."""
         import shutil
 
         if self._paths.assessments == ":memory:":
@@ -2689,6 +2556,5 @@ class CausalityStore:
         with their threads. Closing ``self.conn`` here would close only the
         calling thread's cursor and leave the file locked.
         """
-        if self._split:
-            self.checkpoint_all()
+        self.checkpoint_all()
         self._conn.close()

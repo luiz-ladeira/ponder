@@ -392,7 +392,7 @@
       "handbook_section": "4",
       "non_handbook": false,
       "rating": null,
-      "narrative": "Layout text standing in for the §4 overall description.",
+      "narrative": "Layout text standing in for the overall description.",
       "uncertainties": "Layout text standing in for the uncertainties of the overall description.",
       "provenance": "rolls up 2 of 12 relationships"
     },
@@ -404,7 +404,7 @@
       "handbook_section": "4A",
       "non_handbook": false,
       "rating": null,
-      "narrative": "Layout text standing in for the §4A domain of applicability.",
+      "narrative": "Layout text standing in for the domain of applicability.",
       "uncertainties": "Layout text standing in for the uncertainties of the domain of applicability.",
       "provenance": "rolls up 2 of 12 relationships"
     },
@@ -428,7 +428,7 @@
       "handbook_section": "4C",
       "non_handbook": false,
       "rating": null,
-      "narrative": "Layout text standing in for the §4C weight-of-evidence narrative. No overall rating is issued for the pathway: the Handbook integrates the component calls in prose and defines no rolled-up value to put here.",
+      "narrative": "Layout text standing in for the weight-of-evidence narrative. No overall rating is issued for the pathway: the component calls are integrated in prose and no rolled-up value exists to put here.",
       "uncertainties": "Layout text standing in for the uncertainties of the weight-of-evidence narrative.",
       "provenance": "rolls up 2 of 12 relationships"
     },
@@ -440,7 +440,7 @@
       "handbook_section": "4D",
       "non_handbook": false,
       "rating": null,
-      "narrative": "Layout text standing in for the §4D modulating factors, reported as stated.",
+      "narrative": "Layout text standing in for the modulating factors, reported as stated.",
       "uncertainties": "",
       "provenance": "reported from the snapshot, not rated"
     },
@@ -452,7 +452,7 @@
       "handbook_section": "4E",
       "non_handbook": false,
       "rating": null,
-      "narrative": "Layout text standing in for the §4E quantitative considerations.",
+      "narrative": "Layout text standing in for the quantitative considerations.",
       "uncertainties": "Layout text standing in for the uncertainties of the quantitative considerations.",
       "provenance": "rolls up 2 of 12 relationships"
     },
@@ -464,7 +464,7 @@
       "handbook_section": "4F",
       "non_handbook": false,
       "rating": null,
-      "narrative": "Layout text standing in for the §4F potential applications, reported as stated.",
+      "narrative": "Layout text standing in for the potential applications, reported as stated.",
       "uncertainties": "",
       "provenance": "reported from the snapshot, not rated"
     },
@@ -483,8 +483,8 @@
   },
   "essentiality": {
     "confidence": "Moderate",
-    "rationale": "Layout text standing in for the single §4B rationale: one judgement across the whole pathway, written from the manipulation evidence listed below and from nothing else. It is not an assessment of this or any AOP.",
-    "uncertainties": "Layout text standing in for the §4B uncertainties narrative, which is its own paragraph and not a tail of the rationale. It is not an assessment of this or any AOP.",
+    "rationale": "Layout text standing in for the single rationale: one judgement across the whole pathway, written from the manipulation evidence listed below and from nothing else. It is not an assessment of this or any AOP.",
+    "uncertainties": "Layout text standing in for the uncertainties narrative, which is its own paragraph and not a tail of the rationale. It is not an assessment of this or any AOP.",
     "evidence": [
       {
         "ke_id": "ke-888",

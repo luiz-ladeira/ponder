@@ -303,8 +303,8 @@ def _check_preconditions(main: str) -> None:
     if missing:
         raise _incomplete(
             f"The single-file database has not applied migration(s) {missing}. "
-            "Start Ponder once with PONDER_SPLIT_DB=0 to migrate it, then "
-            "remove the flag to split it.")
+            "Start the previous Ponder release once to migrate it, then "
+            "start this one to split it.")
     size = os.path.getsize(main)
     free = shutil.disk_usage(os.path.dirname(os.path.abspath(main))).free
     if free < int(size * 2.2) + (64 << 20):
@@ -452,8 +452,8 @@ def _build_staging(paths, stg: Path, legacy_sha: str, backup_dir: str,
             if t in cmap.TRANSIENT:
                 raise _incomplete(
                     f"the single-file database has the transient table {t!r}: "
-                    "a migration was interrupted. Start it once with "
-                    "PONDER_SPLIT_DB=0 to finish it.")
+                    "a migration was interrupted. Start the previous Ponder "
+                    "release once to finish it.")
         order = ([t for t in _PARENTS_FIRST if t in legacy_tables]
                  + sorted(t for t in legacy_tables
                           if t not in _PARENTS_FIRST

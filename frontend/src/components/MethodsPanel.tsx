@@ -15,6 +15,7 @@ import axios from 'axios'
 import { STUDY_TYPES, studyTypeLabel } from './studyTypes'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiError } from '../session'
+import { QUOTE } from './callout'
 import { ORIGIN_KEY, readStored } from '../origin'
 import { parseHash } from '../useHashRoute'
 import CustomMethodForm, { OriginBadges } from './CustomMethodForm'
@@ -22,7 +23,7 @@ import { useNarrow } from './DatabasePanel'
 import {
   AUTHORITY_LABEL, DETAIL_FIELDS, DOMAIN_MATCH_OPTIONS, EXTRACTED_FIELDS, FIELD_LABEL,
   PERFORMANCE_BASIS_OPTIONS, SOURCE_KIND_OPTIONS, VALIDATION_OPTIONS, absenceText, download,
-  endpointRelationship, isDraft,
+  endpointRelationship, isDraft, paragraphLabel,
   toCsv, toJson,
   type Attribution, type Facets, type MethodRow,
 } from './methodsData'
@@ -448,9 +449,8 @@ function MethodDetail({ methodId, label, target, onClose }: {
             {Object.entries(m.field_quotes).map(([field, q]) => (
               <li key={field}>
                 <strong>{FIELD_LABEL[field] || field}:</strong> {q.value}
-                <blockquote style={{ margin: '2px 0 6px', padding: '2px 10px',
-                                     borderLeft: `3px solid ${RULE}`, color: MUTED }}>
-                  {q.quote} <span style={{ fontSize: 12 }}>({q.paragraph_id})</span>
+                <blockquote style={{ margin: '2px 0 6px', ...QUOTE, color: MUTED }}>
+                  {q.quote} <span style={{ fontSize: 12 }}>({paragraphLabel(q.paragraph_id)})</span>
                 </blockquote>
               </li>
             ))}
@@ -489,11 +489,11 @@ function MethodDetail({ methodId, label, target, onClose }: {
 
       <h3 style={{ fontSize: 15, margin: '18px 0 6px' }}>Provenance</h3>
       {m.quote && (
-        <blockquote style={{ margin: '0 0 8px', padding: '4px 12px', borderLeft: `3px solid ${RULE}`,
+        <blockquote style={{ margin: '0 0 8px', ...QUOTE,
                              fontSize: 13, lineHeight: 1.55 }}>
           {m.quote}
           <footer style={{ fontSize: 12, color: MUTED }}>
-            {m.paragraph_id}
+            {paragraphLabel(m.paragraph_id)}
             {[m.source_doi && `doi:${m.source_doi}`, m.source_pmcid, m.source_pmid && `PMID ${m.source_pmid}`]
               .filter(Boolean).map((s) => ` · ${s}`).join('')}
           </footer>

@@ -127,7 +127,7 @@ class AopSynthesisAgent:
                      record: AopEvaluationRecord,
                      children: dict[str, EvaluationRecord]) -> TopicResult:
         spec = AOP_TOPIC_REGISTRY[key]
-        self._log(f"AOP synthesis: {spec.label} (Handbook §{spec.handbook_section})…")
+        self._log(f"AOP synthesis: {spec.label}…")
         try:
             out = self._llm(build()) or {}
         except Exception as exc:   # noqa: BLE001 — a failed section is reported, not hidden
@@ -403,7 +403,7 @@ def _link_block(link: AopKerLink, rec: EvaluationRecord | None) -> str:
             head += (f"\n- quantitative understanding [{qu.rating.value}]: "
                      f"{_trim(qu.narrative, 900)}")
         head += (f"\n- KER confidence summary indicator: {tbh.overall_ker_woe.value}"
-                 "  (a Ponder convenience indicator, not a Handbook element)")
+                 "  (a Ponder convenience indicator, not a standard element)")
         ids = sorted(set(tbh.biological_plausibility.supporting_statement_ids
                          + tbh.empirical_support.supporting_statement_ids))
         if ids:

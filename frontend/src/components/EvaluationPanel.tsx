@@ -8,6 +8,7 @@ import { aopWikiAopUrl, aopWikiKeUrl, aopWikiKerUrl, paperUrl } from '../links'
 import { type NavIconName } from './NavIcon'
 import axios from 'axios'
 import { pillStyle, toneOf } from '../design/ratingTone'
+import { QUOTE } from './callout'
 import { openStream, detailText, apiError } from '../session'
 import { usePersonNames } from '../personNames'
 import StatementCard from './StatementCard'
@@ -219,6 +220,9 @@ interface Strategy {
   counter_evidence: StrategySearch[]
   added_by_reviewers: StrategyAddition[]
 }
+
+// A topic card: a full 1px box; the rating pill in its heading is the rating signal.
+const TOPIC_CARD: React.CSSProperties = { border: '1px solid #e4e5e0', borderRadius: 8, padding: '10px 12px', marginBottom: 20 }
 
 const NO_STRATEGY: Strategy = { narrative: '', searches: [], counter_evidence: [], added_by_reviewers: [] }
 
@@ -678,7 +682,7 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
               style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em',
                        color: '#3f464c', background: '#f6f7f4', border: '1px solid #d7d9d3',
                        borderRadius: 4, padding: '1px 5px', marginLeft: 4, verticalAlign: 'middle' }}
-            >not a Handbook element</span>
+            >Ponder convenience</span>
           </div>
         )}
       </div>
@@ -863,7 +867,7 @@ function RollupRationale({ text, parts }: { text: string; parts?: RollupParts | 
                 <span style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase',
                                letterSpacing: '0.04em', color: '#3f464c', background: '#f6f7f4',
                                border: '1px solid #d7d9d3', borderRadius: 4, padding: '1px 5px',
-                               marginLeft: 6 }}>not a Handbook element</span>
+                               marginLeft: 6 }}>Ponder convenience</span>
               </span>
               <span style={{ ...pillStyle(p.indicator.rating), padding: '2px 10px', fontSize: 12, fontWeight: 700 }}>
                 {p.indicator.rating}</span>
@@ -926,7 +930,7 @@ function parseRollup(text: string): RollupParts {
       else axes.push({ label, rating: m[2], qualifier: qualifier || undefined })
       continue
     }
-    if (!methodNote && /NOT a Handbook|convenience|BP-anchored|most influential/i.test(line)) {
+    if (!methodNote && /NOT a standard|convenience|BP-anchored|most influential/i.test(line)) {
       methodNote = line
       continue
     }
@@ -1029,7 +1033,7 @@ export function TailoredPanel({
         const okey = OVERRIDE_KEY[label]
         const ov = overrideFor(okey)
         return (
-          <div key={label} id={`woe-${okey}`} style={{ borderLeft: `4px solid ${toneOf(cr.rating).fg}`, paddingLeft: 12, marginBottom: 20, opacity: stale ? 0.85 : 1 }}>
+          <div key={label} id={`woe-${okey}`} style={{ ...TOPIC_CARD, opacity: stale ? 0.85 : 1 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
               <strong>{label}</strong>
               <span style={{ ...pillStyle(ov ? ov.rating : cr.rating), padding: '2px 8px', fontSize: 12 }}>
@@ -1202,7 +1206,7 @@ export function OverrideControl({
       <>
       <div style={{
         fontSize: 12, color: '#7d5200', marginTop: 6, background: '#f8eabe',
-        border: '1px solid #f6e1a2', borderLeft: '4px solid #7d5200',
+        border: '1px solid #7d5200',
         borderRadius: 8, padding: '8px 11px', lineHeight: 1.6,
       }}>
         <div style={{ fontWeight: 700, textTransform: 'uppercase', fontSize: 10.5,
@@ -1542,7 +1546,7 @@ function TopicsPanel({ topics, strategyNarrative, ker, articles, references, onO
       {present.map(([key, label]) => {
         const t = topics[key]
         return (
-          <div key={key} id={`topic-${key}`} style={{ borderLeft: `4px solid ${t.rating ? toneOf(t.rating).fg : '#9aa0a6'}`, paddingLeft: 12, marginBottom: 20 }}>
+          <div key={key} id={`topic-${key}`} style={TOPIC_CARD}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 14 }}>{label}</strong>
               {t.rating && (
@@ -1991,7 +1995,7 @@ export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements, mayAsse
             : { bg: '#f3d0c3', bar: '#eebcaa', fg: '#8d3621' }
         return (
           <div style={{ marginBottom: 20, padding: '8px 12px', borderRadius: 6,
-            backgroundColor: tone.bg, borderLeft: `3px solid ${tone.bar}` }}>
+            backgroundColor: tone.bg, border: `1px solid ${tone.bar}` }}>
             <p style={{ fontSize: 12, color: '#4b5157', margin: 0 }}>
               <strong>Span verification rate:</strong>&nbsp;
               <span style={{ fontSize: 13, fontWeight: 600, color: tone.fg }}>
@@ -2326,8 +2330,8 @@ export function ReviewCard({ review, statements }: { review: ReviewT; statements
                       </li>
                     )}
                     <li style={{ fontSize: 13, color: '#3f464c', lineHeight: 1.65, marginBottom: 8,
-                                 paddingLeft: 10,
-                                 borderLeft: '3px solid ' + (isBlocking ? '#d98b73' : '#e0b73f') }}>
+                                 padding: '4px 10px', borderRadius: 6,
+                                 border: '1px solid ' + (isBlocking ? '#d98b73' : '#e0b73f') }}>
                       <span style={{
                         fontSize: 12, fontWeight: 700, textTransform: 'uppercase',
                         color: isBlocking ? '#8d3621' : '#7d5200',
@@ -2350,9 +2354,8 @@ export function ReviewCard({ review, statements }: { review: ReviewT; statements
                       {f.finding}
                       {f.quote && (
                         <div style={{
-                          fontSize: 12, color: '#4b5157', fontStyle: 'italic',
-                          marginTop: 4, paddingLeft: 10,
-                          borderLeft: '2px solid #c9ccc6',
+                          ...QUOTE, fontSize: 12, color: '#4b5157',
+                          marginTop: 4,
                         }}>
                           “{f.quote}”
                         </div>

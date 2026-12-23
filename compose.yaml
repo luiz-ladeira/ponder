@@ -39,10 +39,7 @@ services:
       PONDER_VERSION: ${PONDER_VERSION}
       PONDER_DATA_DIR: /data
       DB_PATH: /data/assessments.duckdb
-      # Three database files by default (assessments.duckdb, .statements.duckdb,
-      # .users.duckdb). 0 is the escape hatch to the single file for one
-      # release; it is refused once the split has run.
-      PONDER_SPLIT_DB: ${PONDER_SPLIT_DB:-1}
+      # Three database files (assessments.duckdb, .statements.duckdb, .users.duckdb).
       AOPWIKI_DUMP_PATH: /data/aop-wiki-snapshot.xml
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Anthropic is the only provider until after the first release.

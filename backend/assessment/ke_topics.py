@@ -127,7 +127,7 @@ _KE_TOPICS: tuple[KeTopic, ...] = (
     KeTopic("applicability_evidence_call", "Evidence Call on Applicability",
             "2I", KeTopicKind.TABLE, FieldPolicy.HUMAN_ONLY,
             "The High / Moderate / Low beside each applicability term. The "
-            "Handbook assigns this call to the author.",
+            "author makes this call.",
             xsd_target="evidence-supporting-taxonomic-applicability"),
     KeTopic("regulatory_significance", "Regulatory Significance of the AO",
             "2J", KeTopicKind.PROSE, FieldPolicy.HUMAN_ONLY,

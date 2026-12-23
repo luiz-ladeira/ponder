@@ -207,19 +207,9 @@ def backup_files(files: list[tuple[str, str]], dest_dir: str, *,
 
 def _checkpoint(store) -> None:
     """CHECKPOINT every catalogue. The write gate is held, so no writer is
-    running. A single file is checkpointed on the OWNING connection: from a
-    fresh cursor a plain CHECKPOINT is refused with "other write transactions
-    active" (the owning connection's own transaction counts as one), and FORCE
-    CHECKPOINT would wait for it for ever. A split store checkpoints each
-    catalogue by name. Anything not folded in stays in the ``.wal``, which the
-    backup copies as well."""
-    if getattr(store, "_split", False):
-        store.checkpoint_all()
-        return
-    try:
-        store._conn.execute("CHECKPOINT")
-    except Exception as exc:   # noqa: BLE001 - the .wal is copied as well
-        log.warning("CHECKPOINT before the backup failed: %s", exc)
+    running. Each catalogue is checkpointed by name. Anything not folded in
+    stays in the ``.wal``, which the backup copies as well."""
+    store.checkpoint_all()
 
 
 def _kek_id() -> str | None:
@@ -252,20 +242,15 @@ def _schema_versions(store) -> dict[str, int]:
     from backend.store.db import schema_version
     cur = store._conn.cursor()
     try:
-        if getattr(store, "_split", False):
-            return {f: schema_version(cur, store._catalog[f])
-                    for f in cmap.ALL_DBS}
-        return {cmap.ASSESSMENTS: schema_version(cur)}
+        return {f: schema_version(cur, store._catalog[f]) for f in cmap.ALL_DBS}
     finally:
         cur.close()
 
 
 def _db_files(store) -> tuple[str, list[tuple[str, str]]]:
     """The main file's path and ``[(role, path), ...]`` for every file of the store."""
-    if getattr(store, "_split", False):
-        paths = store._paths
-        return paths.assessments, [(r, paths.for_file(r)) for r in cmap.ALL_DBS]
-    return store._path, [(cmap.ASSESSMENTS, store._path)]
+    paths = store._paths
+    return paths.assessments, [(r, paths.for_file(r)) for r in cmap.ALL_DBS]
 
 
 def backups_dir(store) -> str | None:
@@ -311,7 +296,6 @@ def list_backup_dirs(dest: str) -> list[tuple[str, dict]]:
 def backup_set(store, dest_dir: str | None = None, label: str = "manual",
                *, gate_timeout: float = 60.0) -> BackupResult:
     """Take a consistent backup of every file of ``store`` (see module doc)."""
-    split = bool(getattr(store, "_split", False))
     main, roles = _db_files(store)
     if main == ":memory:":
         raise BackupError("an in-memory database has no files to back up")
@@ -325,7 +309,7 @@ def backup_set(store, dest_dir: str | None = None, label: str = "manual",
         files.append(("secrets", getattr(store.secrets, "path", None)))
         from backend.store import erasure
         files.append((ERASURES, erasure._ledger_path(main)))
-        extra = {"split": split, "kek_id": _kek_id(),
+        extra = {"split": True, "kek_id": _kek_id(),
                  "schema_versions": _schema_versions(store),
                  "row_counts": _row_counts(store)}
         result = backup_files(files, dest, label=label, extra=extra)
@@ -464,10 +448,9 @@ def restore_set(backup_dir: str, target_dir: str, *,
         if isinstance(out, list):
             result.notes.extend(out)
         result.replay_hooks_run += 1
-    if check and bool(manifest.get("split")) == cmap.split_enabled():
+    if check and manifest.get("split"):
         try:
-            result.reconcile = _check_restored(
-                result.restored, bool(manifest.get("split")))
+            result.reconcile = _check_restored(result.restored, True)
         except Exception as exc:   # noqa: BLE001 - the restore itself succeeded
             result.notes.append(
                 f"The consistency check could not run read-only ({exc}). Start "
@@ -475,9 +458,8 @@ def restore_set(backup_dir: str, target_dir: str, *,
                 "re-links assessments that lost their link.")
     elif check:
         result.notes.append(
-            "The consistency check was not run: the backup is "
-            f"{'split' if manifest.get('split') else 'single-file'} but "
-            "PONDER_SPLIT_DB says otherwise.")
+            "The consistency check was not run: the backup is a single "
+            "legacy file, not a three-file set.")
     return result
 
 

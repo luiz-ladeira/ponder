@@ -27,12 +27,8 @@ def _free_the_temp_dir(tmp_path):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-@pytest.fixture(params=["split", "single"])
-def store(request, tmp_path, monkeypatch):
-    if request.param == "split":
-        monkeypatch.setenv("PONDER_SPLIT_DB", "1")
-    else:
-        monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+@pytest.fixture
+def store(tmp_path, monkeypatch):
     s = CausalityStore(str(tmp_path / "live" / "causality.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")
     pid = s.create_project(name="P", owner_id=admin["id"])["id"]
@@ -139,9 +135,8 @@ def test_backup_writes_the_whole_set_with_a_manifest(store, tmp_path):
     m = json.load(open(os.path.join(d, "manifest.json")))
     roles = {e["role"] for e in m["files"]}
     assert cmap.ASSESSMENTS in roles
-    if store._split:
-        assert {cmap.STATEMENTS, cmap.USERS} <= roles and m["split"] is True
-        assert set(m["schema_versions"]) == set(cmap.ALL_DBS)
+    assert {cmap.STATEMENTS, cmap.USERS} <= roles and m["split"] is True
+    assert set(m["schema_versions"]) == set(cmap.ALL_DBS)
     assert m["row_counts"]
     for e in m["files"]:
         p = os.path.join(d, e["name"])
@@ -232,8 +227,6 @@ def test_restore_refuses_a_tampered_file_and_copies_nothing(store, tmp_path):
 
 
 def test_restore_never_restores_a_single_file(store, tmp_path):
-    if not store._split:
-        pytest.skip("single-file backups have one file by definition")
     res = bs.backup_set(store, str(tmp_path / "bk"))
     mpath = os.path.join(res.directory, "manifest.json")
     m = json.load(open(mpath))

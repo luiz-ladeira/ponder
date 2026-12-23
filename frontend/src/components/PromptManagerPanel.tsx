@@ -157,7 +157,7 @@ export default function PromptManagerPanel() {
                 </code>
                 {!p.editable && (
                   <span
-                    title="The text contains a rubric reproduced verbatim from the OECD Handbook. Editing it would let a run report a rubric it did not apply."
+                    title="The text contains a rubric reproduced verbatim from the OECD guidance. Editing it would let a run report a rubric it did not apply."
                     style={{ fontSize: 12, fontWeight: 600, background: '#f0f1ee', color: '#1f2328', padding: '1px 7px', borderRadius: 9 }}
                   >locked rubric</span>
                 )}

@@ -253,10 +253,8 @@ def test_essentiality_with_no_evidence_abstains_rather_than_rating_low(record):
 
 def test_the_4b_rubric_is_embedded_with_its_full_attribution():
     block = essentiality_rubric_block()
-    assert ESSENTIALITY_RUBRIC_ATTRIBUTION == "§4B, cross-referencing Annex 1"
+    assert ESSENTIALITY_RUBRIC_ATTRIBUTION == "Annex 1, item 2"
     assert ESSENTIALITY_RUBRIC_ATTRIBUTION in block
-    # The quoted bullets are §4B's own text; "Annex 1" alone would misattribute them.
-    assert "Annex 1" in block and "§4B" in block
     for level in ("High", "Moderate", "Low"):
         assert ESSENTIALITY_DESCRIPTORS[level] in block
     assert "only one rationale is required" in block

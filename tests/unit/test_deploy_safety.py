@@ -67,15 +67,9 @@ def test_a_refused_open_does_not_hold_the_file_lock(tmp_path: Path):
 # ── the pre-migration copy ────────────────────────────────────────────────────
 
 def test_a_pre_migration_copy_is_taken_before_pending_migrations_apply(
-        tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # a hand-built legacy single file
+        tmp_path: Path):
     path = tmp_path / "data.duckdb"
-    # A database at version 0 with rows to lose.
-    conn = duckdb.connect(str(path))
-    conn.execute("CREATE TABLE evaluations (id VARCHAR, ker_id VARCHAR)")
-    conn.execute("INSERT INTO evaluations VALUES ('e1','2039')")
-    conn.close()
-
+    # A new install: the files exist at version 0 when the migrations start.
     store = CausalityStore(str(path))
     try:
         assert schema_version(store.conn) == code_schema_version()
@@ -87,11 +81,11 @@ def test_a_pre_migration_copy_is_taken_before_pending_migrations_apply(
     assert len(copies) == 1, f"expected one pre-migration copy, found {copies}"
     assert copies[0].startswith("data.duckdb.pre-migration-v0-")
 
-    # The copy is openable and still holds the pre-migration rows.
+    # The copy is openable and holds the pre-migration (empty) tables.
     restored = duckdb.connect(str(tmp_path / copies[0]))
     try:
         assert restored.execute(
-            "SELECT COUNT(*) FROM evaluations").fetchone()[0] == 1
+            "SELECT COUNT(*) FROM evaluations").fetchone()[0] == 0
     finally:
         restored.close()
 

@@ -1556,9 +1556,7 @@ def make_admin(store, current_caller, require_admin, public_user, jobs=None):
         from backend.export import release
         from backend.store import reconcile as rec
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        base = os.path.dirname(os.path.abspath(
-            store._paths.assessments if getattr(store, "_split", False)
-            else store._path))
+        base = os.path.dirname(os.path.abspath(store._paths.assessments))
         try:
             manifest = release.build_release(
                 store, os.path.join(base, "releases", stamp))

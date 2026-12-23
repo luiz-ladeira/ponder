@@ -252,8 +252,8 @@ def _woe_appendix_md(record: EvaluationRecord) -> list[str]:
             f"> **KER confidence summary indicator: {tbh.overall_ker_woe.value}**{stale_note}",
             ">",
             "> _A Ponder convenience integrating biological plausibility and empirical "
-            "support (BP×empirical matrix), **not** a Handbook element. The Handbook "
-            "reports the three axis calls below separately; those are the headline result._",
+            "support (BP×empirical matrix), **not** a standard element. The "
+            "three axis calls below are reported separately; those are the headline result._",
             "",
             "| Axis | Rating | Distinct sources | Evidence base |",
             "|---|---|---|---|",

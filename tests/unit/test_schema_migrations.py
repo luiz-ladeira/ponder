@@ -118,19 +118,24 @@ def test_registered_migrations_are_ordered_and_versions_unique():
         register_migration(versions[0], "clashing version", _adds_table("nope"))
 
 
-def test_a_fresh_store_records_every_shipped_migration(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # versions are per file when split
+def test_a_fresh_store_records_every_shipped_migration(tmp_path: Path):
     store = CausalityStore(str(tmp_path / "fresh.duckdb"))
     try:
-        rows = store.conn.execute(
-            "SELECT version, description FROM schema_meta ORDER BY version").fetchall()
-        assert [r[0] for r in rows] == [m.version for m in store_db._MIGRATIONS]
+        # Versions are recorded per file: each file holds the migrations that touch it.
+        rows = []
+        for logical, cat in store._catalog.items():
+            got = store.conn.execute(
+                f'SELECT version, description FROM "{cat}".main.schema_meta '
+                "ORDER BY version").fetchall()
+            assert [r[0] for r in got] == [
+                m.version for m in store_db._MIGRATIONS if logical in m.dbs]
+            rows += got
         assert all(r[1] for r in rows), "every applied version records what it did"
     finally:
         store.close()
 
 
-def test_a_database_this_code_migrated_can_be_reopened(tmp_path, monkeypatch):
+def test_a_database_this_code_migrated_can_be_reopened(tmp_path):
     """The regression that broke every sign-in on 2026-12-01.
 
     ``check_schema_version()`` runs before ``_migrate()``, and the AOP layer
@@ -142,18 +147,18 @@ def test_a_database_this_code_migrated_can_be_reopened(tmp_path, monkeypatch):
     not open at all, which surfaced far away as a KeyError on the caller's
     role.
     """
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # raw handle on a single file
     path = str(tmp_path / "reopen.duckdb")
     first = CausalityStore(path)
-    stamped = schema_version(first.conn)
-    first.conn.close()
+    stamped = schema_version(first.conn, first._catalog["assessments"])
+    first.close()
 
-    assert stamped == code_schema_version(), (
+    assert stamped == code_schema_version(db="assessments"), (
         "the first open must leave the database at the code's own ceiling")
 
     second = CausalityStore(path)          # must not raise SchemaVersionTooNew
-    assert schema_version(second.conn) == stamped, "reopening must apply nothing"
-    second.conn.close()
+    assert schema_version(second.conn, second._catalog["assessments"]) == stamped, (
+        "reopening must apply nothing")
+    second.close()
 
 
 def test_the_version_ceiling_covers_extension_migrations():

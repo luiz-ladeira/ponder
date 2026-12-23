@@ -44,12 +44,19 @@ def norm(text: str) -> str:
     return " ".join(t.split())
 
 
+#: A name, not a measurement: starts with a letter, has digits and no comparison
+#: sign (IRAK4, TAK1, CYP3A4, IL-1β), or a chemical locant (1,4-Naphthoquinone).
+#: "p<0.05" and "n=12" carry a sign, so they stay measurements.
+_IDENTIFIER = re.compile(r"^(?:[^\W\d_][^\s=<>≤≥~≈]*|\d+(?:,\d+)+-[^\W\d_].*)$")
+
+
 def digit_tokens(claim: str) -> list[str]:
-    """Whitespace tokens of the claim that carry a digit, edge punctuation trimmed."""
+    """Whitespace tokens of the claim that carry a measured digit, edge punctuation
+    trimmed. Gene, protein and chemical names that contain digits are left out."""
     out = []
     for raw in claim.split():
         tok = raw.strip(_TOKEN_EDGE)
-        if tok and any(c.isdigit() for c in tok):
+        if tok and any(c.isdigit() for c in tok) and not _IDENTIFIER.match(tok):
             out.append(tok)
     return out
 
@@ -79,6 +86,12 @@ def locate_key(quote: str, key_text: str | None) -> tuple[int, int] | None:
     return (i, i + len(key)) if i >= 0 else None
 
 
+def _has_number(quote: str, token: str) -> bool:
+    """``token`` occurs in ``quote`` as a whole number: "5" is not found in "45",
+    "2.5" or "5.1", and "3.5" is not found in "13.5"."""
+    return re.search(rf"(?<!\d)(?<!\d[.,]){re.escape(token)}(?!\d)(?![.,]\d)", quote) is not None
+
+
 def check_statement(
     claim: str, quote: str, *, key_text: str | None = None,
     table_ref: dict | None = None, is_table: bool = False,
@@ -104,7 +117,7 @@ def check_statement(
     if sum(len(b.split()) for b in _BRACKETED.findall(claim)) > BRACKET_MAX_WORDS:
         failed.append("claim_bracket_too_long")
     nq = norm(quote)
-    if any(norm(t) not in nq for t in digit_tokens(claim)):
+    if any(not _has_number(nq, norm(t)) for t in digit_tokens(claim)):
         failed.append("claim_number_not_in_quote")
 
     if not is_table:

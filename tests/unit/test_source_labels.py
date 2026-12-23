@@ -181,3 +181,18 @@ def test_the_api_payload_carries_the_same_labels_the_page_shows(
     per_ke = payload["key_event_source_labels"]
     assert len(per_ke) == len(wiki_aop_record.key_events)
     assert all("AOP-Wiki XML snapshot" in v["text"] for v in per_ke.values())
+
+
+def test_the_wiki_source_notice_is_shown_once_per_aop_page(wiki_aop_record):
+    """#101: the structure/source/status notice is not repeated in every topic."""
+    assert build_aop_page_html(wiki_aop_record).count(STRUCTURE_NOTE) == 1
+    assert render_aop_report(wiki_aop_record).count(STRUCTURE_NOTE) == 1
+
+
+def test_the_wiki_source_notice_is_shown_once_in_the_page_sections(wiki_aop_record):
+    from backend.synthesis.aop_page import build_aop_page_sections
+
+    sections = build_aop_page_sections(wiki_aop_record)
+    htmls = [s["html"] for s in sections] + [
+        x["html"] for s in sections for x in s["subsections"]]
+    assert sum(STRUCTURE_NOTE in h for h in htmls) == 1

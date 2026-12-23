@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import PageHeading from './PageHeading'
 import { paperUrl } from '../links'
+import { QUOTE } from './callout'
 import { RejectPicker, type VoteSummary } from './RejectReason'
 import StatementCard, { DESIGN_PENDING, KeyedQuote, chipHint, designChips, stanceChip, type PaperRow } from './StatementCard'
 
@@ -75,8 +76,8 @@ function PaperQuotes({ r }: { r: BankStatement }) {
         <div key={`${p.pmcid}-${i}`} data-testid="paper-quote">
           {p.quote && (
             <blockquote style={{
-              margin: '4px 0 0', paddingLeft: 7, borderLeft: '3px solid #c9ccc6',
-              color: '#4b5157', fontStyle: 'italic', fontSize: 11, lineHeight: 1.5,
+              margin: '4px 0 0', ...QUOTE,
+              color: '#4b5157', fontSize: 11, lineHeight: 1.5,
             }}>
               “<KeyedQuote quote={p.quote} start={p.key_start} end={p.key_end} />”
             </blockquote>

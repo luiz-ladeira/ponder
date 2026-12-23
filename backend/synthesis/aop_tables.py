@@ -49,15 +49,14 @@ from backend.models.aop import AopEvaluationRecord, AopKerLink
 
 #: Handbook anchors, quoted the way the rest of the codebase quotes them.
 HANDBOOK_ANCHORS = {
-    "table1": "Annex 1, item 1 (p.45) \u2014 biological plausibility of the KER",
-    "table2": "Annex 1, item 2; \u00a74B and Annex 1 footnote 5 \u2014 essentiality, "
-              "one call for the whole AOP",
-    "table3": "Annex 1, item 3 (p.47) \u2014 empirical support for the KER",
-    "table5": "\u00a74C \u2014 weight-of-evidence summary (narrative; no AOP-level "
+    "table1": "Biological plausibility of the KER",
+    "table2": "Essentiality, one call for the whole AOP",
+    "table3": "Empirical support for the KER",
+    "table5": "Weight-of-evidence summary (narrative; no AOP-level "
               "confidence call)",
-    "table6": "\u00a74C \u2014 concordance of empirical observations across the "
+    "table6": "Concordance of empirical observations across the "
               "pathway",
-    "table7": "\u00a74D \u2014 known modulating factors",
+    "table7": "Known modulating factors",
 }
 
 
@@ -151,7 +150,7 @@ def build_table2(record: AopEvaluationRecord) -> dict:
             "evidence": evidence,
             "evaluation_id": "",
             "evaluation_version": 0,
-            "rests_on": "the AOP record itself (\u00a74B is an AOP-level call)",
+            "rests_on": "the AOP record itself",
         }],
     }
 
@@ -184,7 +183,7 @@ def build_table5(record: AopEvaluationRecord, children: dict) -> dict:
         "anchor": HANDBOOK_ANCHORS["table5"],
         "rows": rows,
         "essentiality_call": record.essentiality.confidence.value,
-        "note": ("Handbook \u00a74C integrates these calls in narrative. No "
+        "note": ("These calls are integrated in narrative. No "
                  "AOP-wide confidence value is produced, here or anywhere "
                  "else in Ponder."),
     }

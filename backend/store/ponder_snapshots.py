@@ -51,7 +51,7 @@ SNAPSHOT_DDL: str = "\n".join(sql for _n, _name, sql in MIGRATIONS)
 
 #: The rubric these assessments were rated under. Pinned in the snapshot
 #: because a rubric change re-reads every rating in it.
-RUBRIC_EDITION = "OECD AOP Developers' Handbook, Annex 1 descriptors"
+RUBRIC_EDITION = "OECD AOP Annex 1 descriptors"
 
 
 def ensure_snapshot_tables(conn) -> None:

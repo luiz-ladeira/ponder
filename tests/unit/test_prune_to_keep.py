@@ -40,7 +40,6 @@ def _aop(s, eval_id, aop_id, kers, project_id):
 @pytest.fixture
 def data(tmp_path, monkeypatch):
     monkeypatch.setenv("PONDER_DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("PONDER_SPLIT_DB", raising=False)
     s = CausalityStore(str(tmp_path / "assessments.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")["id"]
     other = s.create_user(name="Other Person", email="other@elsewhere.test",

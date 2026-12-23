@@ -496,6 +496,6 @@ def _nested_components(by_ker: dict[str, list[AxisRun]]) -> dict:
                "ker": (len(ker_means) - 1) if len(ker_means) > 1 else 0},
         "negative_estimate": negative,
         "note": ("Rank scale treats Low, Moderate and High as equally spaced, which "
-                 "is an assumption the Handbook does not make. Read the concordance "
+                 "is an assumption the guidance does not make. Read the concordance "
                  "scale first."),
     }

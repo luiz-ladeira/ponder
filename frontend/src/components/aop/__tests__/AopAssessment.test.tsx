@@ -99,9 +99,24 @@ describe('the derived account says what it is composed from', () => {
     await screen.findAllByTestId('handbook-section')
   })
 
+  it('shows each relationship in the strip as its KER button only, with no rating', async () => {
+    const onOpenKer = vi.fn()
+    const rec = record()
+    render(<AopAssessment record={rec} onJobStarted={vi.fn()} onOpenKer={onOpenKer} canAssess />)
+    const strip = screen.getByLabelText('Relationships this assessment is composed from')
+    const buttons = within(strip).getAllByRole('button')
+    expect(buttons).toHaveLength(rec.ker_links.length)
+    buttons.forEach((b, i) => {
+      expect(b.textContent).toMatch(new RegExp(`^KER ${rec.ker_links[i].ker_id}(non-adjacent)?$`))
+    })
+    fireEvent.click(buttons[0])
+    expect(onOpenKer).toHaveBeenCalledWith(rec.ker_links[0].ker_id)
+    await screen.findAllByTestId('handbook-section')
+  })
+
   it('shows the non-adjacency note in the per-relationship strip', async () => {
     renderAssessment()
-    expect(screen.getByLabelText('Per-relationship status').textContent).toMatch(/non-adjacent in this AOP/i)
+    expect(screen.getByLabelText('Relationships this assessment is composed from').textContent).toMatch(/non-adjacent in this AOP/i)
     await screen.findAllByTestId('handbook-section')
   })
 })

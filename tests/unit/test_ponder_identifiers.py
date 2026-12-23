@@ -70,13 +70,11 @@ def test_an_instance_namespace_separates_two_deployments():
     assert guid_for(local) == root
 
 
-def test_allocation_never_re_issues_a_number(tmp_path, monkeypatch):
+def test_allocation_never_re_issues_a_number(tmp_path):
     import duckdb
 
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # single-file layout: one allocator table
-
     conn = duckdb.connect()
-    conn.execute("CREATE TABLE statement_id_seq (prefix VARCHAR PRIMARY KEY, "
+    conn.execute("CREATE TABLE public_id_seq (prefix VARCHAR PRIMARY KEY, "
                  "next_value BIGINT)")
     issued = [next_local_id(conn, EntityKind.KEY_EVENT) for _ in range(5)]
     assert issued == ["PK0001", "PK0002", "PK0003", "PK0004", "PK0005"]

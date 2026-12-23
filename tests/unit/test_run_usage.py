@@ -691,7 +691,6 @@ def test_the_live_meter_stays_out_of_the_public_job_fields(world):
 
 def test_replaying_an_erasure_after_a_restore_detaches_the_runs(tmp_path, monkeypatch):
     monkeypatch.setenv("PONDER_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
     from backend.store import CausalityStore, erasure
     path = str(tmp_path / "r.duckdb")
     s = CausalityStore(path)
@@ -701,7 +700,8 @@ def test_replaying_an_erasure_after_a_restore_detaches_the_runs(tmp_path, monkey
     s.close()
     with open(path + erasure.LEDGER_SUFFIX, "w", encoding="utf-8") as fh:
         fh.write('{"user_id": "%s", "deleted_at": "2026-12-18T00:00:00+00:00"}\n' % user["id"])
-    assert erasure.replay_erasures({"assessments": path, "users": path}) == []
+    assert erasure.replay_erasures(
+        {"assessments": path, "users": s._paths.users}) == []
     s = CausalityStore(path)
     try:
         assert s.conn.execute("SELECT user_id FROM run_usage WHERE run_id=?",

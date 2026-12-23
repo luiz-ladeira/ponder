@@ -29,6 +29,9 @@ export function endpointRelationship(l: Pick<MethodLink, 'relevance' | 'proxy_fo
 
 export interface Attribution { credit: string; adaptation: string }
 
+/** A stored paragraph id ("§12") shown as a plain word ("paragraph 12"). */
+export const paragraphLabel = (id: string): string => id.replace(/^§\s*/, 'paragraph ')
+
 /** The quote behind one extracted detail (catalogue phase 3). */
 export interface FieldQuote { value: string; quote: string; paragraph_id: string }
 

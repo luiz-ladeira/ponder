@@ -6,7 +6,9 @@ from: the source, the release, the checksum prefix, the retrieval time, and the
 two statuses — AOP-Wiki's own, quoted as ingested, and Ponder's, which is local
 quality control. The labels are per field and per block, never once per page: a
 page footer naming a snapshot tells a reader nothing about the paragraph in
-front of them, which may have been drafted here.
+front of them, which may have been drafted here. The one exception is the AOP page
+(issue #101): its AOP-Wiki source and status notice appears once per page; the KER
+page keeps the per-field labels.
 
 The label text is built in exactly one place so the Markdown report, the HTML
 KER page, the HTML AOP page, the XML export, the ZIP bundles, the API payloads,

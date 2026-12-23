@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { useState, type ReactNode } from 'react'
 import { paperUrl } from '../links'
+import { QUOTE } from './callout'
 import { HeldBack, RejectPicker, type VoteSummary } from './RejectReason'
 
 export interface PaperRow {
@@ -212,7 +213,7 @@ export function KeyedQuote({ quote, start, end }: { quote: string; start?: numbe
  * The section path as a readable locator. The backend stores an xpath-like path
  * ("body/sec[1]/sec[2]/table-wrap[1]"); it carries section NUMBERS, not names,
  * so "Methods" cannot be recovered here. A recognised section word is used when
- * the path has one, otherwise the nesting is shown as "§1.2" (and "table" when
+ * the path has one, otherwise the nesting is shown as "section 1.2" (and "table" when
  * the quote comes from a table), with the raw path on hover. Naming the section
  * needs the backend to store its heading.
  */
@@ -223,7 +224,7 @@ export function sectionLabel(xpath?: string | null): string {
   const table = /table|tbl/i.test(xpath)
   const parts = [
     m ? m[0].charAt(0).toUpperCase() + m[0].slice(1).toLowerCase() : '',
-    nums.length ? `§${nums.join('.')}` : '',
+    nums.length ? `section ${nums.join('.')}` : '',
     table ? 'table' : '',
     !m && !nums.length && /abstract|front/i.test(xpath) ? 'Abstract' : '',
   ].filter(Boolean)
@@ -315,7 +316,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
           <p style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>{s.claim}</p>
           <HeldBack validation={s.validation} />
           {showQuote && !open && rows[0].quote && (
-            <div data-testid="collapsed-quote" style={{ fontStyle: 'italic', borderLeft: '3px solid #c9ccc6', paddingLeft: 8, margin: '0 0 4px', lineHeight: 1.5, color: '#3f464c', fontSize: 12.5, overflowWrap: 'anywhere' }}>
+            <div data-testid="collapsed-quote" style={{ ...QUOTE, margin: '0 0 4px', lineHeight: 1.5, color: '#3f464c', fontSize: 12.5, overflowWrap: 'anywhere' }}>
               "<KeyedQuote quote={rows[0].quote} start={rows[0].key_start} end={rows[0].key_end} />"
             </div>
           )}
@@ -341,7 +342,7 @@ export default function StatementCard({ statement: s, onValidate, sourceUrl, cur
                           style={{ marginLeft: 6, fontSize: 10.5, background: '#fbefd0', color: '#7a5a12', padding: '0 6px', borderRadius: 8 }}>secondary</span>
                   )}
                   {p.quote && (
-                    <div style={{ fontStyle: 'italic', borderLeft: '3px solid #c9ccc6', paddingLeft: 8, margin: '3px 0', lineHeight: 1.5, color: '#3f464c', fontSize: 12.5 }}>
+                    <div style={{ ...QUOTE, margin: '3px 0', lineHeight: 1.5, color: '#3f464c', fontSize: 12.5 }}>
                       "<KeyedQuote quote={p.quote} start={p.key_start} end={p.key_end} />"
                     </div>
                   )}

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import EvidencePanel, { AnchorsProvider, useAnchors } from '../EvidencePanel'
 import JobProgress from '../JobProgress'
+import { useNarrow } from '../DatabasePanel'
 import { apiError, type Capability, type Rights } from '../../session'
 import { navigate } from '../../useHashRoute'
 import { fetchAopRecord } from '../../aop/api'
@@ -71,6 +72,9 @@ export default function AopWorkspace({ params, may, onLeave, leaveLabel, navWidt
     void reload(aopEvalId)
   }, [aopEvalId, reload])
 
+  // Rail + 340px evidence panel left the page 130px at 768px and nothing at 375px, so below
+  // 1024px the evidence is read on its own screen (Evidence in the rail) instead of docked.
+  const compact = useNarrow('(max-width: 1023px)')
   const docked = !!aopEvalId && !!record && DOCKED.includes(screen) && !jobId
   const [anchors, reloadAnchors] = useAnchors(docked ? `/api/aop/${encodeURIComponent(aopEvalId!)}/anchors` : null)
 
@@ -167,7 +171,7 @@ export default function AopWorkspace({ params, may, onLeave, leaveLabel, navWidt
         </div>
       </div>
 
-      {docked && (
+      {docked && !compact && (
         <AnchorsProvider value={anchors}>
           <EvidencePanel
             data={anchors}

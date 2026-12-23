@@ -48,9 +48,7 @@ def _fetch(conn, sql: str, params: list | None = None):
 
 def _meta_table(store) -> str:
     """The assessments file's own ``schema_meta`` (every split file has one)."""
-    if getattr(store, "_split", False):
-        return f"{_q(store._catalog[cmap.ASSESSMENTS])}.main.schema_meta"
-    return "schema_meta"
+    return f"{_q(store._catalog[cmap.ASSESSMENTS])}.main.schema_meta"
 
 
 def _applied_at(store, version: int) -> float | None:

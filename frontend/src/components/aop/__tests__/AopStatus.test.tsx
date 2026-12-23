@@ -150,9 +150,12 @@ describe('the per-relationship strip', () => {
         canAssess
       />,
     )
-    const strip = screen.getByLabelText('Per-relationship status')
-    expect(within(strip).getByText('cancelled')).toBeTruthy()
-    expect(within(strip).getByText('failed')).toBeTruthy()
-    expect(within(strip).getAllByText('not assessed').length).toBeGreaterThan(0)
+    const strip = screen.getByLabelText('Relationships this assessment is composed from')
+    const buttons = within(strip).getAllByRole('button')
+    const titleOf = (id: string) =>
+      buttons.find((b) => b.textContent?.startsWith(`KER ${id}`))!.getAttribute('title') ?? ''
+    expect(titleOf('1689')).toMatch(/^cancelled: /)
+    expect(titleOf('1688')).toMatch(/^failed: /)
+    expect(buttons.some((b) => (b.getAttribute('title') ?? '').startsWith('not assessed: '))).toBe(true)
   })
 })

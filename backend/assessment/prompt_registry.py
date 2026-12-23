@@ -95,7 +95,7 @@ _SPECS: tuple[PromptSpec, ...] = (
             "surface, so whole sections can stay invisible and the evidence set varies "
             "between runs. It replaces two separate full-corpus passes — statement "
             "extraction and study-record extraction — that read the same 60 papers twice "
-            "and between them still left most of what the Handbook asks for uncollected. "
+            "and between them still left most of what the guidance asks for uncollected. "
             "Every field is span-verified on the same path as a gathered statement."
         ),
         builder="prompts.build_paper_dossier_prompt",
@@ -168,7 +168,7 @@ _SPECS: tuple[PromptSpec, ...] = (
         phase="extraction",
         purpose=(
             "Read-through for ONE key event of the KER, over the corpus the run already "
-            "retrieved: the §2I measurability call per group (Key-Event descriptors) and "
+            "retrieved: the measurability call per group (Key-Event descriptors) and "
             "the assay, endpoint and test system the papers name, each with a quote that is "
             "checked against the text. Not a rating of the event; never overridable."
         ),
@@ -228,7 +228,7 @@ _SPECS: tuple[PromptSpec, ...] = (
         purpose=(
             "Reads the retrieved literature and the per-group study records for the species in "
             "which the RELATIONSHIP (not either key event alone) has been shown, and makes the "
-            "\u00a73D KER-level call per group: plausible only, some experimental evidence, or "
+            "KER-level call per group: plausible only, some experimental evidence, or "
             "concordance observed between the two key events in that group."
         ),
         builder="prompts.build_applicability_prompt",

@@ -558,7 +558,7 @@ class KERAssessor:
 
         # Then the rated axes, which now READ those descriptions.
         if progress_cb:
-            progress_cb("Deriving qualitative ratings (Handbook §3G/§3I descriptors)…")
+            progress_cb("Deriving qualitative ratings…")
         record.tailored_bh = derive_ratings(
             record, api_key=self._api_key, progress_cb=progress_cb, client=self._client,
             model=self._verdict_model,
@@ -1780,8 +1780,8 @@ class KERAssessor:
                 "dynamics linking the upstream KE to the downstream KE"),
         }[axis]
         label = {
-            "empirical_support": "Empirical Support (§3G-ii)",
-            "quantitative_understanding": "Quantitative Understanding (§3I)",
+            "empirical_support": "Empirical Support",
+            "quantitative_understanding": "Quantitative Understanding",
         }[axis]
         return (
             self._build_context(record)
@@ -1901,16 +1901,16 @@ class KERAssessor:
         if not candidates:
             self._reject_paragraph_not_found += 1
             self._quote_failures[pmcid] = self._quote_failures.get(pmcid, 0) + 1
-            reason = f"Paragraph {pmcid} §{para_idx} not in index"
+            reason = f"Paragraph {pmcid} paragraph {para_idx} not in index"
             if diagnostics:
                 diagnostics.log_validation_step("paragraph_found", False, reason)
                 diagnostics.log_final_decision(False, reason, inp)
             if progress_cb:
-                progress_cb(f"  ✗ REJECT: {pmcid} §{para_idx} not in index")
+                progress_cb(f"  ✗ REJECT: {pmcid} paragraph {para_idx} not in index")
             return {"error": "Paragraph not found — statement rejected (no verified span)."}
 
         if diagnostics:
-            diagnostics.log_validation_step("paragraph_found", True, f"Found {pmcid} §{para_idx}")
+            diagnostics.log_validation_step("paragraph_found", True, f"Found {pmcid} paragraph {para_idx}")
 
         if _uses_sentences:
             # The server resolves the address; nothing the model typed is parsed as
@@ -1927,7 +1927,7 @@ class KERAssessor:
                 self._quote_failures[pmcid] = self._quote_failures.get(pmcid, 0) + 1
                 _n = len(getattr(candidates[0], "sentence_offsets", []) or [])
                 reason = (f"Sentence range s{_s0}-s{_s1} out of range in {pmcid} "
-                          f"§{para_idx} (paragraph has {_n} sentence(s))")
+                          f"paragraph {para_idx} (paragraph has {_n} sentence(s))")
                 if diagnostics:
                     diagnostics.log_validation_step("sentence_in_range", False, reason)
                     diagnostics.log_final_decision(False, reason, inp)
@@ -1943,15 +1943,15 @@ class KERAssessor:
         if offsets is None:
             self._reject_quote_not_found += 1
             self._quote_failures[pmcid] = self._quote_failures.get(pmcid, 0) + 1
-            reason = f"Quote not found verbatim in {pmcid} §{para_idx}: '{quote[:80]}'"
+            reason = f"Quote not found verbatim in {pmcid} paragraph {para_idx}: '{quote[:80]}'"
             if diagnostics:
                 diagnostics.log_validation_step("quote_found", False, reason,
                     expected=f"verbatim substring of '{candidates[0].text[:80]}...'",
                     actual=f"'{quote}'")
                 diagnostics.log_final_decision(False, reason, inp)
             if progress_cb:
-                progress_cb(f"  ✗ REJECT: quote not found verbatim in {pmcid} §{para_idx}")
-            return {"error": f"Quote not found verbatim in {pmcid} §{para_idx} — statement rejected."}
+                progress_cb(f"  ✗ REJECT: quote not found verbatim in {pmcid} paragraph {para_idx}")
+            return {"error": f"Quote not found verbatim in {pmcid} paragraph {para_idx} — statement rejected."}
 
         if diagnostics:
             diagnostics.log_validation_step("quote_found", True, f"Span [{offsets[0]}:{offsets[1]}]")
@@ -1963,7 +1963,7 @@ class KERAssessor:
         if not _uses_sentences and true_quote != quote:
             self._reanchored += 1
             if progress_cb:
-                progress_cb(f"  ↪ re-anchored quote to verbatim source in {pmcid} §{para_idx}")
+                progress_cb(f"  ↪ re-anchored quote to verbatim source in {pmcid} paragraph {para_idx}")
 
         # Widen the verified span to its sentence boundaries BEFORE the duplicate
         # check. Two extractions quoting overlapping parts of one sentence used to

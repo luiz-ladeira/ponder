@@ -9,12 +9,13 @@ import { useEffect, useState } from 'react'
 import { apiError } from '../../session'
 import { fetchAopPage } from '../../aop/api'
 import { type AopPage } from '../../aop/types'
+import styles from './AopPageView.module.css'
 
 const isEmpty = (html: string) => html.replace(/<[^>]*>/g, '').trim() === ''
 
 function Body({ html }: { html: string }) {
   if (isEmpty(html)) return <p style={{ fontSize: 12.5, color: '#6b7178', margin: 0 }}>Not completed</p>
-  return <div style={{ fontSize: 12.5, color: '#2b3136', lineHeight: 1.75, overflowWrap: 'anywhere' }}
+  return <div className={styles.body} style={{ fontSize: 12.5, color: '#2b3136', lineHeight: 1.75 }}
     dangerouslySetInnerHTML={{ __html: html }} />
 }
 

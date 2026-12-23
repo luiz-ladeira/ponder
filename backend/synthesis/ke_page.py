@@ -158,7 +158,7 @@ def render_ke_report(record) -> str:
     if not complete:
         out += ["**This run is partial.** " + why, ""]
     for topic, value in _grounded_fields(record):
-        out += [f"#### Grounded sentences: {topic.label} (section {topic.handbook_section})", "",
+        out += [f"#### Grounded sentences: {topic.label}", "",
                 "| Sentence | Spans |", "|---|---|"]
         for sent in value.sentences:
             ids = ", ".join(sent.statement_ids) or "-"
@@ -208,7 +208,7 @@ def build_ke_page_html(record) -> str:
         rows = "".join(
             f"<tr><td>{esc(sent.text)}</td><td>{esc(', '.join(sent.statement_ids)) or '-'}</td></tr>"
             for sent in value.sentences)
-        produced += (f"<h5>Grounded sentences: {esc(topic.label)} (section {esc(topic.handbook_section)})</h5>"
+        produced += (f"<h5>Grounded sentences: {esc(topic.label)}</h5>"
                      '<div class="table-responsive"><table class="table table-bordered">'
                      '<thead class="thead-light"><tr><th>Sentence</th><th>Spans</th></tr></thead>'
                      f"<tbody>{rows}</tbody></table></div>")

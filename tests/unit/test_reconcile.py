@@ -28,12 +28,8 @@ def _free_the_temp_dir(tmp_path):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-@pytest.fixture(params=["split", "single"])
-def store(request, tmp_path, monkeypatch):
-    if request.param == "split":
-        monkeypatch.setenv("PONDER_SPLIT_DB", "1")
-    else:
-        monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+@pytest.fixture
+def store(tmp_path, monkeypatch):
     s = CausalityStore(str(tmp_path / "causality.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")
     s.pid = s.create_project(name="P", owner_id=admin["id"])["id"]
@@ -189,12 +185,11 @@ def test_user_ids_that_are_not_users_are_reported_but_legacy_labels_are_not_erro
     assert "evaluations.project_id" in unknown
     assert any(f.kind == "non_user_label" for f in r.findings)
     assert r.consistent         # information only: never blocks
-    if store._split:
-        store.conn.execute("UPDATE user_validations SET legacy_session = "
-                           "user_session WHERE id = 'v1'")
-        r = rec.reconcile(store, min_age_s=0)
-        assert "user_validations.user_session" not in [
-            f.id for f in r.findings if f.kind == "unknown_user_id"]
+    store.conn.execute("UPDATE user_validations SET legacy_session = "
+                       "user_session WHERE id = 'v1'")
+    r = rec.reconcile(store, min_age_s=0)
+    assert "user_validations.user_session" not in [
+        f.id for f in r.findings if f.kind == "unknown_user_id"]
 
 
 def test_the_report_is_serialisable_and_carries_no_email(store):
@@ -264,12 +259,8 @@ def test_a_reused_statement_needs_no_bank_row(store):
 
 # -- the route and the fail-closed rule ---------------------------------------
 
-@pytest.fixture(params=["split", "single"])
-def client(request, monkeypatch):
-    if request.param == "split":
-        monkeypatch.setenv("PONDER_SPLIT_DB", "1")
-    else:
-        monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+@pytest.fixture
+def client(monkeypatch):
     with tempfile.TemporaryDirectory() as tmp:
         monkeypatch.setenv("DB_PATH", os.path.join(tmp, "t.duckdb"))
         monkeypatch.setenv("PONDER_DATA_DIR", tmp)

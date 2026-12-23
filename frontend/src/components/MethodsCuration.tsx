@@ -9,9 +9,10 @@
 import axios from 'axios'
 import { useCallback, useEffect, useId, useState } from 'react'
 import { apiError } from '../session'
+import { QUOTE } from './callout'
 import { AuthorityBadge } from './MethodsPanel'
 import {
-  COVERAGE_LABEL, FIELD_LABEL, download,
+  COVERAGE_LABEL, FIELD_LABEL, download, paragraphLabel,
   type Coverage, type Proposal,
 } from './methodsData'
 
@@ -191,15 +192,15 @@ function ProposalCard({ proposal, projectId, onDecided }: {
       <p style={{ fontSize: 12.5, margin: '4px 0' }}>
         Key events: {proposal.links.map((l) => `KE ${l.ke_id} (${l.relation})`).join(', ')}
       </p>
-      <blockquote style={{ margin: '4px 0', padding: '2px 10px', borderLeft: `3px solid ${RULE}`, fontSize: 13 }}>
+      <blockquote style={{ margin: '4px 0', ...QUOTE, fontSize: 13 }}>
         {m.quote}
-        <footer style={{ fontSize: 12, color: MUTED }}>{m.paragraph_id} · {m.source_pmcid}</footer>
+        <footer style={{ fontSize: 12, color: MUTED }}>{paragraphLabel(m.paragraph_id)} · {m.source_pmcid}</footer>
       </blockquote>
       {Object.keys(proposal.field_quotes).length > 0 && (
         <ul style={{ fontSize: 12.5, paddingLeft: 18, margin: '4px 0' }}>
           {Object.entries(proposal.field_quotes).map(([field, q]) => (
             <li key={field}><strong>{FIELD_LABEL[field] || field}:</strong> {q.value}
-              <span style={{ color: MUTED }}> (&quot;{q.quote}&quot;, {q.paragraph_id})</span></li>
+              <span style={{ color: MUTED }}> (&quot;{q.quote}&quot;, {paragraphLabel(q.paragraph_id)})</span></li>
           ))}
         </ul>
       )}

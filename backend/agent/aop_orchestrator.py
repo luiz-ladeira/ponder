@@ -29,7 +29,6 @@ from backend.agent.cancellation import JobCancelled, raise_if_cancelled
 from backend.assessment.aop_topics import AOP_TOPIC_REGISTRY
 from backend.assessment.bio_levels import LEVEL_LADDER, evidence_advice, level_span
 from backend.assessment.essentiality import (
-    ESSENTIALITY_RUBRIC_ATTRIBUTION,
     ESSENTIALITY_RUBRIC_PROVENANCE,
     StoredEssentialityCollector,
     assess_essentiality,
@@ -395,7 +394,7 @@ def run_ker_in_aop(
     if runner is None:
         from backend.agent.orchestrator import run_ker_assessment as runner
         # Reuse the caller's store; a second one on the same files cannot
-        # attach them when PONDER_SPLIT_DB is on.
+        # attach them.
         runner_kwargs.setdefault("store", store)
 
     try:
@@ -560,14 +559,12 @@ def _essentiality_topic(record: AopEvaluationRecord) -> TopicResult:
         table_rows=[row.model_dump() for row in ess.evidence],
         no_evidence=not any(not row.has_no_data for row in ess.evidence),
         methods=(f"One confidence call for the entire AOP, under the OECD AOP "
-                 f"Developers' Handbook {ESSENTIALITY_RUBRIC_ATTRIBUTION} "
-                 f"descriptors. {ESSENTIALITY_RUBRIC_PROVENANCE}"),
+                 f"guidance descriptors. {ESSENTIALITY_RUBRIC_PROVENANCE}"),
         extra={
             "provenance": (f"one call over the manipulation evidence collected for "
                            f"{len(ess.evidence)} key event(s); the per-key-event rows "
                            f"carry evidence only and no rating"),
             "kes_without_data": ess.kes_without_data(),
-            "rubric_attribution": ESSENTIALITY_RUBRIC_ATTRIBUTION,
         },
     )
 

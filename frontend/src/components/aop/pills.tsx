@@ -91,6 +91,12 @@ const STATUS_WORDS: Record<KerLinkStatus, {
   },
 }
 
+/** The status as words, for places that cannot show a pill (a button title). */
+export function statusLabel(status: KerLinkStatus, raw?: string | null): string {
+  const s = STATUS_WORDS[status] || STATUS_WORDS.unknown
+  return status === 'unknown' && raw ? `${s.label}: ${raw}` : s.label
+}
+
 export function StatusPill({ status, raw }: {
   status: KerLinkStatus
   /** The word the backend sent, shown when it was not recognised. */
@@ -155,7 +161,7 @@ const KIND_WORDS: Record<TopicKind, string> = {
   STRUCTURAL: 'read from AOP-Wiki structure, not assessed',
   PROSE: 'reported as stated, not rated',
   SYNTHESIS: 'composed across the assessed relationships, not rated',
-  RATED: 'rated against the Handbook rubric',
+  RATED: 'rated against the rubric',
 }
 
 /** What kind of block this is, and which Handbook section it answers. */
@@ -173,11 +179,7 @@ export function KindTag({ kind, handbookSection, nonHandbook }: {
           border: '1px solid #e4e5e0', borderRadius: 4, padding: '1px 5px', background: '#fcfcfb',
         }}
       >{kind}</span>
-      {nonHandbook ? (
-        <span style={{ fontSize: 10.5, color: '#7d6212' }}>outside the Handbook</span>
-      ) : handbookSection ? (
-        <span style={{ fontSize: 10.5, color: '#6b7178' }}>Handbook §{handbookSection}</span>
-      ) : (
+      {!nonHandbook && !handbookSection && (
         <span style={{ fontSize: 10.5, color: '#6b7178' }}>AOP-Wiki structure</span>
       )}
     </span>
