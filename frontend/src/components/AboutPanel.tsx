@@ -41,7 +41,7 @@ const CSS = `
   margin-left:2px;font-weight:600}
 .pab-lede{font-size:13.5px;line-height:1.55;color:#3f464c;margin:12px 0 4px}
 .pab-lede strong{color:#1f2328}
-.pab-standing{display:flex;gap:9px;align-items:flex-start;background:#f6f7f4;border:1px solid #f0cf6a;
+.pab-standing{display:flex;gap:9px;align-items:flex-start;background:#f6f7f4;border:1px solid #d3d6cf;
   border-radius:4px;padding:10px 12px;margin:14px 0 2px;font-size:12.5px;line-height:1.5;color:#3f464c}
 .pab-card h2{font-size:12px;font-weight:700;color:#3f464c;text-transform:uppercase;letter-spacing:.6px;
   margin:22px 0 9px;padding-bottom:5px;border-bottom:1px solid #e4e5e0}
