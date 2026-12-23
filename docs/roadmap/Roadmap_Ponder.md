@@ -50,7 +50,6 @@ never overwritten; methods read from the cited papers; the re-run route stays).
   mode and a KE editor are still to build (AOP "Reassess" and "Edit info" keep opening the AOP workspace until then).
 - **Statement engine.** AOP 277 is the first assessment on the new engine; a second run is still to do (Europe PMC full text
   was down on the first), and its results decide the remaining caps.
-- **Database split.** Remove the `PONDER_SPLIT_DB` escape hatch one release after the default went on.
 - **Backup.** Future work: encryption of the zip and at rest, an automatic scheduler, e-mail alerts, an off-server encrypted
   copy (restic, S3-compatible), KEK custody by two people, a quarterly restore rehearsal.
 

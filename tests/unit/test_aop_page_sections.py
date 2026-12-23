@@ -54,3 +54,4 @@ def test_titles_are_escaped_into_the_events_table():
 def test_references_are_not_completed_without_children():
     sections = build_aop_page_sections(_record(), {})
     assert "Not completed." in sections[-1]["html"]
+

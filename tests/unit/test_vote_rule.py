@@ -224,14 +224,14 @@ def test_a_vote_on_a_reused_copy_reaches_the_origin(store):
     assert origin not in _gate_ids(store)
 
 
-def test_migration_38_adds_the_two_columns_and_keeps_old_rows(tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+def test_migration_38_adds_the_two_columns_and_keeps_old_rows(tmp_path):
+    from tests.unit._split_fixture import file_of
     path = str(tmp_path / "m.duckdb")
     s = CausalityStore(path)
     sid = _banked(s)
     s.close()
     # Take the file back to version 37 by hand, then reopen.
-    con = duckdb.connect(path)
+    con = duckdb.connect(file_of(path, "statement_bank"))
     con.execute("ALTER TABLE statement_bank DROP COLUMN admin_override")
     con.execute("ALTER TABLE user_validations DROP COLUMN reason_code")
     con.execute("DELETE FROM schema_meta WHERE version=38")

@@ -105,11 +105,11 @@ def test_the_ker_page_carries_all_four_ratings(ker_record):
     from backend.synthesis.aopwiki_page import build_aopwiki_page_html
 
     html = build_aopwiki_page_html(ker_record)
-    for header in ("Biological plausibility (\u00a73G-i)",
-                   "Empirical support (\u00a73G-ii)",
-                   "Quantitative understanding (\u00a73I)"):
+    for header in ("Biological plausibility",
+                   "Empirical support",
+                   "Quantitative understanding"):
         assert header in html, header
-    assert "OUTSIDE the Handbook" in html
+    assert "Ponder convenience" in html
 
 
 def test_the_ker_page_shows_the_rollup_as_a_ponder_indicator_not_a_verdict(ker_record):
@@ -119,7 +119,7 @@ def test_the_ker_page_shows_the_rollup_as_a_ponder_indicator_not_a_verdict(ker_r
     # The fixture is High / Moderate / Low rolled up to Moderate: every value
     # must appear, so a renderer that shows only the roll-up fails here.
     assert "High" in html and "Moderate" in html and "Low" in html
-    assert "not</strong> a Handbook element" in html
+    assert "not</strong> a standard element" in html
     assert "those are the headline result" in html
     assert "Why they combine." in html          # the roll-up rationale
 

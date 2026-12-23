@@ -227,7 +227,7 @@ export default function StudyRecordTable({
         empirical-support call
         {nScoped > 0 && <>, {nScoped} of them placed relative to the authored applicability domain</>}.
         Every dose, time and incidence value shown is a verbatim value from the source text.
-        A record counts toward the Handbook&rsquo;s empirical unit only when both events changed in
+        A record counts toward the empirical unit only when both events changed in
         the same experimental group; records whose arms cannot be matched are reported separately
         and counted neither for nor against the relationship.
       </p>

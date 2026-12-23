@@ -233,14 +233,12 @@ def essentiality_table_html(record) -> str:
     table = _table(["Key event", "Study type", "What was manipulated",
                     "Observed impact on downstream KEs / the AO",
                     "Grounded statements"], rows)
-    from backend.assessment.essentiality import ESSENTIALITY_RUBRIC_ATTRIBUTION
     head = (
         f'<p><strong>Confidence in the supporting data on essentiality, for the '
         f'entire AOP:</strong>{_badge(ess.confidence.value)}</p>'
         f'<p class="text-muted"><small>One confidence level and one rationale for '
-        f'the whole pathway, per the OECD AOP Developers&rsquo; Handbook '
-        f'{esc(ESSENTIALITY_RUBRIC_ATTRIBUTION)}. The table below carries evidence '
-        f'only: it has no confidence column because the Handbook defines no '
+        f'the whole pathway, per the OECD AOP guidance. The table below carries evidence '
+        f'only: it has no confidence column because no '
         f'per-key-event rating.</small></p>')
     body = head + _paras(ess.rationale) + table
     if ess.uncertainties:
@@ -252,10 +250,10 @@ def _topic_section(record, key: str, title: str, hid: str, level: int = 4) -> st
     tr = _topic(record, key)
     if tr is None:
         return _section(title, '<p class="text-muted">Not derived yet.</p>',
-                        level=level, hid=hid, source=record)
+                        level=level, hid=hid)
     badge = tr.rating.value if tr.rating else None
     return _section(title, _topic_inner(tr), level=level, hid=hid, badge=badge,
-                    source=[record, _ponder_ref(record)])
+                    source=_ponder_ref(record))
 
 
 def _topic_inner(tr) -> str:
@@ -280,12 +278,12 @@ def _methods_inner(record) -> str:
     bits = [
         ("<p>This page was assembled by Ponder from assessments of the pathway's "
         "individual key event relationships. Each relationship was assessed on its "
-        "own, against the OECD AOP Developers&rsquo; Handbook &sect;3 rubrics, over "
+        "own, against the OECD AOP rubrics, over "
         "literature retrieved for that relationship; the sections above integrate "
         "those stored assessments and did not retrieve anything or re-rate "
         "anything.</p>"),
-        ("<p>No aggregate High/Moderate/Low is produced for the AOP. &sect;4 of the "
-        "Handbook states that its purpose is not to reproduce or reiterate the "
+        ("<p>No aggregate High/Moderate/Low is produced for the AOP. The "
+        "overall assessment's purpose is not to reproduce or reiterate the "
         "component assessments, so the confidence calls stay separate and are "
         "integrated only through the narrative sections.</p>"),
         f"<p><strong>Essentiality rubric provenance.</strong> {esc(ESSENTIALITY_RUBRIC_PROVENANCE)}</p>",
@@ -432,8 +430,7 @@ def _about_inner(record) -> str:
         f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)}</div></div>'
         + (f'<div class="ponder-note licence-attention"><strong>'
            f'{esc(attention_text(record))}</strong></div>'
-           if attention_text(record) else "")
-        + _source_label_html(record.source_ref or record))
+           if attention_text(record) else ""))
     return (_section("Provenance", provenance_html(record), level=2, hid="aop_provenance")
             + _section("How this page was produced", note + _methods_inner(record), level=2,
                        hid="aop_methods", source=_ponder_ref(record)))
@@ -442,12 +439,12 @@ def _about_inner(record) -> str:
 def _summary_parts(record) -> list[tuple[str, str, str, object]]:
     """The Summary's subtopics in AOP-Wiki order: ``(id, title, inner HTML, source)``."""
     return [
-        ("aop_events", "Events", _events_table(record), record),
+        ("aop_events", "Events", _events_table(record), None),
         ("aop_network", "Network", _NOT_COMPLETED, None),
         ("aop_stressors", "Prototypical Stressors",
-         _or_not_completed(_stressors_inner(record)), [record, _ponder_ref(record)]),
+         _or_not_completed(_stressors_inner(record)), _ponder_ref(record)),
         ("aop_applicability", "Life Stage, Taxonomic and Sex Applicability",
-         _applicability_inner(record), record),
+         _applicability_inner(record), None),
     ]
 
 
@@ -464,7 +461,8 @@ def build_aop_page_sections(record, children: dict | None = None) -> list[dict]:
         return _source_label_html(source) + inner
 
     sections: list[dict] = [{
-        "id": "aop_summary", "title": "Summary of the AOP", "html": "",
+        "id": "aop_summary", "title": "Summary of the AOP",
+        "html": _source_label_html(record.source_ref or record),
         "subsections": [
             {"id": hid, "title": title, "html": frag(source, inner)}
             for hid, title, inner, source in _summary_parts(record)],
@@ -473,7 +471,7 @@ def build_aop_page_sections(record, children: dict | None = None) -> list[dict]:
     if applications is not None and (applications.narrative or "").strip():
         sections.append({
             "id": "aop_applications", "title": "Considerations for Potential Applications",
-            "html": frag([record, _ponder_ref(record)], _topic_inner(applications)),
+            "html": frag(_ponder_ref(record), _topic_inner(applications)),
             "subsections": []})
     sections.append({
         "id": "aop_references", "title": "References",
@@ -490,7 +488,7 @@ def _article_html(record, children: dict | None = None) -> str:
         + _section("Essentiality of the Key Events", essentiality_table_html(record),
                    level=5, hid="aop_essentiality",
                    badge=record.essentiality.confidence.value,
-                   source=[record, _ponder_ref(record)])
+                   source=_ponder_ref(record))
         + _topic_section(record, "aop_weight_of_evidence",
                          "Evidence Assessment", "aop_woe", level=5)
         + _topic_section(record, "aop_known_modulating_factors",
@@ -503,10 +501,13 @@ def _article_html(record, children: dict | None = None) -> str:
         for hid, title, inner, source in _summary_parts(record))
     body = (
         f"<h6>AOP: {esc(record.aop_id)}</h6>"
+        # The AOP-Wiki source and status, once for the page; a section whose
+        # status differs (drafted or edited in Ponder) carries its own label.
+        + _source_label_html(record.source_ref or record)
         + _section("Title and Short Name",
                    f'<h1 class="title">{esc(record.title)}</h1>'
                    f"<p>Short name: {esc(record.short_name or '-')}</p>",
-                   hid="aop_title", source=record)
+                   hid="aop_title")
         + _section("Graphical Representation",
                    '<p class="text-muted">Not completed. Ponder does not draw the pathway; '
                    "the events and relationships are tabulated in the Summary.</p>",
@@ -516,18 +517,17 @@ def _article_html(record, children: dict | None = None) -> str:
         + _section("Background", _or_not_completed(_paras(record.background)), hid="aop_background",
                    source=_ponder_ref(record))
         + _section("Development Strategy", _NOT_COMPLETED, hid="aop_strategy")
-        + _section("Summary", summary_inner, hid="aop_summary", source=record)
+        + _section("Summary", summary_inner, hid="aop_summary")
         + _section("Overall Assessment of the AOP", overall_inner, hid="aop_overall",
-                   source=[record, _ponder_ref(record)])
+                   source=_ponder_ref(record))
         + _topic_section(record, "potential_applications",
                          "Considerations for Potential Applications",
                          "aop_applications", level=2)
         + _section("References", _or_not_completed(_references_inner(record, children)),
                    hid="aop_references", source=_ponder_ref(record))
-        + _section("Appendix 1: Key Events", _appendix_events_inner(record), hid="aop_app1",
-                   source=record)
+        + _section("Appendix 1: Key Events", _appendix_events_inner(record), hid="aop_app1")
         + _section("Appendix 2: Key Event Relationships", _appendix_kers_inner(record),
-                   hid="aop_app2", source=[record, _ponder_ref(record)])
+                   hid="aop_app2", source=_ponder_ref(record))
         + _section("About this Ponder draft", _about_inner(record), hid="aop_about")
         + print_footer_html(record)
     )
@@ -556,15 +556,12 @@ def build_aop_page_html(record, children: dict | None = None) -> str:
 def render_aop_report(record, children: dict | None = None) -> str:
     """The AOP report. Same content as the page, in Markdown and in the same order."""
     from backend.assessment.aop_topics import AOP_TOPIC_REGISTRY
-    from backend.assessment.essentiality import (
-        ESSENTIALITY_RUBRIC_ATTRIBUTION,
-        ESSENTIALITY_RUBRIC_PROVENANCE,
-    )
+    from backend.assessment.essentiality import ESSENTIALITY_RUBRIC_PROVENANCE
 
     def topic_md(key: str, level: str = "###") -> list[str]:
         spec = AOP_TOPIC_REGISTRY[key]
         tr = _topic(record, key)
-        lines = [f"{level} {spec.label} (Handbook §{spec.handbook_section})", "",
+        lines = [f"{level} {spec.label}", "",
                  (tr.narrative if tr and tr.narrative else "*Not completed.*"), ""]
         if tr and tr.uncertainties:
             lines += [f"**Uncertainties.** {tr.uncertainties}", ""]
@@ -579,6 +576,8 @@ def render_aop_report(record, children: dict | None = None) -> str:
         "",
         f"**Short name:** {record.short_name or '-'}",
         "",
+        # The AOP-Wiki source and status, once; sections drafted in Ponder carry their own.
+        label_md(record.source_ref or record, field="This AOP record"), "",
         "## Graphical representation", "",
         "*Not completed.* Ponder does not draw the pathway; the events and "
         "relationships are tabulated in the Summary.", "",
@@ -588,8 +587,6 @@ def render_aop_report(record, children: dict | None = None) -> str:
             "## Development strategy", "", "*Not completed.*", "",
             "## Summary", "",
             "### Events", "",
-            label_md(record.source_ref or record, field="Key events read from AOP-Wiki"),
-            "",
             "| Type | Event | Source | Biological level | Where the level came from |",
             "|---|---|---|---|---|"]
     for ke in record.key_events:
@@ -599,9 +596,8 @@ def render_aop_report(record, children: dict | None = None) -> str:
         for offer in ke.match_offered:
             out += ["", f"**{ke.title} - AOP-Wiki reconciliation declined.** "
                     f"{offer.summary()}"]
-    out += ["", block_label_md([record, _ponder_ref(record)],
-                               fields=("Relationship structure",
-                                       "KER confidence summary column")), "",
+    out += ["", block_label_md([_ponder_ref(record)],
+                               fields=("KER confidence summary column",)), "",
             ("| KER | Relationship | Source | Adjacency | Crosses levels | "
              "KER confidence summary | Status |"), "|---|---|---|---|---|---|---|"]
     for link in record.ker_links:
@@ -640,18 +636,16 @@ def render_aop_report(record, children: dict | None = None) -> str:
         out += [f"**{label} applicability:** " + ("; ".join(terms) if terms else "*Not completed.*"), ""]
 
     out += ["## Overall assessment of the AOP", "",
-            block_label_md([record, _ponder_ref(record)],
-                           fields=("AOP structure (ids, titles, adjacency)",
-                                   "every narrative and rating below")), ""]
+            block_label_md([_ponder_ref(record)],
+                           fields=("every narrative and rating below",)), ""]
     out += topic_md("aop_domain_of_applicability")
 
     ess = record.essentiality
-    out += [(f"### Essentiality of the Key Events (Handbook "
-             f"{ESSENTIALITY_RUBRIC_ATTRIBUTION})"), "",
+    out += ["### Essentiality of the Key Events", "",
             (f"**Confidence in the supporting data on essentiality, for the entire "
              f"AOP: {ess.confidence.value}.** One confidence level and one rationale "
              f"for the whole pathway; the table below carries evidence only and has "
-             f"no confidence column, because the Handbook defines no per-key-event "
+             f"no confidence column, because no per-key-event "
              f"rating."), "",
             ess.rationale or "*Not completed.*", "",
             ("| Key event | Study type | What was manipulated | Observed impact | "
@@ -707,7 +701,7 @@ def render_aop_report(record, children: dict | None = None) -> str:
              f"AOP-Wiki snapshot `{record.snapshot_version or 'unknown'}`.*"),
             "", provenance_note(record), "",
             *([f"> **{attention_text(record)}**", ""] if attention_text(record) else []),
-            label_md(record.source_ref or record, field="This AOP record"), ""]
+            ""]
 
     from backend.benchmark.eligibility import benchmark_eligibility_report
     from backend.synthesis.export_bundle import provenance_md
@@ -715,11 +709,11 @@ def render_aop_report(record, children: dict | None = None) -> str:
 
     out += ["### How this report was produced", "",
             f"> **Independence.** {INDEPENDENCE_STATEMENT}", "",
-            ("Each relationship was assessed on its own against the Handbook §3 "
+            ("Each relationship was assessed on its own against the OECD AOP "
              "rubrics; the sections above integrate those stored assessments and "
              "retrieved nothing and re-rated nothing. No aggregate High/Moderate/Low "
-             "is produced for the AOP: §4 integrates the component assessments "
-             "rather than reproducing them."), "",
+             "is produced for the AOP: the overall assessment integrates the component "
+             "assessments rather than reproducing them."), "",
             f"Essentiality rubric provenance: {ESSENTIALITY_RUBRIC_PROVENANCE}", "",
             label_md(_ponder_ref(record), field="This report"), ""]
     if record.degradations:

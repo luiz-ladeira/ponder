@@ -298,10 +298,9 @@ def test_a_new_id_carries_no_topic_direction_or_paper_letters():
     assert parse_local_id(pid)[0] is EntityKind.STATEMENT
 
 
-def test_one_allocator_sequence_serves_every_statement(tmp_path, monkeypatch):
+def test_one_allocator_sequence_serves_every_statement(tmp_path):
     from backend.store.db import CausalityStore as Store
 
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
     store = Store(str(tmp_path / "p.duckdb"))
     a = _stmt("a", key="empirical_support", stance=Stance.SUPPORTS)
     b = _stmt("b", key="biological_plausibility", stance=Stance.CONTRADICTS,

@@ -103,7 +103,7 @@ def ke_block_md(blocks: list[dict]) -> list[str]:
         if b["lint"]:
             lines += ["- **Modularity check on the description:** " + " | ".join(b["lint"])]
         c = b["content"]
-        lines += ["", f"**Measurability in the groups reported (Handbook 2I, AI-drafted):** "
+        lines += ["", f"**Measurability in the groups reported (AI-drafted):** "
                       f"{_measurability_text(c)}"]
         if c and c.uncertainties:
             lines += [f"**Uncertainties:** {c.uncertainties}"]
@@ -138,7 +138,7 @@ def ke_block_html(blocks: list[dict]) -> str:
             out.append("<dt>Modularity check on the description</dt><dd>"
                        + esc(" | ".join(b["lint"])) + "</dd>")
         c = b["content"]
-        out.append("<dt>Measurability in the groups reported (Handbook 2I, AI-drafted)</dt>"
+        out.append("<dt>Measurability in the groups reported (AI-drafted)</dt>"
                    f"<dd>{esc(_measurability_text(c))}")
         if c and c.uncertainties:
             out.append(f"<br><strong>Uncertainties:</strong> {esc(c.uncertainties)}")

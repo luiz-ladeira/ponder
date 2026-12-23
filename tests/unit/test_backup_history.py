@@ -25,9 +25,8 @@ def _free_the_temp_dir(tmp_path):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-@pytest.fixture(params=["split", "single"])
-def store(request, tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1" if request.param == "split" else "0")
+@pytest.fixture
+def store(tmp_path, monkeypatch):
     monkeypatch.setenv("PONDER_DATA_DIR", str(tmp_path / "live"))
     s = CausalityStore(str(tmp_path / "live" / "causality.duckdb"))
     yield s

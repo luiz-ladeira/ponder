@@ -54,7 +54,7 @@
         {
           "id": "table2",
           "title": "Essentiality of the key events",
-          "anchor": "Annex 1, item 2; §4B and Annex 1 footnote 5 — essentiality, one call for the whole AOP",
+          "anchor": "Annex 1, item 2 and footnote 5 — essentiality, one call for the whole AOP",
           "rows": [
             {
               "aop_id": "42",
@@ -67,7 +67,7 @@
               "evidence": [],
               "evaluation_id": "",
               "evaluation_version": 0,
-              "rests_on": "the AOP record itself (§4B is an AOP-level call)"
+              "rests_on": "the AOP record itself"
             }
           ]
         }
@@ -188,7 +188,7 @@
         {
           "id": "table5",
           "title": "Summary of the weight of evidence",
-          "anchor": "§4C — weight-of-evidence summary (narrative; no AOP-level confidence call)",
+          "anchor": "Weight-of-evidence summary (narrative; no AOP-level confidence call)",
           "rows": [
             {
               "ker_id": "1688",
@@ -216,12 +216,12 @@
             }
           ],
           "essentiality_call": "Moderate",
-          "note": "Handbook §4C integrates these calls in narrative. No AOP-wide confidence value is produced, here or anywhere else in Ponder."
+          "note": "These calls are integrated in narrative. No AOP-wide confidence value is produced, here or anywhere else in Ponder."
         },
         {
           "id": "table6",
           "title": "Concordance of empirical observations across the pathway",
-          "anchor": "§4C — concordance of empirical observations across the pathway",
+          "anchor": "Concordance of empirical observations across the pathway",
           "key_events": [
             {
               "id": "k1",
@@ -455,7 +455,7 @@
         {
           "id": "table7",
           "title": "Known modulating factors",
-          "anchor": "§4D — known modulating factors",
+          "anchor": "Known modulating factors",
           "rows": [
             {
               "factor": "Age",
@@ -637,7 +637,7 @@
     "table2": {
       "id": "table2",
       "title": "Essentiality of the key events",
-      "anchor": "Annex 1, item 2; §4B and Annex 1 footnote 5 — essentiality, one call for the whole AOP",
+      "anchor": "Annex 1, item 2 and footnote 5 — essentiality, one call for the whole AOP",
       "rows": [
         {
           "aop_id": "42",
@@ -650,7 +650,7 @@
           "evidence": [],
           "evaluation_id": "",
           "evaluation_version": 0,
-          "rests_on": "the AOP record itself (§4B is an AOP-level call)"
+          "rests_on": "the AOP record itself"
         }
       ]
     },
@@ -698,7 +698,7 @@
     "table5": {
       "id": "table5",
       "title": "Summary of the weight of evidence",
-      "anchor": "§4C — weight-of-evidence summary (narrative; no AOP-level confidence call)",
+      "anchor": "Weight-of-evidence summary (narrative; no AOP-level confidence call)",
       "rows": [
         {
           "ker_id": "1688",
@@ -726,12 +726,12 @@
         }
       ],
       "essentiality_call": "Moderate",
-      "note": "Handbook §4C integrates these calls in narrative. No AOP-wide confidence value is produced, here or anywhere else in Ponder."
+      "note": "These calls are integrated in narrative. No AOP-wide confidence value is produced, here or anywhere else in Ponder."
     },
     "table6": {
       "id": "table6",
       "title": "Concordance of empirical observations across the pathway",
-      "anchor": "§4C — concordance of empirical observations across the pathway",
+      "anchor": "Concordance of empirical observations across the pathway",
       "key_events": [
         {
           "id": "k1",
@@ -933,7 +933,7 @@
     "table7": {
       "id": "table7",
       "title": "Known modulating factors",
-      "anchor": "§4D — known modulating factors",
+      "anchor": "Known modulating factors",
       "rows": [
         {
           "factor": "Age",

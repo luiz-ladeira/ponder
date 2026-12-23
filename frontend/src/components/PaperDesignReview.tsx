@@ -10,6 +10,7 @@ import axios from 'axios'
 import { useEffect, useState } from 'react'
 import { paperUrl } from '../links'
 import { apiError } from '../session'
+import { QUOTE } from './callout'
 
 type Option = { code: string; label: string }
 type Field = 'record_type' | 'system' | 'design'
@@ -63,8 +64,7 @@ export default function PaperDesignReview() {
             <a href={paperUrl(p.pmcid, p.pmid, p.doi)} target="_blank" rel="noreferrer">{p.pmcid}</a>
             <span style={{ marginLeft: 8, color: '#7a5a12' }}>{p.design_status}</span>
           </div>
-          <blockquote style={{ fontSize: 12.5, fontStyle: 'italic', color: '#3f464c', margin: '0 0 6px',
-                                borderLeft: '3px solid #c9ccc6', paddingLeft: 8 }}>
+          <blockquote style={{ fontSize: 12.5, fontStyle: 'italic', color: '#3f464c', margin: '0 0 6px', ...QUOTE }}>
             {p.design_quote || 'No verified sentence was found in the text.'}
           </blockquote>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>

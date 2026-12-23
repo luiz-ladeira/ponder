@@ -183,12 +183,11 @@ def test_a_fresh_store_has_no_grounded_statements_table(store):
         "('grounded_statements', 'orphan_statements')").fetchone()[0] == 0
 
 
-def test_migration_13_is_recorded(tmp_path, monkeypatch):
-    # Single-file layout: every version is recorded in the one schema_meta.
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+def test_migration_13_is_recorded(tmp_path):
+    # Each file records the versions that touch it: take the union.
     store = CausalityStore(str(tmp_path / "single.duckdb"))
-    taken = {r[0] for r in store.conn.execute(
-        "SELECT version FROM schema_meta").fetchall()}
+    taken = {r[0] for cat in store._catalog.values() for r in store.conn.execute(
+        f'SELECT version FROM "{cat}".main.schema_meta').fetchall()}
     assert 13 in taken
     # The owner resolved the double claim on 6: the entities layer (NA-05)
     # keeps it and NRL-03's reservation moved to 27. Both halves are

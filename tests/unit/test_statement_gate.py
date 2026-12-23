@@ -382,3 +382,40 @@ def test_the_bank_listing_shows_the_live_paper_design(tmp_path):
         assert listed["study_type"].startswith("Primary research, Animal in vivo")
     finally:
         store.close()
+
+
+# ── #75: names with digits are not claim numbers ─────────────────────────────
+
+@pytest.mark.parametrize("claim", [
+    "IL-1β induced IRAK4 and TAK1 phosphorylation.",
+    "CYP3A4 metabolised 1,4-Naphthoquinone.",
+    "(IRAK4) and [TAK1] were activated.",
+])
+def test_identifiers_with_digits_are_not_claim_numbers(claim):
+    assert gate.digit_tokens(claim) == []
+    assert "claim_number_not_in_quote" not in gate.check_statement(claim, "Unrelated text.")
+
+
+@pytest.mark.parametrize("claim,tokens", [
+    ("IRAK4 rose 45% (p<0.05, n=12).", ["45%", "p<0.05", "n=12"]),
+    ("TAK1 rose 3.5-fold at 10 mg/kg.", ["3.5-fold", "10"]),
+])
+def test_measured_values_next_to_names_are_still_checked(claim, tokens):
+    assert gate.digit_tokens(claim) == tokens
+    assert "claim_number_not_in_quote" in gate.check_statement(claim, "IRAK4 and TAK1 rose.")
+
+
+@pytest.mark.parametrize("claim,quote,flagged", [
+    ("Rose 5 fold.", "Levels reached 45 units.", True),
+    ("Rose 5 fold.", "Levels reached 2.5 and 15 units.", True),
+    ("Rose 5 fold.", "Levels reached 5 units.", False),
+    ("Rose 45%.", "It rose by 45% overall.", False),
+    ("Rose 3.5.", "It rose to 13.5 units.", True),
+    ("Rose 3.5.", "It rose to 3.5 units.", False),
+    ("Dosed 10.", "Dosed at 10 mg/kg.", False),
+    ("Dosed 10.", "Dosed at 100 mg/kg.", True),
+    ("Rose (p<0.05).", "The rise was significant (p<0.05).", False),
+    ("Rose (p<0.05).", "The rise was significant (p<0.5).", True),
+])
+def test_claim_number_matches_whole_numbers_only(claim, quote, flagged):
+    assert ("claim_number_not_in_quote" in gate.check_statement(claim, quote)) is flagged

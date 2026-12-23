@@ -7,6 +7,9 @@
 ## Unreleased
 
 ### Changed
+- **Removed the `PONDER_SPLIT_DB` escape hatch.** The three-file database is the only layout. A legacy single
+  file is still split on the first start, but it must already have every migration applied (start the previous
+  release once on it); the old `PONDER_SPLIT_DB=0` migrate-first step is gone.
 - **Reviews no longer leak into research-only searches.** Europe PMC tags some reviews only as
   `research-article` (measured at 2 to 3% of a research-only candidate list) and has an
   `Evidence Synthesis` type the exclusion list did not know. A research-only search now also

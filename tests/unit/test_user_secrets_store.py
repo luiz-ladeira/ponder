@@ -35,7 +35,6 @@ def _env(monkeypatch):
     monkeypatch.setenv("PONDER_KEK", KEK)
     monkeypatch.setenv("PONDER_ADMIN_EMAIL", "root@example.test")
     monkeypatch.setenv("PONDER_ADMIN_PASSWORD", "seededadminpassword")
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
     monkeypatch.delenv("ASSESSMENTS_DB_PATH", raising=False)
 
 
@@ -200,14 +199,18 @@ def test_memory_mode_has_no_file():
 def _plant(path, uid, blob):
     """Put a ciphertext in the legacy column of a closed store's file."""
     import duckdb
-    con = duckdb.connect(path)
+
+    from tests.unit._split_fixture import file_of
+    con = duckdb.connect(file_of(path, "users"))
     con.execute("UPDATE users SET api_key_encrypted=? WHERE id=?", [blob, uid])
     con.close()
 
 
 def _column(path, uid):
     import duckdb
-    con = duckdb.connect(path, read_only=True)
+
+    from tests.unit._split_fixture import file_of
+    con = duckdb.connect(file_of(path, "users"), read_only=True)
     try:
         return con.execute("SELECT api_key_encrypted FROM users WHERE id=?",
                            [uid]).fetchone()[0]
@@ -316,8 +319,7 @@ def test_a_legacy_format_value_is_left_for_the_script(tmp):
         s.close()
 
 
-def test_the_split_layout_gets_the_same_move(tmp, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1")
+def test_the_split_layout_gets_the_same_move(tmp):
     path = os.path.join(tmp, "s.duckdb")
     s = CausalityStore(path)
     uid = _user(s)
@@ -335,7 +337,8 @@ def test_the_split_layout_gets_the_same_move(tmp, monkeypatch):
         s.close()
 
 
-def test_no_key_material_reaches_a_duckdb_file(store, tmp):
+def test_no_key_material_reaches_a_duckdb_file(tmp):
+    store = CausalityStore(os.path.join(tmp, "t.duckdb"))
     uid = _user(store)
     store.save_user_key(uid, KEY_A)
     blob = store.secrets.get(uid)
@@ -344,7 +347,6 @@ def test_no_key_material_reaches_a_duckdb_file(store, tmp):
         if name.endswith((".duckdb", ".wal")):
             data = open(os.path.join(tmp, name), "rb").read()
             assert KEY_A.encode() not in data and blob.encode() not in data, name
-    CausalityStore(os.path.join(tmp, "t.duckdb")).close()      # for the fixture
 
 
 def test_the_pre_migration_set_includes_the_secrets_file(tmp):

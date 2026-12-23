@@ -70,9 +70,9 @@ files are shareable only through the filtered release export (`POST /admin/relea
   then replays erasures. Erasures made after the last backup are lost if the volume is lost.
   Runbook: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
 - **Check:** `GET /admin/reconcile` (administrators) after a split or a restore.
-- **Escape hatch:** `PONDER_SPLIT_DB=0` selects the old single file for one release. It is refused once the split has run.
-- **Upgrading a legacy single file:** stop; copy `data/`; start once with `PONDER_SPLIT_DB=0`; stop; rehearse
-  `scripts/validate_split.py` on a copy; start with the flag unset (the split runs); check `/admin/reconcile`.
+- **Upgrading a legacy single file:** stop; copy `data/`; make sure the previous release has started once on it (the
+  split needs every migration applied); rehearse `scripts/validate_split.py` on a copy; start this release (the split
+  runs); check `/admin/reconcile`.
   Keep the pre-split copies only as long as needed: they hold every personal datum.
 - **Full text:** no file holds article text. Open-licence articles are cached in process memory for one login
   session and cleared at logout, expiry or restart. Because that cache is in-process memory, the dev version

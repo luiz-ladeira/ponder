@@ -140,8 +140,7 @@ def _build_prompt(subject: ExtractionSubject, passages: str, field: str) -> str:
     """
     topic = KE_TOPIC_REGISTRY[field]
     return (
-        f"You are completing the '{topic.label}' section (Handbook §"
-        f"{topic.handbook_section}) of the AOP-Wiki key event "
+        f"You are completing the '{topic.label}' section of the AOP-Wiki key event "
         f"'{subject.title}'.\n\n"
         "From the passages below, return JSON {\"rows\": [...]} where each row "
         "has: pmcid, paragraph_index, verbatim_quote (copied CHARACTER FOR "

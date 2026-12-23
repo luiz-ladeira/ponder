@@ -29,12 +29,8 @@ class Crash(RuntimeError):
     pass
 
 
-@pytest.fixture(params=["split", "single"])
-def store(request, tmp_path, monkeypatch):
-    if request.param == "split":
-        monkeypatch.setenv("PONDER_SPLIT_DB", "1")
-    else:
-        monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+@pytest.fixture
+def store(tmp_path, monkeypatch):
     s = CausalityStore(str(tmp_path / "assessments.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")
     s.pid = s.create_project(name="P", owner_id=admin["id"])["id"]

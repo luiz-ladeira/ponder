@@ -14,12 +14,6 @@ finds the three paths. It is pure data and helpers: it imports no database
 driver, so it can be read by anything, including the tests that walk the whole
 backend for a table nobody has assigned.
 
-The flag ``PONDER_SPLIT_DB`` selects the layout. Unset (or any value other than
-``0``, ``false``, ``no`` or ``off``) = the three-file layout, which is the default
-from rollout step 6; ``0`` is the one-release escape hatch to the single file.
-With the hatch, everything is created in the one file exactly as before and this module's
-map is not consulted by the store.
-
 Facts verified on duckdb 2.0.0 (tests/unit/test_split_attach.py re-checks the
 ones the code depends on) and the reason for each rule below:
 
@@ -123,14 +117,12 @@ _ALLOCATOR_DDL = (
     "    next_value      INTEGER NOT NULL\n"
     ");\n")
 
-#: DDL that only a split store runs, per file, so single-file mode creates no
-#: new table.
+#: DDL that the three-file layout adds to each file, beyond the legacy base DDL.
 SPLIT_ONLY_DDL: dict[str, str] = {
     ASSESSMENTS: _ALLOCATOR_DDL.format(name="public_id_seq") + (
         # Rollout step 4. The durable record that the one-time split finished,
         # written LAST by backend/store/split_db.py. A fresh split install
-        # simply has the table empty. The table's existence is also what makes
-        # a flag-off start on a split file refuse (db.CausalityStore).
+        # simply has the table empty.
         "CREATE TABLE IF NOT EXISTS split_state (\n"
         "    key             VARCHAR PRIMARY KEY,\n"
         "    value           VARCHAR NOT NULL,\n"
@@ -154,29 +146,16 @@ SPLIT_ONLY_ALTER: dict[str, tuple[str, ...]] = {
 }
 
 
-def split_enabled() -> bool:
-    """True unless ``PONDER_SPLIT_DB`` is 0/false/no/off (three files by default).
-
-    Read from the environment at call time. It must not change while a store is
-    open: the allocators below follow it.
-    """
-    return os.getenv("PONDER_SPLIT_DB", "").strip().lower() not in (
-        "0", "false", "no", "off")
-
-
 def allocator_table(kind: str) -> str:
     """The public-id allocator table for ``kind``.
 
     ``statement`` codes, ``assessment``-side codes (key events, relationships,
-    AOPs, methods, authored entities) and ``project`` codes (PJ). Single-file
-    mode keeps the one shared ``statement_id_seq``. A split store gives each
-    file its own, under a distinct name, so a code allocation never writes two
+    AOPs, methods, authored entities) and ``project`` codes (PJ). Each file
+    has its own, under a distinct name, so a code allocation never writes two
     catalogues and an unqualified miss cannot hit another file's counters.
     """
     if kind not in ("statement", "assessment", "project"):
         raise ValueError(f"unknown allocator kind {kind!r}")
-    if not split_enabled():
-        return "statement_id_seq"
     return {"statement": "statement_id_seq",
             "assessment": "public_id_seq",
             "project": "project_id_seq"}[kind]

@@ -9,6 +9,7 @@ import axios from 'axios'
 import { useEffect, useState } from 'react'
 import { paperUrl } from '../links'
 import { apiError } from '../session'
+import { QUOTE } from './callout'
 
 type Quote = { pmcid: string; quote: string; section_xpath?: string | null }
 type Entry = {
@@ -50,8 +51,7 @@ export default function ClaimReviewQueue() {
           <p style={{ fontSize: 12.5, margin: '0 0 4px' }}>
             <strong>New</strong> {q.new.public_id}: {q.new.claim}
           </p>
-          <blockquote style={{ fontSize: 12, fontStyle: 'italic', color: '#3f464c', margin: '0 0 6px',
-                                borderLeft: '3px solid #c9ccc6', paddingLeft: 8 }}>
+          <blockquote style={{ fontSize: 12, fontStyle: 'italic', color: '#3f464c', margin: '0 0 6px', ...QUOTE }}>
             <a href={paperUrl(q.new.pmcid)} target="_blank" rel="noreferrer">{q.new.pmcid}</a>
             {': '}{q.new.quote}
           </blockquote>

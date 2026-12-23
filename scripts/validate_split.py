@@ -3,7 +3,7 @@
     python scripts/validate_split.py /path/to/COPY/assessments.duckdb
 
 Never point this at a live file. The script refuses a path under the
-repository's data/ directory, splits the copy with PONDER_SPLIT_DB=1, prints the
+repository's data/ directory, splits the copy, prints the
 table-by-table row counts and content hashes (legacy vs the split files), then
 starts the store on the split set and reads through the main read paths. Copy
 the live file and its .wal with a plain file copy first; this opens only what
@@ -32,7 +32,6 @@ def main(argv: list[str]) -> int:
     if not path.exists():
         print(f"no such file: {path}", file=sys.stderr)
         return 2
-    os.environ["PONDER_SPLIT_DB"] = "1"
     os.environ.setdefault("PONDER_ADMIN_EMAIL", "validate@example.invalid")
 
     from backend.store import split_db

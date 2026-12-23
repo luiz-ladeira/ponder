@@ -175,7 +175,7 @@ describe('the method page', () => {
       missing_required: [], test_systems: [], references: [], links: [], provenance: [] } }))
     render(<MethodsPanel methodId="PMA00001" onOpen={() => undefined} onClose={() => undefined} />)
     const quotes = await screen.findByTestId('field-quotes')
-    expect(quotes.textContent).toMatch(/Limit of detection:.*0\.5 nM.*The limit of detection was 0\.5 nM.*§1/)
+    expect(quotes.textContent).toMatch(/Limit of detection:.*0\.5 nM.*The limit of detection was 0\.5 nM.*paragraph 1/)
     expect(screen.getByText(/Extractor confidence: high/)).toBeTruthy()
   })
 })

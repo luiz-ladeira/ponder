@@ -946,7 +946,7 @@ def _resolve_overall(
             ConfidenceLevel.NOT_SPECIFIED,
             "Biological plausibility is Not Specified; overall KER WoE cannot be "
             "determined (biological plausibility is the most influential "
-            "consideration — Handbook §4C-i; Becker et al. 2015).",
+            "consideration — Becker et al. 2015).",
         )
 
     # LLM supplies the narrative only; the rating is fixed by the deterministic matrix.
@@ -954,22 +954,22 @@ def _resolve_overall(
     note = llm.get("narrative") or (
         "KER confidence summary indicator — an integrated call over biological "
         "plausibility and empirical support (biological plausibility is the most "
-        "influential consideration — Handbook §4C-i; Becker 2015, but a lack of "
-        "empirical support diminishes overall confidence — §4C-ii, Becker KER7). "
-        "This combined value is a Ponder convenience, not a Handbook element — the "
-        "Handbook reports the three axes separately (§3) and integrates only at the "
-        "AOP level (§4). Quantitative understanding qualifies the narrative but is "
+        "influential consideration — Becker 2015, but a lack of "
+        "empirical support diminishes overall confidence, Becker KER7). "
+        "This combined value is a Ponder convenience — the "
+        "three axes are reported separately and integrated only at the "
+        "AOP level. Quantitative understanding qualifies the narrative but is "
         "not an input to the indicator."
     )
     if _downgrade_applied:
         note += (
-            " A genuine, unexplained empirical inconsistency was flagged (§3G-iii), "
+            " A genuine, unexplained empirical inconsistency was flagged, "
             f"downgrading the indicator from {_pre_guardrail.value} to "
             f"{authoritative.value}."
         )
     elif has_genuine_inconsistency:
         note += (
-            " A genuine, unexplained empirical inconsistency was flagged (§3G-iii); "
+            " A genuine, unexplained empirical inconsistency was flagged; "
             f"the indicator was already at {authoritative.value}, the floor of the "
             "scale, so no further downgrade was applied."
         )
@@ -1688,7 +1688,7 @@ def _build_rollup_parts(
     ]
     return RollupParts(
         method_note=(
-            "A Ponder convenience, not a Handbook element. The indicator integrates "
+            "A Ponder convenience, not a standard element. The indicator integrates "
             "biological plausibility and empirical support through a fixed matrix in "
             "which biological plausibility is the anchoring consideration and a lack of "
             "empirical support or a genuine unexplained inconsistency diminishes it. No "
@@ -1721,13 +1721,12 @@ def _build_rollup_rationale(
     override_notes: list[str],
 ) -> str:
     lines = [
-        "KER confidence summary indicator — a Ponder convenience, NOT a Handbook "
-        "element. It integrates biological plausibility and empirical support via a "
+        "KER confidence summary indicator — a Ponder convenience, NOT a "
+        "standard element. It integrates biological plausibility and empirical support via a "
         "transparent BP×empirical matrix (biological plausibility is the most "
-        "influential consideration — Handbook §4C-i; a lack of empirical support or a "
-        "genuine inconsistency diminishes it — §4C-ii, Becker KER7). The Handbook "
-        "reports the three axes separately (§3) and integrates only at the AOP level "
-        "(§4). Quantitative understanding is an Annex-2 narrative qualifier, not an "
+        "influential consideration — a lack of empirical support or a "
+        "genuine inconsistency diminishes it, Becker KER7). The three axes "
+        "are reported separately and integrated only at the AOP level. Quantitative understanding is an Annex-2 narrative qualifier, not an "
         "input to the indicator.",
         f"  Biological plausibility:    {bp.rating.value}",
         f"  Empirical support:          {emp.rating.value}",
@@ -1740,8 +1739,8 @@ def _build_rollup_rationale(
         lines.append(
             f"  Counted for context (not a rating): {n_stressors} in-domain "
             f"stressor(s) showed a dependent change in BOTH key events. The "
-            f"empirical descriptors turn on this quantity, but the Handbook "
-            f"gives no count thresholds, so no grade is derived from it."
+            f"empirical descriptors turn on this quantity, but there "
+            f"are no count thresholds, so no grade is derived from it."
         )
     if override_notes:
         lines.append("  HUMAN OVERRIDES APPLIED:")
@@ -1858,13 +1857,13 @@ def _parse_confidence(value: Any, n_sources: int | None = None) -> EvidenceConfi
 
 _VERDICT_SYSTEM_INSTRUCTION = (
     "You are a scientific causality assessor for Adverse Outcome Pathways, applying "
-    "the OECD AOP Developers' Handbook guidance for ONE Key Event Relationship. You "
+    "the OECD AOP guidance for ONE Key Event Relationship. You "
     "assign ORDINAL ratings only (High / Moderate / Low / Not Specified) by reasoning "
     "over the grounded evidence provided — never a number, never a formula. Use the "
-    "Handbook descriptors exactly as quoted; do not paraphrase them. Counter-evidence "
+    "descriptors exactly as quoted; do not paraphrase them. Counter-evidence "
     "lowers a rating qualitatively only when the inconsistency is a genuine, unexplained "
     "contradiction; it barely moves the rating when explicable by species, assay, dose, "
-    "or laboratory differences (Handbook §3G-iii). Acknowledge all uncertainty explicitly "
+    "or laboratory differences. Acknowledge all uncertainty explicitly "
     "(Phillips & Goodman 2004). Stay strictly within the upstream→downstream KER scope. "
     "Output JSON only."
 )

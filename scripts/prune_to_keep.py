@@ -355,7 +355,7 @@ def run(data: str, apply: bool = False, keep_aop: str = "189", out=print) -> dic
     data = os.path.abspath(data)
     # Keys and secrets resolve against this directory, never against ./data.
     os.environ["PONDER_DATA_DIR"] = data
-    for var in ("PONDER_SPLIT_DB", "ASSESSMENTS_DB_PATH", "DB_PATH",
+    for var in ("ASSESSMENTS_DB_PATH", "DB_PATH",
                 "STATEMENTS_DB_PATH", "USERS_DB_PATH"):
         os.environ.pop(var, None)
     paths = _paths(data)

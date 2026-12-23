@@ -9,7 +9,6 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import duckdb
 import pytest
 
 from backend.retrieval.fulltext_cache import FulltextCache
@@ -60,21 +59,12 @@ def test_replay_keyed_on_the_first_sha_reproduces_paragraph_text_and_offsets(spa
     assert _chunk(_BODY_V2) != _chunk(_BODY_V1)
 
 
-def test_migration_drops_a_legacy_pmcid_cache_and_a_fresh_store_has_none(monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")  # a hand-built legacy single file
+def test_a_fresh_store_has_no_pmcid_cache():
     with tempfile.TemporaryDirectory() as tmp:
-        path = str(Path(tmp) / "legacy.duckdb")
-        conn = duckdb.connect(path)
-        conn.execute(
-            "CREATE TABLE pmcid_cache (pmcid VARCHAR PRIMARY KEY, "
-            "jats_xml VARCHAR NOT NULL, fetched_at TIMESTAMPTZ NOT NULL)")
-        conn.execute("INSERT INTO pmcid_cache VALUES ('PMC7', ?, now())", [_BODY_V1])
-        conn.close()
-        for p in (path, str(Path(tmp) / "fresh.duckdb")):
-            store = CausalityStore(p)
-            try:
-                tables = {r[0] for r in store.conn.execute(
-                    "SELECT table_name FROM information_schema.tables").fetchall()}
-                assert not tables & {"pmcid_cache", "pmcid_cache_migrated"}
-            finally:
-                store.close()
+        store = CausalityStore(str(Path(tmp) / "fresh.duckdb"))
+        try:
+            tables = {r[0] for r in store.conn.execute(
+                "SELECT table_name FROM information_schema.tables").fetchall()}
+            assert not tables & {"pmcid_cache", "pmcid_cache_migrated"}
+        finally:
+            store.close()

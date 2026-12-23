@@ -143,9 +143,8 @@ def test_an_edge_to_a_paper_outside_the_statement_is_ignored():
 
 # ── the table, the cache and the summary ────────────────────────────────────
 
-@pytest.fixture(params=["split", "single"])
-def store(request, tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1" if request.param == "split" else "0")
+@pytest.fixture
+def store(tmp_path, monkeypatch):
     s = CausalityStore(str(tmp_path / "causality.duckdb"))
     s.pid = s.create_project(name="P", owner_id=s.get_user_by_email("admin@ponder.test")["id"])["id"]
     yield s
@@ -206,18 +205,18 @@ def test_migration_43_is_in_the_statements_file_in_both_layouts(store):
     where = store.conn.execute(
         "SELECT database_name FROM duckdb_tables() WHERE table_name = 'source_relations'").fetchall()
     assert len(where) == 1
-    if cmap.split_enabled():
-        assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
+    assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
     cols = [r[1] for r in store.conn.execute("PRAGMA table_info('source_relations')").fetchall()]
     assert cols == ["pmcid_a", "pmcid_b", "kind", "evidence", "source", "fetched_at"]
 
 
-def test_migration_43_re_applies_in_a_single_file(tmp_path, monkeypatch):
+def test_migration_43_re_applies_in_its_file(tmp_path):
     import duckdb
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+
+    from tests.unit._split_fixture import file_of
     path = str(tmp_path / "single.duckdb")
     CausalityStore(path).close()
-    con = duckdb.connect(path)
+    con = duckdb.connect(file_of(path, "source_relations"))
     con.execute("DROP TABLE source_relations")
     con.execute("DELETE FROM schema_meta WHERE version=43")
     con.close()

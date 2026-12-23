@@ -19,18 +19,18 @@ import ItemActions from './ItemActions'
  * DOM) the wide layout is used, which is what the tests were written against.
  */
 const NARROW_QUERY = '(max-width: 719px)'
-export function useNarrow(): boolean {
+export function useNarrow(query: string = NARROW_QUERY): boolean {
   const read = () => typeof window !== 'undefined' && !!window.matchMedia
-    && window.matchMedia(NARROW_QUERY).matches
+    && window.matchMedia(query).matches
   const [narrow, setNarrow] = useState(read)
   useEffect(() => {
     if (!window.matchMedia) return
-    const mq = window.matchMedia(NARROW_QUERY)
+    const mq = window.matchMedia(query)
     const on = () => setNarrow(mq.matches)
     on()
     mq.addEventListener?.('change', on)
     return () => mq.removeEventListener?.('change', on)
-  }, [])
+  }, [query])
   return narrow
 }
 

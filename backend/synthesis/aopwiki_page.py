@@ -89,15 +89,15 @@ figure svg{max-width:100%;height:auto}
 .badge-secondary{background-color:#d9dbde;color:#3f464c}
 /* Where this block came from. Per block, never once per page (NA-21). */
 .ponder-source-label{font-size:.78125rem;color:#5a5a5a;background-color:#f7f7f9;
-  border-left:3px solid #c9c9d1;padding:.25rem .5rem;margin:.35rem 0 .6rem}
+  border:1px solid #c9c9d1;border-radius:4px;padding:.25rem .5rem;margin:.35rem 0 .6rem}
 .ponder-independence{font-size:.8125rem;color:#6b5900;margin-top:.5rem}
 /* Provenance, not content — compact, and it must not compete with the
    assessment it describes. */
 .ponder-runconfig{margin:.5rem 0 0;font-size:.8125rem;background-color:#fff}
 .ponder-runconfig th{width:11rem;font-weight:600}
 /* VZ-02: all four ratings in one place. The fourth is Ponder's own indicator
-   and is ruled off from the three Handbook calls above it, because a reader who
-   takes the roll-up for a Handbook verdict has misread the assessment. */
+   and is ruled off from the three axis calls above it, because a reader who
+   takes the roll-up for a standard verdict has misread the assessment. */
 .ponder-ratings{margin:.5rem 0 1.25rem}
 .ponder-ratings h6{margin-bottom:.35rem}
 .ponder-rollup-row th,.ponder-rollup-row td{border-top:2px solid #c9c9d1;
@@ -231,15 +231,15 @@ def _ponder_ratings_html(record) -> str:
 
     qu_axis = tbh.quantitative_understanding or tbh.essentiality
     rows = [
-        ("Biological plausibility (§3G-i)",
+        ("Biological plausibility",
          _rating("biological_plausibility", tbh.biological_plausibility), False),
-        ("Empirical support (§3G-ii)",
+        ("Empirical support",
          _rating("empirical_support", tbh.empirical_support), False),
-        ("Quantitative understanding (§3I)"
+        ("Quantitative understanding"
          if tbh.quantitative_understanding or not tbh.essentiality
          else "Essentiality (legacy shape)",
          _rating("quantitative_understanding", qu_axis), False),
-        ("KER confidence summary — Ponder, OUTSIDE the Handbook",
+        ("KER confidence summary — Ponder convenience",
          (tbh.overall_ker_woe.value if getattr(tbh, "overall_ker_woe", None)
           else "not assessed"), True),
     ]
@@ -270,8 +270,8 @@ def _ponder_ratings_html(record) -> str:
         f"{body}</tbody></table></div>"
         "<p><small><em>The KER confidence summary is a Ponder convenience "
         "integrating biological plausibility and empirical support (BP×empirical "
-        "matrix) — <strong>not</strong> a Handbook element. The Handbook reports "
-        "the three axis calls above separately; those are the headline result."
+        "matrix) — <strong>not</strong> a standard element. The "
+        "three axis calls above are reported separately; those are the headline result."
         "</em></small></p>"
         + (f"<p><small><strong>Roll-up rationale.</strong> {rationale}</small></p>"
            if rationale else "")
@@ -624,7 +624,7 @@ def _overall_woe_line(record) -> str:
     tbh = getattr(record, "tailored_bh", None)
     if tbh is None:
         return ""
-    return ("<p><strong>KER confidence summary (Ponder, outside the Handbook):</strong>"
+    return ("<p><strong>KER confidence summary (Ponder convenience):</strong>"
             f"{_badge(tbh.overall_ker_woe.value)} "
             '<a href="#woe_overall">Full evaluation in the Ponder WoE evaluation</a></p>')
 
@@ -713,7 +713,7 @@ def _produced_html(record) -> str:
         '<div class="ponder-note"><strong>Ponder draft, for expert adjudication.</strong> '
         "Provisional Weight-of-Evidence draft assembled over an Open Access literature "
         "subset; the human author is the accountable rater. Ratings are qualitative "
-        "(High / Moderate / Low) and follow OECD AOP Developers\u2019 Handbook descriptors. "
+        "(High / Moderate / Low) and follow OECD AOP descriptors. "
         f"AOP-Wiki snapshot: {esc(_snapshot_label(record.aop_wiki_snapshot_version))}. "
         f"Evaluation {esc(record.id)} (v{esc(record.version)}), generated {esc(gen)}."
         f'<div class="ponder-independence">{esc(INDEPENDENCE_STATEMENT)}</div></div>'

@@ -92,7 +92,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         rated=False,
         prompt_id="aop_overall_description",
         xsd_target="description",
-        notes=("§4's overall description. Integrates the child KER assessments "
+        notes=("The overall description. Integrates the child KER assessments "
                "into one account of the pathway; it does not reproduce them."),
         placement="xml",
     ),
@@ -118,7 +118,7 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         prompt_id="aop_essentiality",
         xsd_target="key-event-essentiality-summary",
         notes=("The ONLY rated AOP topic. One ConfidenceLevel for the entire AOP "
-               "(§4B; Annex 1 fn 5: 'only one rationale is required'), over the "
+               "(Annex 1 fn 5: 'only one rationale is required'), over the "
                "per-KE manipulation evidence, which carries no rating of its own."),
         placement="assessment",
     ),
@@ -130,8 +130,8 @@ _AOP_TOPICS: tuple[AopTopic, ...] = (
         rated=False,
         prompt_id="aop_weight_of_evidence",
         xsd_target="weight-of-evidence-summary",
-        notes=("UNRATED by design. §4C is a holistic narrative; the Handbook "
-               "keeps the confidence calls separate and integrates them only "
+        notes=("UNRATED by design. This is a holistic narrative; the "
+               "guidance keeps the confidence calls separate and integrates them only "
                "through prose. No aggregate High/Moderate/Low is produced."),
         placement="assessment",
     ),

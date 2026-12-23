@@ -383,7 +383,7 @@ def _register() -> None:
     specs = (
         (PromptSpec(
             prompt_id="aop_overall_description",
-            title="AOP overall description (§4)",
+            title="AOP overall description",
             phase="synthesis",
             purpose=("Integrates the stored relationship assessments into one causal "
                      "account of the pathway. Reads no paper and re-rates nothing; "
@@ -393,7 +393,7 @@ def _register() -> None:
          ), build_aop_overall_description_prompt),
         (PromptSpec(
             prompt_id="aop_domain_of_applicability",
-            title="AOP domain of applicability (§4A)",
+            title="AOP domain of applicability",
             phase="synthesis",
             purpose=("States the domain the WHOLE pathway is supported in, which is "
                      "the narrowest of its relationships' domains, and names the "
@@ -403,37 +403,37 @@ def _register() -> None:
          ), build_aop_domain_of_applicability_prompt),
         (PromptSpec(
             prompt_id="aop_essentiality_extraction",
-            title="Key-event manipulation evidence (§4B)",
+            title="Key-event manipulation evidence",
             phase="extraction",
             purpose=("Reads retrieved passages for studies that BLOCKED or MODIFIED "
                      "one key event, and records what happened downstream, with a "
-                     "verbatim span behind each row. Assigns no rating: §4B's "
+                     "verbatim span behind each row. Assigns no rating: the "
                      "confidence call is made once for the whole AOP."),
             builder="aop_prompts.build_aop_essentiality_extraction_prompt",
          ), build_aop_essentiality_extraction_prompt),
         (PromptSpec(
             prompt_id="aop_essentiality",
-            title="Essentiality of the key events (§4B)",
+            title="Essentiality of the key events",
             phase="rating",
-            purpose=("The ONE confidence call for the whole AOP, under the §4B "
+            purpose=("The ONE confidence call for the whole AOP, under the "
                      "descriptors reproduced verbatim, plus its single rationale "
-                     "and the uncertainties narrative §4B requires. Carries a "
+                     "and the uncertainties narrative. Carries a "
                      "locked rubric block, so it is not editable."),
             builder="aop_prompts.build_aop_essentiality_rating_prompt",
          ), build_aop_essentiality_rating_prompt),
         (PromptSpec(
             prompt_id="aop_weight_of_evidence",
-            title="AOP weight-of-evidence summary (§4C)",
+            title="AOP weight-of-evidence summary",
             phase="synthesis",
             purpose=("Integrates the separate confidence calls into a narrative. "
                      "Explicitly forbidden from producing an aggregate AOP-level "
-                     "High/Moderate/Low — §4 integrates, it does not reiterate."),
+                     "High/Moderate/Low — the overall assessment integrates, it does not reiterate."),
             builder="aop_prompts.build_aop_weight_of_evidence_prompt",
             editable=True,
          ), build_aop_weight_of_evidence_prompt),
         (PromptSpec(
             prompt_id="aop_known_modulating_factors",
-            title="AOP known modulating factors (§4D)",
+            title="AOP known modulating factors",
             phase="synthesis",
             purpose=("Reports the modulating factors recorded against the pathway's "
                      "relationships and says at which step each acts."),
@@ -442,7 +442,7 @@ def _register() -> None:
          ), build_aop_modulating_factors_prompt),
         (PromptSpec(
             prompt_id="aop_quantitative_considerations",
-            title="AOP quantitative considerations (§4E)",
+            title="AOP quantitative considerations",
             phase="synthesis",
             purpose=("Says what can be predicted quantitatively along the whole "
                      "chain, and names the step that breaks it when one does."),
@@ -451,7 +451,7 @@ def _register() -> None:
          ), build_aop_quantitative_considerations_prompt),
         (PromptSpec(
             prompt_id="aop_potential_applications",
-            title="AOP potential applications (§4F)",
+            title="AOP potential applications",
             phase="synthesis",
             purpose=("Ties each possible use of the pathway to the evidence it "
                      "would require, and states that endorsement expresses "

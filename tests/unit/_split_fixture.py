@@ -1,21 +1,28 @@
 """A legacy single-file database for the split tests (rollout step 4).
 
-Built with the flag OFF through the real store, so every table, constraint and
-migration record is exactly what a legacy installation has. Temporary files
-only; nothing here opens anything under data/.
+Built by ``LegacyStore``, which runs the same DDL, migrations and seeding the
+single-file store ran before the three-file layout became the only one, so every
+table, constraint and migration record is what a legacy installation has.
+Temporary files only; nothing here opens anything under data/.
 """
 from __future__ import annotations
 
 import hashlib
-import os
+import threading
+import weakref
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from backend.models import UserValidation
 from backend.store import accounts as acc
-from backend.store.db import CausalityStore
+from backend.store import catalogue_map as cmap
+from backend.store.db import (
+    DDL, CausalityStore, load_migration_modules, run_migrations)
+from backend.store.write_gate import GatedCursor, WriteGate
 from tests.unit.test_statement_bank import _record, _stmt
 
 TABLE_PROBE = ("users", "projects", "evaluations",
@@ -26,12 +33,67 @@ TABLE_PROBE = ("users", "projects", "evaluations",
                "source_relations")
 
 
+class LegacyStore(CausalityStore):
+    """The store as it was in single-file mode: one file, one allocator table."""
+
+    def __init__(self, db_path: str) -> None:
+        self._gate = WriteGate()
+        self._search_path_sql = None
+        self._path = db_path
+        self._init_secrets(db_path)
+        self._local = threading.local()
+        self._cursors: weakref.WeakSet = weakref.WeakSet()
+        self._cursor_lock = threading.Lock()
+        self._conn = duckdb.connect(db_path)
+        load_migration_modules()
+        self._conn.execute(DDL)
+        self._conn.execute(acc.ACCOUNTS_DDL)
+        run_migrations(self._conn)
+        self._seed_admin()
+        self._migrate_user_keys_to_secrets_store()
+
+    @property
+    def conn(self):
+        cur = getattr(self._local, "cursor", None)
+        if cur is None:
+            raw = self._conn.cursor()
+            cur = GatedCursor(raw, self._gate)
+            self._local.cursor = cur
+            self._cursors.add(raw)
+        return cur
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+@contextmanager
+def single_allocator():
+    """Every code allocator is the one ``statement_id_seq``, as in a legacy file."""
+    from backend.store import project_ids
+    mp = pytest.MonkeyPatch()
+    mp.setattr(cmap, "allocator_table", lambda kind: "statement_id_seq")
+    mp.setattr(project_ids, "allocator_table", lambda kind: "statement_id_seq")
+    try:
+        yield
+    finally:
+        mp.undo()
+
+
+def make_legacy(path) -> None:
+    """An empty legacy single file (admin seeded, every migration applied)."""
+    with single_allocator():
+        LegacyStore(str(path)).close()
+
+
 def build_legacy(tmp_path: Path, name: str = "causality.duckdb") -> dict:
     """Create and populate a legacy file; returns ids useful to the tests."""
-    # The caller pins the escape hatch: a legacy file is built through the real store.
-    assert os.getenv("PONDER_SPLIT_DB", "") == "0"
+    with single_allocator():
+        return _build_legacy(tmp_path, name)
+
+
+def _build_legacy(tmp_path: Path, name: str) -> dict:
     path = tmp_path / name
-    s = CausalityStore(str(path))
+    s = LegacyStore(str(path))
     try:
         admin = s.get_user_by_email("admin@ponder.test")
         u2 = s.create_user(name="Ada Reviewer", email="ada@x.org",
@@ -68,6 +130,13 @@ def build_legacy(tmp_path: Path, name: str = "causality.duckdb") -> dict:
         s.close()
     ids["path"] = path
     return ids
+
+
+def file_of(db_path, table: str) -> str:
+    """The file of a three-file set that holds ``table``, for tests that edit
+    one file by hand between two opens."""
+    from backend.store import catalogue_map as cmap
+    return cmap.resolve_paths(str(db_path)).for_file(cmap.TABLE_FILE[table])
 
 
 def sha(path) -> str:

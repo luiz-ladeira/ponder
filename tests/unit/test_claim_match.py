@@ -55,9 +55,8 @@ class Judge:
                            "confidence": self.confidence} for r in refs]}
 
 
-@pytest.fixture(params=["split", "single"])
-def store(request, tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1" if request.param == "split" else "0")
+@pytest.fixture
+def store(tmp_path, monkeypatch):
     s = CausalityStore(str(tmp_path / "causality.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")
     s.admin_id = admin["id"]
@@ -110,8 +109,7 @@ def test_migration_41_creates_the_tables_in_the_statements_file(store):
         where = store.conn.execute(
             "SELECT database_name FROM duckdb_tables() WHERE table_name = ?", [t]).fetchall()
         assert len(where) == 1
-        if cmap.split_enabled():
-            assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
+        assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
     cols = [r[1] for r in store.conn.execute("PRAGMA table_info('claim_links')").fetchall()]
     assert cols == ["id", "item_id", "statement_id", "from_statement_id", "kind", "method",
                     "score", "confidence", "judge_model", "prompt_hash", "decided_by",
@@ -120,12 +118,13 @@ def test_migration_41_creates_the_tables_in_the_statements_file(store):
         "PRAGMA table_info('statement')").fetchall()]
 
 
-def test_migration_41_is_a_single_file_migration_too(tmp_path, monkeypatch):
+def test_migration_41_runs_again_in_its_file(tmp_path):
     import duckdb
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+
+    from tests.unit._split_fixture import file_of
     path = str(tmp_path / "single.duckdb")
     CausalityStore(path).close()
-    con = duckdb.connect(path)
+    con = duckdb.connect(file_of(path, "statement"))
     for t in TABLES:
         con.execute(f"DROP TABLE {t}")
     con.execute("DELETE FROM schema_meta WHERE version=41")

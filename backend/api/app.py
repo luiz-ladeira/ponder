@@ -1875,23 +1875,23 @@ async def woe_rollup_modes():
         "default_mode": "handbook",
         "modes": {
             "handbook": {
-                "label": "Handbook",
+                "label": "Separate calls",
                 "headline": "Three separate calls — no combined per-KER value",
                 "summary": (
-                    "The Handbook reports biological plausibility, empirical support and "
-                    "quantitative understanding as three separate calls for each relationship "
-                    "and gives no rule for combining them. Biological plausibility is named the "
-                    "most influential consideration (§4C-i) but explicitly not determinative: "
+                    "Biological plausibility, empirical support and "
+                    "quantitative understanding are reported as three separate calls for each relationship, "
+                    "with no rule for combining them. Biological plausibility is named the "
+                    "most influential consideration but explicitly not determinative: "
                     "empirical support contributes, and inconsistencies diminish the overall "
-                    "weight (§4C-ii). Integration is a holistic narrative, and it happens at AOP "
-                    "level (§4), not per relationship."
+                    "weight. Integration is a holistic narrative, and it happens at AOP "
+                    "level, not per relationship."
                 ),
                 "export_note": (
                     "The AOP-Wiki data model requires one value on "
-                    "key-event-relationship/weight-of-evidence, which the Handbook does not "
+                    "key-event-relationship/weight-of-evidence, which the assessment does not "
                     "define. In this mode the export carries the biological-plausibility call "
-                    "for that field, marked as the schema's required field rather than a "
-                    "Handbook judgement."
+                    "for that field, marked as the schema's required field rather than an "
+                    "assessed judgement."
                 ),
             },
             "matrix": {
@@ -1899,7 +1899,7 @@ async def woe_rollup_modes():
                 "headline": "KER confidence summary indicator — a Ponder convenience",
                 "summary": (
                     "A deterministic BP×empirical matrix, reproducible from the two axis "
-                    "ratings alone. It is NOT a Handbook element; it exists so the required "
+                    "ratings alone. It is NOT a standard element; it exists so the required "
                     "AOP-Wiki field and the at-a-glance views have one defensible value."
                 ),
                 "columns": columns,
@@ -1911,7 +1911,7 @@ async def woe_rollup_modes():
                     "data was found\" is not the claim \"the empirical data is weak\".",
                     "No High unless biological plausibility is High AND empirical support is "
                     "at least Moderate.",
-                    "A genuine, unexplained empirical inconsistency (§3G-iii) knocks the "
+                    "A genuine, unexplained empirical inconsistency knocks the "
                     "result down one ordinal level.",
                     "Empirical Low and Not Specified share the Low column (Becker et al. 2015, "
                     "KER7: strong plausibility with no empirical data → Moderate).",
@@ -2203,10 +2203,10 @@ frontend/                   ← React + Vite: topic selector, statement UI, grap
   work; Collier (2003) warns against treating ordinal scales as cardinal. Ponder follows this
   prescription exactly: LLM reasoning assigns H/M/L, no formula produces an aggregate score.</li>
   <li><strong>BP-anchored overall WoE.</strong> Biological plausibility is the most influential
-  consideration (Handbook §4C-i). The roll-up applies a fixed matrix in code, not a weighted average,
+  consideration. The roll-up applies a fixed matrix in code, not a weighted average,
   and a Low plausibility call caps the result at Low.
   Quantitative understanding replaces essentiality as the third KER axis — essentiality is an
-  AOP-level consideration (Handbook §4B).</li>
+  AOP-level consideration.</li>
   <li><strong>Counter-evidence as an input, not a gate.</strong> Counter-evidence is actively searched
   and surfaced in uncertainties (Phillips &amp; Goodman 2004). A rating is never withheld solely
   because none was found; its absence is documented.</li>
@@ -2267,7 +2267,7 @@ reused statement-bank entries address units by <code>(pmcid, paragraph_index)</c
 readers order the abstract first.</p>
 <p>Before the retrieve-driven loop, <code>_full_paper_extraction()</code> reads every indexed
 paper <em>in full</em>: one LLM call per paper, carrying all of that paper's paragraphs addressed
-as <code>[§index | section_xpath | section title]</code>, asking for grounded statements across the
+as <code>[paragraph &lt;index&gt; | section_xpath | section title]</code>, asking for grounded statements across the
 three rated axes. Papers are processed concurrently under the same token-aware limiter, and each
 returned statement passes through the <em>same</em> <code>add_grounded_statement</code> verification
 as the loop below — verbatim-quote check, fuzzy re-anchoring, per-axis caps, dedup — so grounding
@@ -2285,7 +2285,7 @@ cross-paper synthesis and anything 4a missed. The model may call:
 <em>full</em> paragraph text, not a 400-character preview), and
 <code>add_grounded_statement(consideration_key, claim, pmcid, paragraph_index, verbatim_quote,
 stance)</code> to propose a statement. Each proposed statement goes through 4-tier span
-verification (see §6). The loop gathers toward a per-axis supporting-statement target and stops on a
+verification (see section 6). The loop gathers toward a per-axis supporting-statement target and stops on a
 stall-guard (no new statements in 3 iterations) or the MAX_ITER ceiling.</p>
 
 <h4>Step 5 — Rating derivation</h4>
@@ -2310,23 +2310,23 @@ Markdown (<code>/evaluation/{{id}}/report</code>) or print-ready HTML
 <h2 id="topics">4. Topic module system</h2>
 
 <p>Topics are defined in <code>backend/assessment/topics.py</code>. Each topic has a key, label,
-Handbook section, kind, whether it is rated, a retrieval query hint, and a dependency list
+kind, whether it is rated, a retrieval query hint, and a dependency list
 (synthesis topics auto-include their inputs). The orchestrator iterates only selected topics.</p>
 
 <table>
-  <tr><th>Key</th><th>Label</th><th>§</th><th>Kind</th><th>Rated</th></tr>
-  <tr><td><code>aops_referencing</code></td><td>AOPs Referencing Relationship</td><td>3C</td><td>structural</td><td>—</td></tr>
-  <tr><td><code>ker_description</code></td><td>KER Description</td><td>3E</td><td>prose</td><td>—</td></tr>
-  <tr><td><code>evidence_strategy</code></td><td>Evidence Collection Strategy</td><td>3F</td><td>prose</td><td>—</td></tr>
-  <tr><td><code>biological_plausibility</code></td><td>Biological Plausibility</td><td>3G-i / Annex 1</td><td>rated</td><td>✅</td></tr>
-  <tr><td><code>empirical_support</code></td><td>Empirical Evidence</td><td>3G-ii / Annex 1</td><td>rated</td><td>✅</td></tr>
-  <tr><td><code>modulating_factors</code></td><td>Known Modulating Factors</td><td>3H</td><td>prose (table)</td><td>—</td></tr>
-  <tr><td><code>quantitative_understanding</code></td><td>Quantitative Understanding</td><td>3I / Annex 2</td><td>rated</td><td>✅</td></tr>
-  <tr><td><code>taxonomic_applicability</code></td><td>Taxonomic Applicability</td><td>3D</td><td>applicability</td><td>—</td></tr>
-  <tr><td><code>sex_applicability</code></td><td>Sex Applicability</td><td>3D</td><td>applicability</td><td>—</td></tr>
-  <tr><td><code>life_stage_applicability</code></td><td>Life Stage Applicability</td><td>3D</td><td>applicability</td><td>—</td></tr>
-  <tr><td><code>domain_of_applicability</code></td><td>Domain of Applicability</td><td>3D/4A</td><td>synthesis</td><td>—</td></tr>
-  <tr><td><code>overall_ker_woe</code></td><td>Overall KER WoE</td><td>Annex 1</td><td>synthesis</td><td>✅</td></tr>
+  <tr><th>Key</th><th>Label</th><th>Kind</th><th>Rated</th></tr>
+  <tr><td><code>aops_referencing</code></td><td>AOPs Referencing Relationship</td><td>structural</td><td>—</td></tr>
+  <tr><td><code>ker_description</code></td><td>KER Description</td><td>prose</td><td>—</td></tr>
+  <tr><td><code>evidence_strategy</code></td><td>Evidence Collection Strategy</td><td>prose</td><td>—</td></tr>
+  <tr><td><code>biological_plausibility</code></td><td>Biological Plausibility</td><td>rated</td><td>✅</td></tr>
+  <tr><td><code>empirical_support</code></td><td>Empirical Evidence</td><td>rated</td><td>✅</td></tr>
+  <tr><td><code>modulating_factors</code></td><td>Known Modulating Factors</td><td>prose (table)</td><td>—</td></tr>
+  <tr><td><code>quantitative_understanding</code></td><td>Quantitative Understanding</td><td>rated</td><td>✅</td></tr>
+  <tr><td><code>taxonomic_applicability</code></td><td>Taxonomic Applicability</td><td>applicability</td><td>—</td></tr>
+  <tr><td><code>sex_applicability</code></td><td>Sex Applicability</td><td>applicability</td><td>—</td></tr>
+  <tr><td><code>life_stage_applicability</code></td><td>Life Stage Applicability</td><td>applicability</td><td>—</td></tr>
+  <tr><td><code>domain_of_applicability</code></td><td>Domain of Applicability</td><td>synthesis</td><td>—</td></tr>
+  <tr><td><code>overall_ker_woe</code></td><td>Overall KER WoE</td><td>synthesis</td><td>✅</td></tr>
 </table>
 
 <p>Rendering order on the KER page is defined in <code>backend/assessment/ker_page_order.py</code>
@@ -2346,7 +2346,7 @@ Europe PMC uses the <code>PUB_TYPE</code> field (not <code>ARTICLE_TYPE</code>).
 Controlled vocabulary values: <code>Journal Article</code>, <code>Review</code>,
 <code>Preprint</code>, <code>Book Chapter</code>.</p>
 <p>Date window: <code>AND FIRST_PDATE:[YYYY TO YYYY]</code> (default 15 years; user-configurable per evaluation).
-Biological plausibility queries always relax this window entirely (Handbook §3G-i).</p>
+Biological plausibility queries always relax this window entirely.</p>
 
 <h3>Full-text retrieval</h3>
 <p>JATS XML is fetched from
@@ -2373,7 +2373,7 @@ index (<code>rank-bm25 v0.2.2</code>, BM25Okapi) and a sentence-transformer embe
   <li>Top-k × 2 passages are fetched, filtered by minimum score (0.10) and passage length
   (20–500 words, ≤2 000 chars), then ranked by hybrid score.</li>
   <li>A verbatim quote is extracted from each passage (best sentence by query-term overlap)
-  and a span is verified (see §6). Only passages with verified spans are returned.</li>
+  and a span is verified (see section 6). Only passages with verified spans are returned.</li>
 </ol>
 <div class="note"><strong>Why 56/60 papers may yield no statements:</strong> Grounding happens
 during Claude's tool-use loop. The model calls <code>retrieve_passages(query)</code> which
@@ -2405,21 +2405,21 @@ citations regardless of what the model claims to have found.</p>
 <!-- ═══════════════════════════════════════════════════════════════════════ -->
 <h2 id="rating">7. Rating engines &amp; verdict logic</h2>
 
-<h3>Biological Plausibility (§3G-i, Annex 1)</h3>
+<h3>Biological Plausibility</h3>
 <p>Prompt includes: upstream KE title, downstream KE title, all admissible grounded statements
 (supporting + counter), and the <strong>verbatim Becker Table 1 descriptors for biological
 plausibility</strong> (H/M/L/NS). The model reasons on mechanistic basis, receptor/pathway
 understanding, and species conservation. The date window for BP retrieval is relaxed (no 15-year
 limit) because canonical textbook knowledge is often older.</p>
 
-<h3>Empirical Support (§3G-ii, Annex 1)</h3>
+<h3>Empirical Support</h3>
 <p>The Empirical Support topic produces a by-species concordance table with columns: Dose,
 Temporal, Incidence — matching the AOP-Wiki KER page format. The prompt uses the verbatim Becker
 Table 1 empirical support descriptors and asks for dose/temporal/incidence assessment for each
 species in the evidence. "Untestable" is the correct output when the data do not support a
 species-specific assessment.</p>
 
-<h3>Quantitative Understanding (§3I, Annex 2)</h3>
+<h3>Quantitative Understanding</h3>
 <p>Uses the verbatim Annex 2 descriptors. Focuses on: response-response relationships (equations /
 computational models), time-scale dynamics, feedback loops, modulating factors in quantitative
 predictions. A "Low" rating is correct when the direction of the relationship is inconsistent across
@@ -2441,7 +2441,7 @@ counter-evidence was found (Phillips &amp; Goodman 2004).</div>
 <h2 id="woe">8. KER Confidence Summary Indicator (overall)</h2>
 
 <p>The indicator is <strong>anchored on biological plausibility</strong>, the most influential
-consideration (Handbook §4C-i; Becker 2015). It is computed in code by a fixed matrix, not by the
+consideration. It is computed in code by a fixed matrix, not by the
 model: the model writes the narrative that accompanies it, and no weighting formula or arithmetic
 is applied anywhere.</p>
 <table>
@@ -2465,7 +2465,7 @@ is applied anywhere.</p>
   <li>A genuine unexplained inconsistency in the evidence downgrades the result one level.</li>
 </ul>
 <p>Quantitative Understanding replaces essentiality as the third KER axis — this is a
-non-Handbook convenience roll-up. Essentiality is an AOP-level consideration (Handbook §4B),
+convenience roll-up. Essentiality is an AOP-level consideration,
 not on the KER page.</p>
 
 <h3>How much evidence is behind a rating</h3>
@@ -2482,7 +2482,7 @@ not on the KER page.</p>
       classifies the base as <em>direct</em>, <em>indirect</em>, <em>mixed</em> or <em>none</em>
       following Annex 1 footnote 3, which distinguishes experiments specifically designed to
       consider the element from inference drawn out of studies designed for other ends. It carries
-      no grade and no rating: the Handbook's unit is a call plus its rationale and defines no
+      no grade and no rating: the unit is a call plus its rationale and there is no
       second scale, so a parallel grade would be read as a competing verdict (decision D-03).
       A separate call by design — a characterisation written by the call that chose the rating
       would be a defence of that rating rather than a reading of the evidence.</li>
@@ -2501,7 +2501,7 @@ below let a reader see what each stage of this run kept and dropped. Phases (sto
   <tr><td>identified</td><td>Raw EPMC <code>hitCount</code> for the search query + OA filter</td></tr>
   <tr><td>after_date_oa_filter</td><td>Articles passing the date window (included in returned list)</td></tr>
   <tr><td>abstract_screened</td><td>Candidates that passed title/abstract screening (an LLM
-  pass over the main pool; axis-pass sources bypass it, see §Retrieval)</td></tr>
+  pass over the main pool; axis-pass sources bypass it, see the Evidence retrieval section)</td></tr>
   <tr><td>screened</td><td>Full-text retrieval attempts (including backfill past 404s)</td></tr>
   <tr><td>fulltext_retrieved</td><td>Successful full-text JATS XML fetches</td></tr>
   <tr><td>candidate_statements</td><td>Statements proposed by the LLM in the grounding loop</td></tr>
@@ -2604,8 +2604,7 @@ a 10-second backoff is applied before the next tenacity retry. Persistent 503/ti
   <tr><td><code>AOPWIKI_DUMP_PATH</code></td><td>data/aop-wiki-snapshot.xml</td><td>Local AOP-Wiki snapshot path</td></tr>
   <tr><td><code>DB_PATH</code></td><td>data/assessments.duckdb</td><td>PonderDB file path (deprecated alias of <code>ASSESSMENTS_DB_PATH</code>)</td></tr>
   <tr><td><code>ASSESSMENTS_DB_PATH</code></td><td>(DB_PATH)</td><td>Main (assessments) file; wins over <code>DB_PATH</code></td></tr>
-  <tr><td><code>STATEMENTS_DB_PATH</code>, <code>USERS_DB_PATH</code></td><td>derived from the main file's name</td><td>Sibling files, used unless <code>PONDER_SPLIT_DB=0</code></td></tr>
-  <tr><td><code>PONDER_SPLIT_DB</code></td><td>on</td><td>Three attached database files by default. 0 = single-file escape hatch for one release (a legacy single file is migrated first with 0, then split on the next start without it; once split, 0 is refused)</td></tr>
+  <tr><td><code>STATEMENTS_DB_PATH</code>, <code>USERS_DB_PATH</code></td><td>derived from the main file's name</td><td>Sibling files of the three-file database</td></tr>
 </table>
 
 <h3>Retrieval caps (Settings panel / saved settings)</h3>
@@ -2625,7 +2624,7 @@ Selected types are injected as <code>AND (PUB_TYPE:"Journal Article" OR PUB_TYPE
 If nothing is checked, no article-type filter is applied (all types retrieved).</p>
 <h3>Publication date window (per-request)</h3>
 <p>Default: 15 years. User-configurable per evaluation in the KER entry panel (blank = no limit).
-Biological plausibility always retrieves without a date limit regardless of user setting (Handbook §3G-i).</p>
+Biological plausibility always retrieves without a date limit regardless of user setting.</p>
 
 <h3>Programmatic API (Python CLI)</h3>
 <pre>from backend.agent.orchestrator import run_ker_assessment
@@ -3899,7 +3898,7 @@ async def _evaluation_body(job_id: str, req: KerRequest) -> None:
             ("search", query, eff_max_articles, eff_date_range),
         ]
         if eff_date_window is not None:
-            progress("Also searching date-unrestricted for biological plausibility (§3G-i)…")
+            progress("Also searching date-unrestricted for biological plausibility…")
             _passes.append(
                 ("biological_plausibility_relaxed", query,
                  max(5, eff_max_articles // 3), None)

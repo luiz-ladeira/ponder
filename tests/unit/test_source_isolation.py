@@ -37,8 +37,6 @@ PROSE_EXCEPTIONS: dict[str, str] = {
     "api/app.py":
         "the /docs-page and /about HTML name the source and link to it in prose; "
         "every URL the handlers build goes through backend.sources.aopwiki.links",
-    "assessment/essentiality.py":
-        "a prompt cites the AOP-Wiki Handbook sections by their published address",
     "synthesis/aopwiki_page.py":
         "the export page reproduces the source's own styling; its navigation "
         "comes from links.NAV_LINKS and its brand href from links.BASE",

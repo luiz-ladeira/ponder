@@ -113,21 +113,19 @@ ESSENTIALITY_ANNEX1_FOOTNOTE_5 = (
     "one rationale is required"
 )
 
-#: The attribution that must appear wherever the rubric is shown. Not "Annex 1"
+#: The attribution used in MODEL-FACING prompts only; no user-visible text carries it (#48). Not "Annex 1"
 #: alone: the three quoted bullets are §4B's own text, and Annex 1 is the table
 #: they cross-reference.
-ESSENTIALITY_RUBRIC_ATTRIBUTION = "§4B, cross-referencing Annex 1"
+ESSENTIALITY_RUBRIC_ATTRIBUTION = "Annex 1, item 2"
 
 #: How each cell above was verified, and what was elided. Printed in the methods
 #: section of the AOP report so a reader never has to take "verbatim" on trust.
 ESSENTIALITY_RUBRIC_PROVENANCE = (
-    "OECD AOP Developers' Handbook, Section 4 (Overall Assessment of the AOP), "
-    "sub-section 4B 'Assess the Essentiality of All KEs', cross-referencing the "
-    "Annex 1 item-2 table 'Support for Essentiality of KEs'. The descriptor "
-    "bullets and the Annex 1 cells were checked on 2026-12-01 against the "
-    "published Handbook text as served by AOP-Wiki (Developers' Handbook 2.5 and "
-    "2.7, aopwiki.org/handbooks/3 and /5) and against OECD ENV/JM/MONO(2016)12, "
-    "which carry the same wording. ONE ELISION: Handbook 2.7 appends a worked "
+    "OECD AOP guidance, table 'Support for Essentiality of KEs'. "
+    "The descriptor bullets and the table cells were checked on 2026-12-01 "
+    "against the published text as served by AOP-Wiki "
+    "and against OECD ENV/JM/MONO(2016)12, "
+    "which carry the same wording. ONE ELISION: the later version appends a worked "
     "example in square brackets to the Moderate bullet; the example text could "
     "not be read in full from the sources checked and is marked '[…]' rather than "
     "reconstructed. Everything else is character-for-character."
@@ -139,7 +137,7 @@ def essentiality_rubric_block() -> str:
     bullets = "\n".join(f"  - {ESSENTIALITY_DESCRIPTORS[k]}"
                         for k in ("High", "Moderate", "Low"))
     return (
-        f"OECD AOP Developers' Handbook {ESSENTIALITY_RUBRIC_ATTRIBUTION} — "
+        f"OECD AOP guidance, {ESSENTIALITY_RUBRIC_ATTRIBUTION} — "
         "reproduced verbatim:\n\n"
         f"{ESSENTIALITY_SECTION_INTRO}\n\n"
         f"{ESSENTIALITY_SCOPE_STATEMENT}\n\n"
@@ -265,7 +263,7 @@ def assess_essentiality(
         )
 
     _log(f"Essentiality: one confidence call over {len(with_data)} key event(s) "
-         f"with evidence, under the Handbook {ESSENTIALITY_RUBRIC_ATTRIBUTION} rubric…")
+         f"with evidence, under the essentiality rubric…")
     call = rater(essentiality_rubric_block(), rows)
     uncertainties = (call.uncertainties or "").strip() or _uncertainties_floor(rows)
     return AopEssentiality(

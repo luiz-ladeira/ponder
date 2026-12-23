@@ -21,9 +21,8 @@ from tests.unit.test_statement_bank import _record, _stmt
 TABLES = ("statement", "evidence_item", "statement_use")
 
 
-@pytest.fixture(params=["split", "single"])
-def store(request, tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1" if request.param == "split" else "0")
+@pytest.fixture
+def store(tmp_path, monkeypatch):
     s = CausalityStore(str(tmp_path / "causality.duckdb"))
     admin = s.get_user_by_email("admin@ponder.test")
     s.admin_id = admin["id"]
@@ -90,16 +89,16 @@ def test_migration_40_creates_the_tables_in_the_statements_file(store):
         where = store.conn.execute(
             "SELECT database_name FROM duckdb_tables() WHERE table_name = ?", [t]).fetchall()
         assert len(where) == 1
-        if cmap.split_enabled():
-            assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
+        assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
 
 
-def test_migration_40_is_a_single_file_migration_too(tmp_path, monkeypatch):
+def test_migration_40_runs_again_in_the_statements_file(tmp_path):
     import duckdb
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
     path = str(tmp_path / "single.duckdb")
-    CausalityStore(path).close()
-    con = duckdb.connect(path)
+    first = CausalityStore(path)
+    stm = first._paths.statements
+    first.close()
+    con = duckdb.connect(stm)
     for t in ("statement_use", "evidence_item", "statement"):
         con.execute(f"DROP TABLE {t}")
     con.execute("DELETE FROM schema_meta WHERE version=40")
@@ -389,12 +388,13 @@ def test_a_fresh_store_has_the_slim_bank_and_no_legacy_tables(store):
     ).fetchone()[0] == 0
 
 
-def test_migration_44_cuts_a_store_that_still_has_the_legacy_shape(tmp_path, monkeypatch):
+def test_migration_44_cuts_a_store_that_still_has_the_legacy_shape(tmp_path):
     import duckdb
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    path = str(tmp_path / "old.duckdb")
-    CausalityStore(path).close()
-    con = duckdb.connect(path)
+    path = str(tmp_path / "legacy_shape.duckdb")
+    first = CausalityStore(path)
+    stm = first._paths.statements
+    first.close()
+    con = duckdb.connect(stm)
     for col in ("claim", "consideration", "payload", "pmcid", "public_id", "pmid"):
         con.execute(f"ALTER TABLE statement_bank ADD COLUMN {col} VARCHAR")
     con.execute("CREATE TABLE grounded_statements (id VARCHAR PRIMARY KEY)")

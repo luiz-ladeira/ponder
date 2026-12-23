@@ -60,9 +60,9 @@ SCHEMES: dict[str, Scheme] = {
         key="confidence", title="Confidence level", source=XSD, closed=True,
         enum_name="ConfidenceLevel",
         concepts=(
-            Concept("High", "High", "The Handbook's High descriptor for this consideration."),
-            Concept("Moderate", "Moderate", "The Handbook's Moderate descriptor."),
-            Concept("Low", "Low", "The Handbook's Low descriptor."),
+            Concept("High", "High", "The High descriptor for this consideration."),
+            Concept("Moderate", "Moderate", "The Moderate descriptor."),
+            Concept("Low", "Low", "The Low descriptor."),
             Concept("Not Specified", "Not Specified",
                     "No call was made; the field is unrated, not rated weak."),
         )),

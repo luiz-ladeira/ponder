@@ -155,7 +155,7 @@ def appraiser() -> AgentProfile:
         max_output_tokens=16384,
         system_instruction=APPRAISER_INSTRUCTION,
         allows_tools=False,
-        purpose="Applies the Handbook descriptors to evidence already gathered.",
+        purpose="Applies the rating descriptors to evidence already gathered.",
     )
 
 

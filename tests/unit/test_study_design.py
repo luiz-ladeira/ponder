@@ -308,22 +308,22 @@ def test_migration_39_creates_the_table_in_the_statements_file(store):
     where = store.conn.execute(
         "SELECT database_name FROM duckdb_tables() WHERE table_name = 'paper'").fetchall()
     assert len(where) == 1
-    if cmap.split_enabled():
-        assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
+    assert where[0][0] == cmap.ALIAS[cmap.STATEMENTS]
     cols = [r[1] for r in store.conn.execute("PRAGMA table_info('paper')").fetchall()]
     assert cols == ["pmcid", "pmid", "doi", "record_type", "system", "design",
                     "design_status", "design_by", "design_quote", "design_paragraph",
                     "checked_at"]
 
 
-def test_migration_39_is_a_single_file_migration_too(tmp_path, monkeypatch):
+def test_migration_39_runs_again_in_its_file(tmp_path):
     import duckdb
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
+
+    from tests.unit._split_fixture import file_of
     path = str(tmp_path / "single.duckdb")
     s = CausalityStore(path)
     s.save_paper(_row())
     s.close()
-    con = duckdb.connect(path)
+    con = duckdb.connect(file_of(path, "paper"))
     con.execute("DROP TABLE paper")
     con.execute("DELETE FROM schema_meta WHERE version=39")
     con.close()

@@ -37,7 +37,7 @@ from dataclasses import dataclass
 METHODOLOGY_SOURCES = {
     "becker": "Becker et al. 2015 (the WoE methodology paper named in Ponder's guidance)",
     "phillips": "Phillips & Goodman 2004 (the uncertainty-reporting paper named in Ponder's guidance)",
-    "oecd": "the OECD Handbook itself",
+    "oecd": "the OECD guidance itself",
     "collier": "Collier 2003 (named in Ponder's guidance)",
 }
 

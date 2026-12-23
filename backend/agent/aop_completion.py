@@ -99,7 +99,7 @@ def check_abstract(text: str, record) -> str:
     words = len((text or "").split())
     if not (ABSTRACT_MIN_WORDS <= words <= ABSTRACT_MAX_WORDS):
         raise AbstractOutOfRange(
-            f"the abstract is {words} words; §4A asks for "
+            f"the abstract is {words} words; the abstract must be "
             f"{ABSTRACT_MIN_WORDS}-{ABSTRACT_MAX_WORDS}.")
     held = getattr(record.essentiality.confidence, "value", "Not Specified")
     stated = stated_confidence_calls(text)

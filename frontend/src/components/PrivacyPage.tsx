@@ -66,7 +66,7 @@ const CSS = `
 .pv{max-width:820px;margin:0 auto;padding:24px 20px 56px;color:#1f2328;line-height:1.55;font-size:14px}
 .pv h1{font-size:24px;margin:16px 0 8px}.pv h2{font-size:18px;margin:26px 0 6px}.pv h3{font-size:15px;margin:20px 0 4px}
 .pv p{margin:8px 0}.pv hr{border:0;border-top:1px solid #e4e5e0;margin:18px 0}
-.pv blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid #c9ccc6;background:#f6f7f4}
+.pv blockquote{margin:12px 0;padding:8px 14px;font-style:italic;border-radius:4px;background:#f6f7f4}
 .pv-scroll{overflow-x:auto;margin:12px 0}
 .pv table{border-collapse:collapse;font-size:12.5px;min-width:100%}
 .pv th,.pv td{border:1px solid #e4e5e0;padding:6px 8px;text-align:left;vertical-align:top}

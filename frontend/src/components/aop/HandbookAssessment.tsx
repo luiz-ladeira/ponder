@@ -382,7 +382,6 @@ export default function HandbookAssessment({ view, aopEvalId, essentialityAction
         <section key={section.section} style={card}
           data-testid="handbook-section" data-section={section.section}>
           <h3 style={{ margin: 0, fontSize: 14 }}>
-            <span style={{ color: MUTED }}>§{section.section}</span>{' '}
             {section.label}
           </h3>
 

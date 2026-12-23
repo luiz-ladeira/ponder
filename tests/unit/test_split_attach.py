@@ -1,9 +1,8 @@
-"""The attach machinery behind PONDER_SPLIT_DB (database separation, step 2).
+"""The attach machinery of the three-file layout (database separation, step 2).
 
 Every database here is a temporary file under pytest's tmp_path. Nothing opens
-the live files under data/. Flag off, the store is the single file it always
-was; flag on, it opens the assessments file and ATTACHes statements (``stm``)
-and users (``usr``).
+the live files under data/. The store opens the assessments file and ATTACHes
+statements (``stm``) and users (``usr``).
 """
 from __future__ import annotations
 
@@ -21,12 +20,9 @@ from backend.store.db import (
     CausalityStore, SchemaVersionTooNew, SplitSetIncomplete,
     code_schema_version, load_migration_modules, run_split_migrations)
 
+from tests.unit._split_fixture import make_legacy
+
 ROOT = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture()
-def split_on(monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1")
 
 
 def _clear_path_env(monkeypatch):
@@ -46,64 +42,10 @@ def _catalogue_of(store, logical):
     return store._catalog[logical]
 
 
-# ── flag off ─────────────────────────────────────────────────────────────────
-
-def test_flag_off_is_the_single_file_it_always_was(tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    store = CausalityStore(str(tmp_path / "t.duckdb"))
-    try:
-        assert store._split is False
-        tables = _tables(store)
-        assert {c for c, _ in tables} == {"t"}
-        names = {t for _, t in tables}
-        assert {"evaluations", "statement_use", "users",
-                "statement_id_seq", "schema_meta"} <= names
-        assert "public_id_seq" not in names and "project_id_seq" not in names
-    finally:
-        store.close()
-    assert sorted(p.name for p in tmp_path.iterdir()
-                  if ".pre-migration" not in p.name) == ["t.duckdb"]
-
-
-@pytest.mark.parametrize("value", ["0", "false", "no", "off", " OFF "])
-def test_flag_values_that_mean_off(monkeypatch, value):
-    monkeypatch.setenv("PONDER_SPLIT_DB", value)
-    assert cmap.split_enabled() is False
-
-
-@pytest.mark.parametrize("value", [None, "", "1", "yes", "on", "true"])
-def test_split_is_the_default(monkeypatch, value):
-    # Rollout step 6: unset is the three-file layout; 0 is the escape hatch.
-    if value is None:
-        monkeypatch.delenv("PONDER_SPLIT_DB", raising=False)
-    else:
-        monkeypatch.setenv("PONDER_SPLIT_DB", value)
-    assert cmap.split_enabled() is True
-
-
-def test_the_escape_hatch_makes_one_file_and_the_default_three(tmp_path, monkeypatch):
-    one, three = tmp_path / "one", tmp_path / "three"
-    one.mkdir(); three.mkdir()
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    s = CausalityStore(str(one / "t.duckdb")); s.close()
-    monkeypatch.delenv("PONDER_SPLIT_DB", raising=False)
-    s = CausalityStore(str(three / "t.duckdb")); s.close()
-    keep = lambda d: sorted(p.name for p in d.iterdir()
-                            if p.suffix == ".duckdb")
-    assert keep(one) == ["t.duckdb"]
-    assert keep(three) == ["t.duckdb", "t.statements.duckdb", "t.users.duckdb"]
-
-
-def test_flag_off_allocators_share_the_one_table(monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    assert {cmap.allocator_table(k)
-            for k in ("statement", "assessment", "project")} == {"statement_id_seq"}
-
-
-# ── flag on, fresh install ───────────────────────────────────────────────────
+# ── fresh install ───────────────────────────────────────────────────
 
 def test_fresh_install_creates_three_files_with_tables_in_the_mapped_catalogue(
-        tmp_path, split_on):
+        tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         for name in ("t.duckdb", "t.statements.duckdb", "t.users.duckdb"):
@@ -141,7 +83,7 @@ def test_every_mapped_table_has_one_logical_file():
     assert not (set(cmap.TABLE_FILE) & cmap.TRANSIENT)
 
 
-def test_unqualified_names_resolve_from_a_worker_thread(tmp_path, split_on):
+def test_unqualified_names_resolve_from_a_worker_thread(tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     out: list = []
 
@@ -177,7 +119,7 @@ def test_unqualified_names_resolve_from_a_worker_thread(tmp_path, split_on):
         store.close()
 
 
-def test_search_path_is_per_cursor_and_names_the_catalogue(tmp_path, split_on):
+def test_search_path_is_per_cursor_and_names_the_catalogue(tmp_path):
     store = CausalityStore(str(tmp_path / "my-db.v1.duckdb"))
     try:
         assert store._catalog[cmap.ASSESSMENTS] == "my-db"
@@ -202,7 +144,7 @@ def _duplicates(store) -> dict[str, set[str]]:
             if len(c) > 1 and t not in cmap.PER_FILE_TABLES}
 
 
-def test_no_table_name_exists_in_two_catalogues(tmp_path, split_on):
+def test_no_table_name_exists_in_two_catalogues(tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         assert _duplicates(store) == {}
@@ -210,7 +152,7 @@ def test_no_table_name_exists_in_two_catalogues(tmp_path, split_on):
         store.close()
 
 
-def test_the_duplicate_guard_fires_on_a_duplicated_name(tmp_path, split_on):
+def test_the_duplicate_guard_fires_on_a_duplicated_name(tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         # The mistake the guard exists for: CREATE TABLE IF NOT EXISTS run on
@@ -233,7 +175,7 @@ def _fresh_set(tmp_path):
     return tmp_path / "t.duckdb"
 
 
-def test_a_missing_users_file_next_to_data_fails_closed(tmp_path, split_on):
+def test_a_missing_users_file_next_to_data_fails_closed(tmp_path):
     main = _fresh_set(tmp_path)
     users = tmp_path / "t.users.duckdb"
     users.unlink()
@@ -243,7 +185,7 @@ def test_a_missing_users_file_next_to_data_fails_closed(tmp_path, split_on):
     duckdb.connect(str(main)).close()    # and the lock was released
 
 
-def test_a_missing_main_file_beside_siblings_fails_closed(tmp_path, split_on):
+def test_a_missing_main_file_beside_siblings_fails_closed(tmp_path):
     main = _fresh_set(tmp_path)
     main.unlink()
     with pytest.raises(SplitSetIncomplete):
@@ -251,32 +193,25 @@ def test_a_missing_main_file_beside_siblings_fails_closed(tmp_path, split_on):
     assert not main.exists()
 
 
-def test_a_legacy_single_file_database_is_split_with_the_flag_on(
-        tmp_path, monkeypatch):
+def test_a_legacy_single_file_database_is_split(tmp_path):
     """Rollout step 4 replaced the step 2 refusal: the legacy file is split
     (tests/unit/test_split_migration.py covers the details)."""
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    legacy = CausalityStore(str(tmp_path / "t.duckdb"))
-    legacy.close()
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1")
+    make_legacy(tmp_path / "t.duckdb")
     CausalityStore(str(tmp_path / "t.duckdb")).close()
     assert (tmp_path / "t.users.duckdb").exists()
     assert (tmp_path / "t.statements.duckdb").exists()
     assert list(tmp_path.glob("t.duckdb.pre-split-2*"))
 
 
-def test_a_stray_sibling_beside_a_legacy_file_is_still_refused(
-        tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    CausalityStore(str(tmp_path / "t.duckdb")).close()
+def test_a_stray_sibling_beside_a_legacy_file_is_still_refused(tmp_path):
+    make_legacy(tmp_path / "t.duckdb")
     duckdb.connect(str(tmp_path / "t.users.duckdb")).close()
-    monkeypatch.setenv("PONDER_SPLIT_DB", "1")
     with pytest.raises(SplitSetIncomplete):
         CausalityStore(str(tmp_path / "t.duckdb"))
     assert not (tmp_path / "t.statements.duckdb").exists()
 
 
-def test_an_empty_main_file_may_be_completed(tmp_path, split_on):
+def test_an_empty_main_file_may_be_completed(tmp_path):
     """A crash during the very first creation leaves an empty main file."""
     main = tmp_path / "t.duckdb"
     duckdb.connect(str(main)).close()
@@ -286,7 +221,7 @@ def test_an_empty_main_file_may_be_completed(tmp_path, split_on):
 
 
 def test_an_empty_main_file_beside_a_populated_sibling_fails_closed(
-        tmp_path, split_on):
+        tmp_path):
     """Main empty, statements populated, users missing: never invent users."""
     duckdb.connect(str(tmp_path / "t.duckdb")).close()
     con = duckdb.connect(str(tmp_path / "t.statements.duckdb"))
@@ -298,7 +233,7 @@ def test_an_empty_main_file_beside_a_populated_sibling_fails_closed(
 
 
 def test_a_second_store_on_the_same_path_is_the_known_limitation_of_attach(
-        tmp_path, split_on):
+        tmp_path):
     """Documents why run_ker_assessment now takes the caller's store."""
     import inspect
 
@@ -307,7 +242,7 @@ def test_a_second_store_on_the_same_path_is_the_known_limitation_of_attach(
 
 
 def test_a_catalogue_name_that_collides_with_an_alias_is_refused(
-        tmp_path, split_on):
+        tmp_path):
     with pytest.raises(RuntimeError, match="collides"):
         CausalityStore(str(tmp_path / "usr.duckdb"))
 
@@ -320,7 +255,7 @@ def _recorded(store, logical):
     ).fetchall()}
 
 
-def test_each_file_records_what_touched_it(tmp_path, split_on):
+def test_each_file_records_what_touched_it(tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         load_migration_modules()
@@ -342,7 +277,7 @@ def test_each_file_records_what_touched_it(tmp_path, split_on):
         store.close()
 
 
-def test_a_second_open_applies_nothing_and_is_not_refused(tmp_path, split_on):
+def test_a_second_open_applies_nothing_and_is_not_refused(tmp_path):
     _fresh_set(tmp_path)
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
@@ -352,7 +287,7 @@ def test_a_second_open_applies_nothing_and_is_not_refused(tmp_path, split_on):
         store.close()
 
 
-def test_a_file_ahead_of_its_own_ceiling_is_refused_by_name(tmp_path, split_on):
+def test_a_file_ahead_of_its_own_ceiling_is_refused_by_name(tmp_path):
     main = _fresh_set(tmp_path)
     raw = duckdb.connect(str(tmp_path / "t.statements.duckdb"))
     raw.execute("INSERT INTO schema_meta VALUES (999, now(), 'from the future')")
@@ -370,7 +305,7 @@ def test_every_registered_migration_names_a_valid_home():
         store_db.register_migration(10_000, "bad", lambda c: None, dbs=("nope",))
 
 
-def test_migrations_that_span_files_can_run_twice(tmp_path, split_on):
+def test_migrations_that_span_files_can_run_twice(tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         before = _tables(store)
@@ -388,7 +323,7 @@ def test_migrations_that_span_files_can_run_twice(tmp_path, split_on):
 
 
 def test_migration_13_rebuilds_a_legacy_statements_table_in_its_own_file(
-        tmp_path, split_on):
+        tmp_path):
     """The rebuild creates, drops and renames on the statements file and reads
     evaluations (another file) through a join."""
     main = tmp_path / "t.duckdb"
@@ -423,7 +358,7 @@ def test_migration_13_rebuilds_a_legacy_statements_table_in_its_own_file(
 # ── the pre-migration copy and the checkpoint ────────────────────────────────
 
 def test_the_pre_migration_copy_is_one_set_under_one_timestamp(
-        tmp_path, split_on):
+        tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     store.close()
     copies = sorted(p.name for p in tmp_path.iterdir()
@@ -435,7 +370,7 @@ def test_the_pre_migration_copy_is_one_set_under_one_timestamp(
         "t.duckdb", "t.statements.duckdb", "t.users.duckdb"}
 
 
-def test_close_checkpoints_every_catalogue(tmp_path, split_on):
+def test_close_checkpoints_every_catalogue(tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     store.conn.execute(
         "INSERT INTO user_validations (id,evaluation_id,user_session,"
@@ -450,7 +385,7 @@ def test_close_checkpoints_every_catalogue(tmp_path, split_on):
         raw.close()
 
 
-def test_in_memory_split_store_opens(split_on):
+def test_in_memory_split_store_opens():
     store = CausalityStore(":memory:")
     try:
         assert {t for _, t in _tables(store)} >= {"evaluations", "users"}
@@ -504,7 +439,7 @@ def test_memory_stays_memory(monkeypatch):
     assert (p.assessments, p.statements, p.users) == (":memory:",) * 3
 
 
-def test_the_env_alone_opens_a_split_store(tmp_path, monkeypatch, split_on):
+def test_the_env_alone_opens_a_split_store(tmp_path, monkeypatch):
     _clear_path_env(monkeypatch)
     monkeypatch.setenv("DB_PATH", str(tmp_path / "e.duckdb"))
     store = CausalityStore()
@@ -519,7 +454,7 @@ def _seq_rows(store, table):
         f"SELECT prefix FROM {table}").fetchall()}
 
 
-def test_allocators_write_one_catalogue_each(tmp_path, split_on):
+def test_allocators_write_one_catalogue_each(tmp_path):
     from backend.catalogue.method_ids import allocate_method_id
     from backend.store.entity_ids import mint_canonical_id
     from backend.store.project_ids import next_project_id
@@ -538,21 +473,6 @@ def test_allocators_write_one_catalogue_each(tmp_path, split_on):
         assert any(p.startswith("PM") for p in pub) and len(pub) == 2
         assert _seq_rows(store, "statement_id_seq") == {"PSXYZ"}
         assert _seq_rows(store, "usr.main.project_id_seq") == {"PJ"}
-    finally:
-        store.close()
-
-
-def test_flag_off_allocators_still_use_statement_id_seq(tmp_path, monkeypatch):
-    monkeypatch.setenv("PONDER_SPLIT_DB", "0")
-    from backend.catalogue.method_ids import allocate_method_id
-    from backend.store.entity_ids import mint_canonical_id
-    from backend.store.project_ids import next_project_id
-    store = CausalityStore(str(tmp_path / "t.duckdb"))
-    try:
-        next_project_id(store.conn)
-        allocate_method_id(store.conn, "assay")
-        mint_canonical_id(store.conn, "ker")
-        assert len(_seq_rows(store, "statement_id_seq")) == 3
     finally:
         store.close()
 
@@ -633,7 +553,7 @@ def test_no_explicit_transaction_writes_two_catalogues():
 
 
 def test_duckdb_refuses_a_transaction_that_writes_two_catalogues(
-        tmp_path, split_on):
+        tmp_path):
     store = CausalityStore(str(tmp_path / "t.duckdb"))
     try:
         conn = store.conn

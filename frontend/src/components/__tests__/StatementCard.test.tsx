@@ -37,7 +37,7 @@ describe('StatementCard', () => {
     expect((screen.getByText('Show neighbouring sentences') as HTMLButtonElement).disabled).toBe(true)  // no evaluation id here
     expect(screen.getByText('PS123')).toBeTruthy()
     expect(screen.getByText('copy')).toBeTruthy()
-    expect(screen.getByText('§1.2')).toBeTruthy()
+    expect(screen.getByText('section 1.2')).toBeTruthy()
   })
 
   it('shows an n papers chip, one row per paper with a secondary mark, and related statements', () => {
