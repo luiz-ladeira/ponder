@@ -2610,8 +2610,8 @@ a 10-second backoff is applied before the next tenacity retry. Persistent 503/ti
 <h3>Retrieval caps (Settings panel / saved settings)</h3>
 <table>
   <tr><th>Key</th><th>Default</th><th>Description</th></tr>
-  <tr><td><code>MAX_ARTICLES</code></td><td>150</td><td>Max articles retrieved from EPMC per search</td></tr>
-  <tr><td><code>MAX_FULL_TEXT</code></td><td>60</td><td>Max full texts fetched per run</td></tr>
+  <tr><td><code>MAX_ARTICLES</code></td><td>150</td><td>Search results limit: how many articles each Europe PMC search returns (titles and abstracts only)</td></tr>
+  <tr><td><code>MAX_FULL_TEXT</code></td><td>60</td><td>Full texts read limit: how many of the top-ranked results are downloaded and read in full as evidence</td></tr>
   <tr><td><code>MAX_STMTS_PER_KEY</code></td><td>30</td><td>Supporting statement cap per rated axis</td></tr>
   <tr><td><code>MAX_ITER</code></td><td>60</td><td>Max iterations of the grounding loop</td></tr>
   <tr><td><code>FILTER_EXPERIMENTAL_ONLY</code></td><td>false</td><td>Append in vitro/in vivo/in silico clause to query</td></tr>

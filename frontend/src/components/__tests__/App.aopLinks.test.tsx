@@ -35,7 +35,7 @@ vi.mock('../../session', () => ({
     refresh: () => {}, rights: 'full', may: () => true, setProject: () => {} }),
   getActiveProject: () => 'p1',
   apiError: (e: unknown, f: string) => (e instanceof Error ? e.message : f),
-  openStream: vi.fn(),
+  openStream: vi.fn(() => new Promise(() => undefined)),
 }))
 vi.mock('../PlatformStatus', () => ({ default: () => <span>platform</span> }))
 vi.mock('../AccountMenu', () => ({ default: () => <span>account</span> }))
@@ -140,7 +140,7 @@ describe('the KE workspace', () => {
     await waitFor(() => expect(sessionStorage.getItem('ponder.from')).toBe('#/console/ke'))
     window.location.hash = '#/ke/1'
     await screen.findByText('ke-workspace-1')   // the console, with its own KEs tab, has gone
-    fireEvent.click(await screen.findByRole('link', { name: 'KEs' }))
+    fireEvent.click(await screen.findByTitle('Back to where you came from'))
     await waitFor(() => expect(window.location.hash).toBe('#/console/ke'))
   })
 

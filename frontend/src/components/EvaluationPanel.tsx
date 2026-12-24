@@ -226,14 +226,10 @@ const TOPIC_CARD: React.CSSProperties = { border: '1px solid #e4e5e0', borderRad
 
 const NO_STRATEGY: Strategy = { narrative: '', searches: [], counter_evidence: [], added_by_reviewers: [] }
 
-/** The routes that read and change a strategy; each answers with the whole strategy. Kept together so a change of address touches one place. */
+/** The route that reads a strategy. */
 const STRATEGY_API = {
   get: (evalId: string) =>
     axios.get<Strategy>(`/api/evaluation/${evalId}/strategy`).then((r) => ({ ...NO_STRATEGY, ...r.data })),
-  addSearch: (evalId: string, query: string) =>
-    axios.post<Strategy>(`/api/evaluation/${evalId}/strategy/searches`, { query }).then((r) => ({ ...NO_STRATEGY, ...r.data })),
-  addReferences: (evalId: string, references: Reference[]) =>
-    axios.post<Strategy>(`/api/evaluation/${evalId}/strategy/references`, { references }).then((r) => ({ ...NO_STRATEGY, ...r.data })),
 }
 
 const SEARCH_COLUMNS = ['Query', 'Database', 'Filters', 'Date window', 'Records returned', 'Run date', 'Source']
@@ -265,98 +261,26 @@ function SearchTable({ rows }: { rows: StrategySearch[] }) {
   )
 }
 
-type AddForm = 'search' | 'references' | null
-
-/** What reviewers added to the strategy, and the two ways to add more. */
-function AddedByReviewers({ evalId, added, canAdd, onChanged }: {
-  evalId: string
-  added: StrategyAddition[]
-  canAdd: boolean
-  onChanged?: (strategy: Strategy) => void
-}) {
-  const [form, setForm] = useState<AddForm>(null)
-  const [query, setQuery] = useState('')
-  const [rows, setRows] = useState<RefRow[]>(() => [newRow()])
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [updated, setUpdated] = useState(false)
+/** What reviewers added to the strategy, read-only: references are added in the weight-of-evidence override. */
+function AddedByReviewers({ added }: { added: StrategyAddition[] }) {
   const cell: React.CSSProperties = { padding: '4px 8px', borderBottom: '1px solid #f6f7f4' }
-  const ready = form === 'search' ? query.trim() !== '' : rowsReady(rows)
-
-  function open(next: AddForm) {
-    setForm(next); setError(''); setUpdated(false); setQuery(''); setRows([newRow()])
-  }
-
-  async function submit() {
-    setBusy(true); setError('')
-    try {
-      const next = form === 'search'
-        ? await STRATEGY_API.addSearch(evalId, query.trim())
-        : await STRATEGY_API.addReferences(evalId, rowsToReferences(rows))
-      setForm(null); setUpdated(true); onChanged?.(next)
-    } catch (e) {
-      setError(apiError(e, 'The strategy was not changed.'))
-    } finally { setBusy(false) }
-  }
-
-  const button: React.CSSProperties = {
-    fontSize: 12.5, padding: '5px 12px', borderRadius: 6, border: '1px solid #c9ccc6',
-    background: 'white', color: '#3f464c', cursor: 'pointer',
-  }
   return (
-    <div>
-      {added.length === 0
-        ? <p style={{ fontSize: 12, color: '#6b7178', margin: '0 0 8px' }}>No searches have been added by reviewers.</p>
-        : (
-          <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, marginBottom: 8 }}>
-            <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
-              {['Kind', 'Value', 'Added by', 'When', 'Access'].map((c) => <th key={c} scope="col" style={{ padding: '4px 8px', textAlign: 'left' }}>{c}</th>)}
-            </tr></thead>
-            <tbody>
-              {added.map((a, i) => (
-                <tr key={i}>
-                  <td style={cell}>{a.kind === 'reference' ? 'Reference' : 'Search'}</td>
-                  <td style={cell}><code>{a.value}</code></td>
-                  <td style={cell}>{a.who || 'n/a'}</td>
-                  <td style={cell}>{day(a.when)}</td>
-                  <td style={cell}>{a.kind === 'reference' ? a.access || 'not read yet' : ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      {updated && <div role="status" style={{ fontSize: 12.5, color: '#27501a', margin: '0 0 8px' }}>Strategy updated. Reassess to include the new records.</div>}
-      {canAdd && !form && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" style={button} onClick={() => open('search')}>Add a search</button>
-          <button type="button" style={button} onClick={() => open('references')}>Add references by DOI or PMID</button>
-        </div>
-      )}
-      {form && (
-        <div style={{ border: '1px solid #e4e5e0', borderRadius: 8, padding: 12, background: '#fcfcfb', maxWidth: 680 }}>
-          {form === 'search' ? (
-            <>
-              <label htmlFor="strategy-query" style={{ display: 'block', fontWeight: 700, marginBottom: 4 }}>Search query</label>
-              <input id="strategy-query" value={query} onChange={(e) => setQuery(e.target.value)}
-                style={{ width: '100%', boxSizing: 'border-box', fontSize: 12.5, padding: '5px 8px', borderRadius: 6, border: '1px solid #c9ccc6' }} />
-            </>
-          ) : (
-            <>
-              <div style={{ fontWeight: 700, marginBottom: 6 }}>References to add</div>
-              <ReferenceRows rows={rows} setRows={setRows} idPrefix="strategy" />
-            </>
-          )}
-          {error && <div role="alert" style={{ marginTop: 8, color: '#8d3621', fontSize: 12.5 }}>{error}</div>}
-          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            <button type="button" style={button} onClick={() => setForm(null)}>Cancel</button>
-            <button type="button" disabled={!ready || busy} onClick={() => void submit()}
-              style={{ ...button, background: ready && !busy ? '#1f2328' : '#c9ccc6', color: 'white', border: 'none' }}>
-              {busy ? 'Saving…' : form === 'search' ? 'Add search' : 'Add references'}
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+    <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, marginBottom: 8 }}>
+      <thead><tr style={{ background: '#3f464c', color: '#ffffff' }}>
+        {['Kind', 'Value', 'Added by', 'When', 'Access'].map((c) => <th key={c} scope="col" style={{ padding: '4px 8px', textAlign: 'left' }}>{c}</th>)}
+      </tr></thead>
+      <tbody>
+        {added.map((a, i) => (
+          <tr key={i}>
+            <td style={cell}>{a.kind === 'reference' ? 'Reference' : 'Search'}</td>
+            <td style={cell}><code>{a.value}</code></td>
+            <td style={cell}>{a.who || 'n/a'}</td>
+            <td style={cell}>{day(a.when)}</td>
+            <td style={cell}>{a.kind === 'reference' ? a.access || 'not read yet' : ''}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }
 
@@ -780,8 +704,7 @@ export default function EvaluationPanel({ evalId, section, onSection, onTopicsLo
         />
       )}
       {tab === 'review' && (
-        <ReviewPanel eval_={eval_} strategy={strategy} statements={statements} mayAssess={mayAssess}
-          onChanged={(next) => { setStrategy(next); load() }} />
+        <ReviewPanel eval_={eval_} strategy={strategy} statements={statements} />
       )}
       {tab === 'findings' && (
         <ReviewFindingsPage
@@ -1753,7 +1676,7 @@ function CompletenessPanel({ eval_ }: { eval_: EvalData }) {
             <>
               Read <strong>{comp.indexed}</strong> of the{' '}
               <strong>{Math.min(comp.queued, comp.full_text_cap)}</strong> full text(s)
-              the cap allowed (MAX_FULL_TEXT={comp.full_text_cap}), from {comp.queued}{' '}
+              the full-text read limit allowed ({comp.full_text_cap}), from {comp.queued}{' '}
               queued candidate(s); {comp.contributed} contributed at least one
               statement; <strong>{comp.unread}</strong> unread.
               {' '}{comp.beyond_cap} candidate(s) were never requested because the
@@ -1806,15 +1729,11 @@ function CompletenessPanel({ eval_ }: { eval_: EvalData }) {
   )
 }
 
-export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements, mayAssess = false, onChanged }: {
+export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements }: {
   eval_: EvalData
   /** The strategy the server derives for this assessment. */
   strategy?: Strategy
   statements: Statement[]
-  /** Whether the reader may add searches and references to the strategy. */
-  mayAssess?: boolean
-  /** Called with the new strategy after it changed on the server. */
-  onChanged?: (strategy: Strategy) => void
 }) {
   const counterReturned = strategy.counter_evidence.length
     ? strategy.counter_evidence.reduce((n, q) => n + (q.records_returned ?? 0), 0) : 'n/a'
@@ -2021,8 +1940,12 @@ export function ReviewPanel({ eval_, strategy = NO_STRATEGY, statements, mayAsse
         ? <SearchTable rows={strategy.counter_evidence} />
         : <p style={{ fontSize: 12, color: '#6b7178', margin: 0 }}>No counter-evidence search was recorded for this assessment.</p>}
 
-      <h3 style={{ fontSize: '0.9rem', fontWeight: 700, margin: '20px 0 8px', color: '#2b3136' }}>Added by reviewers</h3>
-      <AddedByReviewers evalId={eval_.id} added={strategy.added_by_reviewers} canAdd={mayAssess} onChanged={onChanged} />
+      {strategy.added_by_reviewers.length > 0 && (
+        <>
+          <h3 style={{ fontSize: '0.9rem', fontWeight: 700, margin: '20px 0 8px', color: '#2b3136' }}>Added by reviewers</h3>
+          <AddedByReviewers added={strategy.added_by_reviewers} />
+        </>
+      )}
 
       <details style={{ margin: '20px 0 8px' }}>
         <summary style={{ fontSize: '0.9rem', fontWeight: 700, cursor: 'pointer', color: '#2b3136' }}>Run configuration and degradations</summary>

@@ -5,7 +5,6 @@
  * neither. It names the AOP, says how many of its relationships are assessed,
  * and offers the six screens.
  */
-import BackLabel from '../BackLabel'
 import { type AopEvaluationRecord } from '../../aop/types'
 import NavIcon, { type NavIconName } from '../NavIcon'
 import EntryOrigin from '../EntryOrigin'
@@ -23,15 +22,12 @@ export const AOP_SCREENS: { key: AopScreen; label: string; icon: NavIconName }[]
 ]
 
 export default function AopRail({
-  record, screen, onScreen, width, onLeave, leaveLabel = '← Back', onEdit,
+  record, screen, onScreen, width, onEdit,
 }: {
   record: AopEvaluationRecord | null
   screen: AopScreen
   onScreen: (s: AopScreen) => void
   width: number
-  /** Back to where the AOP was opened from. */
-  onLeave: () => void
-  leaveLabel?: string
   /** Opens the AOP's Edit card (who can see it, delete). */
   onEdit?: () => void
 }) {
@@ -59,31 +55,26 @@ export default function AopRail({
         padding: '1rem 0.75rem', boxSizing: 'border-box', overflowX: 'hidden',
       }}
     >
-      <button onClick={onLeave} style={{
-        ...item(false), fontSize: 12, color: '#6b7178', marginBottom: 8, flexShrink: 0,
-      }}><BackLabel text={leaveLabel} /></button>
-
       {record && (
         <div style={{
           flexShrink: 0, padding: '2px 10px 9px', marginBottom: 6,
           borderBottom: '1px solid #e4e5e0',
         }}>
-          <div style={{ fontSize: 11.5, color: '#6b7178', fontFamily: 'ui-monospace, monospace' }}>
-            AOP {record.aop_id}
-          </div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#1f2328', lineHeight: 1.35 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#1f2328' }}>
             {record.short_name || record.title}
           </div>
-          <div style={{ fontSize: 11, color: '#6b7178', marginTop: 3 }}>
-            {nDone}/{links.length} relationships assessed
+          <div style={{ fontSize: 11, color: '#6b7178', marginTop: 2, lineHeight: 1.4 }}>
+            <div>AOP {record.aop_id}</div>
+            <div>{nDone}/{links.length} relationships assessed</div>
           </div>
           {onEdit && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <>
               <button type="button" onClick={onEdit} title="Who can see this, and delete it"
-                style={{ marginTop: 6, fontSize: 11, color: '#3f464c', border: '1px solid #c9ccc6',
-                         borderRadius: 6, padding: '2px 8px', minHeight: 24, background: 'white', cursor: 'pointer' }}>Edit</button>
+                style={{ display: 'inline-block', marginTop: 6, marginRight: 6, fontSize: 11, color: '#3f464c',
+                         border: '1px solid #c9ccc6', borderRadius: 6, padding: '2px 8px', minHeight: 24,
+                         background: 'white', cursor: 'pointer' }}>Edit</button>
               <EntryOrigin wikiUrl={aopWikiAopUrl(record.aop_id)} />
-            </div>
+            </>
           )}
         </div>
       )}

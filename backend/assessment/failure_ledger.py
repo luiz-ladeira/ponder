@@ -267,7 +267,7 @@ def completeness_sentence(record) -> str:
     if c.full_text_cap and c.queued > c.full_text_cap:
         head = (
             f"Read {c.indexed} of the {c.target} full text(s) the cap allowed "
-            f"(MAX_FULL_TEXT={c.full_text_cap}) from {c.queued} queued candidate(s); "
+            f"(full-text read limit {c.full_text_cap}) from {c.queued} queued candidate(s); "
             f"{c.contributed} contributed at least one statement"
         )
         tail = (

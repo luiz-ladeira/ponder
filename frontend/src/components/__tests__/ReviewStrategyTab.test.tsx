@@ -25,14 +25,14 @@ function strategy(extra: Record<string, unknown> = {}): any {
 }
 
 describe('Review strategy tab', () => {
-  it('reads narrative, searches, records, counter-evidence, additions, configuration, limits', () => {
-    const { container } = render(<ReviewPanel eval_={evaluation()} strategy={strategy()} statements={[]} mayAssess />)
+  it('reads narrative, searches, records, counter-evidence, configuration, limits', () => {
+    const { container } = render(<ReviewPanel eval_={evaluation()} strategy={strategy()} statements={[]} />)
     const first = container.firstElementChild!.firstElementChild!
     expect(first.tagName).toBe('P')
     expect(first.textContent).toBe('Ponder searched Europe PMC for open access papers.')
     const heads = Array.from(container.querySelectorAll('h3, summary')).map((h) => h.textContent)
     expect(heads).toEqual(['Searches run', 'Records at each step', 'Counter-evidence search',
-      'Added by reviewers', 'Run configuration and degradations', 'Limits'])
+      'Run configuration and degradations', 'Limits'])
     expect(screen.queryByText('Systematic Review Protocol')).toBeNull()
     expect(screen.getByText('amiodarone NOT fibrosis')).toBeTruthy()
     expect(screen.getByText(/no abstract screening stage/i)).toBeTruthy()
@@ -43,24 +43,21 @@ describe('Review strategy tab', () => {
     expect((container.querySelector('details') as HTMLDetailsElement).open).toBe(false)
   })
 
-  it('says when reviewers added nothing, and offers the two actions to those who may assess', () => {
-    render(<ReviewPanel eval_={evaluation()} strategy={strategy()} statements={[]} mayAssess />)
-    expect(screen.getByText('No searches have been added by reviewers.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add a search' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add references by DOI or PMID' })).toBeTruthy()
+  it('offers no way to add a search or references, and no empty block', () => {
+    render(<ReviewPanel eval_={evaluation()} strategy={strategy()} statements={[]} />)
+    expect(screen.queryByText('Added by reviewers')).toBeNull()
+    expect(screen.queryByText(/No searches have been added/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Add a search|Add references/ })).toBeNull()
   })
 
   it('shows who added what, and how far a reference was read', () => {
     render(<ReviewPanel eval_={evaluation()} statements={[]} strategy={strategy({ added_by_reviewers: [
       { kind: 'reference', value: '10.1000/xyz', who: 'Ana Reviewer', when: '2026-12-02', access: 'abstract/metadata only' },
       { kind: 'search', value: 'amiodarone AND lung', who: 'Ben Reviewer', when: '2026-12-03' }] })} />)
+    expect(screen.getByText('Added by reviewers')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Add a search|Add references/ })).toBeNull()
     expect(screen.getByText('Ana Reviewer')).toBeTruthy()
     expect(screen.getByText('abstract/metadata only')).toBeTruthy()
     expect(screen.getByText('Ben Reviewer')).toBeTruthy()
-  })
-
-  it('hides the actions from a reader who may not assess', () => {
-    render(<ReviewPanel eval_={evaluation()} strategy={strategy()} statements={[]} />)
-    expect(screen.queryByRole('button', { name: 'Add a search' })).toBeNull()
   })
 })

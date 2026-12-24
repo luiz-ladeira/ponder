@@ -43,8 +43,7 @@ vi.mock('../EvaluationPanel', async (orig) => ({
   default: ({ evalId }: { evalId: string }) => <div>ker-workspace-{evalId}</div>,
 }))
 vi.mock('../aop/AopWorkspace', () => ({
-  default: ({ params, onLeave, leaveLabel }: { params: string[]; onLeave: () => void; leaveLabel: string }) => (
-    <div>aop-workspace-{params[0] || 'none'}<button onClick={onLeave}>{leaveLabel}</button></div>),
+  default: ({ params }: { params: string[] }) => <div>aop-workspace-{params[0] || 'none'}</div>,
 }))
 vi.mock('../ProjectConsole', () => ({
   default: ({ onOpenAop }: { onOpenAop: (id: string) => void }) => (
@@ -103,7 +102,7 @@ describe('step 4: the tab and its filter come back', () => {
     const { unmount } = render(<App />)
     fireEvent.change(await screen.findByLabelText('Filter AOPs'), { target: { value: 'First' } })
     fireEvent.click(await screen.findByLabelText('Open the AOP First AOP'))
-    fireEvent.click((await screen.findAllByRole('button', { name: '← AOPs' }))[0])
+    fireEvent.click(await screen.findByTitle('Back to where you came from'))
     expect(((await screen.findByLabelText('Filter AOPs')) as HTMLInputElement).value).toBe('First')
     expect(window.location.hash).toBe('#/console/aop')
     unmount()

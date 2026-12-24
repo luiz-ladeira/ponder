@@ -618,8 +618,6 @@ function Screens({ session }: { session: SessionState }) {
               may={session.may}
               navWidth={navWidth}
               beforeStart={(go) => void withKeys(() => void guardedStart(go))}
-              onLeave={goOrigin}
-              leaveLabel={backLabel}
             />
           ) : (
           <>

@@ -91,7 +91,7 @@ describe('AopRail current marks', () => {
   it('mark the open screen as the current item, as SideNav does, not as a page', () => {
     const record = { aop_id: '1', title: 'x', ker_links: [] }
     render(<AopRail {...({ record, screen: 'overview', onScreen: () => undefined,
-      onLeave: () => undefined, width: 250 } as any)} />)
+      width: 250 } as any)} />)
     expect(screen.getByRole('button', { name: /AOP overview/ }).getAttribute('aria-current')).toBe('true')
     expect(document.querySelector('[aria-current="page"]')).toBeNull()
   })

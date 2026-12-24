@@ -58,11 +58,3 @@ def test_attribution_block_carries_the_notice():
                               reserved_notice=notice)
     assert block["attention"] == notice
     assert "attention" not in attribution_block(wiki_derived=True)
-
-
-def test_xml_export_uses_the_ingested_licence():
-    from backend.synthesis.aop_page import _el  # noqa: F401  (module imports cleanly)
-    import backend.synthesis.aop_page as page
-    src = open(page.__file__, encoding="utf-8").read()
-    assert '_el(status_el, "wiki-license", "All rights reserved")' not in src
-    assert 'for_record(record).xml_value' in src

@@ -32,14 +32,11 @@ const alertStyle: React.CSSProperties = {
   borderRadius: 8, color: '#8d3621', fontSize: 12.5,
 }
 
-export default function AopWorkspace({ params, may, onLeave, leaveLabel, navWidth, beforeStart }: {
+export default function AopWorkspace({ params, may, navWidth, beforeStart }: {
   /** The address after `#/aop`: `<aop evaluation id>`, then `<screen>`. */
   params: string[]
   rights?: Rights | null
   may: (capability: Capability) => boolean
-  /** Back to where the AOP was opened from. */
-  onLeave: () => void
-  leaveLabel?: string
   navWidth: number
   /** Gate for starting a model run: runs go() once a key is in place. */
   beforeStart?: (go: () => void) => void
@@ -137,8 +134,6 @@ export default function AopWorkspace({ params, may, onLeave, leaveLabel, navWidt
         screen={screen}
         onScreen={goScreen}
         width={navWidth}
-        onLeave={onLeave}
-        leaveLabel={leaveLabel}
         onEdit={record ? () => setEditing(true) : undefined}
       />
       {editing && record && (
