@@ -332,7 +332,7 @@ def _retrieval_limits_line(record: EvaluationRecord) -> str:
     stmts = get_cap("MAX_STMTS_PER_KEY")
     iters = get_cap("MAX_ITER")
     return (
-        f"Retrieval limits: {searched} searched / {full_text} full-text / "
+        f"Retrieval limits: {searched} search results / {full_text} full texts read / "
         f"{stmts} statements per consideration / {iters} iterations."
     )
 
@@ -513,8 +513,8 @@ def methodology_paragraphs(record: EvaluationRecord) -> list[str]:
         "AOP-Wiki was used as a structure source only (identity, adjacency, titles): its "
         "descriptions, evidence text and ratings were not consulted.",
         "**Scope of Evidence:** This assessment covers the Open Access full-text literature "
-        "available via Europe PMC, bounded by the configured retrieval caps (MAX_FULL_TEXT articles, "
-        "MAX_ARTICLES total search hits) and the 15-year publication window. The resulting evidence "
+        "available via Europe PMC, bounded by the configured retrieval caps (full-text read limit, "
+        "search results limit) and the 15-year publication window. The resulting evidence "
         "base is **representative of the OA literature within these constraints, NOT an exhaustive "
         "search** of all published evidence. Large, paywalled, or non-indexed studies are not included.",
         "Ratings are qualitative (High / Moderate / Low / Not Specified) and are assigned "

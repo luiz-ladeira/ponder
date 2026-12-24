@@ -20,7 +20,7 @@ describe('Methods detail back link', () => {
     window.location.hash = '#/console/methods/PM1'
     const onClose = vi.fn()
     render(<MethodsPanel methodId="PM1" onOpen={() => undefined} onClose={onClose} />)
-    expect(screen.getByRole('link', { name: 'All methods' }).getAttribute('href')).toBe('#/project/p1')
+    expect(screen.getByRole('link', { name: /All methods/ }).getAttribute('href')).toBe('#/project/p1')
     expect(onClose).not.toHaveBeenCalled()
   })
 
@@ -38,7 +38,7 @@ describe('Methods detail back link', () => {
     window.location.hash = '#/console/methods/PM1'
     const onClose = vi.fn()
     render(<MethodsPanel methodId="PM1" onOpen={() => undefined} onClose={onClose} />)
-    expect(screen.getByRole('link', { name: 'KE 123' }).getAttribute('href')).toBe('#/ke/123')
+    expect(screen.getByRole('link', { name: /KE 123/ }).getAttribute('href')).toBe('#/ke/123')
     expect(onClose).not.toHaveBeenCalled()
   })
 

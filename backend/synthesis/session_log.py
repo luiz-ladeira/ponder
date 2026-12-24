@@ -82,7 +82,7 @@ def render_ker_log(record, stmts) -> str:
     if comp:
         lines.append(
             f"  Read {comp.indexed} of the {comp.target} full text(s) the cap allowed"
-            + (f" (MAX_FULL_TEXT={comp.full_text_cap})" if comp.full_text_cap else "")
+            + (f" (full-text read limit {comp.full_text_cap})" if comp.full_text_cap else "")
             + f", from {comp.queued} queued candidate(s)."
         )
         lines.append(

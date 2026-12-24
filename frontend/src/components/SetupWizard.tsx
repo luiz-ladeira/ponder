@@ -474,8 +474,8 @@ function KeysStep({ embedded, saved, provider, model, setModel,
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
           <div>
             <label style={{ ...labelStyle, fontSize: 12 }}>
-              Articles searched
-              <Tooltip text="Maximum number of articles retrieved from Europe PMC for this KER. Allowed range: 1–500." />
+              Search results limit
+              <Tooltip text="Limits how many articles the Europe PMC search returns (titles and abstracts only). Allowed range: 1–500." />
             </label>
             <input
               type="number"
@@ -488,8 +488,8 @@ function KeysStep({ embedded, saved, provider, model, setModel,
           </div>
           <div>
             <label style={{ ...labelStyle, fontSize: 12 }}>
-              Full texts retrieved
-              <Tooltip text="Top-N articles (by search rank) for which full-text XML is fetched and indexed. Allowed range: 1–500." />
+              Full texts read limit
+              <Tooltip text="Limits how many of the top-ranked search results have their full text downloaded and read as evidence. Allowed range: 1–500." />
             </label>
             <input
               type="number"

@@ -11,11 +11,10 @@ function record(): AopEvaluationRecord {
 
 function renderRail(rec: AopEvaluationRecord | null = record(), extra: Partial<Parameters<typeof AopRail>[0]> = {}) {
   const onScreen = vi.fn()
-  const onLeave = vi.fn()
   const onEdit = vi.fn()
   render(<AopRail record={rec} screen="overview" onScreen={onScreen} width={260}
-    onLeave={onLeave} onEdit={onEdit} {...extra} />)
-  return { onScreen, onLeave, onEdit }
+    onEdit={onEdit} {...extra} />)
+  return { onScreen, onEdit }
 }
 
 describe('the rail', () => {
@@ -24,7 +23,7 @@ describe('the rail', () => {
     const nav = screen.getByRole('navigation', { name: 'AOP workspace' })
     const labels = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent?.trim())
     expect(labels).toEqual([
-      '← Back', 'Edit', 'AOP overview', 'Pathway & levels', 'Overall assessment', 'AOP page', 'Evidence', 'Export',
+      'Edit', 'AOP overview', 'Pathway & levels', 'Overall assessment', 'AOP page', 'Evidence', 'Export',
     ])
     expect(nav.textContent).not.toMatch(/Load another AOP|KER level|Key events/)
   })
@@ -48,14 +47,14 @@ describe('the rail', () => {
     const wiki = record()
     wiki.aop_id = '42'
     const { unmount } = render(<AopRail record={wiki} screen="overview" onScreen={() => undefined}
-      width={260} onLeave={() => undefined} onEdit={() => undefined} />)
+      width={260} onEdit={() => undefined} />)
     expect(screen.getByRole('link', { name: /Open AOP-Wiki version/ }).getAttribute('href'))
       .toBe('https://aopwiki.org/aops/42')
     unmount()
     const own = record()
     own.aop_id = 'user:abc123'
     render(<AopRail record={own} screen="overview" onScreen={() => undefined}
-      width={260} onLeave={() => undefined} onEdit={() => undefined} />)
+      width={260} onEdit={() => undefined} />)
     expect(screen.getByText('User created entry')).toBeTruthy()
     expect(screen.queryByRole('link', { name: /AOP-Wiki/ })).toBeNull()
   })
